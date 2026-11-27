@@ -177,3 +177,42 @@ test('a failed /new keeps the live session usable', async () => {
   assert.equal(exited, false)
   await app.quit(0)
 })
+
+test('a Kitty Ctrl+T release does not toggle thinking a second time', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const registry = new Registry()
+  const runtime = new DshRuntime({ agents: registry, sessionQuery: fakeQuery(), cwd: '/tmp/project' })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+  })
+
+  await app.start()
+  await tick()
+  const agent = registry.agent
+  assert.ok(agent !== undefined)
+  agent.emitSession(assistantMessage('answer', 'visible reasoning'))
+  tui.renderNow(true)
+  const collapsed = stripTerminalSequences(tui.getScreenLines().join('\n'))
+  assert.match(collapsed, /Thinking · Ctrl\+T to expand/)
+  assert.doesNotMatch(collapsed, /visible reasoning/)
+
+  terminal.input('\x1b[116;5u')
+  tui.renderNow(true)
+  const expanded = stripTerminalSequences(tui.getScreenLines().join('\n'))
+  assert.match(expanded, /Thinking · Ctrl\+T to collapse/)
+  assert.match(expanded, /visible reasoning/)
+
+  terminal.input('\x1b[116;5:3u')
+  tui.renderNow(true)
+  const afterRelease = stripTerminalSequences(tui.getScreenLines().join('\n'))
+  assert.match(afterRelease, /Thinking · Ctrl\+T to collapse/)
+  assert.match(afterRelease, /visible reasoning/)
+  await app.quit(0)
+})

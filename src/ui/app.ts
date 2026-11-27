@@ -1,4 +1,5 @@
 import {
+  isKeyRelease,
   matchesKey,
   type OverlayHandle,
   type Terminal,
@@ -259,6 +260,9 @@ export class App {
   }
 
   private handleGlobalInput(data: string): TuiInputListenerResult | undefined {
+    // Global listeners run before pi-tui filters Kitty key-release frames, so a
+    // release would otherwise toggle shortcuts a second time.
+    if (isKeyRelease(data)) return undefined
     if (matchesKey(data, 'ctrl+t')) {
       this.transcriptView.setThinkingExpanded(!this.transcriptView.isThinkingExpanded)
       this.tui.requestRender()
