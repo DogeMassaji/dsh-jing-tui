@@ -5,9 +5,7 @@ import {
   type TuiInputListenerResult,
   TuiAltScreen,
 } from '@earendil-works/pi-tui'
-import type { ApprovalOutcome } from '@deepseek-ai/dsh-user-approval'
-import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
-import type { AskUserQuestionAnswer } from '@deepseek-ai/dsh-user-questions'
+import type { ApprovalOutcome, AskUserQuestionAnswer, SessionQueryEngine } from '../dsh/types.js'
 import type { ApprovalPrompt, ApprovalHost } from '../dsh/approval-broker.js'
 import { ApprovalBroker } from '../dsh/approval-broker.js'
 import type { QuestionHost, QuestionPrompt } from '../dsh/question-broker.js'
@@ -80,7 +78,7 @@ export class App {
     this.i18n = options.i18n
     this.theme = options.theme
 
-    this.transcriptView = new TranscriptView(this.i18n, this.theme)
+    this.transcriptView = new TranscriptView(this.i18n, this.theme, options.clock ?? Date.now)
     this.hintBar = new HintBar(this.i18n, this.theme)
     this.statusBar = new StatusBar(this.i18n, this.theme, {
       appName: 'dsh-jing-tui',
@@ -92,6 +90,7 @@ export class App {
       theme: this.theme,
       commands: () => this.commands?.list() ?? [],
       onSubmit: (text) => this.submit(text),
+      onError: (error) => this.pushNotice('error', 'error.submit', { reason: errorMessage(error) }),
     })
     this.root = createLayout({
       transcript: this.transcriptView,
@@ -149,65 +148,85 @@ export class App {
   }
 
   private async openSession(sessionId?: string): Promise<void> {
-    await this.adapter?.shutdown()
-    this.approvalBroker?.close()
-    this.questionBroker?.close()
-    this.adapter = undefined
-    this.localEntries = []
-    this.draft = undefined
-    this.statusSnapshot = undefined
-
-    const session = await this.options.runtime.open(sessionId)
-    const agent = session.agent
-    const adapter = new SessionAdapter({
-      agent,
-      ...(this.options.runtime.tools === undefined ? {} : { tools: this.options.runtime.tools }),
-      ...(this.options.runtime.sessionQuery === undefined ? {} : { sessionQuery: this.options.runtime.sessionQuery }),
-      ...(this.options.runtime.tokenMeter === undefined ? {} : { tokenMeter: this.options.runtime.tokenMeter }),
-      onState: (state) => {
-        this.transcriptState = state
-        this.refreshTranscript()
-      },
-      onDraft: (draft) => {
-        this.draft = draft
-        this.refreshTranscript()
-      },
-      onStatus: (status) => {
-        this.statusSnapshot = status
-        this.refreshStatus()
-      },
-    })
-    this.adapter = adapter
-
-    this.approvalBroker = new ApprovalBroker(agent, this.approvalHost())
-    this.questionBroker = new QuestionBroker(agent, this.questionHost())
-    adapter.setInteractions({
-      close: () => {
-        this.approvalBroker?.close()
-        this.questionBroker?.close()
-      },
-    })
-
-    this.commands = new CommandController({
-      agent,
-      ...(this.options.runtime.commands === undefined ? {} : { commands: this.options.runtime.commands }),
-      i18n: this.i18n,
-      host: {
-        newSession: () => this.switchSession(),
-        resumeSession: () => this.showResume(),
-        quit: () => {
-          void this.quit(0)
+    const prepared = await this.options.runtime.prepare(sessionId)
+    let adapter: SessionAdapter | undefined
+    let approvalBroker: ApprovalBroker | undefined
+    let questionBroker: QuestionBroker | undefined
+    try {
+      let created!: SessionAdapter
+      created = new SessionAdapter({
+        agent: prepared.agent,
+        ...(this.options.runtime.tools === undefined ? {} : { tools: this.options.runtime.tools }),
+        ...(this.options.runtime.sessionQuery === undefined
+          ? {}
+          : { sessionQuery: this.options.runtime.sessionQuery }),
+        ...(this.options.runtime.tokenMeter === undefined ? {} : { tokenMeter: this.options.runtime.tokenMeter }),
+        ...(this.options.runtime.defaultModel === undefined ? {} : { defaultModel: this.options.runtime.defaultModel() }),
+        onState: (state) => {
+          if (this.adapter !== created) return
+          this.transcriptState = state
+          this.refreshTranscript()
         },
-        notice: (level, messageKey, params) => this.pushNotice(level, messageKey, params),
-        output: (text) => this.pushTextNotice(text),
-      },
-    })
+        onDraft: (draft) => {
+          if (this.adapter !== created) return
+          this.draft = draft
+          this.refreshTranscript()
+        },
+        onStatus: (status) => {
+          if (this.adapter !== created) return
+          this.statusSnapshot = status
+          this.refreshStatus()
+        },
+      })
+      adapter = created
+      approvalBroker = new ApprovalBroker(prepared.agent, this.approvalHost())
+      questionBroker = new QuestionBroker(prepared.agent, this.questionHost())
+      created.setInteractions({
+        close: () => {
+          approvalBroker?.close()
+          questionBroker?.close()
+        },
+      })
+      await created.load()
 
-    await adapter.load()
-    this.statusSnapshot = adapter.currentStatus
-    this.refreshStatus()
-    this.refreshTranscript()
-    this.guardServiceAvailability()
+      this.stopStatusTimer()
+      await this.adapter?.shutdown()
+      this.approvalBroker?.close()
+      this.questionBroker?.close()
+      await this.options.runtime.commit(prepared)
+
+      this.adapter = created
+      this.approvalBroker = approvalBroker
+      this.questionBroker = questionBroker
+      this.localEntries = []
+      this.transcriptView.reset()
+      this.transcriptState = created.state
+      this.draft = created.currentDraft
+      this.statusSnapshot = created.currentStatus
+      this.commands = new CommandController({
+        agent: prepared.agent,
+        ...(this.options.runtime.commands === undefined ? {} : { commands: this.options.runtime.commands }),
+        i18n: this.i18n,
+        host: {
+          newSession: () => this.switchSession(),
+          resumeSession: () => this.showResume(),
+          quit: () => {
+            void this.quit(0)
+          },
+          notice: (level, messageKey, params) => this.pushNotice(level, messageKey, params),
+          output: (text) => this.pushTextNotice(text),
+        },
+      })
+      this.refreshStatus()
+      this.refreshTranscript()
+      this.guardServiceAvailability()
+    } catch (error) {
+      await adapter?.shutdown()
+      approvalBroker?.close()
+      questionBroker?.close()
+      await this.options.runtime.rollback(prepared)
+      throw error
+    }
   }
 
   private async switchSession(sessionId?: string): Promise<void> {
@@ -246,8 +265,9 @@ export class App {
       return { consume: true }
     }
     if (matchesKey(data, 'escape') && this.activeOverlay !== undefined) {
-      this.activeOverlay.cancel()
-      return { consume: true }
+      // Let the focused overlay handle Esc itself; QuestionModal uses it to
+      // leave custom-text mode before cancelling the whole question.
+      return undefined
     }
     if (matchesKey(data, 'ctrl+c')) {
       if (this.activeOverlay !== undefined) {
@@ -436,6 +456,7 @@ export class App {
     try {
       const records = (await query.listSessions())
         .filter((record) => record.header.cwd === this.options.runtime.cwd)
+        .filter((record) => record.header.origin !== 'subagent')
         .sort((a, b) => b.header.createdAt - a.header.createdAt)
         .slice(0, 20)
       if (records.length === 0) {
@@ -453,19 +474,19 @@ export class App {
       } catch {
         // Titles are optional.
       }
-      const items: ChoiceItem[] = []
-      for (const record of records) {
-        const turns = await countTurns(query, record.header.id)
+      const counts = await Promise.all(records.map((record) => countTurns(query, record.header.id)))
+      const items: ChoiceItem[] = records.map((record, index) => {
+        const turns = counts[index] ?? 0
         const title = titles.get(String(record.header.id)) ?? this.i18n.t('modal.resume.untitled')
-        items.push({
+        return {
           id: String(record.header.id),
           label: `${formatDate(record.header.createdAt)} · ${title}`,
           description:
             turns === 1
               ? this.i18n.t('modal.resume.turn')
               : this.i18n.t('modal.resume.turns', { count: turns }),
-        })
-      }
+        }
+      })
       this.showChoice(items)
     } catch (error) {
       this.pushNotice('error', 'modal.resume.failed', { reason: errorMessage(error) })

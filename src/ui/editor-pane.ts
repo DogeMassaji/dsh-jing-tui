@@ -10,6 +10,7 @@ export interface EditorPaneOptions {
   theme: Theme
   commands: () => readonly CommandItem[]
   onSubmit: (text: string) => Promise<void>
+  onError?: (error: unknown) => void
 }
 
 /**
@@ -25,7 +26,9 @@ export class EditorPane {
     this.editor = new Editor(options.tui, options.theme.editor, { paddingX: 1 })
     this.editor.setAutocompleteProvider(new SlashCommandProvider(options.commands))
     this.editor.onSubmit = (text) => {
-      void this.submit(text)
+      void this.submit(text).catch((error: unknown) => {
+        this.options.onError?.(error)
+      })
     }
   }
 
@@ -59,13 +62,13 @@ export class EditorPane {
     const value = text.trim()
     if (value === '') return
     this.submitting = true
-    this.editor.addToHistory(value)
     try {
       await this.options.onSubmit(value)
+      this.editor.addToHistory(value)
       this.editor.setText('')
     } catch (error) {
       this.editor.setText(text)
-      throw error
+      this.options.onError?.(error)
     } finally {
       this.submitting = false
     }

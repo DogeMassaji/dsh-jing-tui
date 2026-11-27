@@ -124,3 +124,24 @@ test('editor uses Enter to submit, Ctrl+J to newline, and history navigation', a
   pane.editor.handleInput('\x1b[A')
   assert.equal(pane.text, 'second')
 })
+
+test('failed submit restores the text and reports instead of rejecting', async () => {
+  const tui = {
+    requestRender: () => {},
+    terminal: { columns: 80, rows: 24 },
+    setFocus: () => {},
+  } as unknown as TUI
+  const errors: unknown[] = []
+  const pane = new EditorPane({
+    tui,
+    i18n,
+    theme,
+    commands: () => [],
+    onSubmit: async () => { throw new Error('no live session') },
+    onError: (error) => errors.push(error),
+  })
+  pane.setText('do not lose me')
+  await pane.submit('do not lose me')
+  assert.equal(pane.text, 'do not lose me')
+  assert.equal(errors.length, 1)
+})

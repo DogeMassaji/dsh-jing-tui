@@ -102,3 +102,37 @@ test('degrades without session query and unsubscribes on shutdown', async () => 
   assert.equal(adapter.state, before)
   assert.equal(closed, 1)
 })
+
+test('ignores a snapshot that resolves after shutdown and clears cancelling on idle', async () => {
+  const agent = new FakeAgent()
+  agent.status = 'running'
+  const query = new FakeSessionQuery()
+  const { adapter } = createAdapter(agent, query)
+  const loading = adapter.load()
+  adapter.cancel()
+  agent.emitStatus('idle')
+  assert.equal(adapter.currentStatus.phase, 'idle')
+
+  adapter.shutdown()
+  query.pending.get('session-test')?.([{ ...userMessage('too late'), seq: 1 }])
+  await loading
+  assert.equal(adapter.state.entries.length, 0)
+})
+
+test('falls back to the profile default model before the first request', async () => {
+  const agent = new FakeAgent()
+  agent.model.current = () => undefined
+  const query = new FakeSessionQuery()
+  const adapter = new SessionAdapter({
+    agent: agent.asAgent(),
+    sessionQuery: query.asQuery(),
+    defaultModel: 'fallback-model',
+    onState: () => {},
+    onDraft: () => {},
+    onStatus: () => {},
+  })
+  const loading = adapter.load()
+  query.pending.get('session-test')?.([])
+  await loading
+  assert.equal(adapter.currentStatus.model, 'fallback-model')
+})

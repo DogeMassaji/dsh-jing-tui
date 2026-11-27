@@ -11,12 +11,14 @@ export class TranscriptView implements Component {
   private state: TranscriptState | undefined
   private draft: StreamDraft | undefined
   private thinkingExpanded = false
+  private readonly markdownCache = new Map<string, CachedMarkdown>()
   private cacheKey = ''
   private cachedLines: readonly string[] = []
 
   constructor(
     private readonly i18n: I18n,
     private readonly theme: Theme,
+    private readonly now: () => number = Date.now,
   ) {}
 
   setState(state: TranscriptState, draft: StreamDraft | undefined): void {
@@ -42,6 +44,11 @@ export class TranscriptView implements Component {
     this.cachedLines = []
   }
 
+  reset(): void {
+    this.markdownCache.clear()
+    this.invalidate()
+  }
+
   render(width: number): readonly string[] {
     if (width <= 0) return ['']
     const marker = `${width}:${this.thinkingExpanded}:${this.state?.entries.length ?? 0}:${this.state?.lastSeq ?? 0}:${this.draft?.text.length ?? 0}:${this.draft?.thinking.length ?? 0}:${this.state?.entries.at(-1)?.seq ?? 0}`
@@ -49,7 +56,7 @@ export class TranscriptView implements Component {
 
     const inner = Math.max(1, width - 2)
     const blocks: string[][] = []
-    const cache = new Map<string, CachedMarkdown>()
+    const cache = this.markdownCache
 
     for (const entry of this.state?.entries ?? []) {
       if (entry.kind === 'user') {
@@ -69,7 +76,7 @@ export class TranscriptView implements Component {
           }),
         )
       } else if (entry.kind === 'tool') {
-        blocks.push(renderToolCard(entry.tool, inner, this.i18n, this.theme))
+        blocks.push(renderToolCard(entry.tool, inner, this.i18n, this.theme, this.now()))
       } else {
         blocks.push(renderNoticeEntry(entry, inner, this.i18n, this.theme))
       }

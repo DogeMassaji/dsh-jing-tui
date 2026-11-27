@@ -1,6 +1,13 @@
 import type { ContentBlock, AssistantMessage, ToolResultMessage } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type { ToolCallView, ToolResultView } from '@deepseek-ai/dsh-tools'
+import type { ApprovalOutcome } from '@deepseek-ai/dsh-user-approval'
+import type {
+  AskUserQuestionAnswer,
+  AskUserQuestionItem,
+  AskUserQuestionRequest,
+} from '@deepseek-ai/dsh-user-questions'
+import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 
 // Load the event-map augmentations this adapter folds.
 import type {} from '@deepseek-ai/dsh-session-title'
@@ -64,3 +71,13 @@ export interface ToolResolvers {
 }
 
 export type { SessionEvent, AssistantMessage, ToolResultMessage }
+export type {
+  ApprovalOutcome,
+  AskUserQuestionAnswer,
+  AskUserQuestionItem,
+  AskUserQuestionRequest,
+  SessionQueryEngine,
+  ToolCallView,
+  ToolResultView,
+}
+export type { FileDiff, ReadResultView, SearchResultView, WebResultView } from '@deepseek-ai/dsh-tools'

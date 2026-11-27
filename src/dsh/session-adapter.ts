@@ -40,6 +40,7 @@ export interface SessionAdapterOptions {
   sessionQuery?: SessionQueryEngine
   tokenMeter?: ContextPressureService
   interactions?: SessionInteractions
+  defaultModel?: string
   clock?: () => number
   onState: (state: TranscriptState) => void
   onDraft: (draft: StreamDraft | undefined) => void
@@ -63,6 +64,7 @@ export class SessionAdapter {
   private buffer: SessionEvent[] = []
   private hydrated = false
   private emitting = true
+  private stopped = false
   private noticeSeq = 0
   private interactions?: SessionInteractions
 
@@ -110,12 +112,14 @@ export class SessionAdapter {
     try {
       snapshot = await sessionQuery.readSession(this.agent.id)
     } catch (error) {
+      if (this.stopped) return
       this.hydrated = true
       this.applyBuffered()
       this.pushNotice('error', 'error.session', { reason: errorMessage(error) })
       this.emit()
       return
     }
+    if (this.stopped) return
 
     for (const event of snapshot.events) this.accept(event, false)
     this.hydrated = true
@@ -137,6 +141,15 @@ export class SessionAdapter {
   }
 
   shutdown(): void {
+    if (this.stopped) return
+    this.stopped = true
+    if (this.status.phase === 'running' || this.status.phase === 'cancelling' || this.agent.status === 'running') {
+      try {
+        this.agent.cancel({ kind: 'user' }, { keepInbox: true })
+      } catch {
+        // The agent may already be gone; disposal still proceeds.
+      }
+    }
     for (const unsubscribe of this.unsubscribers) unsubscribe()
     this.unsubscribers = []
     this.interactions?.close()
@@ -146,7 +159,7 @@ export class SessionAdapter {
 
   private subscribe(): void {
     const onSession = (session: { id: string }, event: SessionEvent): void => {
-      if (session.id !== this.agent.id) return
+      if (this.stopped || session.id !== this.agent.id) return
       if (!this.hydrated) {
         this.buffer.push(event)
         return
@@ -157,7 +170,7 @@ export class SessionAdapter {
 
     this.unsubscribers.push(
       this.agent.ctx.on('agent/assistant-stream', (payload) => {
-        if (payload.agent !== this.agent) return
+        if (this.stopped || payload.agent !== this.agent) return
         this.draft = applyStreamFrame(this.draft, payload.frame)
         this.options.onDraft(hasVisibleDraft(this.draft) ? this.draft : undefined)
       }),
@@ -165,8 +178,8 @@ export class SessionAdapter {
 
     this.unsubscribers.push(
       this.agent.ctx.on('agent/status', (payload) => {
-        if (payload.agent !== this.agent) return
-        if (payload.status === 'idle' && this.status.phase === 'running') {
+        if (this.stopped || payload.agent !== this.agent) return
+        if (payload.status === 'idle' && (this.status.phase === 'running' || this.status.phase === 'cancelling')) {
           this.status = markIdle(this.status, this.clock())
         }
         this.options.onStatus(this.currentStatus)
@@ -175,7 +188,7 @@ export class SessionAdapter {
 
     this.unsubscribers.push(
       this.agent.ctx.on('agent/error', (payload) => {
-        if (payload.agent !== this.agent) return
+        if (this.stopped || payload.agent !== this.agent) return
         this.pushNotice('error', 'error.agent', { reason: errorMessage(payload.error) })
         this.emit()
       }),
@@ -189,6 +202,7 @@ export class SessionAdapter {
   }
 
   private accept(event: SessionEvent, emit: boolean): void {
+    if (this.stopped) return
     this.transcript = applySessionEvent(
       this.transcript,
       event,
@@ -216,7 +230,7 @@ export class SessionAdapter {
   private refreshModel(): void {
     try {
       const selection = this.agent.model.current()
-      this.status = setModel(this.status, selection?.model)
+      this.status = setModel(this.status, selection?.model ?? this.options.defaultModel)
     } catch {
       // Leave the model unknown.
     }
@@ -245,7 +259,7 @@ export class SessionAdapter {
   }
 
   private emit(): void {
-    if (!this.emitting) return
+    if (!this.emitting || this.stopped) return
     this.options.onState(this.transcript)
     this.options.onDraft(hasVisibleDraft(this.draft) ? this.draft : undefined)
     this.options.onStatus(this.currentStatus)

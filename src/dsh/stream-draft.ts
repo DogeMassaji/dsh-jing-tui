@@ -29,6 +29,7 @@ export function createStreamDraft(): StreamDraft {
 export function applyStreamFrame(draft: StreamDraft, frame: AssistantStreamFrame): StreamDraft {
   switch (frame.type) {
     case 'start':
+      if (frame.revision < draft.revision) return draft
       return {
         attemptId: frame.attemptId,
         revision: frame.revision,

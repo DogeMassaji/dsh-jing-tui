@@ -118,3 +118,14 @@ test('ignores unknown events and updates the session title', () => {
   state = applySessionEvent(state, event('session/title', { title: 'Refactor the parser' }))
   assert.equal(state.title, 'Refactor the parser')
 })
+
+test('settles running tool cards on non-aborted turn ends', () => {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, turnStart(1_000))
+  state = applySessionEvent(state, toolCall('call-6', 'bash', '{"command":"sleep 1"}'))
+  state = applySessionEvent(state, turnEnd('completed', 2_000))
+  const entry = state.entries.find((item) => item.kind === 'tool')
+  assert.ok(entry !== undefined)
+  if (entry.kind === 'tool') assert.equal(entry.tool.status, 'failed')
+})

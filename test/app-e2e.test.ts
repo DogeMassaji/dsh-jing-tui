@@ -127,3 +127,45 @@ test('app boots, streams, shows cards, resolves approval, cancels and restores t
   assert.equal(terminal.stopped, true)
   assert.match(terminal.output, /\u001b\[\?1049l/)
 })
+
+test('a failed /new keeps the live session usable', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  let creates = 0
+  const base = new Registry()
+  const registry: AgentRegistryLike = {
+    create: async () => {
+      creates += 1
+      if (creates > 1) throw new Error('factory failed')
+      return base.create()
+    },
+    resume: async () => base.resume(),
+    get: () => base.agent?.asAgent(),
+  }
+  const runtime = new DshRuntime({ agents: registry, sessionQuery: fakeQuery(), cwd: '/tmp/project' })
+  let exited = false
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => { exited = true },
+  })
+
+  await app.start()
+  terminal.input('/new')
+  terminal.input('\r')
+  await tick()
+  await tick()
+  tui.renderNow(true)
+  assert.match(stripTerminalSequences(tui.getScreenLines().join('\n')), /Could not resume session/)
+
+  terminal.input('still here')
+  terminal.input('\r')
+  await tick()
+  assert.equal(base.agent?.followups.length, 1)
+  assert.equal(exited, false)
+  await app.quit(0)
+})

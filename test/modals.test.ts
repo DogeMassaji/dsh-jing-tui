@@ -183,3 +183,26 @@ test('question broker answers, aborts and closes', async () => {
   assert.equal(closed, 1)
   assert.equal(abortedQuestion().name, 'AbortError')
 })
+
+test('escape leaves custom question mode before cancelling the request', () => {
+  let cancelled = 0
+  const answer: AskUserQuestionAnswer[] = []
+  const modal = new QuestionModal(
+    {
+      questions: [{ id: 'q1', question: 'Pick', options: [{ label: 'A' }] }],
+    } as AskUserQuestionRequest,
+    i18n,
+    theme,
+    (value) => answer.push(value),
+    () => { cancelled += 1 },
+  )
+  modal.focused = true
+  modal.handleInput('\u001b[B')
+  modal.handleInput('\r')
+  modal.handleInput('x')
+  modal.handleInput('\u001b')
+  assert.equal(cancelled, 0)
+  assert.equal(answer.length, 0)
+  modal.handleInput('\u001b')
+  assert.equal(cancelled, 1)
+})

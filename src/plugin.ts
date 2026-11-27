@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync } from 'node:fs'
+import { appendFileSync, chmodSync, mkdirSync, renameSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { ProcessTerminal, TuiAltScreen } from '@earendil-works/pi-tui'
@@ -9,6 +9,9 @@ import { I18n } from './i18n/index.js'
 import { en } from './i18n/en.js'
 import { App } from './ui/app.js'
 import { createTheme } from './ui/theme.js'
+
+export const SERVICE_WAIT_MS = 10_000
+const MAX_LOG_BYTES = 5 * 1024 * 1024
 
 export interface Config {
   /** Attach to this live session, or resume it when it is not live. */
@@ -21,9 +24,25 @@ interface AppExitContext extends Context {
   appExit?: (code: number) => void
 }
 
+export function sanitizeLog(text: string): string {
+  return text.replace(
+    /((?:api[_-]?key|access[_-]?token|refresh[_-]?token|token|secret|authorization|password)\s*[:=]\s*)(?:Bearer\s+)?([^\s,;}]+)/giu,
+    '$1[redacted]',
+  )
+}
+
 function errorMessage(error: unknown): string {
   if (error instanceof Error) return error.stack ?? error.message
   return String(error)
+}
+
+
+/** Diagnostic path used when the DSH agent services never become available. */
+export function diagnoseMissingServices(ctx: Context): void {
+  const exit = (ctx as AppExitContext).appExit
+  process.stderr.write(`dsh-jing-tui: ${en['error.missingAgents']}\n`)
+  if (exit !== undefined) exit(1)
+  else process.exitCode = 1
 }
 
 class Lifecycle {
@@ -110,7 +129,14 @@ class Lifecycle {
     const original = process.stderr.write.bind(process.stderr)
     const write = ((chunk: string | Uint8Array, encoding?: BufferEncoding | (() => void), callback?: () => void): boolean => {
       try {
-        appendFileSync(logPath, typeof chunk === 'string' ? chunk : Buffer.from(chunk))
+        const text = sanitizeLog(typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8'))
+        try {
+          if (statSync(logPath).size > MAX_LOG_BYTES) renameSync(logPath, `${logPath}.1`)
+        } catch {
+          // Missing file or race: append will create it.
+        }
+        appendFileSync(logPath, text, { mode: 0o600 })
+        chmodSync(logPath, 0o600)
       } catch {
         // Logging must never break the TUI.
       }

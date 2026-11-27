@@ -169,3 +169,8 @@ test('collapses long successful output and keeps failed output expanded-ish', ()
   assert.match(failed, /line 19/)
   assert.match(failed, /1 more line/)
 })
+
+test('truncates a very long header instead of overflowing the card', () => {
+  const lines = renderToolCard(tool({ name: 'x'.repeat(200), status: 'ok' }), 32, i18n, theme)
+  for (const line of lines) assert.ok(visibleWidth(line) <= 32, `${visibleWidth(line)} > 32`)
+})

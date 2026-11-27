@@ -166,19 +166,19 @@ export function applySessionEvent(
     case 'turn/end': {
       if (turnStartedAt !== undefined) lastTurnDurationMs = Math.max(0, event.time - turnStartedAt)
       turnStartedAt = undefined
-      if (event.data.reason.kind === 'aborted' || event.data.reason.kind === 'interrupted') {
-        for (let index = 0; index < entries.length; index += 1) {
-          const entry = entries[index]
-          if (entry.kind === 'tool' && entry.tool.status === 'running') {
-            entries[index] = {
-              ...entry,
-              tool: { ...entry.tool, status: 'cancelled', endedAt: event.time },
-            }
+      const cancelled =
+        event.data.reason.kind === 'aborted' || event.data.reason.kind === 'interrupted'
+      for (let index = 0; index < entries.length; index += 1) {
+        const entry = entries[index]
+        if (entry.kind === 'tool' && entry.tool.status === 'running') {
+          entries[index] = {
+            ...entry,
+            tool: { ...entry.tool, status: cancelled ? 'cancelled' : 'failed', endedAt: event.time },
           }
         }
-        if (event.data.reason.kind === 'aborted') {
-          entries.push(notice(event.seq, 'warn', 'notice.turnInterrupted'))
-        }
+      }
+      if (event.data.reason.kind === 'aborted') {
+        entries.push(notice(event.seq, 'warn', 'notice.turnInterrupted'))
       } else if (event.data.reason.kind === 'error') {
         const reason = event.data.reason.error.message
         entries.push(notice(event.seq, 'error', 'notice.turnError', { reason }))

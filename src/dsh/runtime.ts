@@ -39,6 +39,10 @@ export interface RuntimeSession {
   owned: boolean
 }
 
+export interface PreparedSession extends RuntimeSession {
+  handle: AgentHandle
+}
+
 /**
  * Owns the live AgentHandle and the optional DSH services used by the TUI.
  * A handle returned by create/resume is owned; a live agent obtained with
@@ -73,22 +77,22 @@ export class DshRuntime {
     return this.owned
   }
 
-  async open(sessionId?: string): Promise<RuntimeSession> {
-    await this.closeCurrent()
+  /**
+   * Prepare a session without disturbing the current one. Callers can load
+   * the new transcript first and only then commit, so a failed /new or
+   * /resume never destroys the live session.
+   */
+  async prepare(sessionId?: string): Promise<PreparedSession> {
     if (sessionId !== undefined) {
       const live = this.agents.get(sessionId as SessionId)
       if (live !== undefined) {
-        this.handle = { agent: live, dispose: async () => {} }
-        this.owned = false
-        return { agent: live, owned: false }
+        return { agent: live, owned: false, handle: { agent: live, dispose: async () => {} } }
       }
       const handle = await this.agents.resume({
         resumeSessionId: sessionId as SessionId,
         ...(this.agentOptions() === undefined ? {} : { agentOptions: this.agentOptions() }),
       })
-      this.handle = handle
-      this.owned = true
-      return { agent: handle.agent, owned: true }
+      return { agent: handle.agent, owned: true, handle }
     }
 
     const handle = await this.agents.create({
@@ -96,9 +100,25 @@ export class DshRuntime {
       meta: { cwd: this.cwd },
       ...(this.agentOptions() === undefined ? {} : { agentOptions: this.agentOptions() }),
     })
-    this.handle = handle
-    this.owned = true
-    return { agent: handle.agent, owned: true }
+    return { agent: handle.agent, owned: true, handle }
+  }
+
+  async commit(prepared: PreparedSession): Promise<void> {
+    const previous = this.handle
+    const previousOwned = this.owned
+    this.handle = prepared.handle
+    this.owned = prepared.owned
+    if (previous !== undefined && previousOwned) await previous.dispose()
+  }
+
+  async rollback(prepared: PreparedSession): Promise<void> {
+    if (prepared.owned) await prepared.handle.dispose()
+  }
+
+  async open(sessionId?: string): Promise<RuntimeSession> {
+    const prepared = await this.prepare(sessionId)
+    await this.commit(prepared)
+    return { agent: prepared.agent, owned: prepared.owned }
   }
 
   async newSession(): Promise<RuntimeSession> {
@@ -107,6 +127,14 @@ export class DshRuntime {
 
   async resume(sessionId: string): Promise<RuntimeSession> {
     return this.open(sessionId)
+  }
+
+  defaultModel(): string | undefined {
+    try {
+      return this.agentDefaultModel?.currentSelection()?.model
+    } catch {
+      return undefined
+    }
   }
 
   async closeCurrent(): Promise<void> {

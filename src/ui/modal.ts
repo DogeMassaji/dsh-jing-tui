@@ -7,8 +7,12 @@ import {
   type Component,
   type Focusable,
 } from '@earendil-works/pi-tui'
-import type { AskUserQuestionAnswer, AskUserQuestionItem, AskUserQuestionRequest } from '@deepseek-ai/dsh-user-questions'
-import type { ApprovalOutcome } from '@deepseek-ai/dsh-user-approval'
+import type {
+  ApprovalOutcome,
+  AskUserQuestionAnswer,
+  AskUserQuestionItem,
+  AskUserQuestionRequest,
+} from '../dsh/types.js'
 import type { I18n } from '../i18n/index.js'
 import type { ApprovalPrompt } from '../dsh/approval-broker.js'
 import type { Theme } from './theme.js'
@@ -24,7 +28,7 @@ function wrap(value: string, width: number): string[] {
 export function modalFrame(title: string, body: readonly string[], width: number, theme: Theme): string[] {
   if (width < 12) return [fit(title, width)]
   const inner = width - 4
-  const topLabel = `─ ${fit(title, width - 4)} `
+  const topLabel = `─ ${fit(title, width - 5)} `
   const top = `╭${topLabel}${'─'.repeat(Math.max(0, width - 2 - visibleWidth(topLabel)))}╮`
   const rows = body.map((line) => {
     const content = fit(line, inner)

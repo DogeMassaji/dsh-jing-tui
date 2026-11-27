@@ -107,3 +107,20 @@ test('fake terminal exposes input, resize and writes for integration tests', () 
   assert.equal(terminal.columns, 120)
   assert.equal(terminal.output, 'hello')
 })
+
+test('prepare does not disturb the live session until commit', async () => {
+  const agents = new FakeRegistry()
+  const runtime = new DshRuntime({ agents })
+  await runtime.open()
+  assert.equal(agents.created.length, 1)
+
+  const prepared = await runtime.prepare()
+  assert.equal(agents.created.length, 2)
+  assert.equal(agents.disposed, 0)
+  await runtime.commit(prepared)
+  assert.equal(agents.disposed, 1)
+
+  const rolled = await runtime.prepare()
+  await runtime.rollback(rolled)
+  assert.equal(agents.disposed, 2)
+})

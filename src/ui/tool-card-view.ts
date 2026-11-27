@@ -1,5 +1,12 @@
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from '@earendil-works/pi-tui'
-import type { FileDiff, ReadResultView, SearchResultView, ToolCallView, ToolResultView, WebResultView } from '@deepseek-ai/dsh-tools'
+import type {
+  FileDiff,
+  ReadResultView,
+  SearchResultView,
+  ToolCallView,
+  ToolResultView,
+  WebResultView,
+} from '../dsh/types.js'
 import type { I18n } from '../i18n/index.js'
 import { formatDuration, summarizeValue } from '../dsh/messages.js'
 import type { ToolCardData, ToolStatus } from '../dsh/types.js'
@@ -51,7 +58,7 @@ function wrap(value: string, width: number): string[] {
 function frame(title: string, body: readonly string[], width: number, theme: Theme): string[] {
   if (width < 12) return [fit(title, width)]
   const inner = width - 4
-  const topLabel = `─ ${fit(title, width - 4)} `
+  const topLabel = `─ ${fit(title, width - 5)} `
   const top = `╭${topLabel}${'─'.repeat(Math.max(0, width - 2 - visibleWidth(topLabel)))}╮`
   const rows = body.map((line) => {
     const content = fit(line, inner)

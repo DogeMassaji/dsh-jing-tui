@@ -101,3 +101,12 @@ test('status tracks turn duration, cancellation and context pressure', () => {
   state = markCancelling({ ...state, phase: 'running', turnStartedAt: 5_000 })
   assert.equal(state.phase, 'cancelling')
 })
+
+test('a late old start frame cannot clear a newer draft', () => {
+  let draft = createStreamDraft()
+  draft = applyStreamFrame(draft, start(3))
+  draft = applyStreamFrame(draft, chunk(0, 'new', 3))
+  draft = applyStreamFrame(draft, start(1))
+  assert.equal(draft.revision, 3)
+  assert.equal(draft.text, 'new')
+})
