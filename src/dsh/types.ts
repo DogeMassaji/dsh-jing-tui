@@ -1,0 +1,65 @@
+import type { ContentBlock, AssistantMessage, ToolResultMessage } from '@deepseek-ai/dsh-llm'
+import type { SessionEvent } from '@deepseek-ai/dsh-session'
+import type { ToolCallView, ToolResultView } from '@deepseek-ai/dsh-tools'
+
+// Load the event-map augmentations this adapter folds.
+import type {} from '@deepseek-ai/dsh-session-title'
+import type {} from '@deepseek-ai/dsh-user-approval'
+import type {} from '@deepseek-ai/dsh-commands'
+
+export type ToolStatus = 'running' | 'ok' | 'failed' | 'rejected' | 'cancelled'
+
+export interface ToolCardData {
+  callId: string
+  name: string
+  rawArguments: string
+  argumentsValue: unknown
+  status: ToolStatus
+  startedAt: number
+  endedAt?: number
+  callView?: ToolCallView
+  resultView?: ToolResultView
+  resultText?: string
+  error?: string
+}
+
+export type TranscriptEntry =
+  | { kind: 'user'; key: string; seq: number; text: string }
+  | {
+      kind: 'assistant'
+      key: string
+      seq: number
+      text: string
+      thinking: string
+      interrupted: boolean
+    }
+  | { kind: 'tool'; key: string; seq: number; tool: ToolCardData }
+  | {
+      kind: 'notice'
+      key: string
+      seq: number
+      level: 'info' | 'warn' | 'error'
+      messageKey: string
+      params?: Readonly<Record<string, string | number>>
+    }
+
+export interface TranscriptState {
+  entries: readonly TranscriptEntry[]
+  seenSeq: ReadonlySet<number>
+  lastSeq: number
+  toolIndex: ReadonlyMap<string, number>
+  turnStartedAt?: number
+  lastTurnDurationMs?: number
+  title?: string
+}
+
+export interface ToolResolvers {
+  call?: (name: string, rawArguments: string) => ToolCallView | undefined
+  result?: (
+    name: string,
+    rawArguments: string,
+    result: { content: readonly ContentBlock[]; isError: boolean; meta?: unknown },
+  ) => ToolResultView | undefined
+}
+
+export type { SessionEvent, AssistantMessage, ToolResultMessage }

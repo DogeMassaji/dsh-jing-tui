@@ -27,6 +27,13 @@ export const en = {
   'transcript.notice': 'Notice',
   'transcript.error': 'Error',
 
+  'notice.attempt': 'Assistant attempt ended without a visible message.',
+  'notice.compaction': 'Session compacted.',
+  'notice.command': 'Command: /{name}',
+  'notice.orphanToolResult': 'Tool result arrived without a matching call.',
+  'notice.turnError': 'Turn failed: {reason}',
+  'notice.turnInterrupted': 'Turn interrupted.',
+
   'tool.header': 'tool · {name}',
   'tool.running': 'running',
   'tool.ok': 'ok',

@@ -1,0 +1,120 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { applySessionEvent, emptyTranscriptState } from '../src/dsh/transcript-fold.js'
+import {
+  assistantMessage,
+  event,
+  resetFixtureSeq,
+  toolCall,
+  toolResult,
+  turnEnd,
+  turnStart,
+  userMessage,
+} from './fixtures/events.js'
+
+test('folds user and assistant messages, including thinking and interruption', () => {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, userMessage('Read the README'))
+  state = applySessionEvent(state, assistantMessage('Three layers.', 'I should inspect first.', { interrupted: true }))
+
+  assert.equal(state.entries.length, 2)
+  const user = state.entries[0]
+  const assistant = state.entries[1]
+  assert.equal(user.kind, 'user')
+  if (user.kind === 'user') assert.equal(user.text, 'Read the README')
+  assert.equal(assistant.kind, 'assistant')
+  if (assistant.kind === 'assistant') {
+    assert.equal(assistant.text, 'Three layers.')
+    assert.equal(assistant.thinking, 'I should inspect first.')
+    assert.equal(assistant.interrupted, true)
+  }
+})
+
+test('ignores injected user-role context', () => {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, userMessage('internal reminder', 'system-prompt'))
+  assert.equal(state.entries.length, 0)
+})
+
+test('folds tool call and result, and is idempotent by seq', () => {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  const call = toolCall('call-1', 'read', '{"path":"README.md"}')
+  const result = toolResult('call-1', 'hello')
+  state = applySessionEvent(state, call)
+  state = applySessionEvent(state, result)
+  const once = state
+  state = applySessionEvent(state, result)
+
+  assert.equal(state, once)
+  assert.equal(state.entries.length, 1)
+  const entry = state.entries[0]
+  assert.equal(entry.kind, 'tool')
+  if (entry.kind === 'tool') {
+    assert.equal(entry.tool.status, 'ok')
+    assert.equal(entry.tool.name, 'read')
+    assert.equal(entry.tool.resultText, 'hello')
+    assert.equal(entry.tool.callView?.card, 'generic')
+  }
+})
+
+test('classifies rejected and aborted tool results', () => {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, toolCall('call-2', 'bash', '{"command":"rm -rf build"}'))
+  state = applySessionEvent(state, toolResult('call-2', 'denied', { isError: true, code: 'SANDBOX_ESCALATION_REJECTED' }))
+  const entry = state.entries[0]
+  assert.equal(entry.kind, 'tool')
+  if (entry.kind === 'tool') assert.equal(entry.tool.status, 'rejected')
+
+  resetFixtureSeq()
+  state = emptyTranscriptState()
+  state = applySessionEvent(state, toolCall('call-3', 'bash', '{"command":"sleep 10"}'))
+  state = applySessionEvent(state, toolResult('call-3', 'aborted', { isError: true, code: 'ABORTED' }))
+  const aborted = state.entries[0]
+  assert.equal(aborted.kind, 'tool')
+  if (aborted.kind === 'tool') assert.equal(aborted.tool.status, 'cancelled')
+})
+
+test('turn start/end records duration and cancels running tools on abort', () => {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, turnStart(1_000))
+  state = applySessionEvent(state, toolCall('call-4', 'bash', '{"command":"sleep 10"}'))
+  state = applySessionEvent(state, turnEnd('aborted', 4_000))
+
+  assert.equal(state.turnStartedAt, undefined)
+  assert.equal(state.lastTurnDurationMs, 3_000)
+  const entry = state.entries.find((item) => item.kind === 'tool')
+  assert.ok(entry !== undefined)
+  if (entry.kind === 'tool') assert.equal(entry.tool.status, 'cancelled')
+})
+
+test('uses presenter resolvers and falls back when absent', () => {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, toolCall('call-5', 'read', '{"path":"a.ts"}'), {
+    call: () => ({ card: 'generic', title: 'Read a.ts' }),
+    result: () => ({ card: 'read', path: 'a.ts', offset: 1, lines: [{ number: 1, text: 'x' }], totalLines: 1 }),
+  })
+  state = applySessionEvent(state, toolResult('call-5', 'x'), {
+    result: () => ({ card: 'read', path: 'a.ts', offset: 1, lines: [{ number: 1, text: 'x' }], totalLines: 1 }),
+  })
+  const entry = state.entries[0]
+  assert.equal(entry.kind, 'tool')
+  if (entry.kind === 'tool') {
+    assert.equal(entry.tool.callView?.card, 'generic')
+    assert.equal(entry.tool.resultView?.card, 'read')
+  }
+})
+
+test('ignores unknown events and updates the session title', () => {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, event('future/event', { whatever: true }))
+  assert.equal(state.entries.length, 0)
+  state = applySessionEvent(state, event('session/title', { title: 'Refactor the parser' }))
+  assert.equal(state.title, 'Refactor the parser')
+})
