@@ -78,6 +78,7 @@ export const en = {
   'modal.resume.loading': 'Loading sessions…',
   'modal.resume.empty': 'No sessions in this workspace.',
   'modal.resume.turns': '{count} turns',
+  'modal.resume.turn': '1 turn',
   'modal.resume.untitled': 'Untitled session',
   'modal.resume.failed': 'Could not load sessions: {reason}',
   'modal.resume.hint': '↑/↓ select · Enter resume · Esc cancel',

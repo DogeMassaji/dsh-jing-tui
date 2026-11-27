@@ -460,7 +460,10 @@ export class App {
         items.push({
           id: String(record.header.id),
           label: `${formatDate(record.header.createdAt)} · ${title}`,
-          description: this.i18n.t('modal.resume.turns', { count: turns }),
+          description:
+            turns === 1
+              ? this.i18n.t('modal.resume.turn')
+              : this.i18n.t('modal.resume.turns', { count: turns }),
         })
       }
       this.showChoice(items)
