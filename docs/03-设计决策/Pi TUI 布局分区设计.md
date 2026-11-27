@@ -338,17 +338,19 @@ CustomEditor (extends Editor)
 ## 八、右侧可收起/展开的 Dock 区（dsh 扩展设计）
 
 > 本节是**新增设计**：在右侧增加一个全高、常驻、可收起/展开的 dock 区，承载多个侧边栏（工作目录、子代理、job/task）。设计基于 pi 现有机制（`setLayoutRoot` + `HStack`/`VStack` + `ScrollView` + `capturesViewportInput` + 键位注册表），不引入新的框架概念。
+>
+> **v0.1.0-dev.1 修订（2026-11-27）**：工作区不做文件浏览，改为会话管理；Dock 固定为四个子界面（workspace / subagents / jobs / todo）；`Ctrl+B` 展开即聚焦侧栏，`Esc` 回聊天但侧栏保持展开，`Ctrl+B` 收起；`Tab` / `Shift+Tab` 切换子界面。本节保留布局机制，键位与面板语义以 `docs/01-项目概述/02-功能设计_v0.1.0-dev.1.md` 的 F9 为准。
 
-### 8.1 设计目标（需求原文）
+### 8.1 设计目标（v0.1.0-dev.1 修订）
 
-1. 能用快捷键打开侧栏，chat 让位，侧栏**全高**；
-2. 打开后侧栏**常驻**，可用快捷键在侧栏与主界面（chat 输入框）之间**切换焦点**；
-3. 无论在侧栏还是主界面，**都能够输入**；
-4. 可用鼠标点击切换焦点；常驻模式下两侧组件都**可交互**；两侧边界可由鼠标**拖拽调整宽度**。
+1. 能用 `Ctrl+B` 打开侧栏，chat 让位，侧栏**全高**；
+2. 打开后侧栏**常驻**；`Ctrl+B` 收起；`Esc` 把焦点交回聊天，侧栏保持展开；
+3. 侧栏聚焦时**只响应侧栏导航键**，字符键不进入聊天输入框；回聊天后恢复正常输入；
+4. 可用鼠标点击切换焦点；常驻模式下两侧组件都**可交互**；两侧边界可由鼠标**拖拽调整宽度**（鼠标为增强）。
 
 外加约束：
 
-5. 侧栏内可切换多个面板：工作目录（dsh working directory）、子代理（subagents）、job/task；
+5. 侧栏内可切换多个面板：工作区（会话管理）、子代理（subagents）、job/task、TODO；
 6. 每个面板独立滚动，不与主 transcript 链式滚动；
 7. 窄终端自动隐藏，变宽后自动恢复。
 
@@ -367,7 +369,7 @@ const mainColumn = new VStack([
 
 const rightDock = new RightDock(...);
 const divider = new Divider(rightDock);
-const sidebarVisible = (viewport) => rightDock.expanded && viewport.width >= 80;
+const sidebarVisible = (viewport) => rightDock.expanded && viewport.width >= 100;
 
 root = new HStack([
   { component: mainColumn, basis: 0, grow: 1, shrink: 1, minSize: 20 },
@@ -392,7 +394,7 @@ root = new HStack([
 
 ```
 RightDock (VStack)
-├── tabBar       # 侧边栏切换标签（workspace / subagents / jobs）
+├── tabBar       # 侧边栏切换标签（workspace / subagents / jobs / todo）
 └── body         # ScrollView，follow:"none"，primary:false，overscroll:"contain"
     └── activeSidebar  # 当前激活的侧边栏组件
 ```
@@ -400,19 +402,20 @@ RightDock (VStack)
 - `tabBar`：横排标签，复用 `SelectList` 的选中/高亮语义，或自绘 `HStack` + `MouseRegion`。
 - `body`：每个侧边栏独立一个 `ScrollView`，`overscroll: "contain"`（滚轮增量不外溢到主 transcript），`primary: false`（不抢全局 PageUp/PageDown）。
 - `activeSidebar`：
-  - `WorkspaceSidebar`：工作目录文件树（树形 `SelectList`）；
+  - `WorkspaceSidebar`：工作区与会话树（会话管理，不做文件树）；
   - `SubagentsSidebar`：子代理列表（状态、任务）；
-  - `JobsSidebar`：job/task 队列（运行中/排队/完成）。
+  - `JobsSidebar`：job/task 队列（运行中/排队/完成）；
+  - `TodoSidebar`：当前会话 TODO 列表。
 
-### 8.4 状态模型、焦点模型与双输入
+### 8.4 状态模型与单焦点
 
 `RightDock` 维护的持久状态：
 
 ```ts
 interface RightDockState {
   expanded: boolean;                 // 是否展开（常驻）
-  activeTab: "workspace" | "subagents" | "jobs";
-  width: number;                     // 展开宽度（列），默认 30
+  activeTab: "workspace" | "subagents" | "jobs" | "todo";
+  width: number;                     // 展开宽度（列），默认 32
 }
 ```
 
@@ -450,33 +453,29 @@ class RightDock extends Container {
 
 不声明它，PageUp 会永远滚 transcript，侧栏内容再多也滚不动。
 
-#### 双输入：两边都能打字
+#### 单焦点：侧栏只做导航
 
-- 主界面输入框与侧栏内的输入控件都是 `Focusable`，输入永远派发给 `focusedComponent.handleInput`。
-- **侧栏容器必须把 `focused` 传播给内嵌的 `Input`/`Editor`**，否则 CJK IME 候选窗口会定位错误：
+v0.1.0-dev.1 取消“两边都能打字”的双输入：
 
-```ts
-set focused(value: boolean) {
-  this._focused = value;
-  this.filterInput.focused = value;   // 必须传播
-}
-```
-
-- 侧栏获得的按键在 `handleInput` 里自行消费；未消费的键**不要**再转发给编辑器，否则会出现"在侧栏打字却插进聊天输入框"。
+- 焦点仍是单点。侧栏聚焦时，键盘只执行侧栏导航；字符键丢弃，不转发编辑器，也不触发聊天快捷键。
+- 侧栏内不放置文本输入控件；需要搜索会话时走 `/resume`，不在 Dock 里造第二套输入。
+- 聊天输入框聚焦时，Dock 可以保持展开，但不接收键盘；`Ctrl+B` 收起 Dock。
+- `Esc` 仅在侧栏聚焦时把焦点交回聊天，Dock 保持展开；`Tab` / `Shift+Tab` 也只在侧栏聚焦时切换子界面。
+- 侧栏根组件在聚焦时拦截视口键（`capturesViewportInput`），避免 PageUp/PageDown 滚到主 transcript；未聚焦时放行。
 
 #### 交互路径（键盘优先，鼠标等价）
 
 | 操作 | 键盘 | 鼠标 |
 |---|---|---|
-| 三态开关 | `app.sidebar.toggle`（关闭 → 打开+聚焦侧栏；焦点在聊天 → 聚焦侧栏；焦点在侧栏 → 关闭+回聊天） | 点击折叠把手 / tab 条右端的箭头 |
-| 焦点在侧栏 ⇄ 主界面 | `app.sidebar.focus`；侧栏聚焦时 `Esc` 回聊天 | 点击侧栏任意处 / 点击编辑器，返回 `{focus:true}` |
-| 切换侧边栏 | `app.sidebar.next` / `prev`（`[` / `]` 或左右键）；`1`~`9` 直选 | 点击 tab |
+| 开关 Dock | `Ctrl+B`：收起 → 展开+聚焦；展开 → 收起（无论焦点在侧栏还是聊天） | 点击折叠把手 / tab 条右端的箭头 |
+| 焦点回聊天 | 侧栏聚焦时 `Esc`；Dock 保持展开 | 点击编辑器 |
+| 切换子界面 | 侧栏聚焦时 `Tab` / `Shift+Tab`（workspace → subagents → jobs → todo 循环） | 点击 tab |
+| 侧栏内移动 | `↑` / `↓` 移动；`←` / `→` 展开/折叠工作区分组 | 点击条目 |
 | 侧栏内滚动 | 聚焦时 PageUp/PageDown（靠 `capturesViewportInput`） | 滚轮（按指针命中 `ScrollView`，与焦点无关） |
-| 放大（zoom） | `app.sidebar.zoom`（`z`）：侧栏接管主区，主列保留最小宽度 | ⤢ 按钮（仅声明了整屏形态的面板） |
-| 选中条目 | Enter / 上下键 | 点击条目 |
+| 选中条目 | `Enter` | 点击条目 |
 | 调整宽度 | `app.sidebar.wider` / `narrower`（`+` / `-`，每次 4 列） | 拖拽分割线（见 8.5） |
 
-所有新键位进注册表（`TUI_KEYBINDINGS` / `APP_KEYBINDINGS`），符合 `AGENTS.md`"键位是数据"的戒律；鼠标路径是增强，**每条都必须有键盘等价路径**（docs/tui.md 的硬性要求）。
+所有新键位进注册表（`TUI_KEYBINDINGS` / `APP_KEYBINDINGS`），符合 `AGENTS.md`"键位是数据"的戒律；鼠标路径是增强，**每条都必须有键盘等价路径**（docs/tui.md 的硬性要求）。v0.1.0-dev.1 不做 sidebar zoom。
 
 ### 8.5 收起/展开与分割线拖拽
 
@@ -681,6 +680,7 @@ this.rightDock = new RightDock({
   workspace: new WorkspaceSidebar(this.sessionManager),
   subagents: new SubagentsSidebar(this.session),
   jobs: new JobsSidebar(this.session),
+  todo: new TodoSidebar(this.session),
 });
 this.divider = new Divider(this.rightDock, () => this.rightDock.chatWidth);
 const canSplit = () => this.renderer.mode === "fullscreen" && this.rightDock.canSplit;
@@ -814,9 +814,9 @@ toggleSmart: () => void
 5. 普通 Ctrl 组合**放行给 Chat**，所以 interrupt / exit / redraw 在侧栏聚焦时仍然可用；
 6. 侧栏聚焦时其余普通键全部吞掉（右栏拥有键盘）。
 
-这套顺序直接回答了“两边都能输入”与“焦点切换”的边界问题。
+这套顺序是 dsh-TUI 的契约，直接回答了“焦点切换”的边界问题。**v0.1.0-dev.1 不采用第 5 条**：侧栏聚焦时普通 Ctrl 组合不自动放行，字符键丢弃；`Ctrl+B` / `Esc` 是显式例外。
 
-### 9.7 一个关键差异：它不允许双输入共存
+### 9.7 参考：dsh-TUI 不允许双输入共存（v0.1.0-dev.1 已放弃双输入）
 
 ```ts
 the fullscreen draft editor covers the whole page: force collapsed
@@ -824,7 +824,7 @@ the fullscreen draft editor covers the whole page: force collapsed
 
 `editorOpen` 直接让分栏塌掉。也就是说 dsh-TUI **不支持**“侧栏常驻 + 同时打字”的极端形态——它在“编辑器展开”时选择让位。
 
-而你的需求 ③ 要求两边都能输入。这只有在**普通输入框（非整屏草稿编辑器）+ 侧栏**同时存在时才能成立，此时两边确实都能输入（焦点决定去向）。这与 dsh-TUI 的普通分栏形态一致，不矛盾。
+早期需求曾要求两边都能输入；v0.1.0-dev.1 已放弃该方向，改为单焦点：侧栏只做导航，`Esc` 回聊天后才恢复输入。
 
 ### 9.8 该抄 / 不该抄 汇总
 
