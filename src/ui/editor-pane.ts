@@ -1,0 +1,73 @@
+import { Editor, type TUI } from '@earendil-works/pi-tui'
+import type { I18n } from '../i18n/index.js'
+import type { CommandItem } from '../dsh/commands.js'
+import { SlashCommandProvider } from './autocomplete.js'
+import type { Theme } from './theme.js'
+
+export interface EditorPaneOptions {
+  tui: TUI
+  i18n: I18n
+  theme: Theme
+  commands: () => readonly CommandItem[]
+  onSubmit: (text: string) => Promise<void>
+}
+
+/**
+ * Thin editor wrapper: pi-tui owns multiline editing, IME, paste, history and
+ * cursor placement. The pane only adds slash-command completion and submit
+ * rollback when the command handler fails.
+ */
+export class EditorPane {
+  readonly editor: Editor
+  private submitting = false
+
+  constructor(private readonly options: EditorPaneOptions) {
+    this.editor = new Editor(options.tui, options.theme.editor, { paddingX: 1 })
+    this.editor.setAutocompleteProvider(new SlashCommandProvider(options.commands))
+    this.editor.onSubmit = (text) => {
+      void this.submit(text)
+    }
+  }
+
+  get component(): Editor {
+    return this.editor
+  }
+
+  get text(): string {
+    return this.editor.getExpandedText()
+  }
+
+  setText(text: string): void {
+    this.editor.setText(text)
+  }
+
+  clear(): void {
+    this.editor.setText('')
+  }
+
+  setDisabled(disabled: boolean): void {
+    this.editor.disableSubmit = disabled
+  }
+
+  focus(disabled = false): void {
+    this.setDisabled(disabled)
+    this.options.tui.setFocus(this.editor)
+  }
+
+  async submit(text: string): Promise<void> {
+    if (this.submitting) return
+    const value = text.trim()
+    if (value === '') return
+    this.submitting = true
+    this.editor.addToHistory(value)
+    try {
+      await this.options.onSubmit(value)
+      this.editor.setText('')
+    } catch (error) {
+      this.editor.setText(text)
+      throw error
+    } finally {
+      this.submitting = false
+    }
+  }
+}

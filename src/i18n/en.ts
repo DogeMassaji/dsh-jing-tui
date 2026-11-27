@@ -83,6 +83,7 @@ export const en = {
   'command.help.description': 'Show commands and shortcuts',
   'command.quit.description': 'Exit the TUI',
   'command.help.title': 'Commands',
+  'command.help.body': '/new start a session · /resume resume a session · /compact compact · /help commands · /quit exit',
   'command.unknown': 'Unknown command: /{name}',
   'command.failed': 'Command failed: {reason}',
 
