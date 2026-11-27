@@ -53,7 +53,7 @@ mkdir -p ~/.dsh/profiles/dsh-jing-tui
 
 ```sh
 npm pack
-dsh plugin --profile dsh-jing-tui add ./dsh-jing-tui-0.1.0-dev.0.tgz
+dsh plugin --profile dsh-jing-tui add ./dsh-jing-tui-0.1.0-dev.1.tgz
 ```
 
 安装后确认 `dsh.profile.bundles` 同时列了 `@deepseek-ai/dsh-base` 与 `dsh-jing-tui`。
