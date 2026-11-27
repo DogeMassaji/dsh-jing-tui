@@ -1,0 +1,104 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { SessionAdapter } from '../src/dsh/session-adapter.js'
+import { FakeAgent, FakeSessionQuery } from './fake-dsh.js'
+import { resetFixtureSeq, userMessage } from './fixtures/events.js'
+
+function createAdapter(agent: FakeAgent, query?: FakeSessionQuery, interactions?: { close(): void }) {
+  const calls = { states: 0, drafts: 0, statuses: 0 }
+  const adapter = new SessionAdapter({
+    agent: agent.asAgent(),
+    ...(query === undefined ? {} : { sessionQuery: query.asQuery() }),
+    ...(interactions === undefined ? {} : { interactions }),
+    clock: () => 10_000,
+    onState: () => {
+      calls.states += 1
+    },
+    onDraft: () => {
+      calls.drafts += 1
+    },
+    onStatus: () => {
+      calls.statuses += 1
+    },
+  })
+  return { adapter, calls }
+}
+
+test('subscribes before reading the snapshot and replays the gap', async () => {
+  resetFixtureSeq()
+  const agent = new FakeAgent()
+  const query = new FakeSessionQuery()
+  const { adapter } = createAdapter(agent, query)
+  const loading = adapter.load()
+  const live = { ...userMessage('live message'), seq: 2 }
+  agent.emitSession(live)
+  query.pending.get('session-test')?.([{ ...userMessage('snapshot message'), seq: 1 }])
+  await loading
+
+  assert.deepEqual(
+    adapter.state.entries.map((entry) => (entry.kind === 'user' ? entry.text : entry.kind)),
+    ['snapshot message', 'live message'],
+  )
+})
+
+test('deduplicates repeated sequence numbers', async () => {
+  resetFixtureSeq()
+  const agent = new FakeAgent()
+  const query = new FakeSessionQuery()
+  const { adapter } = createAdapter(agent, query)
+  const loading = adapter.load()
+  const message = { ...userMessage('once'), seq: 1 }
+  agent.emitSession(message)
+  query.pending.get('session-test')?.([])
+  await loading
+  agent.emitSession(message)
+  assert.equal(adapter.state.entries.length, 1)
+})
+
+test('sends followup when idle and steer when running', async () => {
+  const agent = new FakeAgent()
+  const query = new FakeSessionQuery()
+  const { adapter } = createAdapter(agent, query)
+  const loading = adapter.load()
+  query.pending.get('session-test')?.([])
+  await loading
+
+  agent.status = 'idle'
+  adapter.send('first')
+  agent.status = 'running'
+  adapter.send('second')
+  assert.equal(agent.followups.length, 1)
+  assert.equal(agent.steers.length, 1)
+  assert.equal(agent.followups[0]?.content[0]?.type, 'text')
+})
+
+test('cancel keeps inbox and marks the status as cancelling', async () => {
+  const agent = new FakeAgent()
+  const query = new FakeSessionQuery()
+  agent.status = 'running'
+  const { adapter } = createAdapter(agent, query)
+  const loading = adapter.load()
+  query.pending.get('session-test')?.([])
+  await loading
+
+  adapter.cancel()
+  assert.equal(agent.cancels.length, 1)
+  assert.deepEqual(agent.cancels[0], { cause: { kind: 'user' }, options: { keepInbox: true } })
+  assert.equal(adapter.currentStatus.phase, 'cancelling')
+})
+
+test('degrades without session query and unsubscribes on shutdown', async () => {
+  const agent = new FakeAgent()
+  let closed = 0
+  const { adapter } = createAdapter(agent, undefined, { close: () => { closed += 1 } })
+  await adapter.load()
+  const notice = adapter.state.entries.find((entry) => entry.kind === 'notice')
+  assert.ok(notice !== undefined)
+  if (notice.kind === 'notice') assert.equal(notice.messageKey, 'error.noSessionQuery')
+
+  const before = adapter.state
+  adapter.shutdown()
+  agent.emitSession({ ...userMessage('after shutdown'), seq: 3 })
+  assert.equal(adapter.state, before)
+  assert.equal(closed, 1)
+})

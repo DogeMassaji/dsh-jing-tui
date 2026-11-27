@@ -96,5 +96,6 @@ export const en = {
   'error.resume': 'Could not resume session: {reason}',
   'error.session': 'Could not open session: {reason}',
   'error.interrupt': 'Could not interrupt the current turn: {reason}',
+  'error.agent': 'Agent error: {reason}',
   'error.render': 'Render error: {reason}',
 } satisfies Catalog
