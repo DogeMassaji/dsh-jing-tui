@@ -1,0 +1,6 @@
+# dsh-jing-tui bundle patch: add the terminal frontend over the base layer.
+# Tool, approval, question, session and model capabilities stay in dsh-base and
+# the profile; this bundle only inserts its own Cordis row.
+- insert:
+    - id: dsh-jing-tui
+      name: dsh-jing-tui
