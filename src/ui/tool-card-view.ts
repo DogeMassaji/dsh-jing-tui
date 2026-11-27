@@ -58,14 +58,15 @@ function wrap(value: string, width: number): string[] {
 function frame(title: string, body: readonly string[], width: number, theme: Theme): string[] {
   if (width < 12) return [fit(title, width)]
   const inner = width - 4
-  const topLabel = `─ ${fit(title, width - 5)} `
-  const top = `╭${topLabel}${'─'.repeat(Math.max(0, width - 2 - visibleWidth(topLabel)))}╮`
+  const heading = fit(title, width - 5)
+  const dashes = '─'.repeat(Math.max(0, width - 5 - visibleWidth(heading)))
+  const top = `${theme.border('╭─ ')}${heading}${theme.border(` ${dashes}╮`)}`
   const rows = body.map((line) => {
     const content = fit(line, inner)
     return `${theme.border('│')} ${content}${' '.repeat(Math.max(0, inner - visibleWidth(content)))} ${theme.border('│')}`
   })
   const bottom = `╰${'─'.repeat(width - 2)}╯`
-  return [theme.border(top), ...rows, theme.border(bottom)]
+  return [top, ...rows, theme.border(bottom)]
 }
 
 function simpleDiff(oldText: string | null, newText: string): Array<{ kind: 'add' | 'del' | 'same'; text: string }> {
@@ -222,9 +223,9 @@ export function renderToolCard(
 ): string[] {
   const title = tool.resultView?.title ?? tool.callView?.title ?? tool.name
   const durationMs = (tool.endedAt ?? now) - tool.startedAt
-  const parts = [i18n.t('tool.header', { name: tool.name })]
-  if (title !== '' && title !== tool.name) parts.push(title)
-  if (durationMs >= 0) parts.push(formatDuration(durationMs))
+  const parts = [theme.muted(i18n.t('tool.header', { name: tool.name }))]
+  if (title !== '' && title !== tool.name) parts.push(theme.text(title))
+  if (durationMs >= 0) parts.push(theme.muted(formatDuration(durationMs)))
   parts.push(statusPaint(theme, tool.status, statusLabel(i18n, tool.status)))
   const header = parts.join(theme.muted(' · '))
 

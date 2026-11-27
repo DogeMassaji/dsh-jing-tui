@@ -174,3 +174,9 @@ test('truncates a very long header instead of overflowing the card', () => {
   const lines = renderToolCard(tool({ name: 'x'.repeat(200), status: 'ok' }), 32, i18n, theme)
   for (const line of lines) assert.ok(visibleWidth(line) <= 32, `${visibleWidth(line)} > 32`)
 })
+
+test('keeps the top border styled after a coloured status', () => {
+  const truecolor = createTheme('truecolor')
+  const line = renderToolCard(tool({ status: 'ok' }), 60, i18n, truecolor)[0] ?? ''
+  assert.match(line, /ok\u001b\[39m\u001b\[38;2;59;66;97m ─/)
+})
