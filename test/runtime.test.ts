@@ -1,0 +1,109 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
+import { DshRuntime, type AgentRegistryLike } from '../src/dsh/runtime.js'
+import { FakeTerminal } from './fake-terminal.js'
+
+function fakeAgent(id: string): Agent {
+  return {
+    id,
+    status: 'idle',
+    session: { id, seq: 0 },
+    model: { current: () => undefined },
+    ctx: { on: () => () => true },
+    followup: () => {},
+    steer: () => {},
+    cancel: () => {},
+  } as unknown as Agent
+}
+
+class FakeRegistry implements AgentRegistryLike {
+  readonly created: Array<Record<string, unknown>> = []
+  readonly resumed: Array<Record<string, unknown>> = []
+  readonly live = new Map<string, Agent>()
+  disposed = 0
+
+  async create(options: Parameters<AgentRegistryLike['create']>[0]): Promise<AgentHandle> {
+    this.created.push(options as unknown as Record<string, unknown>)
+    const agent = fakeAgent(String(options.sessionId))
+    return { agent, dispose: async () => { this.disposed += 1 } }
+  }
+
+  async resume(options: Parameters<AgentRegistryLike['resume']>[0]): Promise<AgentHandle> {
+    this.resumed.push(options as unknown as Record<string, unknown>)
+    const agent = fakeAgent(String(options.resumeSessionId))
+    return { agent, dispose: async () => { this.disposed += 1 } }
+  }
+
+  get(id: Parameters<AgentRegistryLike['get']>[0]): Agent | undefined {
+    return this.live.get(String(id))
+  }
+}
+
+test('creates a session with cwd and the default model', async () => {
+  const agents = new FakeRegistry()
+  const runtime = new DshRuntime({
+    agents,
+    cwd: '/tmp/project',
+    agentDefaultModel: { currentSelection: () => ({ provider: 'fake', model: 'fake-model' }) },
+  })
+  const session = await runtime.open()
+  assert.equal(session.owned, true)
+  assert.equal(agents.created.length, 1)
+  assert.equal(agents.created[0]?.meta && (agents.created[0].meta as { cwd: string }).cwd, '/tmp/project')
+  assert.match(String(agents.created[0]?.sessionId), /^session-/)
+  assert.deepEqual(agents.created[0]?.agentOptions, { provider: 'fake', model: 'fake-model' })
+})
+
+test('attaches a live agent without owning it, and resumes a persisted one', async () => {
+  const agents = new FakeRegistry()
+  const live = fakeAgent('live-session')
+  agents.live.set('live-session', live)
+  const runtime = new DshRuntime({ agents })
+
+  const attached = await runtime.open('live-session')
+  assert.equal(attached.owned, false)
+  assert.equal(attached.agent, live)
+  assert.equal(agents.resumed.length, 0)
+
+  const resumed = await runtime.open('saved-session')
+  assert.equal(resumed.owned, true)
+  assert.equal(agents.resumed.length, 1)
+  assert.equal(agents.resumed[0]?.resumeSessionId, 'saved-session')
+
+  await runtime.dispose()
+  assert.equal(agents.disposed, 1)
+})
+
+test('switching sessions disposes only owned handles', async () => {
+  const agents = new FakeRegistry()
+  agents.live.set('borrowed', fakeAgent('borrowed'))
+  const runtime = new DshRuntime({ agents })
+
+  await runtime.open('borrowed')
+  await runtime.open()
+  assert.equal(agents.disposed, 0)
+  await runtime.closeCurrent()
+  assert.equal(agents.disposed, 1)
+})
+
+test('missing default model leaves agent options undefined', async () => {
+  const agents = new FakeRegistry()
+  const runtime = new DshRuntime({ agents })
+  await runtime.open()
+  assert.equal(agents.created[0]?.agentOptions, undefined)
+})
+
+test('fake terminal exposes input, resize and writes for integration tests', () => {
+  const terminal = new FakeTerminal()
+  let input = ''
+  let resized = 0
+  terminal.start((data) => { input += data }, () => { resized += 1 })
+  terminal.input('x')
+  terminal.resize(120, 40)
+  terminal.write('hello')
+  assert.equal(input, 'x')
+  assert.equal(resized, 1)
+  assert.equal(terminal.columns, 120)
+  assert.equal(terminal.output, 'hello')
+})
