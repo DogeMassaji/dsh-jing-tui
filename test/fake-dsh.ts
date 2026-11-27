@@ -62,6 +62,19 @@ export class FakeAgent {
     }
   }
 
+
+  emitApproval(request: unknown, next: () => Promise<unknown> = async () => 'unavailable'): Promise<unknown> | undefined {
+    const listener = [...(this.listeners.get('approval/request') ?? [])][0]
+    if (listener === undefined) return undefined
+    return (listener as unknown as (req: unknown, next: () => Promise<unknown>) => Promise<unknown>)(request, next)
+  }
+
+  emitQuestion(request: unknown, next: () => Promise<unknown> = async () => { throw new Error('no answerer') }): Promise<unknown> | undefined {
+    const listener = [...(this.listeners.get('user-questions/request') ?? [])][0]
+    if (listener === undefined) return undefined
+    return (listener as unknown as (req: unknown, next: () => Promise<unknown>) => Promise<unknown>)(request, next)
+  }
+
   emitError(error: unknown): void {
     for (const listener of this.listeners.get('agent/error') ?? []) {
       ;(listener as unknown as (payload: { agent: FakeAgent; error: unknown }) => void)({ agent: this, error })

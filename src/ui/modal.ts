@@ -1,0 +1,283 @@
+import {
+  Input,
+  matchesKey,
+  truncateToWidth,
+  visibleWidth,
+  wrapTextWithAnsi,
+  type Component,
+  type Focusable,
+} from '@earendil-works/pi-tui'
+import type { AskUserQuestionAnswer, AskUserQuestionItem, AskUserQuestionRequest } from '@deepseek-ai/dsh-user-questions'
+import type { ApprovalOutcome } from '@deepseek-ai/dsh-user-approval'
+import type { I18n } from '../i18n/index.js'
+import type { ApprovalPrompt } from '../dsh/approval-broker.js'
+import type { Theme } from './theme.js'
+
+function fit(value: string, width: number): string {
+  return truncateToWidth(value, Math.max(1, width), '…')
+}
+
+function wrap(value: string, width: number): string[] {
+  return wrapTextWithAnsi(value, Math.max(1, width)).map((line) => line.replace(/\s+$/u, ''))
+}
+
+export function modalFrame(title: string, body: readonly string[], width: number, theme: Theme): string[] {
+  if (width < 12) return [fit(title, width)]
+  const inner = width - 4
+  const topLabel = `─ ${fit(title, width - 4)} `
+  const top = `╭${topLabel}${'─'.repeat(Math.max(0, width - 2 - visibleWidth(topLabel)))}╮`
+  const rows = body.map((line) => {
+    const content = fit(line, inner)
+    return `${theme.border('│')} ${content}${' '.repeat(Math.max(0, inner - visibleWidth(content)))} ${theme.border('│')}`
+  })
+  return [theme.border(top), ...rows, theme.border(`╰${'─'.repeat(width - 2)}╯`)]
+}
+
+export class ApprovalModal implements Component, Focusable {
+  focused = false
+  private selected = 0
+  private done = false
+
+  constructor(
+    private readonly prompt: ApprovalPrompt,
+    private readonly i18n: I18n,
+    private readonly theme: Theme,
+    private readonly onDecision: (outcome: ApprovalOutcome) => void,
+  ) {}
+
+  invalidate(): void {}
+
+  handleInput(data: string): void {
+    if (this.done) return
+    if (matchesKey(data, 'left') || matchesKey(data, 'right')) {
+      this.selected = this.selected === 0 ? 1 : 0
+      return
+    }
+    if (matchesKey(data, 'enter')) {
+      this.decide(this.selected === 0 ? 'allowed-once' : 'rejected')
+      return
+    }
+    if (matchesKey(data, 'escape')) this.decide('cancelled')
+  }
+
+  render(width: number): readonly string[] {
+    const options = [this.i18n.t('modal.approval.allowOnce'), this.i18n.t('modal.approval.deny')]
+    const optionLine = options
+      .map((label, index) =>
+        index === this.selected ? this.theme.inverse(` ${label} `) : this.theme.muted(` ${label} `),
+      )
+      .join('  ')
+    const body = [
+      this.theme.muted(this.i18n.t('modal.approval.tool', { tool: this.prompt.toolName })),
+      ...(this.prompt.reason === undefined
+        ? []
+        : wrap(this.i18n.t('modal.approval.reason', { reason: this.prompt.reason }), Math.max(1, width - 6))),
+      '',
+      optionLine,
+      this.theme.muted(fit(this.i18n.t('modal.approval.hint'), Math.max(1, width - 4))),
+    ]
+    return modalFrame(this.i18n.t('modal.approval.title'), body, width, this.theme)
+  }
+
+  private decide(outcome: ApprovalOutcome): void {
+    if (this.done) return
+    this.done = true
+    this.onDecision(outcome)
+  }
+}
+
+export class QuestionModal implements Component, Focusable {
+  private _focused = false
+  private index = 0
+  private selected = 0
+  private customMode = false
+  private done = false
+  private readonly selections = new Map<number, Set<string>>()
+  private readonly customs = new Map<number, string>()
+  private readonly answers: AskUserQuestionAnswer['answers'] = []
+  private readonly input: Input
+
+  constructor(
+    private readonly request: AskUserQuestionRequest,
+    private readonly i18n: I18n,
+    private readonly theme: Theme,
+    private readonly onAnswer: (answer: AskUserQuestionAnswer) => void,
+    private readonly onCancel: () => void,
+  ) {
+    this.input = new Input({ placeholder: i18n.t('modal.question.customPlaceholder'), placeholderStyle: theme.muted })
+    this.input.onSubmit = (value) => this.commitCustom(value)
+    this.input.onEscape = () => {
+      this.customMode = false
+      this.input.focused = false
+    }
+  }
+
+  get focused(): boolean {
+    return this._focused
+  }
+
+  set focused(value: boolean) {
+    this._focused = value
+    this.input.focused = value && this.customMode
+  }
+
+  invalidate(): void {
+    this.input.invalidate()
+  }
+
+  handleInput(data: string): void {
+    if (this.done) return
+    const question = this.request.questions[this.index]
+    if (question === undefined) return
+
+    if (this.customMode) {
+      if (matchesKey(data, 'escape')) {
+        this.customMode = false
+        this.input.focused = false
+        return
+      }
+      this.input.handleInput(data)
+      return
+    }
+
+    if (matchesKey(data, 'escape')) {
+      this.cancel()
+      return
+    }
+
+    const optionCount = (question.options?.length ?? 0) + 1
+    if (matchesKey(data, 'up')) {
+      this.selected = (this.selected - 1 + optionCount) % optionCount
+      return
+    }
+    if (matchesKey(data, 'down')) {
+      this.selected = (this.selected + 1) % optionCount
+      return
+    }
+    if (matchesKey(data, 'space')) {
+      if (this.selected === optionCount - 1) {
+        this.enterCustom()
+      } else {
+        this.toggle(question, this.selected)
+      }
+      return
+    }
+    if (matchesKey(data, 'enter')) {
+      if (this.selected === optionCount - 1) {
+        this.enterCustom()
+        return
+      }
+      if (question.multiSelect === true) {
+        this.advance(question)
+      } else {
+        this.selections.set(this.index, new Set([question.options?.[this.selected]?.label ?? '']))
+        this.advance(question)
+      }
+    }
+  }
+
+  render(width: number): readonly string[] {
+    const question = this.request.questions[this.index]
+    if (question === undefined) return ['']
+    const inner = Math.max(1, width - 4)
+    const options = question.options ?? []
+    const body: string[] = []
+
+    if (question.header !== undefined) body.push(this.theme.muted(question.header))
+    body.push(...wrap(question.question, inner))
+    if (question.detail !== undefined) body.push(...wrap(question.detail, inner).map((line) => this.theme.muted(line)))
+    if (options.length === 0) body.push(this.theme.muted(this.i18n.t('modal.question.noOptions')))
+    body.push('')
+
+    const chosen = this.selections.get(this.index) ?? new Set<string>()
+    for (let optionIndex = 0; optionIndex < options.length; optionIndex += 1) {
+      const option = options[optionIndex]
+      if (option === undefined) continue
+      const active = optionIndex === this.selected
+      const mark = question.multiSelect === true ? (chosen.has(option.label) ? '[x]' : '[ ]') : active ? '(•)' : '( )'
+      const line = `${mark} ${option.label}${option.description === undefined ? '' : ` — ${option.description}`}`
+      body.push(active ? this.theme.inverse(fit(line, inner)) : fit(line, inner))
+    }
+
+    const custom = this.customs.get(this.index) ?? ''
+    const customActive = this.selected === options.length
+    const customLine = `${customActive ? '❯' : ' '} ${this.i18n.t('modal.question.customOption')}${custom === '' ? '' : `: ${custom}`}`
+    body.push(customActive ? this.theme.inverse(fit(customLine, inner)) : this.theme.muted(fit(customLine, inner)))
+
+    if (this.customMode) {
+      body.push('')
+      body.push(...this.input.render(inner).map((line) => fit(line, inner)))
+      body.push(this.theme.muted(fit(this.i18n.t('modal.question.customHint'), inner)))
+    } else {
+      body.push('')
+      body.push(
+        this.theme.muted(
+          fit(
+            this.i18n.t(question.multiSelect === true ? 'modal.question.multiHint' : 'modal.question.singleHint'),
+            inner,
+          ),
+        ),
+      )
+    }
+
+    const title = `${this.i18n.t('modal.question.title')} ${this.i18n.t('modal.question.progress', {
+      current: this.index + 1,
+      total: this.request.questions.length,
+    })}`
+    return modalFrame(title, body, width, this.theme)
+  }
+
+  private toggle(question: AskUserQuestionItem, optionIndex: number): void {
+    const option = question.options?.[optionIndex]
+    if (option === undefined) return
+    const chosen = new Set(this.selections.get(this.index) ?? [])
+    if (question.multiSelect === true) {
+      if (chosen.has(option.label)) chosen.delete(option.label)
+      else chosen.add(option.label)
+    } else {
+      chosen.clear()
+      chosen.add(option.label)
+    }
+    this.selections.set(this.index, chosen)
+  }
+
+  private enterCustom(): void {
+    this.customMode = true
+    this.input.focused = this._focused
+    this.input.setValue(this.customs.get(this.index) ?? '')
+  }
+
+  private commitCustom(value: string): void {
+    const question = this.request.questions[this.index]
+    if (question === undefined) return
+    this.customs.set(this.index, value)
+    this.customMode = false
+    this.input.focused = false
+    this.advance(question)
+  }
+
+  private advance(question: AskUserQuestionItem): void {
+    const custom = this.customs.get(this.index)
+    const selected = question.multiSelect === true || custom === undefined || custom === ''
+      ? [...(this.selections.get(this.index) ?? [])]
+      : []
+    this.answers.push({
+      id: question.id,
+      selected,
+      ...(custom === undefined || custom === '' ? {} : { custom }),
+    })
+    if (this.index + 1 >= this.request.questions.length) {
+      this.done = true
+      this.onAnswer({ answers: this.answers })
+      return
+    }
+    this.index += 1
+    this.selected = 0
+  }
+
+  private cancel(): void {
+    if (this.done) return
+    this.done = true
+    this.onCancel()
+  }
+}

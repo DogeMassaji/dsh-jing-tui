@@ -1,0 +1,185 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import type { ApprovalOutcome, ApprovalRequest } from '@deepseek-ai/dsh-user-approval'
+import type { AskUserQuestionAnswer, AskUserQuestionRequest } from '@deepseek-ai/dsh-user-questions'
+import { ApprovalBroker } from '../src/dsh/approval-broker.js'
+import { QuestionBroker, abortedQuestion } from '../src/dsh/question-broker.js'
+import { I18n } from '../src/i18n/index.js'
+import { en } from '../src/i18n/en.js'
+import { ApprovalModal, QuestionModal } from '../src/ui/modal.js'
+import { ChoiceModal } from '../src/ui/choice-modal.js'
+import { createTheme } from '../src/ui/theme.js'
+import { FakeAgent } from './fake-dsh.js'
+
+const i18n = new I18n(en)
+const theme = createTheme('256color')
+const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
+
+function approvalRequest(agent: FakeAgent, signal?: AbortSignal): ApprovalRequest {
+  return {
+    agent: agent.asAgent(),
+    toolName: 'bash',
+    reason: 'clean build artifacts',
+    ...(signal === undefined ? {} : { signal }),
+  } as unknown as ApprovalRequest
+}
+
+function questionRequest(agent: FakeAgent, signal?: AbortSignal): AskUserQuestionRequest {
+  return {
+    agent: agent.asAgent(),
+    questions: [
+      { id: 'q1', question: 'Pick a color', options: [{ label: 'Red' }, { label: 'Blue' }] },
+      { id: 'q2', question: 'Pick many', multiSelect: true, options: [{ label: 'A' }, { label: 'B' }] },
+    ],
+    ...(signal === undefined ? {} : { signal }),
+  } as unknown as AskUserQuestionRequest
+}
+
+test('approval modal allows, denies and cancels', () => {
+  const decisions: ApprovalOutcome[] = []
+  const decisionsOf = () => {
+    let outcome: ApprovalOutcome | undefined
+    const modal = new ApprovalModal(
+      { toolName: 'bash', reason: 'clean build artifacts' },
+      i18n,
+      theme,
+      (value) => {
+        outcome = value
+        decisions.push(value)
+      },
+    )
+    return { modal, outcome: () => outcome }
+  }
+
+  const allow = decisionsOf()
+  const text = allow.modal.render(60).map((line) => line.replace(/\u001b\[[0-9;]*m/gu, '')).join('\n')
+  assert.match(text, /Confirmation needed/)
+  assert.match(text, /Tool: bash/)
+  assert.match(text, /Allow once/)
+  assert.match(text, /Deny/)
+  allow.modal.handleInput('\r')
+
+  const deny = decisionsOf()
+  deny.modal.handleInput('\u001b[C')
+  deny.modal.handleInput('\r')
+
+  const cancel = decisionsOf()
+  cancel.modal.handleInput('\u001b')
+  assert.deepEqual(decisions, ['allowed-once', 'rejected', 'cancelled'])
+})
+
+test('question modal supports single, multi and custom answers', () => {
+  const answers: AskUserQuestionAnswer[] = []
+  const request = questionRequest(new FakeAgent())
+  const modal = new QuestionModal(
+    request,
+    i18n,
+    theme,
+    (answer) => answers.push(answer),
+    () => {},
+  )
+  modal.focused = true
+  modal.handleInput('\u001b[B')
+  modal.handleInput('\r')
+  modal.handleInput('\u001b[B')
+  modal.handleInput(' ')
+  modal.handleInput('\u001b[B')
+  modal.handleInput('\r')
+  for (const char of 'custom text') modal.handleInput(char)
+  modal.handleInput('\r')
+
+  assert.equal(answers.length, 1)
+  assert.deepEqual(answers[0]?.answers, [
+    { id: 'q1', selected: ['Blue'] },
+    { id: 'q2', selected: ['B'], custom: 'custom text' },
+  ])
+})
+
+test('question modal cancels on escape', () => {
+  let cancelled = 0
+  const modal = new QuestionModal(questionRequest(new FakeAgent()), i18n, theme, () => {}, () => { cancelled += 1 })
+  modal.handleInput('\u001b')
+  assert.equal(cancelled, 1)
+})
+
+test('choice modal selects and cancels', () => {
+  const selected: string[] = []
+  const modal = new ChoiceModal(
+    i18n,
+    theme,
+    'Resume session',
+    [{ id: 'a', label: 'First' }, { id: 'b', label: 'Second' }],
+    '↑/↓ select · Enter resume · Esc cancel',
+    (item) => selected.push(item.id),
+    () => selected.push('cancelled'),
+  )
+  modal.handleInput('\u001b[B')
+  modal.handleInput('\r')
+  modal.handleInput('\u001b')
+  assert.deepEqual(selected, ['b', 'cancelled'])
+})
+
+test('approval broker queues FIFO, aborts and closes', async () => {
+  const agent = new FakeAgent()
+  const prompts: string[] = []
+  const resolvers: Array<(outcome: ApprovalOutcome) => void> = []
+  let closed = 0
+  const broker = new ApprovalBroker(agent.asAgent(), {
+    approval: (prompt) => {
+      prompts.push(prompt.toolName)
+      return new Promise<ApprovalOutcome>((resolve) => resolvers.push(resolve))
+    },
+    close: () => { closed += 1 },
+  })
+
+  const first = agent.emitApproval(approvalRequest(agent))
+  const second = agent.emitApproval(approvalRequest(agent))
+  await tick()
+  assert.deepEqual(prompts, ['bash'])
+  resolvers[0]?.('allowed-once')
+  await tick()
+  assert.deepEqual(prompts, ['bash', 'bash'])
+  resolvers[1]?.('rejected')
+  assert.equal(await first, 'allowed-once')
+  assert.equal(await second, 'rejected')
+
+  const controller = new AbortController()
+  const aborted = agent.emitApproval(approvalRequest(agent, controller.signal))
+  await tick()
+  controller.abort()
+  assert.equal(await aborted, 'cancelled')
+
+  const pending = agent.emitApproval(approvalRequest(agent))
+  await tick()
+  broker.close()
+  assert.equal(await pending, 'cancelled')
+  assert.equal(closed, 1)
+})
+
+test('question broker answers, aborts and closes', async () => {
+  const agent = new FakeAgent()
+  let closed = 0
+  const resolvers: Array<(answer: AskUserQuestionAnswer) => void> = []
+  const broker = new QuestionBroker(agent.asAgent(), {
+    question: () => new Promise<AskUserQuestionAnswer>((resolve) => resolvers.push(resolve)),
+    close: () => { closed += 1 },
+  })
+
+  const first = agent.emitQuestion(questionRequest(agent))
+  await tick()
+  resolvers[0]?.({ answers: [{ id: 'q1', selected: ['Red'] }] })
+  assert.deepEqual(await first, { answers: [{ id: 'q1', selected: ['Red'] }] })
+
+  const controller = new AbortController()
+  const aborted = agent.emitQuestion(questionRequest(agent, controller.signal))
+  await tick()
+  controller.abort()
+  await assert.rejects(aborted, (error: unknown) => error instanceof Error && error.name === 'AbortError')
+
+  const pending = agent.emitQuestion(questionRequest(agent))
+  await tick()
+  broker.close()
+  await assert.rejects(pending, (error: unknown) => error instanceof Error && error.message === 'ASK_ABORTED')
+  assert.equal(closed, 1)
+  assert.equal(abortedQuestion().name, 'AbortError')
+})

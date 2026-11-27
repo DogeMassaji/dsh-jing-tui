@@ -57,6 +57,7 @@ export const en = {
   'modal.approval.allowOnce': 'Allow once',
   'modal.approval.deny': 'Deny',
   'modal.approval.cancel': 'Cancel',
+  'modal.approval.tool': 'Tool: {tool}',
   'modal.approval.hint': '←/→ select · Enter confirm · Esc cancel',
 
   'modal.question.title': 'Question',
@@ -68,6 +69,10 @@ export const en = {
   'modal.question.submit': 'Submit',
   'modal.question.back': 'Back',
   'modal.question.selected': 'selected',
+  'modal.question.customOption': 'Type a custom answer…',
+  'modal.question.customPlaceholder': 'Custom answer',
+  'modal.question.noOptions': 'No options; type an answer.',
+  'modal.question.escapeCustom': 'Esc leaves the custom answer',
 
   'modal.resume.title': 'Resume session',
   'modal.resume.loading': 'Loading sessions…',
