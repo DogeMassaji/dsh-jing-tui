@@ -39,7 +39,8 @@ export type TranscriptEntry =
       key: string
       seq: number
       level: 'info' | 'warn' | 'error'
-      messageKey: string
+      messageKey?: string
+      text?: string
       params?: Readonly<Record<string, string | number>>
     }
 

@@ -1,0 +1,129 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { stripTerminalSequences, TuiAltScreen } from '@earendil-works/pi-tui'
+import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
+import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
+import type { ApprovalRequest } from '@deepseek-ai/dsh-user-approval'
+import { DshRuntime, type AgentRegistryLike } from '../src/dsh/runtime.js'
+import { I18n } from '../src/i18n/index.js'
+import { en } from '../src/i18n/en.js'
+import { App } from '../src/ui/app.js'
+import { createTheme } from '../src/ui/theme.js'
+import { FakeAgent } from './fake-dsh.js'
+import { FakeTerminal } from './fake-terminal.js'
+import {
+  assistantMessage,
+  resetFixtureSeq,
+  toolCall,
+  toolResult,
+  turnEnd,
+  turnStart,
+  userMessage,
+} from './fixtures/events.js'
+
+const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
+
+class Registry implements AgentRegistryLike {
+  agent: FakeAgent | undefined
+
+  async create(): Promise<AgentHandle> {
+    const agent = new FakeAgent()
+    this.agent = agent
+    return { agent: agent.asAgent(), dispose: async () => {} }
+  }
+
+  async resume(): Promise<AgentHandle> {
+    return this.create()
+  }
+
+  get(): Agent | undefined {
+    return this.agent?.asAgent()
+  }
+}
+
+function fakeQuery(): SessionQueryEngine {
+  return {
+    readSession: async () => ({ events: [] }),
+    listSessions: async () => [],
+    readTitleSnapshots: async () => [],
+  } as unknown as SessionQueryEngine
+}
+
+test('app boots, streams, shows cards, resolves approval, cancels and restores the terminal', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const registry = new Registry()
+  const runtime = new DshRuntime({ agents: registry, sessionQuery: fakeQuery(), cwd: '/home/gnimux/workspace/dsh-jing-tui' })
+  let exitCode: number | undefined
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: (code) => { exitCode = code },
+  })
+
+  await app.start()
+  tui.renderNow(true)
+  const boot = stripTerminalSequences(tui.getScreenLines().join('\n'))
+  assert.match(boot, /dsh-jing-tui/)
+  assert.match(boot, /Ctrl\+J newline/)
+  assert.match(boot, /idle/)
+
+  terminal.input('hello')
+  terminal.input('\r')
+  await tick()
+  const agent = registry.agent
+  assert.ok(agent !== undefined)
+  assert.equal(agent.followups.length, 1)
+
+  agent.emitSession(userMessage('hello'))
+  agent.emitStream({ type: 'start', attemptId: 'a1', revision: 1, turn: 1, step: 1 })
+  agent.emitStream({
+    type: 'chunk',
+    attemptId: 'a1',
+    revision: 1,
+    index: 0,
+    time: 1,
+    chunk: { type: 'text-delta', index: 0, text: 'streaming answer' },
+  })
+  tui.renderNow(true)
+  assert.match(stripTerminalSequences(tui.getScreenLines().join('\n')), /streaming answer/)
+
+  agent.emitSession(assistantMessage('streaming answer'))
+  agent.emitSession(toolCall('call-1', 'bash', '{"command":"npm test"}'))
+  agent.emitSession(toolResult('call-1', 'ok', { meta: { output: 'ok', exitCode: 0 } }))
+  tui.renderNow(true)
+  const toolScreen = stripTerminalSequences(tui.getScreenLines().join('\n'))
+  assert.match(toolScreen, /tool · bash/)
+  assert.match(toolScreen, /npm test/)
+
+  const approval = agent.emitApproval({
+    agent: agent.asAgent(),
+    toolName: 'bash',
+    reason: 'run tests',
+  } as unknown as ApprovalRequest)
+  await tick()
+  tui.renderNow(true)
+  assert.match(stripTerminalSequences(tui.getScreenLines().join('\n')), /Confirmation needed/)
+  terminal.input('\r')
+  assert.equal(await approval, 'allowed-once')
+  tui.renderNow(true)
+  assert.doesNotMatch(stripTerminalSequences(tui.getScreenLines().join('\n')), /Confirmation needed/)
+
+  agent.emitSession(turnStart(2_000))
+  agent.status = 'running'
+  terminal.input('\u0003')
+  assert.equal(agent.cancels.length, 1)
+  agent.emitSession(turnEnd('aborted', 3_000))
+  agent.status = 'idle'
+  terminal.input('\u0003')
+  await tick()
+  await tick()
+
+  assert.equal(exitCode, 0)
+  assert.equal(terminal.stopped, true)
+  assert.match(terminal.output, /\u001b\[\?1049l/)
+})

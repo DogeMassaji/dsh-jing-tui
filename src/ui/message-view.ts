@@ -34,7 +34,7 @@ export function renderNoticeEntry(
   i18n: I18n,
   theme: Theme,
 ): string[] {
-  const text = i18n.t(entry.messageKey, entry.params)
+  const text = entry.text ?? i18n.t(entry.messageKey ?? '', entry.params)
   const marker =
     entry.level === 'error' ? theme.error('!') : entry.level === 'warn' ? theme.warning('!') : theme.muted('·')
   const paint = entry.level === 'error' ? theme.error : entry.level === 'warn' ? theme.warning : theme.muted
