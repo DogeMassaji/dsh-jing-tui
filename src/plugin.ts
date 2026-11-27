@@ -61,7 +61,7 @@ class Lifecycle {
 
   async start(): Promise<void> {
     if (process.stdin.isTTY !== true || process.stdout.isTTY !== true) {
-      this.fail(new Error('dsh-jing-tui needs an interactive terminal.'))
+      this.fail(new Error(en['error.noTty']))
       return
     }
 

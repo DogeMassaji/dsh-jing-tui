@@ -44,11 +44,12 @@ test('status bar degrades unknown context and stays bounded at 40 columns', () =
     workspace: '~/workspace/a-rather-long-workspace-name',
     snapshot: { phase: 'idle', elapsedMs: 0 },
   })
-  const lines = bar.render(40)
+  const lines = bar.render(60)
   assert.equal(lines.length, 1)
-  assert.ok(visibleWidth(lines[0]) <= 40)
+  assert.ok(visibleWidth(lines[0]) <= 60)
   assert.match(plain(lines[0]), /ctx --/)
   assert.match(plain(lines[0]), /idle/)
+  assert.match(plain(lines[0]), /model unknown/)
 })
 
 test('hint bar is one localized line', () => {

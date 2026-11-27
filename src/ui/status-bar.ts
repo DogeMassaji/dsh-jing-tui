@@ -34,7 +34,11 @@ export class StatusBar implements Component {
     const snapshot = this.data.snapshot
     const left = `${this.theme.bold(this.data.appName)} ${this.theme.muted('·')} ${this.theme.text(this.data.workspace)}`
     const rightParts: string[] = []
-    if (snapshot?.model !== undefined) rightParts.push(this.theme.accent(snapshot.model))
+    rightParts.push(
+      snapshot?.model === undefined
+        ? this.theme.muted(this.i18n.t('status.modelUnknown'))
+        : this.theme.accent(snapshot.model),
+    )
     if (snapshot?.contextPercent !== undefined) {
       rightParts.push(this.theme.muted(this.i18n.t('status.context', { percent: snapshot.contextPercent })))
     } else {
