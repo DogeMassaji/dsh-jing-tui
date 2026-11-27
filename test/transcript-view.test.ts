@@ -49,7 +49,7 @@ test('renders the streaming draft at the tail', () => {
   draft = applyStreamFrame(draft, {
     type: 'chunk',
     attemptId: 'a',
-    revision: 1,
+    revision: 2,
     index: 0,
     time: 1,
     chunk: { type: 'text-delta', index: 0, text: 'streaming now' },

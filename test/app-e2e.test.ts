@@ -84,10 +84,18 @@ test('app boots, streams, shows cards, resolves approval, cancels and restores t
   agent.emitStream({
     type: 'chunk',
     attemptId: 'a1',
-    revision: 1,
+    revision: 2,
     index: 0,
     time: 1,
-    chunk: { type: 'text-delta', index: 0, text: 'streaming answer' },
+    chunk: { type: 'text-delta', index: 0, text: 'streaming ' },
+  })
+  agent.emitStream({
+    type: 'chunk',
+    attemptId: 'a1',
+    revision: 3,
+    index: 1,
+    time: 2,
+    chunk: { type: 'text-delta', index: 1, text: 'answer' },
   })
   tui.renderNow(true)
   assert.match(stripTerminalSequences(tui.getScreenLines().join('\n')), /streaming answer/)

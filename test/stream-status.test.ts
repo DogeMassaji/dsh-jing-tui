@@ -43,38 +43,43 @@ function end(outcome: 'committed' | 'abandoned', revision = 1): AssistantStreamF
   }
 }
 
-test('stream draft appends text and thinking in dense index order', () => {
+test('stream draft appends text and thinking across increasing revisions', () => {
   let draft = createStreamDraft()
-  draft = applyStreamFrame(draft, start())
-  draft = applyStreamFrame(draft, chunk(0, 'hello'))
-  draft = applyStreamFrame(draft, chunk(1, ' world'))
-  draft = applyStreamFrame(draft, chunk(2, 'think', 1, 'reasoning-delta'))
+  draft = applyStreamFrame(draft, start(1))
+  draft = applyStreamFrame(draft, chunk(0, 'hello', 2))
+  draft = applyStreamFrame(draft, chunk(1, ' world', 3))
+  draft = applyStreamFrame(draft, chunk(2, 'think', 4, 'reasoning-delta'))
   assert.equal(draft.text, 'hello world')
   assert.equal(draft.thinking, 'think')
+  assert.equal(draft.revision, 4)
   assert.equal(hasVisibleDraft(draft), true)
 })
 
-test('stream draft drops stale, duplicate and out-of-order frames', () => {
+test('stream draft drops stale revisions, duplicates and index gaps', () => {
   let draft = createStreamDraft()
-  draft = applyStreamFrame(draft, start())
-  draft = applyStreamFrame(draft, chunk(0, 'a'))
-  draft = applyStreamFrame(draft, chunk(0, 'again'))
-  draft = applyStreamFrame(draft, chunk(2, 'gap'))
-  draft = applyStreamFrame(draft, chunk(1, 'b', 2))
-  assert.equal(draft.text, 'a')
+  draft = applyStreamFrame(draft, start(1))
+  draft = applyStreamFrame(draft, chunk(0, 'a', 2))
+  draft = applyStreamFrame(draft, chunk(0, 'again', 2))
+  draft = applyStreamFrame(draft, chunk(1, 'stale', 1))
+  draft = applyStreamFrame(draft, chunk(2, 'gap', 3))
+  draft = applyStreamFrame(draft, chunk(1, 'b', 4))
+  draft = applyStreamFrame(draft, chunk(2, 'c', 5))
+  assert.equal(draft.text, 'abc')
+  assert.equal(draft.revision, 5)
 })
 
 test('stream draft handles abandoned and committed endings', () => {
   let draft = createStreamDraft()
-  draft = applyStreamFrame(draft, start())
-  draft = applyStreamFrame(draft, chunk(0, 'gone'))
-  draft = applyStreamFrame(draft, end('abandoned'))
+  draft = applyStreamFrame(draft, start(1))
+  draft = applyStreamFrame(draft, chunk(0, 'gone', 2))
+  draft = applyStreamFrame(draft, end('abandoned', 3))
   assert.equal(hasVisibleDraft(draft), false)
 
-  draft = applyStreamFrame(draft, start(2))
-  draft = applyStreamFrame(draft, chunk(0, 'kept', 2))
-  draft = applyStreamFrame(draft, end('committed', 2))
+  draft = applyStreamFrame(draft, start(4))
+  draft = applyStreamFrame(draft, chunk(0, 'kept', 5))
+  draft = applyStreamFrame(draft, end('committed', 6))
   assert.equal(draft.settled, true)
+  assert.equal(draft.revision, 6)
   assert.equal(hasVisibleDraft(draft), true)
   draft = draftSettled(draft, 1, 1)
   assert.equal(hasVisibleDraft(draft), false)
@@ -105,8 +110,8 @@ test('status tracks turn duration, cancellation and context pressure', () => {
 test('a late old start frame cannot clear a newer draft', () => {
   let draft = createStreamDraft()
   draft = applyStreamFrame(draft, start(3))
-  draft = applyStreamFrame(draft, chunk(0, 'new', 3))
+  draft = applyStreamFrame(draft, chunk(0, 'new', 4))
   draft = applyStreamFrame(draft, start(1))
-  assert.equal(draft.revision, 3)
+  assert.equal(draft.revision, 4)
   assert.equal(draft.text, 'new')
 })

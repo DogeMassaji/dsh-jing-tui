@@ -44,27 +44,30 @@ export function applyStreamFrame(draft: StreamDraft, frame: AssistantStreamFrame
 
     case 'chunk': {
       if (!draft.active || draft.settled) return draft
-      if (frame.attemptId !== draft.attemptId || frame.revision !== draft.revision) return draft
+      if (frame.attemptId !== draft.attemptId) return draft
+      // Revisions are monotone across every start/chunk/end frame of an
+      // attempt, so a later chunk must be strictly newer — not equal.
+      if (frame.revision <= draft.revision) return draft
       if (draft.indexes.has(frame.index)) return draft
       if (frame.index !== draft.indexes.size) return draft
 
       const indexes = new Set(draft.indexes)
       indexes.add(frame.index)
       if (frame.chunk.type === 'text-delta') {
-        return { ...draft, text: draft.text + frame.chunk.text, indexes }
+        return { ...draft, revision: frame.revision, text: draft.text + frame.chunk.text, indexes }
       }
       if (frame.chunk.type === 'reasoning-delta') {
-        return { ...draft, thinking: draft.thinking + frame.chunk.text, indexes }
+        return { ...draft, revision: frame.revision, thinking: draft.thinking + frame.chunk.text, indexes }
       }
-      return { ...draft, indexes }
+      return { ...draft, revision: frame.revision, indexes }
     }
 
     case 'end':
-      if (frame.attemptId !== draft.attemptId || frame.revision !== draft.revision) return draft
+      if (frame.attemptId !== draft.attemptId || frame.revision <= draft.revision) return draft
       if (frame.outcome.kind === 'abandoned') {
         return { ...createStreamDraft(), turn: draft.turn, step: draft.step }
       }
-      return { ...draft, active: false, settled: true }
+      return { ...draft, revision: frame.revision, active: false, settled: true }
   }
 }
 
