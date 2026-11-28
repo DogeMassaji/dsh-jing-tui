@@ -10,6 +10,8 @@ export interface CommandItem {
 export interface CommandHost {
   newSession(): Promise<void>
   resumeSession(): Promise<void>
+  chooseModel(): Promise<void>
+  renameSession(title: string): Promise<void>
   quit(): void
   notice(level: 'info' | 'warn' | 'error', messageKey: string, params?: Readonly<Record<string, string | number>>): void
   output(text: string): void
@@ -27,7 +29,7 @@ export interface ParsedSlashCommand {
   rawInput: string
 }
 
-const LOCAL = new Set(['new', 'resume', 'compact', 'help', 'quit'])
+const LOCAL = new Set(['new', 'resume', 'compact', 'help', 'quit', 'model', 'rename'])
 
 export function parseSlashCommand(line: string): ParsedSlashCommand | undefined {
   const match = /^\/([a-zA-Z0-9_-]+)(?:\s+([\s\S]*))?$/u.exec(line.trim())
@@ -52,6 +54,8 @@ export class CommandController {
     const local: CommandItem[] = [
       { name: 'new', description: this.i18n.t('command.new.description') },
       { name: 'resume', description: this.i18n.t('command.resume.description') },
+      { name: 'model', description: this.i18n.t('command.model.description') },
+      { name: 'rename', description: this.i18n.t('command.rename.description') },
       { name: 'compact', description: this.i18n.t('command.compact.description') },
       { name: 'help', description: this.i18n.t('command.help.description') },
       { name: 'quit', description: this.i18n.t('command.quit.description') },
@@ -75,6 +79,12 @@ export class CommandController {
         return true
       case 'resume':
         await this.host.resumeSession()
+        return true
+      case 'model':
+        await this.host.chooseModel()
+        return true
+      case 'rename':
+        await this.host.renameSession(parsed.rawInput)
         return true
       case 'help':
         this.host.notice('info', 'command.help.body')

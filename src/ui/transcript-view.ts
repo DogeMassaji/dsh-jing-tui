@@ -2,18 +2,56 @@ import type { Component } from '@earendil-works/pi-tui'
 import type { I18n } from '../i18n/index.js'
 import type { StreamDraft } from '../dsh/stream-draft.js'
 import { hasVisibleDraft } from '../dsh/stream-draft.js'
-import type { TranscriptState } from '../dsh/types.js'
+import type { TranscriptEntry, TranscriptState } from '../dsh/types.js'
 import { renderAssistantBlock, renderNoticeEntry, renderUserEntry, type CachedMarkdown } from './message-view.js'
 import { renderToolCard } from './tool-card-view.js'
 import type { Theme } from './theme.js'
 
+interface CachedBlock {
+  width: number
+  thinking: boolean
+  /** Coarse time bucket for running tool cards, whose duration keeps ticking. */
+  bucket: number
+  lines: readonly string[]
+}
+
+interface RenderedBlock {
+  source: TranscriptEntry | 'draft'
+  lines: readonly string[]
+}
+
+/** Render counters used by the performance tests. */
+export interface TranscriptRenderStats {
+  blocks: number
+  renderedBlocks: number
+  reusedBlocks: number
+}
+
+const DRAFT_SOURCE = 'draft' as const
+const TIME_BUCKET_MS = 1_000
+
+/**
+ * Transcript renderer with an incremental block cache.
+ *
+ * Folded entries are immutable: a changed tool card is a new object, and every
+ * other entry keeps its reference. We therefore reuse the rendered lines of
+ * unchanged entries and only rebuild the tail (or the one changed card). The
+ * flat line buffer is truncated at the first changed block, so a streaming
+ * append costs one block instead of the whole transcript.
+ */
 export class TranscriptView implements Component {
   private state: TranscriptState | undefined
   private draft: StreamDraft | undefined
   private thinkingExpanded = false
   private readonly markdownCache = new Map<string, CachedMarkdown>()
-  private cacheKey = ''
-  private cachedLines: readonly string[] = []
+  private readonly blockCache = new WeakMap<TranscriptEntry, CachedBlock>()
+  private draftBlock: CachedBlock | undefined
+  private blocks: RenderedBlock[] = []
+  private flat: string[] = []
+  private blockEnds: number[] = []
+  private layoutWidth = -1
+  private layoutThinking = false
+  private stats: TranscriptRenderStats = { blocks: 0, renderedBlocks: 0, reusedBlocks: 0 }
 
   constructor(
     private readonly i18n: I18n,
@@ -25,23 +63,27 @@ export class TranscriptView implements Component {
     if (draft !== undefined && !hasVisibleDraft(draft)) draft = undefined
     this.state = state
     this.draft = draft
-    this.cacheKey = ''
-    this.cachedLines = []
   }
 
   setThinkingExpanded(expanded: boolean): void {
+    if (this.thinkingExpanded === expanded) return
     this.thinkingExpanded = expanded
-    this.cacheKey = ''
-    this.cachedLines = []
+    this.invalidate()
   }
 
   get isThinkingExpanded(): boolean {
     return this.thinkingExpanded
   }
 
+  get renderStats(): TranscriptRenderStats {
+    return this.stats
+  }
+
   invalidate(): void {
-    this.cacheKey = ''
-    this.cachedLines = []
+    this.blocks = []
+    this.flat = []
+    this.blockEnds = []
+    this.layoutWidth = -1
   }
 
   reset(): void {
@@ -51,61 +93,130 @@ export class TranscriptView implements Component {
 
   render(width: number): readonly string[] {
     if (width <= 0) return ['']
-    const marker = `${width}:${this.thinkingExpanded}:${this.state?.entries.length ?? 0}:${this.state?.lastSeq ?? 0}:${this.draft?.text.length ?? 0}:${this.draft?.thinking.length ?? 0}:${this.state?.entries.at(-1)?.seq ?? 0}`
-    if (marker === this.cacheKey) return this.cachedLines
+    if (width !== this.layoutWidth || this.thinkingExpanded !== this.layoutThinking) {
+      this.invalidate()
+      this.layoutWidth = width
+      this.layoutThinking = this.thinkingExpanded
+    }
+
+    const entries = this.state?.entries ?? []
+    const hasDraft = this.draft !== undefined
+    const sources: ReadonlyArray<TranscriptEntry | typeof DRAFT_SOURCE> = hasDraft
+      ? [...entries, DRAFT_SOURCE]
+      : entries
+
+    let first = 0
+    const limit = Math.min(this.blocks.length, sources.length)
+    while (first < limit) {
+      const block = this.blocks[first]
+      const source = sources[first]
+      if (block === undefined || block.source !== source) break
+      if (source === DRAFT_SOURCE && !this.draftMatches()) break
+      first += 1
+    }
+    if (first === this.blocks.length && sources.length === this.blocks.length) {
+      this.stats = { blocks: sources.length, renderedBlocks: 0, reusedBlocks: sources.length }
+      return this.flat
+    }
 
     const inner = Math.max(1, width - 2)
-    const blocks: string[][] = []
-    const cache = this.markdownCache
+    const now = this.now()
+    const bucket = Math.floor(now / TIME_BUCKET_MS)
+    const prefixEnd = first === 0 ? 0 : (this.blockEnds[first - 1] ?? 0)
+    this.blocks.length = first
+    this.blockEnds.length = first
+    this.flat.length = prefixEnd
 
-    for (const entry of this.state?.entries ?? []) {
-      if (entry.kind === 'user') {
-        blocks.push(renderUserEntry(entry, inner, this.i18n, this.theme))
-      } else if (entry.kind === 'assistant') {
-        blocks.push(
-          renderAssistantBlock({
-            key: entry.key,
-            text: entry.text,
-            thinking: entry.thinking,
-            interrupted: entry.interrupted,
-            inner,
-            i18n: this.i18n,
-            theme: this.theme,
-            thinkingExpanded: this.thinkingExpanded,
-            cache,
-          }),
-        )
-      } else if (entry.kind === 'tool') {
-        blocks.push(renderToolCard(entry.tool, inner, this.i18n, this.theme, this.now()))
-      } else {
-        blocks.push(renderNoticeEntry(entry, inner, this.i18n, this.theme))
-      }
+    let renderedBlocks = 0
+    for (let index = first; index < sources.length; index += 1) {
+      const source = sources[index]
+      const lines =
+        source === DRAFT_SOURCE
+          ? this.renderDraft(inner, bucket)
+          : this.renderEntry(source, inner, bucket)
+      renderedBlocks += 1
+      if (lines.length > 0 && this.flat.length > 0) this.flat.push('')
+      this.flat.push(...lines)
+      this.blocks.push({ source, lines })
+      this.blockEnds.push(this.flat.length)
     }
 
-    if (this.draft !== undefined) {
-      blocks.push(
-        renderAssistantBlock({
-          key: '__draft__',
-          text: this.draft.text,
-          thinking: this.draft.thinking,
-          interrupted: false,
-          inner,
-          i18n: this.i18n,
-          theme: this.theme,
-          thinkingExpanded: this.thinkingExpanded,
-          cache,
-        }),
-      )
+    this.stats = {
+      blocks: sources.length,
+      renderedBlocks,
+      reusedBlocks: first,
+    }
+    return this.flat
+  }
+
+  private renderEntry(entry: TranscriptEntry, inner: number, bucket: number): readonly string[] {
+    const cacheable = entry.kind !== 'tool' || entry.tool.status !== 'running'
+    const cached = this.blockCache.get(entry)
+    if (cached !== undefined && cached.width === inner && cached.thinking === this.thinkingExpanded) {
+      if (cacheable || cached.bucket === bucket) return cached.lines
     }
 
-    const lines: string[] = []
-    for (const block of blocks) {
-      if (block.length === 0) continue
-      if (lines.length > 0) lines.push('')
-      lines.push(...block)
+    let lines: readonly string[]
+    if (entry.kind === 'user') {
+      lines = renderUserEntry(entry, inner, this.i18n, this.theme)
+    } else if (entry.kind === 'assistant') {
+      lines = renderAssistantBlock({
+        key: entry.key,
+        text: entry.text,
+        thinking: entry.thinking,
+        interrupted: entry.interrupted,
+        inner,
+        i18n: this.i18n,
+        theme: this.theme,
+        thinkingExpanded: this.thinkingExpanded,
+        cache: this.markdownCache,
+      })
+    } else if (entry.kind === 'tool') {
+      lines = renderToolCard(entry.tool, inner, this.i18n, this.theme, this.now())
+    } else {
+      lines = renderNoticeEntry(entry, inner, this.i18n, this.theme)
     }
-    this.cacheKey = marker
-    this.cachedLines = lines
+    this.blockCache.set(entry, {
+      width: inner,
+      thinking: this.thinkingExpanded,
+      bucket,
+      lines,
+    })
     return lines
+  }
+
+  private renderDraft(inner: number, bucket: number): readonly string[] {
+    const draft = this.draft
+    if (draft === undefined) return []
+    const cached = this.draftBlock
+    if (
+      cached !== undefined &&
+      cached.width === inner &&
+      cached.thinking === this.thinkingExpanded &&
+      cached.bucket === bucket &&
+      this.draftCacheKey === `${draft.text}\u0000${draft.thinking}`
+    ) {
+      return cached.lines
+    }
+    const lines = renderAssistantBlock({
+      key: '__draft__',
+      text: draft.text,
+      thinking: draft.thinking,
+      interrupted: false,
+      inner,
+      i18n: this.i18n,
+      theme: this.theme,
+      thinkingExpanded: this.thinkingExpanded,
+      cache: this.markdownCache,
+    })
+    this.draftCacheKey = `${draft.text}\u0000${draft.thinking}`
+    this.draftBlock = { width: inner, thinking: this.thinkingExpanded, bucket, lines }
+    return lines
+  }
+
+  private draftCacheKey = ''
+
+  private draftMatches(): boolean {
+    return this.draftBlock !== undefined && this.draftCacheKey === `${this.draft?.text ?? ''}\u0000${this.draft?.thinking ?? ''}`
   }
 }

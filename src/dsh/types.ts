@@ -16,6 +16,13 @@ import type {} from '@deepseek-ai/dsh-commands'
 
 export type ToolStatus = 'running' | 'ok' | 'failed' | 'rejected' | 'cancelled'
 
+export type TodoStatus = 'pending' | 'in_progress' | 'completed'
+
+export interface TodoItem {
+  content: string
+  status: TodoStatus
+}
+
 export interface ToolCardData {
   callId: string
   name: string
@@ -59,6 +66,8 @@ export interface TranscriptState {
   turnStartedAt?: number
   lastTurnDurationMs?: number
   title?: string
+  /** Latest `todo/write` snapshot; last write wins. */
+  todos?: readonly TodoItem[]
 }
 
 export interface ToolResolvers {

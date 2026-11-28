@@ -1,5 +1,6 @@
 import type { AutocompleteItem, AutocompleteProvider, AutocompleteSuggestions } from '@earendil-works/pi-tui'
 import type { CommandItem } from '../dsh/commands.js'
+import { findFileToken, type FileCompletionProvider } from '../dsh/file-completion.js'
 
 export class SlashCommandProvider implements AutocompleteProvider {
   triggerCharacters = ['/']
@@ -41,6 +42,50 @@ export class SlashCommandProvider implements AutocompleteProvider {
     const next = [...lines]
     next[cursorLine] = `/${item.value} `
     return { lines: next, cursorLine, cursorCol: next[cursorLine]?.length ?? 0 }
+  }
+
+  shouldTriggerFileCompletion(): boolean {
+    return false
+  }
+}
+
+/**
+ * Routes the editor's single autocomplete provider between slash commands and
+ * `@` path completion. A file token wins whenever one sits under the cursor.
+ */
+export class TuiAutocompleteProvider implements AutocompleteProvider {
+  triggerCharacters = ['/', '@']
+
+  constructor(
+    private readonly commands: SlashCommandProvider,
+    private readonly files: FileCompletionProvider,
+  ) {}
+
+  async getSuggestions(
+    lines: string[],
+    cursorLine: number,
+    cursorCol: number,
+    options: { signal: AbortSignal; force?: boolean },
+  ): Promise<AutocompleteSuggestions | null> {
+    const line = lines[cursorLine] ?? ''
+    if (findFileToken(line, cursorCol) !== undefined) {
+      return this.files.getSuggestions(lines, cursorLine, cursorCol, options)
+    }
+    return this.commands.getSuggestions(lines, cursorLine, cursorCol, options)
+  }
+
+  applyCompletion(
+    lines: string[],
+    cursorLine: number,
+    cursorCol: number,
+    item: AutocompleteItem,
+    prefix: string,
+  ): { lines: string[]; cursorLine: number; cursorCol: number } {
+    const line = lines[cursorLine] ?? ''
+    if (findFileToken(line, cursorCol) !== undefined) {
+      return this.files.applyCompletion(lines, cursorLine, cursorCol, item, prefix)
+    }
+    return this.commands.applyCompletion(lines, cursorLine, cursorCol, item, prefix)
   }
 
   shouldTriggerFileCompletion(): boolean {

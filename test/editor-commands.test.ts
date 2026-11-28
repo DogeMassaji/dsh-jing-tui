@@ -23,6 +23,8 @@ function createHost(): CommandHost & { calls: string[]; notices: Array<{ key: st
     outputs,
     newSession: async () => { calls.push('new') },
     resumeSession: async () => { calls.push('resume') },
+    chooseModel: async () => { calls.push('model') },
+    renameSession: async (title) => { calls.push(`rename:${title}`) },
     quit: () => { calls.push('quit') },
     notice: (level, messageKey) => { notices.push({ key: messageKey, level }) },
     output: (text) => { outputs.push(text) },
@@ -47,11 +49,13 @@ test('dispatches local commands and lists remote descriptors', async () => {
 
   assert.equal(await controller.execute('/new', new AbortController().signal), true)
   assert.equal(await controller.execute('/resume', new AbortController().signal), true)
+  assert.equal(await controller.execute('/model', new AbortController().signal), true)
+  assert.equal(await controller.execute('/rename New title', new AbortController().signal), true)
   assert.equal(await controller.execute('/help', new AbortController().signal), true)
   assert.equal(await controller.execute('/quit', new AbortController().signal), true)
-  assert.deepEqual(host.calls, ['new', 'resume', 'quit'])
+  assert.deepEqual(host.calls, ['new', 'resume', 'model', 'rename:New title', 'quit'])
   assert.equal(host.notices.some((notice) => notice.key === 'command.help.body'), true)
-  assert.deepEqual(controller.list().map((item) => item.name), ['new', 'resume', 'compact', 'help', 'quit', 'goal'])
+  assert.deepEqual(controller.list().map((item) => item.name), ['new', 'resume', 'model', 'rename', 'compact', 'help', 'quit', 'goal'])
 })
 
 test('delegates remote commands and reports failures/unknown commands', async () => {

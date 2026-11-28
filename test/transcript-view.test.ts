@@ -82,3 +82,30 @@ test('renders notices with localized keys', () => {
   view.setState(state, undefined)
   assert.match(plain(view.render(80)).join('\n'), /Assistant attempt ended without a visible message/)
 })
+
+test('syntax-highlights fenced code without changing visible width', () => {
+  let state = emptyTranscriptState()
+  state = applySessionEvent(
+    state,
+    assistantMessage('```ts\nconst answer: number = 42\nfunction run() { return answer }\n```'),
+  )
+  const view = new TranscriptView(i18n, theme)
+  view.setState(state, undefined)
+  const lines = view.render(80)
+  const text = lines.join('\n')
+  assert.match(stripTerminalSequences(text), /const answer: number = 42/)
+  assert.ok(lines.some((line) => line.includes('\u001b[') && line.includes('const') && line.includes('answer')))
+  for (const line of lines) assert.ok(visibleWidth(line) <= 80)
+})
+
+test('diff blocks keep + and - signs when colors are disabled', () => {
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, assistantMessage('```diff\n- old line\n+ new line\n```'))
+  const plainTheme = createTheme('256color', false)
+  const view = new TranscriptView(i18n, plainTheme)
+  view.setState(state, undefined)
+  const text = view.render(80).join('\n')
+  assert.match(stripTerminalSequences(text), /- old line/)
+  assert.match(stripTerminalSequences(text), /\+ new line/)
+  assert.doesNotMatch(text, /\u001b\[[0-9;]*m/)
+})

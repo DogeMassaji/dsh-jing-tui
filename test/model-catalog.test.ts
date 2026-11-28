@@ -1,0 +1,167 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import type { Agent } from '@deepseek-ai/dsh-agent'
+import {
+  applyModelSelection,
+  currentSelection,
+  ModelCatalog,
+  sameSelection,
+} from '../src/dsh/model-catalog.js'
+import type { LlmLike } from '../src/dsh/services.js'
+import { I18n } from '../src/i18n/index.js'
+import { en } from '../src/i18n/en.js'
+import { ModelModal } from '../src/ui/model-modal.js'
+import { createTheme } from '../src/ui/theme.js'
+
+const i18n = new I18n(en)
+const theme = createTheme('256color')
+
+class FakeLlm implements LlmLike {
+  readonly calls: string[] = []
+  failProvider: string | undefined
+  failResolve: string | undefined
+
+  listProviders(): readonly { id: string; name: string }[] {
+    return [
+      { id: 'p1', name: 'Provider one' },
+      { id: 'p2', name: 'Provider two' },
+    ]
+  }
+
+  async listModels(provider: string): Promise<readonly { provider: string; id: string; name: string }[]> {
+    this.calls.push(`list:${provider}`)
+    if (provider === this.failProvider) throw new Error('provider down')
+    return provider === 'p1'
+      ? [
+          { provider, id: 'm1', name: 'Model one' },
+          { provider, id: 'm2', name: 'Model two' },
+        ]
+      : [{ provider, id: 'm3', name: 'Model three' }]
+  }
+
+  async resolveModelInfo(provider: string, model: string): Promise<never | { provider: string; id: string; name: string; context: { contextWindow: number }; reasoning: { efforts: { id: string; name: string }[]; defaultEffort: string } }> {
+    if (model === this.failResolve) throw new Error('metadata down')
+    return {
+      provider,
+      id: model,
+      name: `resolved ${model}`,
+      context: { contextWindow: 64_000 },
+      reasoning: { efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }], defaultEffort: 'low' },
+    } as never
+  }
+}
+
+function agent(selection?: { provider: string; model: string; reasoningEffort?: string }): Agent {
+  const calls: unknown[] = []
+  const fake = {
+    id: 's',
+    model: {
+      current: () => selection,
+      select: (next: unknown) => calls.push(next),
+    },
+    selectionCalls: calls,
+  }
+  return fake as unknown as Agent
+}
+
+test('builds the catalog from the DSH LLM directory and caches it', async () => {
+  const llm = new FakeLlm()
+  let now = 1_000
+  const catalog = new ModelCatalog({ llm, now: () => now, ttlMs: 30_000 })
+  const rows = await catalog.list()
+  assert.deepEqual(rows.map((row) => `${row.provider}/${row.model}`), ['p1/m1', 'p1/m2', 'p2/m3'])
+  assert.equal(rows[0]?.contextWindow, 64_000)
+  assert.deepEqual(rows[0]?.efforts.map((effort) => effort.id), ['low', 'high'])
+  assert.equal(rows[0]?.defaultEffort, 'low')
+
+  const calls = llm.calls.length
+  await catalog.list()
+  assert.equal(llm.calls.length, calls)
+  now += 31_000
+  await catalog.list()
+  assert.ok(llm.calls.length > calls)
+})
+
+test('a broken provider or metadata lookup does not hide the rest', async () => {
+  const llm = new FakeLlm()
+  llm.failProvider = 'p2'
+  llm.failResolve = 'm2'
+  const catalog = new ModelCatalog({ llm })
+  const rows = await catalog.list()
+  assert.deepEqual(rows.map((row) => row.model), ['m1', 'm2'])
+  assert.equal(rows[1]?.contextWindow, undefined)
+  assert.deepEqual(rows[1]?.efforts, [])
+})
+
+test('missing LLM service yields an empty catalog and reports unavailability', async () => {
+  const catalog = new ModelCatalog({})
+  assert.equal(catalog.isAvailable, false)
+  assert.deepEqual(await catalog.list(), [])
+})
+
+test('applies and compares model selections through the agent', () => {
+  const target = agent()
+  const calls = (target as unknown as { selectionCalls: unknown[] }).selectionCalls
+  applyModelSelection(target, { provider: 'p1', model: 'm1', reasoningEffort: 'high' })
+  assert.deepEqual(calls, [{ provider: 'p1', model: 'm1', reasoningEffort: 'high' }])
+  assert.equal(currentSelection(target), undefined)
+  assert.equal(sameSelection({ provider: 'p', model: 'm' }, { provider: 'p', model: 'm' }), true)
+  assert.equal(sameSelection({ provider: 'p', model: 'm' }, { provider: 'p', model: 'm', reasoningEffort: 'high' }), false)
+})
+
+test('model modal filters, cycles reasoning effort and applies the selection', () => {
+  const target = agent({ provider: 'p1', model: 'm1', reasoningEffort: 'low' })
+  const applied: unknown[] = []
+  const modal = new ModelModal({
+    rows: [
+      { provider: 'p1', providerName: 'P1', model: 'm1', name: 'Model one', contextWindow: 64_000, efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }], defaultEffort: 'low' },
+      { provider: 'p2', providerName: 'P2', model: 'm3', name: 'Model three', efforts: [] },
+    ],
+    agent: target,
+    i18n,
+    theme,
+    onApply: (_choice, selection) => applied.push(selection),
+    onCancel: () => {},
+  })
+  const text = modal.render(80).map((line) => line.replace(/\u001b\[[0-9;]*m/gu, '')).join('\n')
+  assert.match(text, /p1\/m1/)
+  assert.match(text, /current/)
+  assert.match(text, /effort Low/)
+
+  modal.handleInput('\u001b[C')
+  modal.handleInput('\r')
+  assert.deepEqual(applied[0], { provider: 'p1', model: 'm1', reasoningEffort: 'high' })
+
+  const filtered: unknown[] = []
+  const second = new ModelModal({
+    rows: [
+      { provider: 'p1', providerName: 'Alpha', model: 'm1', name: 'One', efforts: [] },
+      { provider: 'p2', providerName: 'Beta', model: 'm2', name: 'Two', efforts: [] },
+    ],
+    agent: agent(),
+    i18n,
+    theme,
+    onApply: (_choice, selection) => filtered.push(selection),
+    onCancel: () => {},
+  })
+  for (const char of 'beta') second.handleInput(char)
+  second.handleInput('\r')
+  assert.deepEqual(filtered[0], { provider: 'p2', model: 'm2' })
+})
+
+test('model modal cancels without applying the current selection', () => {
+  const target = agent({ provider: 'p1', model: 'm1' })
+  let applied = 0
+  let cancelled = 0
+  const modal = new ModelModal({
+    rows: [{ provider: 'p1', providerName: 'P1', model: 'm1', name: 'Model one', efforts: [] }],
+    agent: target,
+    i18n,
+    theme,
+    onApply: () => { applied += 1 },
+    onCancel: () => { cancelled += 1 },
+  })
+  modal.handleInput('\r')
+  assert.equal(applied, 0)
+  assert.equal(cancelled, 1)
+})

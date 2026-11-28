@@ -9,9 +9,11 @@ import {
   type TerminalColorMode,
   type TextAttributes,
 } from '@earendil-works/pi-tui'
+import { highlightCode, type SyntaxPalette } from './highlight.js'
 
 export interface Theme {
   mode: TerminalColorMode
+  color: boolean
   text: (value: string) => string
   muted: (value: string) => string
   accent: (value: string) => string
@@ -28,6 +30,7 @@ export interface Theme {
   markdown: MarkdownTheme
   editor: EditorTheme
   selectList: SelectListTheme
+  syntax: SyntaxPalette
 }
 
 const palette = {
@@ -41,40 +44,56 @@ const palette = {
   thinking: parseColor('#7dcfff'),
   diffAdd: parseColor('#9ece6a'),
   diffDel: parseColor('#f7768e'),
+  keyword: parseColor('#bb9af7'),
+  string: parseColor('#9ece6a'),
+  number: parseColor('#ff9e64'),
+  comment: parseColor('#565f89'),
+  type: parseColor('#2ac3de'),
+  fn: parseColor('#7aa2f7'),
+  constant: parseColor('#ff9e64'),
 }
 
-function painter(mode: TerminalColorMode, color: Color, attributes: TextAttributes = {}) {
-  return (value: string): string => styleText(value, { ...attributes, fg: color }, mode)
-}
+export function createTheme(mode: TerminalColorMode = getTerminalColorMode(), color = true): Theme {
+  const paint = (value: string, paintColor: Color, attributes: TextAttributes = {}): string =>
+    color ? styleText(value, { ...attributes, fg: paintColor }, mode) : value
+  const text = (value: string): string => paint(value, palette.text)
+  const muted = (value: string): string => paint(value, palette.muted)
+  const accent = (value: string): string => paint(value, palette.accent)
+  const success = (value: string): string => paint(value, palette.success)
+  const warning = (value: string): string => paint(value, palette.warning)
+  const error = (value: string): string => paint(value, palette.error)
+  const border = (value: string): string => paint(value, palette.border)
+  const thinking = (value: string): string => paint(value, palette.thinking)
+  const diffAdd = (value: string): string => paint(value, palette.diffAdd)
+  const diffDel = (value: string): string => paint(value, palette.diffDel)
+  const bold = (value: string): string => (color ? styleText(value, { bold: true }, mode) : value)
+  const dim = (value: string): string => (color ? styleText(value, { dim: true }, mode) : value)
+  const inverse = (value: string): string => (color ? styleText(value, { inverse: true }, mode) : value)
 
-export function createTheme(mode: TerminalColorMode = getTerminalColorMode()): Theme {
-  const text = painter(mode, palette.text)
-  const muted = painter(mode, palette.muted)
-  const accent = painter(mode, palette.accent)
-  const success = painter(mode, palette.success)
-  const warning = painter(mode, palette.warning)
-  const error = painter(mode, palette.error)
-  const border = painter(mode, palette.border)
-  const thinking = painter(mode, palette.thinking)
-  const diffAdd = painter(mode, palette.diffAdd)
-  const diffDel = painter(mode, palette.diffDel)
-  const bold = (value: string): string => styleText(value, { bold: true }, mode)
-  const dim = (value: string): string => styleText(value, { dim: true }, mode)
-  const inverse = (value: string): string => styleText(value, { inverse: true }, mode)
+  const syntax: SyntaxPalette = {
+    keyword: (value) => paint(value, palette.keyword),
+    string: (value) => paint(value, palette.string),
+    number: (value) => paint(value, palette.number),
+    comment: (value) => paint(value, palette.comment),
+    type: (value) => paint(value, palette.type),
+    function: (value) => paint(value, palette.fn),
+    constant: (value) => paint(value, palette.constant),
+    punctuation: (value) => paint(value, palette.muted),
+  }
 
   const selectList: SelectListTheme = {
     selectedPrefix: accent,
-    selectedText: (value) => styleText(value, { bold: true, fg: palette.text }, mode),
+    selectedText: (value) => paint(value, palette.text, { bold: true }),
     description: muted,
     scrollInfo: muted,
     noMatch: muted,
   }
 
   const markdown: MarkdownTheme = {
-    heading: (value) => styleText(value, { bold: true, fg: palette.accent }, mode),
-    link: (value) => styleText(value, { underline: true, fg: palette.accent }, mode),
+    heading: (value) => paint(value, palette.accent, { bold: true }),
+    link: (value) => paint(value, palette.accent, { underline: true }),
     linkUrl: muted,
-    code: (value) => styleText(value, { fg: palette.warning }, mode),
+    code: (value) => paint(value, palette.warning),
     codeBlock: text,
     codeBlockBorder: border,
     quote: muted,
@@ -82,13 +101,15 @@ export function createTheme(mode: TerminalColorMode = getTerminalColorMode()): T
     hr: border,
     listBullet: accent,
     bold,
-    italic: (value) => styleText(value, { italic: true }, mode),
-    strikethrough: (value) => styleText(value, { strikethrough: true }, mode),
-    underline: (value) => styleText(value, { underline: true }, mode),
+    italic: (value) => (color ? styleText(value, { italic: true }, mode) : value),
+    strikethrough: (value) => (color ? styleText(value, { strikethrough: true }, mode) : value),
+    underline: (value) => (color ? styleText(value, { underline: true }, mode) : value),
+    highlightCode: (code, lang) => highlightCode(code, lang, syntax, { color }) ?? code.split('\n'),
   }
 
   return {
     mode,
+    color,
     text,
     muted,
     accent,
@@ -105,5 +126,6 @@ export function createTheme(mode: TerminalColorMode = getTerminalColorMode()): T
     markdown,
     selectList,
     editor: { borderColor: border, selectList },
+    syntax,
   }
 }

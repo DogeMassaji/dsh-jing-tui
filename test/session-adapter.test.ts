@@ -136,3 +136,65 @@ test('falls back to the profile default model before the first request', async (
   await loading
   assert.equal(adapter.currentStatus.model, 'fallback-model')
 })
+
+test('hydrates in chunks so a long history does not block the first frames', async () => {
+  resetFixtureSeq()
+  const agent = new FakeAgent()
+  const query = new FakeSessionQuery()
+  let states = 0
+  let yields = 0
+  const adapter = new SessionAdapter({
+    agent: agent.asAgent(),
+    sessionQuery: query.asQuery(),
+    loadChunkSize: 2,
+    yieldToLoop: async () => {
+      yields += 1
+    },
+    onState: () => {
+      states += 1
+    },
+    onDraft: () => {},
+    onStatus: () => {},
+  })
+  const loading = adapter.load()
+  query.pending.get('session-test')?.([
+    { ...userMessage('one'), seq: 1 },
+    { ...userMessage('two'), seq: 2 },
+    { ...userMessage('three'), seq: 3 },
+    { ...userMessage('four'), seq: 4 },
+    { ...userMessage('five'), seq: 5 },
+  ])
+  await loading
+  assert.equal(yields, 2)
+  assert.ok(states >= 3)
+  assert.equal(adapter.state.entries.length, 5)
+})
+
+test('one malformed event is reported and skipped without poisoning the transcript', async () => {
+  resetFixtureSeq()
+  const agent = new FakeAgent()
+  const query = new FakeSessionQuery()
+  const { adapter } = createAdapter(agent, query)
+  const malformed = {
+    type: 'user/message',
+    seq: 2,
+    time: 2,
+    get data(): never {
+      throw new Error('bad payload')
+    },
+  }
+  const loading = adapter.load()
+  query.pending.get('session-test')?.([
+    { ...userMessage('before'), seq: 1 },
+    malformed as never,
+    { ...userMessage('after'), seq: 3 },
+  ])
+  await loading
+  assert.equal(adapter.state.entries.length, 3)
+  assert.equal(adapter.state.entries[0]?.kind, 'user')
+  assert.equal(adapter.state.entries[1]?.kind, 'notice')
+  if (adapter.state.entries[1]?.kind === 'notice') {
+    assert.equal(adapter.state.entries[1].messageKey, 'notice.badEvent')
+  }
+  assert.equal(adapter.state.entries[2]?.kind, 'user')
+})

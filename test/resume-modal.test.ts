@@ -1,0 +1,62 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { stripTerminalSequences } from '@earendil-works/pi-tui'
+import type { SessionRow } from '../src/dsh/session-browser.js'
+import { I18n } from '../src/i18n/index.js'
+import { en } from '../src/i18n/en.js'
+import { ResumeModal } from '../src/ui/resume-modal.js'
+import { createTheme } from '../src/ui/theme.js'
+
+const i18n = new I18n(en)
+const theme = createTheme('256color')
+const plain = (lines: readonly string[]): string => lines.map((line) => stripTerminalSequences(line)).join('\n')
+
+function row(id: string, title: string, cwd = '/w/a', createdAt = 1): SessionRow {
+  return { id, cwd, title, createdAt, lastActiveAt: createdAt, turns: 2, live: false, enriched: true }
+}
+
+test('shows loading, then empty, then searchable rows with cwd scope', () => {
+  const selected: string[] = []
+  const modal = new ResumeModal({
+    rows: [],
+    cwd: '/w/a',
+    now: 10_000,
+    i18n,
+    theme,
+    onSelect: (item) => selected.push(item.id),
+    onCancel: () => {},
+  })
+  assert.match(plain(modal.render(80)), /Loading sessions/)
+  modal.setRows([])
+  assert.match(plain(modal.render(80)), /No sessions in this workspace/)
+
+  modal.setRows([
+    row('a1', 'Alpha parser', '/w/a', 3),
+    row('a2', 'Beta dock', '/w/a', 2),
+    row('b1', 'Gamma elsewhere', '/w/b', 1),
+  ])
+  assert.match(plain(modal.render(80)), /Alpha parser/)
+  assert.doesNotMatch(plain(modal.render(80)), /Gamma elsewhere/)
+
+  for (const char of 'beta') modal.handleInput(char)
+  assert.match(plain(modal.render(80)), /Beta dock/)
+  assert.doesNotMatch(plain(modal.render(80)), /Alpha parser/)
+  modal.handleInput('\r')
+  assert.deepEqual(selected, ['a2'])
+
+  const all: string[] = []
+  const scoped = new ResumeModal({
+    rows: [row('a1', 'Alpha', '/w/a'), row('b1', 'Gamma', '/w/b', 2)],
+    cwd: '/w/a',
+    now: 0,
+    i18n,
+    theme,
+    onSelect: (item) => all.push(item.id),
+    onCancel: () => {},
+  })
+  scoped.handleInput('\t')
+  assert.match(plain(scoped.render(80)), /All workspaces/)
+  scoped.handleInput('\u001b[B')
+  scoped.handleInput('\r')
+  assert.deepEqual(all, ['b1'])
+})

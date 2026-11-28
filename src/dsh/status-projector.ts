@@ -10,6 +10,8 @@ export interface StatusState {
   contextTokens?: number
   contextWindow?: number
   model?: string
+  /** A model selection was recorded while a turn was active; it applies next request. */
+  modelPending?: boolean
 }
 
 export interface StatusSnapshot {
@@ -19,6 +21,7 @@ export interface StatusSnapshot {
   contextTokens?: number
   contextWindow?: number
   model?: string
+  modelPending?: boolean
 }
 
 export function createStatusState(): StatusState {
@@ -28,23 +31,25 @@ export function createStatusState(): StatusState {
 export function applyStatusEvent(state: StatusState, event: SessionEvent): StatusState {
   switch (event.type) {
     case 'turn/start':
-      return { ...state, phase: 'running', turnStartedAt: event.time }
+      return { ...state, phase: 'running', turnStartedAt: event.time, modelPending: undefined }
 
     case 'turn/end':
       return {
         ...state,
         phase: 'idle',
         turnStartedAt: undefined,
+        modelPending: undefined,
         lastDurationMs:
           state.turnStartedAt === undefined ? state.lastDurationMs : Math.max(0, event.time - state.turnStartedAt),
       }
 
     case 'assistant/message': {
-      if (event.data.usage === undefined) return state
+      const cleared = state.modelPending === true ? { ...state, modelPending: undefined } : state
+      if (event.data.usage === undefined) return cleared
       const tokens = usageTokens(event.data.usage)
       return tokens === undefined
-        ? state
-        : { ...state, contextTokens: tokens, contextWindow: state.contextWindow }
+        ? cleared
+        : { ...cleared, contextTokens: tokens, contextWindow: state.contextWindow }
     }
 
     default:
@@ -70,6 +75,11 @@ export function setContext(
 
 export function setModel(state: StatusState, model: string | undefined): StatusState {
   return model === state.model ? state : { ...state, model }
+}
+
+/** Mark that a mid-turn model selection will apply from the next request. */
+export function markModelPending(state: StatusState): StatusState {
+  return state.modelPending === true ? state : { ...state, modelPending: true }
 }
 
 export function markCancelling(state: StatusState): StatusState {
@@ -101,5 +111,6 @@ export function snapshotStatus(state: StatusState, now: number): StatusSnapshot 
     ...(state.contextTokens === undefined ? {} : { contextTokens: state.contextTokens }),
     ...(state.contextWindow === undefined ? {} : { contextWindow: state.contextWindow }),
     ...(state.model === undefined ? {} : { model: state.model }),
+    ...(state.modelPending === true ? { modelPending: true } : {}),
   }
 }

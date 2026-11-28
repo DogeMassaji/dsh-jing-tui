@@ -7,14 +7,30 @@ import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 type Listener = (...args: never[]) => void
 
 export class FakeAgent {
-  readonly id = 'session-test'
+  readonly id: string
   status: 'idle' | 'running' = 'idle'
-  readonly session = { id: this.id, seq: 0 }
+  readonly session: { id: string; seq: number }
   readonly followups: UserMessage[] = []
   readonly steers: UserMessage[] = []
   readonly cancels: Array<{ cause: unknown; options: unknown }> = []
   readonly listeners = new Map<string, Set<Listener>>()
-  readonly model = { current: () => ({ provider: 'fake', model: 'fake-model' }) }
+  readonly selections: Array<Record<string, unknown>> = []
+  currentModel: { provider: string; model: string; reasoningEffort?: string } | undefined = {
+    provider: 'fake',
+    model: 'fake-model',
+  }
+  readonly model = {
+    current: () => this.currentModel,
+    select: (selection: { provider: string; model: string; reasoningEffort?: string }) => {
+      this.selections.push(selection as unknown as Record<string, unknown>)
+      this.currentModel = selection
+    },
+  }
+
+  constructor(id = 'session-test') {
+    this.id = id
+    this.session = { id, seq: 0 }
+  }
 
   readonly ctx = {
     on: (name: string, listener: Listener) => {

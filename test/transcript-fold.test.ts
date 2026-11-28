@@ -129,3 +129,23 @@ test('settles running tool cards on non-aborted turn ends', () => {
   assert.ok(entry !== undefined)
   if (entry.kind === 'tool') assert.equal(entry.tool.status, 'failed')
 })
+
+test('folds todo/write snapshots last-write-wins', () => {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, event('todo/write', { todos: [{ content: 'a', status: 'pending' }] }))
+  assert.deepEqual(state.todos, [{ content: 'a', status: 'pending' }])
+  state = applySessionEvent(
+    state,
+    event('todo/write', {
+      todos: [
+        { content: 'a', status: 'completed' },
+        { content: 'b', status: 'in_progress' },
+      ],
+    }),
+  )
+  assert.deepEqual(state.todos, [
+    { content: 'a', status: 'completed' },
+    { content: 'b', status: 'in_progress' },
+  ])
+})

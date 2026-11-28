@@ -4,7 +4,10 @@ DSH 的终端前端：把 DSH Agent 的对话、工具调用、审批与提问�
 
 - 只接 DSH 后端，模型与会话来自 DSH profile
 - fullscreen 备用屏；退出、`SIGINT`、异常退出恢复终端
-- 工具卡、审批 / 提问模态、`/new`、`/resume`、`/compact`
+- 工具卡、审批 / 提问模态、会话工作台、`/model` 与推理强度、`@` 文件补全
+- 右侧 Dock：工作区会话树、子代理、job、TODO
+- 12 种语言语法高亮与 diff 着色
+- 长会话增量渲染：10,000 事件后仍只重排尾部
 - 英文界面；文案从第一天走 i18n 消息目录
 
 ## 环境
@@ -94,18 +97,38 @@ fullscreen 期间宿主写入 stderr 的日志会改道到 `$DSH_HOME/logs/dsh-j
 | `Ctrl+C` | 运行中中断；空闲时退出 |
 | `Esc` | 关闭模态 |
 | `PgUp` / `PgDn` | 滚动 transcript |
+| `Ctrl+B` / `Ctrl+G` | 展开 / 收起右侧 Dock（`Ctrl+G` 为 tmux 冲突备用键） |
+| `Alt+H` | `@` 补全时切换隐藏文件 |
+| `Tab` / `Shift+Tab` | Dock 聚焦时循环四个子界面 |
+| `←` / `→` | Dock 工作区折叠 / 展开工作区分组 |
 
 ### 命令
 
-`/new`、`/resume`、`/compact`、`/help`、`/quit`。`/compact` 与未知命令交给 DSH 命令服务；本地命令优先。
+`/new`、`/resume`、`/model`、`/rename <title>`、`/compact`、`/help`、`/quit`。`/compact` 与未知命令交给 DSH 命令服务；本地命令优先。
+
+### 右侧 Dock
+
+- 宽终端（≥100 列）常驻；窄终端默认收起，`Ctrl+B` 以覆盖层打开。
+- `Tab` / `Shift+Tab` 在 `workspace → subagents → jobs → todo` 间循环；`Esc` 回聊天。
+- `workspace` 只展示「工作区 → 会话」两级树，不做文件树；会话切换失败保留当前会话。
+- 子代理、job 与 TODO 来自 DSH 服务或会话事件；服务缺失时显示空态，不影响其他面板。
+- 宽度 24–60、展开状态与当前面板保存在 `$DSH_HOME/storages/dsh-jing-tui/ui.json`。
+
+### `@` 文件补全
+
+在 token 起始输入 `@`，继续输入作为查询；`↑/↓` 选择，`Tab` / `Enter` 接受，`Esc` 关闭。只插入相对路径，不读取文件内容；目录追加 `/` 后继续补全。默认遵守 ignore 且隐藏隐藏文件，`Alt+H` 切换。
+
+### 语法高亮
+
+fenced code block 按语言高亮：TypeScript / JavaScript / JSON / Python / Go / Rust / Bash / SQL / Markdown / YAML / HTML / CSS，以及 diff。未知语言回退普通等宽文本；高亮只改颜色，不改变可见宽度。
 
 ## 卸载
 
 从 profile 的依赖里移除 `dsh-jing-tui`，并从 `dsh.profile.bundles` 删除同名条目，然后删除该 profile 的 lock / `node_modules` 中对应包。TUI 不修改 DSH 源码，不留下 patch。
 
-## 首版边界
+## 边界（v0.1.0-dev.1）
 
-不做 regular / inline 模式、鼠标拖拽划选、图片 / Mermaid / LaTeX、fork / export、第三方 TUI 插件 API、`/model`、`@` 文件补全、`!` shell、启动动画、右侧 Dock、语法高亮。英文以外语言不在首版范围。
+不做 regular / inline 模式、多窗口、多根会话并行、图片 / Mermaid / LaTeX、语音、删除 / 归档 / fork / rewind / export、Dock 内文件树、`!` shell、启动动画、第三方 TUI 插件 API、多后端登录。F14 运行态第二行、F15 `zh-CN`、F16 完成通知为 P1；F17 工具输出流式等待 DSH 进度契约。
 
 ## 开发
 

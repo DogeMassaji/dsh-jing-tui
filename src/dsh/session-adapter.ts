@@ -3,7 +3,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { MessageId, UserMessage } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
-import { applySessionEvent, emptyTranscriptState } from './transcript-fold.js'
+import { applySessionEvent, applySessionEvents, emptyTranscriptState } from './transcript-fold.js'
 import { createToolResolvers, type ToolRegistryLike } from './tool-presenters.js'
 import {
   applyStreamFrame,
@@ -17,6 +17,7 @@ import {
   createStatusState,
   markCancelling,
   markIdle,
+  markModelPending,
   markRunning,
   setContext,
   setModel,
@@ -42,6 +43,10 @@ export interface SessionAdapterOptions {
   interactions?: SessionInteractions
   defaultModel?: string
   clock?: () => number
+  /** Events folded before yielding a frame during hydration. */
+  loadChunkSize?: number
+  /** Test seam for the hydration yield; defaults to a macrotask. */
+  yieldToLoop?: () => Promise<void>
   onState: (state: TranscriptState) => void
   onDraft: (draft: StreamDraft | undefined) => void
   onStatus: (status: StatusSnapshot) => void
@@ -54,7 +59,7 @@ export interface SessionAdapterOptions {
  * buffered and replayed; seq is the only de-duplication key.
  */
 export class SessionAdapter {
-  private readonly agent: Agent
+  readonly agent: Agent
   private readonly options: SessionAdapterOptions
   private readonly clock: () => number
   private transcript: TranscriptState = emptyTranscriptState()
@@ -62,22 +67,33 @@ export class SessionAdapter {
   private status: StatusState = createStatusState()
   private unsubscribers: Array<() => void> = []
   private buffer: SessionEvent[] = []
+  private readonly badSeqs = new Set<number>()
   private hydrated = false
   private emitting = true
   private stopped = false
   private noticeSeq = 0
   private interactions?: SessionInteractions
+  private readonly loadChunkSize: number
+  private readonly yieldToLoop: () => Promise<void>
 
   constructor(options: SessionAdapterOptions) {
     this.options = options
     this.agent = options.agent
     this.clock = options.clock ?? Date.now
     this.interactions = options.interactions
+    this.loadChunkSize = Math.max(1, options.loadChunkSize ?? 200)
+    this.yieldToLoop =
+      options.yieldToLoop ?? ((): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0)))
     this.refreshModel()
   }
 
   get sessionId(): string {
     return this.agent.id
+  }
+
+  /** Session whose title `sessionTitle.rename` expects. */
+  get session(): Agent['session'] {
+    return this.agent.session
   }
 
   get state(): TranscriptState {
@@ -121,7 +137,17 @@ export class SessionAdapter {
     }
     if (this.stopped) return
 
-    for (const event of snapshot.events) this.accept(event, false)
+    for (let index = 0; index < snapshot.events.length; index += this.loadChunkSize) {
+      const chunk = snapshot.events.slice(index, index + this.loadChunkSize)
+      this.acceptMany(chunk)
+      if (index + this.loadChunkSize < snapshot.events.length) {
+        // Show the partially hydrated transcript before folding the rest, so a
+        // long history never blocks the first usable frame.
+        this.emit()
+        await this.yieldToLoop()
+        if (this.stopped) return
+      }
+    }
     this.hydrated = true
     this.applyBuffered()
     this.refreshContext()
@@ -140,6 +166,13 @@ export class SessionAdapter {
     this.emit()
   }
 
+  /** Reflect a model selection and whether it applies from the next request. */
+  modelChanged(model: string, pending: boolean): void {
+    this.status = setModel(this.status, model)
+    if (pending) this.status = markModelPending(this.status)
+    this.emit()
+  }
+
   shutdown(): void {
     if (this.stopped) return
     this.stopped = true
@@ -154,6 +187,7 @@ export class SessionAdapter {
     this.unsubscribers = []
     this.interactions?.close()
     this.buffer = []
+    this.badSeqs.clear()
     this.emitting = false
   }
 
@@ -202,20 +236,73 @@ export class SessionAdapter {
   }
 
   private accept(event: SessionEvent, emit: boolean): void {
+    if (this.stopped || this.badSeqs.has(event.seq)) return
+    this.acceptMany([event])
+    if (emit) this.emit()
+  }
+
+  /**
+   * Fold one batch with a single transcript clone, then project status/draft.
+   * If the batch contains a malformed event, fall back to per-event acceptance
+   * so the bad payload is isolated to a notice instead of aborting the chunk.
+   */
+  private acceptMany(events: readonly SessionEvent[]): void {
     if (this.stopped) return
-    this.transcript = applySessionEvent(
-      this.transcript,
-      event,
-      createToolResolvers(this.options.tools, this.agent),
-    )
-    this.status = applyStatusEvent(this.status, event)
-    if (event.type === 'assistant/message') {
-      this.draft = draftSettled(this.draft, event.data.turn, event.data.step)
+    const fresh = events.filter((event) => !this.transcript.seenSeq.has(event.seq) && !this.badSeqs.has(event.seq))
+    if (fresh.length === 0) return
+    try {
+      this.transcript = applySessionEvents(
+        this.transcript,
+        fresh,
+        createToolResolvers(this.options.tools, this.agent),
+      )
+    } catch (error) {
+      const failed = fresh.find((event) => !this.transcript.seenSeq.has(event.seq))
+      if (fresh.length > 1) {
+        // Fall back to per-event isolation; the batch clone was discarded.
+        for (const event of fresh) this.acceptSingle(event)
+        return
+      }
+      this.badSeqs.add(failed?.seq ?? fresh[0]?.seq ?? -1)
+      this.pushNotice('error', 'notice.badEvent', {
+        seq: failed?.seq ?? fresh[0]?.seq ?? -1,
+        reason: errorMessage(error),
+      })
+      return
     }
-    if (event.type === 'turn/end') this.refreshContext()
-    this.options.onState(this.transcript)
-    this.options.onDraft(hasVisibleDraft(this.draft) ? this.draft : undefined)
-    if (emit) this.options.onStatus(this.currentStatus)
+    for (const event of fresh) this.project(event)
+  }
+
+  private acceptSingle(event: SessionEvent): void {
+    if (this.stopped || this.badSeqs.has(event.seq) || this.transcript.seenSeq.has(event.seq)) return
+    try {
+      this.transcript = applySessionEvent(
+        this.transcript,
+        event,
+        createToolResolvers(this.options.tools, this.agent),
+      )
+    } catch (error) {
+      this.badSeqs.add(event.seq)
+      this.pushNotice('error', 'notice.badEvent', { seq: event.seq, reason: errorMessage(error) })
+      return
+    }
+    this.project(event)
+  }
+
+  private project(event: SessionEvent): void {
+    try {
+      this.status = applyStatusEvent(this.status, event)
+      if (event.type === 'assistant/message') {
+        this.draft = draftSettled(this.draft, event.data.turn, event.data.step)
+      }
+      if (event.type === 'turn/end') this.refreshContext()
+      if (event.type === 'model/selection') {
+        const selection = (event.data as { model?: string }).model
+        if (selection !== undefined) this.status = setModel(this.status, selection)
+      }
+    } catch {
+      // Status and draft projection are presentation-only.
+    }
   }
 
   private refreshContext(): void {

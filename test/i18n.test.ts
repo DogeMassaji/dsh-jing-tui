@@ -22,17 +22,34 @@ test('unknown keys remain visible instead of throwing', () => {
   assert.equal(i18n.t('missing.key'), 'missing.key')
 })
 
-test('english catalog contains the full v0.1.0-dev.0 UI surface', () => {
+test('english catalog contains the full v0.1.0-dev.1 UI surface', () => {
   const required = [
     'status.running',
     'status.context',
+    'status.modelPending',
     'hint.send',
+    'hint.dock',
     'transcript.thinkingCollapsed',
     'tool.failed',
     'modal.approval.allowOnce',
     'modal.question.customHint',
     'modal.resume.empty',
-    'command.help.title',
+    'modal.resume.search',
+    'modal.resume.scope.all',
+    'modal.model.title',
+    'modal.model.unavailable',
+    'modal.confirm.running',
+    'dock.workspace',
+    'dock.subagents',
+    'dock.jobs',
+    'dock.todo',
+    'dock.empty.workspace',
+    'dock.unavailable.subagents',
+    'dock.short.workspace',
+    'command.model.description',
+    'command.rename.description',
+    'completion.file.unavailable',
+    'notice.badEvent',
     'error.startup',
   ]
   for (const key of required) assert.ok(key in en, `missing ${key}`)

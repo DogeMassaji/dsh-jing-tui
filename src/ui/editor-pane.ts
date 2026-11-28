@@ -1,4 +1,4 @@
-import { Editor, type TUI } from '@earendil-works/pi-tui'
+import { Editor, type AutocompleteProvider, type TUI } from '@earendil-works/pi-tui'
 import type { I18n } from '../i18n/index.js'
 import type { CommandItem } from '../dsh/commands.js'
 import { SlashCommandProvider } from './autocomplete.js'
@@ -9,6 +9,7 @@ export interface EditorPaneOptions {
   i18n: I18n
   theme: Theme
   commands: () => readonly CommandItem[]
+  autocomplete?: AutocompleteProvider
   onSubmit: (text: string) => Promise<void>
   onError?: (error: unknown) => void
 }
@@ -23,8 +24,10 @@ export class EditorPane {
   private submitting = false
 
   constructor(private readonly options: EditorPaneOptions) {
-    this.editor = new Editor(options.tui, options.theme.editor, { paddingX: 1 })
-    this.editor.setAutocompleteProvider(new SlashCommandProvider(options.commands))
+    this.editor = new Editor(options.tui, options.theme.editor, { paddingX: 1, autocompleteMaxVisible: 8 })
+    this.editor.setAutocompleteProvider(
+      options.autocomplete ?? new SlashCommandProvider(options.commands),
+    )
     this.editor.onSubmit = (text) => {
       void this.submit(text).catch((error: unknown) => {
         this.options.onError?.(error)

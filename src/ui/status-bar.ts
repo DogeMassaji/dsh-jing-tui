@@ -39,6 +39,9 @@ export class StatusBar implements Component {
         ? this.theme.muted(this.i18n.t('status.modelUnknown'))
         : this.theme.accent(snapshot.model),
     )
+    if (snapshot?.modelPending === true) {
+      rightParts.push(this.theme.warning(this.i18n.t('status.modelPending')))
+    }
     if (snapshot?.contextPercent !== undefined) {
       rightParts.push(this.theme.muted(this.i18n.t('status.context', { percent: snapshot.contextPercent })))
     } else {
