@@ -36,6 +36,7 @@ class FakeFiles implements WorkspaceFilesLike {
     const matches = [...this.directories.map((path) => ({ path, type: 'directory' as const })), ...this.files.map((path) => ({ path, type: 'file' as const }))]
       .filter((entry) => entry.path.toLocaleLowerCase().includes(query))
       .filter((entry) => request.includeHidden || !entry.path.split('/').some((part) => part.startsWith('.')))
+      .filter((entry) => !request.respectGitignore || !entry.path.startsWith('ignored/'))
     return { matches, truncated: false, incomplete: false }
   }
 
@@ -77,15 +78,20 @@ function provider(files: WorkspaceFilesLike | undefined, out: { level: string; k
 }
 
 test('lists the root and filters hidden entries by default', async () => {
-  const files = new FakeFiles(['README.md', 'src/main.ts', '.env', '我的 文件.md'], ['src'])
+  const files = new FakeFiles(['README.md', 'src/main.ts', '.env', 'ignored/secret.ts', '我的 文件.md'], ['src', 'ignored'])
   const completion = provider(files)
   const result = await completion.getSuggestions(['@'], 0, 1, { signal: new AbortController().signal })
-  assert.deepEqual(result?.items.map((item) => item.value).sort(), ['README.md', 'src/', '我的 文件.md'].sort())
+  assert.deepEqual(result?.items.map((item) => item.value).sort(), ['README.md', 'ignored/', 'src/', '我的 文件.md'].sort())
   assert.deepEqual(files.listings, [''])
+
+  const ignoredBefore = await completion.getSuggestions(['@secret'], 0, 7, { signal: new AbortController().signal })
+  assert.equal(ignoredBefore, null)
 
   assert.equal(completion.toggleHidden(), true)
   const hidden = await completion.getSuggestions(['@'], 0, 1, { signal: new AbortController().signal })
   assert.ok(hidden?.items.some((item) => item.value === '.env'))
+  const ignored = await completion.getSuggestions(['@secret'], 0, 7, { signal: new AbortController().signal })
+  assert.deepEqual(ignored?.items.map((item) => item.value), ['ignored/secret.ts'])
 })
 
 test('lists a directory after a trailing slash and searches deeper paths', async () => {
@@ -118,6 +124,9 @@ test('ranks basename prefixes and applies file or directory completions', async 
 test('finds only an @ token at a token boundary and keeps spaces in the query', () => {
   assert.deepEqual(findFileToken('@src/main.ts', 12), { start: 0, query: 'src/main.ts' })
   assert.deepEqual(findFileToken('look @我的 文件', 11), { start: 5, query: '我的 文件' })
+  assert.deepEqual(findFileToken('(@src', 5), { start: 1, query: 'src' })
+  assert.deepEqual(findFileToken('（@src', 6), { start: 1, query: 'src' })
+  assert.equal(findFileToken('@src and mail@host', 18), undefined)
   assert.equal(findFileToken('user@example.com', 16), undefined)
   assert.equal(findFileToken('plain text', 10), undefined)
 })
@@ -167,4 +176,25 @@ test('router prefers file completion for @ and slash commands otherwise', async 
   assert.ok(file?.items.some((item) => item.value === 'src/'))
   const applied = router.applyCompletion(['@src'], 0, 4, { value: 'src/', label: 'src/' }, '@src')
   assert.equal(applied.lines[0], '@src/')
+})
+
+test('inserts Chinese, space and emoji paths as visible text and continues after directories', async () => {
+  const files = new FakeFiles(['我的 文件.md', 'emoji-🚀.ts', 'src/main.ts'], ['src'])
+  const completion = provider(files)
+  const spaced = completion.applyCompletion(['@我的 文'], 0, 5, { value: '我的 文件.md', label: '我的 文件.md' })
+  assert.equal(spaced.lines[0], '@"我的 文件.md"')
+  assert.equal(spaced.cursorCol, '@"我的 文件.md"'.length)
+
+  const emoji = completion.applyCompletion(['@emoji'], 0, 6, { value: 'emoji-🚀.ts', label: 'emoji-🚀.ts' })
+  assert.equal(emoji.lines[0], '@emoji-🚀.ts')
+
+  const spacedDirectory = completion.applyCompletion(['@my'], 0, 3, { value: 'my dir/', label: 'my dir/' })
+  assert.equal(spacedDirectory.lines[0], '@"my dir/')
+
+  const directory = completion.applyCompletion(['@src'], 0, 4, { value: 'src/', label: 'src/' })
+  const next = await completion.getSuggestions([directory.lines[0] ?? ''], 0, directory.cursorCol, {
+    signal: new AbortController().signal,
+  })
+  assert.equal(files.listings.at(-1), 'src')
+  assert.deepEqual(next?.items.map((item) => item.value), ['src/main.ts'])
 })

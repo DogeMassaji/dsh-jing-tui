@@ -67,6 +67,7 @@ export class DockView implements Component, Focusable {
   }
   private readonly collapsed = new Set<string>()
   private readonly touchedGroups = new Set<string>()
+  private lastCurrentCwd: string | undefined
   private detail: { kind: 'subagent'; id: string } | { kind: 'job'; id: string } | undefined
   private workspaceCache: { data: DockData; items: WorkspaceItem[] } | undefined
   private tabStarts: number[] = []
@@ -309,8 +310,15 @@ export class DockView implements Component, Focusable {
     const title = sessionLabel(row)
     const meta: string[] = []
     if (row.live && !current) meta.push(this.i18n.t('dock.running'))
+    if (row.enriched && row.turns > 0) {
+      meta.push(
+        row.turns === 1
+          ? this.i18n.t('dock.turnShort')
+          : this.i18n.t('dock.turnsShort', { count: row.turns }),
+      )
+    }
     if (row.lastActiveAt > 0) meta.push(formatClock(row.lastActiveAt))
-    const suffix = meta.length === 0 ? '' : `  ${this.theme.muted(meta.join(' · '))}`
+    const suffix = meta.length === 0 ? '' : ` ${this.theme.muted(meta.join(' '))}`
     const prefix = `   ${marker} `
     const label = truncateToWidth(title, Math.max(1, width - visibleWidth(prefix) - visibleWidth(suffix)), '…')
     return truncateToWidth(`${prefix}${current ? this.theme.accent(label) : label}${suffix}`, width, '…')
@@ -352,7 +360,8 @@ export class DockView implements Component, Focusable {
         : todo.status === 'in_progress'
           ? this.theme.accent
           : this.theme.text
-    return truncateToWidth(` ${marker} ${paint(`${box} ${todo.content}`)}`, width, '…')
+    const time = this.data.todosUpdatedAt === undefined ? '' : `  ${this.theme.muted(formatClock(this.data.todosUpdatedAt))}`
+    return truncateToWidth(` ${marker} ${paint(`${box} ${todo.content}`)}${time}`, width, '…')
   }
 
   private subagentDetail(row: SubagentRow): string[] {
@@ -509,10 +518,18 @@ export class DockView implements Component, Focusable {
         this.knownWorkspaces.add(group.cwd)
         if (!group.current) this.collapsed.add(group.cwd)
       }
-      if (group.current && !this.touchedGroups.has(group.cwd)) {
-        this.collapsed.delete(group.cwd)
-      }
     }
+    const current = this.data.workspaces.find((group) => group.current)
+    if (current === undefined) return
+    if (
+      this.lastCurrentCwd !== undefined &&
+      this.lastCurrentCwd !== current.cwd &&
+      !this.touchedGroups.has(this.lastCurrentCwd)
+    ) {
+      this.collapsed.add(this.lastCurrentCwd)
+    }
+    this.lastCurrentCwd = current.cwd
+    if (!this.touchedGroups.has(current.cwd)) this.collapsed.delete(current.cwd)
   }
 
   private clampSelection(): void {

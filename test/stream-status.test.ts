@@ -10,12 +10,13 @@ import {
 import {
   applyStatusEvent,
   createStatusState,
+  markModelPending,
   markCancelling,
   setContext,
   setModel,
   snapshotStatus,
 } from '../src/dsh/status-projector.js'
-import { assistantMessage, resetFixtureSeq, turnEnd, turnStart } from './fixtures/events.js'
+import { assistantMessage, event, resetFixtureSeq, turnEnd, turnStart } from './fixtures/events.js'
 
 function start(revision = 1): AssistantStreamFrame {
   return { type: 'start', attemptId: 'a1', revision, turn: 1, step: 1 }
@@ -114,4 +115,20 @@ test('a late old start frame cannot clear a newer draft', () => {
   draft = applyStreamFrame(draft, start(1))
   assert.equal(draft.revision, 4)
   assert.equal(draft.text, 'new')
+})
+
+
+test('a pending model selection survives the current turn and clears on the matching request', () => {
+  let state = createStatusState()
+  state = applyStatusEvent(state, turnStart(1_000))
+  state = markModelPending(state, 'm2')
+  state = applyStatusEvent(state, assistantMessage('current turn answer'))
+  assert.equal(state.modelPending, true)
+
+  state = applyStatusEvent(state, event('request/header', { header: { config: { model: 'm1' } } }))
+  assert.equal(state.modelPending, true)
+
+  state = applyStatusEvent(state, event('request/header', { header: { config: { model: 'm2' } } }))
+  assert.equal(state.modelPending, undefined)
+  assert.equal(snapshotStatus(state, 2_000).model, 'm2')
 })

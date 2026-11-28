@@ -13,8 +13,10 @@ import type {
 export interface FileToken {
   /** Index of the `@` character. */
   start: number
-  /** Text between `@` and the cursor. */
+  /** Text between `@` (or `@"`) and the cursor. */
   query: string
+  /** True when the token uses pi-tui's quoted `@"path"` form. */
+  quoted?: boolean
 }
 
 export interface FileCompletionResult {
@@ -103,7 +105,13 @@ export class FileCompletionProvider {
   ): { lines: string[]; cursorLine: number; cursorCol: number } {
     const line = lines[cursorLine] ?? ''
     const token = findFileToken(line, cursorCol)
-    const insertion = `@${item.value}`
+    const directory = item.value.endsWith('/')
+    // Spaces require pi-tui's quoted form. A directory leaves the quote open so
+    // typing can continue inside the same token; a file closes it.
+    const needsQuotes = token?.quoted === true || /\s/u.test(item.value) || item.value.includes('"')
+    const insertion = needsQuotes
+      ? `@"${item.value}${directory ? '' : '"'}`
+      : `@${item.value}`
     if (token === undefined) {
       const next = [...lines]
       next[cursorLine] = `${line.slice(0, cursorCol)}${insertion}${line.slice(cursorCol)}`
@@ -119,6 +127,7 @@ export class FileCompletionProvider {
   }
 
   private async complete(query: string, signal: AbortSignal): Promise<FileCompletionResult | null> {
+    if (signal.aborted) return null
     const files = this.options.files
     if (files === undefined) {
       this.diagnose('warn', 'completion.file.unavailable')
@@ -127,13 +136,20 @@ export class FileCompletionProvider {
     const now = this.options.now?.() ?? Date.now()
     const key = `${this.hidden ? '1' : '0'}:${query}`
     const cached = this.cache.get(key)
-    if (cached !== undefined && now - cached.at < (this.options.ttlMs ?? 5_000)) return cached.result
+    if (cached !== undefined && now - cached.at < (this.options.ttlMs ?? 5_000)) {
+      this.cache.delete(key)
+      this.cache.set(key, cached)
+      return cached.result
+    }
 
     try {
       const result = await this.query(files, query, signal)
       if (signal.aborted) return null
       this.cache.set(key, { at: now, result })
-      if (this.cache.size > 64) this.cache.delete(this.cache.keys().next().value as string)
+      if (this.cache.size > 64) {
+        const oldest = this.cache.keys().next().value
+        if (oldest !== undefined) this.cache.delete(oldest)
+      }
       this.diagnosed = false
       return result
     } catch (error) {
@@ -165,7 +181,9 @@ export class FileCompletionProvider {
           query,
           excludedPaths: [],
           includeHidden: this.hidden,
-          respectGitignore: true,
+          // `Alt+H` turns completion into "show everything": hidden entries and
+          // entries normally excluded by ignore rules.
+          respectGitignore: !this.hidden,
         },
         signal,
       )
@@ -202,17 +220,24 @@ export class FileCompletionProvider {
   }
 }
 
-/** Locate the `@` token under the cursor; `@` must start the line or follow whitespace. */
+const BOUNDARY = /(?:^|[\s，。！？、；：（）【】《》「」『』〈〉…—·,.;:!?()[\]{}<>`])[([{<`]*$/u
+
+/**
+ * Locate the `@` token under the cursor using pi-tui's token boundaries.
+ * Only the last `@` is considered: if it is not at a legal boundary (for
+ * example `mail@host`), this is not a completion token and we must not scan
+ * back to an earlier `@` and splice a cross-token query.
+ */
 export function findFileToken(line: string, cursorCol: number): FileToken | undefined {
   const col = Math.max(0, Math.min(cursorCol, line.length))
-  for (let index = col - 1; index >= 0; index -= 1) {
-    const char = line[index]
-    if (char !== '@') continue
-    const previous = index === 0 ? ' ' : line[index - 1]
-    if (!/\s/u.test(previous)) continue
-    return { start: index, query: line.slice(index + 1, col) }
-  }
-  return undefined
+  const at = line.lastIndexOf('@', col - 1)
+  if (at < 0) return undefined
+  const prefix = line.slice(0, at)
+  if (!BOUNDARY.test(prefix)) return undefined
+  const quoted = line[at + 1] === '"'
+  const queryStart = at + (quoted ? 2 : 1)
+  if (queryStart > col) return undefined
+  return { start: at, query: line.slice(queryStart, col), ...(quoted ? { quoted: true } : {}) }
 }
 
 function scoreEntry(path: string, query: string): number {

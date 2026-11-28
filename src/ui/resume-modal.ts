@@ -20,6 +20,7 @@ export interface ResumeModalOptions {
   i18n: I18n
   theme: Theme
   scope?: SessionScope
+  currentSessionId?: string
   maxVisible?: number
   onSelect: (row: SessionRow) => void
   onCancel: () => void
@@ -36,6 +37,7 @@ export class ResumeModal implements Component, Focusable {
   private readonly filtered: SessionRow[]
   private selected = 0
   private loading = true
+  private error: string | undefined
   private scope: SessionScope
   private readonly input: Input
   private readonly maxVisible: number
@@ -66,6 +68,10 @@ export class ResumeModal implements Component, Focusable {
     this.rows = rows
     this.loading = false
     this.recompute()
+  }
+
+  setError(error: string | undefined): void {
+    this.error = error
   }
 
   invalidate(): void {
@@ -101,7 +107,7 @@ export class ResumeModal implements Component, Focusable {
     }
     if (matchesKey(data, 'enter')) {
       const row = this.filtered[this.selected]
-      if (row !== undefined) this.options.onSelect(row)
+      if (row !== undefined && row.id !== this.options.currentSessionId) this.options.onSelect(row)
       return
     }
     this.input.handleInput(data)
@@ -122,7 +128,9 @@ export class ResumeModal implements Component, Focusable {
     body.push(this.options.theme.muted(fit(scopeLabel, inner)))
     body.push('')
 
-    if (this.rows.length === 0) {
+    if (this.error !== undefined) {
+      body.push(this.options.theme.error(fit(this.error, inner)))
+    } else if (this.rows.length === 0) {
       body.push(
         this.options.theme.muted(
           this.options.i18n.t(this.loading ? 'modal.resume.loading' : 'modal.resume.empty'),
@@ -140,7 +148,8 @@ export class ResumeModal implements Component, Focusable {
         const row = this.filtered[index]
         if (row === undefined) continue
         const active = index === this.selected
-        const label = `${active ? '❯ ' : '  '}${sessionLabel(row)}`
+        const current = row.id === this.options.currentSessionId
+        const label = `${active ? '❯ ' : '  '}${current ? '● ' : ''}${sessionLabel(row)}`
         body.push(active ? this.options.theme.inverse(fit(label, inner)) : fit(label, inner))
         body.push(this.options.theme.muted(fit(`  ${this.rowMeta(row)}`, inner)))
       }

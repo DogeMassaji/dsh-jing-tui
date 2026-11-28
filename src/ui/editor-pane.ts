@@ -10,6 +10,7 @@ export interface EditorPaneOptions {
   theme: Theme
   commands: () => readonly CommandItem[]
   autocomplete?: AutocompleteProvider
+  onFocusChange?: (focused: boolean) => void
   onSubmit: (text: string) => Promise<void>
   onError?: (error: unknown) => void
 }
@@ -25,6 +26,19 @@ export class EditorPane {
 
   constructor(private readonly options: EditorPaneOptions) {
     this.editor = new Editor(options.tui, options.theme.editor, { paddingX: 1, autocompleteMaxVisible: 8 })
+    // pi-tui focuses the Editor directly on a mouse click; mirror that focus so
+    // the App's Dock state and hint bar never become stale.
+    let focused = this.editor.focused
+    Object.defineProperty(this.editor, 'focused', {
+      configurable: true,
+      enumerable: true,
+      get: () => focused,
+      set: (value: boolean) => {
+        if (focused === value) return
+        focused = value
+        options.onFocusChange?.(value)
+      },
+    })
     this.editor.setAutocompleteProvider(
       options.autocomplete ?? new SlashCommandProvider(options.commands),
     )

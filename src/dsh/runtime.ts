@@ -135,7 +135,16 @@ export class DshRuntime {
     const previousOwned = this.owned
     this.handle = prepared.handle
     this.owned = prepared.owned
-    if (previous !== undefined && previousOwned) await previous.dispose()
+    if (previous !== undefined && previousOwned) {
+      try {
+        await previous.dispose()
+      } catch (error) {
+        // Keep the old session live when the new handle cannot be committed.
+        this.handle = previous
+        this.owned = previousOwned
+        throw error
+      }
+    }
   }
 
   async rollback(prepared: PreparedSession): Promise<void> {

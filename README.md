@@ -76,6 +76,8 @@ TUI 不写死 provider / model。模型路由由 profile 决定；例如：
 
 把 provider / model 换成你的 DSH 环境里可用的路由。凭据沿用 `$DSH_HOME/.credentials.yaml` 或环境变量，TUI 不另建登录。
 
+TUI 软探测以下可选服务，缺失时对应能力降级为空态或诊断，不影响主对话：`workspaceFiles`（`@` 补全）、`subagents` / `jobs`（Dock 面板）、`sessionTitle`（`/rename`）、`llm`（`/model`）。
+
 ## 启动
 
 ```sh
@@ -98,7 +100,7 @@ fullscreen 期间宿主写入 stderr 的日志会改道到 `$DSH_HOME/logs/dsh-j
 | `Esc` | 关闭模态 |
 | `PgUp` / `PgDn` | 滚动 transcript |
 | `Ctrl+B` / `Ctrl+G` | 展开 / 收起右侧 Dock（`Ctrl+G` 为 tmux 冲突备用键） |
-| `Alt+H` | `@` 补全时切换隐藏文件 |
+| `Alt+H` | `@` 补全时切换隐藏 / ignored 文件 |
 | `Tab` / `Shift+Tab` | Dock 聚焦时循环四个子界面 |
 | `←` / `→` | Dock 工作区折叠 / 展开工作区分组 |
 
@@ -116,7 +118,7 @@ fullscreen 期间宿主写入 stderr 的日志会改道到 `$DSH_HOME/logs/dsh-j
 
 ### `@` 文件补全
 
-在 token 起始输入 `@`，继续输入作为查询；`↑/↓` 选择，`Tab` / `Enter` 接受，`Esc` 关闭。只插入相对路径，不读取文件内容；目录追加 `/` 后继续补全。默认遵守 ignore 且隐藏隐藏文件，`Alt+H` 切换。
+在 token 起始输入 `@`，继续输入作为查询；`↑/↓` 选择，`Tab` / `Enter` 接受，`Esc` 关闭。只插入相对路径，不读取文件内容；目录追加 `/` 后继续补全。默认遵守 ignore 且隐藏隐藏文件；`Alt+H` 切换为包含隐藏与 ignored 路径。目录列举本身不带 ignore 过滤，键入路径时按 ignore 搜索。
 
 ### 语法高亮
 

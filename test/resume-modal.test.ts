@@ -60,3 +60,20 @@ test('shows loading, then empty, then searchable rows with cwd scope', () => {
   scoped.handleInput('\r')
   assert.deepEqual(all, ['b1'])
 })
+
+test('renders a corpus error instead of the empty-state message', () => {
+  const modal = new ResumeModal({
+    rows: [],
+    cwd: '/w/a',
+    now: 0,
+    i18n,
+    theme,
+    onSelect: () => {},
+    onCancel: () => {},
+  })
+  modal.setRows([])
+  modal.setError('Could not load sessions: storage offline')
+  const text = plain(modal.render(80))
+  assert.match(text, /Could not load sessions/)
+  assert.doesNotMatch(text, /No sessions in this workspace/)
+})

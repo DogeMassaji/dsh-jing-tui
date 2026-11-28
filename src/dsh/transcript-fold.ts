@@ -91,6 +91,7 @@ export function applySessionEvents(
     ...(state.lastTurnDurationMs === undefined ? {} : { lastTurnDurationMs: state.lastTurnDurationMs }),
     ...(state.title === undefined ? {} : { title: state.title }),
     ...(state.todos === undefined ? {} : { todos: state.todos }),
+    ...(state.todosUpdatedAt === undefined ? {} : { todosUpdatedAt: state.todosUpdatedAt }),
   }
   for (const event of events) foldOne(draft, event, resolvers)
   return draft
@@ -105,11 +106,13 @@ function foldOne(state: TranscriptState, event: SessionEvent, resolvers: ToolRes
   let lastTurnDurationMs = state.lastTurnDurationMs
   let title = state.title
   let todos = state.todos
+  let todosUpdatedAt = state.todosUpdatedAt
   const type = event.type as string
 
   if (type === 'todo/write') {
     const data = (event as unknown as { data: { todos: readonly TodoItem[] } }).data
     todos = [...data.todos]
+    todosUpdatedAt = event.time
   } else {
     switch (event.type) {
       case 'user/message': {
@@ -245,4 +248,5 @@ function foldOne(state: TranscriptState, event: SessionEvent, resolvers: ToolRes
   state.lastTurnDurationMs = lastTurnDurationMs
   state.title = title
   state.todos = todos
+  state.todosUpdatedAt = todosUpdatedAt
 }

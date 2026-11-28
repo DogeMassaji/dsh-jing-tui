@@ -29,6 +29,7 @@ export interface TranscriptRenderStats {
 
 const DRAFT_SOURCE = 'draft' as const
 const TIME_BUCKET_MS = 1_000
+const MAX_MARKDOWN_CACHE = 512
 
 /**
  * Transcript renderer with an incremental block cache.
@@ -51,6 +52,10 @@ export class TranscriptView implements Component {
   private blockEnds: number[] = []
   private layoutWidth = -1
   private layoutThinking = false
+  private lastBucket = -1
+  private sources: ReadonlyArray<TranscriptEntry | typeof DRAFT_SOURCE> = []
+  private sourcesEntries: readonly TranscriptEntry[] | undefined
+  private sourcesHasDraft = false
   private stats: TranscriptRenderStats = { blocks: 0, renderedBlocks: 0, reusedBlocks: 0 }
 
   constructor(
@@ -101,9 +106,12 @@ export class TranscriptView implements Component {
 
     const entries = this.state?.entries ?? []
     const hasDraft = this.draft !== undefined
-    const sources: ReadonlyArray<TranscriptEntry | typeof DRAFT_SOURCE> = hasDraft
-      ? [...entries, DRAFT_SOURCE]
-      : entries
+    if (this.sourcesEntries !== entries || this.sourcesHasDraft !== hasDraft) {
+      this.sources = hasDraft ? [...entries, DRAFT_SOURCE] : entries
+      this.sourcesEntries = entries
+      this.sourcesHasDraft = hasDraft
+    }
+    const sources = this.sources
 
     let first = 0
     const limit = Math.min(this.blocks.length, sources.length)
@@ -114,14 +122,26 @@ export class TranscriptView implements Component {
       if (source === DRAFT_SOURCE && !this.draftMatches()) break
       first += 1
     }
-    if (first === this.blocks.length && sources.length === this.blocks.length) {
-      this.stats = { blocks: sources.length, renderedBlocks: 0, reusedBlocks: sources.length }
-      return this.flat
-    }
-
-    const inner = Math.max(1, width - 2)
     const now = this.now()
     const bucket = Math.floor(now / TIME_BUCKET_MS)
+    if (first === this.blocks.length && sources.length === this.blocks.length) {
+      if (bucket === this.lastBucket) {
+        this.stats = { blocks: sources.length, renderedBlocks: 0, reusedBlocks: sources.length }
+        return this.flat
+      }
+      const running = this.blocks.findIndex(
+        (block) => block.source !== DRAFT_SOURCE && block.source.kind === 'tool' && block.source.tool.status === 'running',
+      )
+      if (running < 0) {
+        this.lastBucket = bucket
+        this.stats = { blocks: sources.length, renderedBlocks: 0, reusedBlocks: sources.length }
+        return this.flat
+      }
+      first = running
+    }
+    this.lastBucket = bucket
+
+    const inner = Math.max(1, width - 2)
     const prefixEnd = first === 0 ? 0 : (this.blockEnds[first - 1] ?? 0)
     this.blocks.length = first
     this.blockEnds.length = first
@@ -141,6 +161,12 @@ export class TranscriptView implements Component {
       this.blockEnds.push(this.flat.length)
     }
 
+    if (this.markdownCache.size > MAX_MARKDOWN_CACHE) {
+      for (const key of this.markdownCache.keys()) {
+        if (this.markdownCache.size <= MAX_MARKDOWN_CACHE) break
+        this.markdownCache.delete(key)
+      }
+    }
     this.stats = {
       blocks: sources.length,
       renderedBlocks,

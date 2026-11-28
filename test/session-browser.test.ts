@@ -192,3 +192,19 @@ test('200 sessions produce a usable first batch and search within the workbench 
   assert.ok(searchMs < 200, `search took ${searchMs.toFixed(0)}ms`)
   browser.dispose()
 })
+
+test('reports a corpus failure instead of pretending the workspace is empty', async () => {
+  const browser = new SessionBrowser({
+    query: {
+      listSessions: async () => {
+        throw new Error('storage offline')
+      },
+    } as unknown as SessionQueryEngine,
+    cwd: '/w/a',
+  })
+  await browser.load()
+  assert.equal(browser.hasError, true)
+  assert.equal(browser.error, 'storage offline')
+  assert.deepEqual(browser.currentRows, [])
+  browser.dispose()
+})

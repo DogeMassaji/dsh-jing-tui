@@ -124,3 +124,39 @@ test('prepare does not disturb the live session until commit', async () => {
   await runtime.rollback(rolled)
   assert.equal(agents.disposed, 2)
 })
+
+test('a failed commit restores the previous live handle', async () => {
+  const handles: Array<{ id: string; dispose: () => Promise<void> }> = []
+  let failDispose = false
+  const registry: AgentRegistryLike = {
+    create: async (options: { sessionId: string }) => {
+      const id = String(options.sessionId)
+      const handle = {
+        agent: fakeAgent(id),
+        dispose: async () => {
+          if (failDispose) throw new Error('dispose failed')
+        },
+      }
+      handles.push({ id, dispose: handle.dispose })
+      return handle
+    },
+    resume: async (options: { resumeSessionId: string }) => {
+      const id = String(options.resumeSessionId)
+      return {
+        agent: fakeAgent(id),
+        dispose: async () => {
+          throw new Error('unexpected resume')
+        },
+      }
+    },
+    get: () => undefined,
+  }
+  const runtime = new DshRuntime({ agents: registry })
+  const first = await runtime.open()
+  const prepared = await runtime.prepare()
+  failDispose = true
+  await assert.rejects(runtime.commit(prepared), /dispose failed/)
+  assert.equal(runtime.agent, first.agent)
+  failDispose = false
+  await runtime.rollback(prepared)
+})

@@ -117,7 +117,7 @@ test('model modal filters, cycles reasoning effort and applies the selection', (
       { provider: 'p1', providerName: 'P1', model: 'm1', name: 'Model one', contextWindow: 64_000, efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }], defaultEffort: 'low' },
       { provider: 'p2', providerName: 'P2', model: 'm3', name: 'Model three', efforts: [] },
     ],
-    agent: target,
+    current: target.model.current(),
     i18n,
     theme,
     onApply: (_choice, selection) => applied.push(selection),
@@ -138,7 +138,7 @@ test('model modal filters, cycles reasoning effort and applies the selection', (
       { provider: 'p1', providerName: 'Alpha', model: 'm1', name: 'One', efforts: [] },
       { provider: 'p2', providerName: 'Beta', model: 'm2', name: 'Two', efforts: [] },
     ],
-    agent: agent(),
+    current: agent().model.current(),
     i18n,
     theme,
     onApply: (_choice, selection) => filtered.push(selection),
@@ -155,7 +155,7 @@ test('model modal cancels without applying the current selection', () => {
   let cancelled = 0
   const modal = new ModelModal({
     rows: [{ provider: 'p1', providerName: 'P1', model: 'm1', name: 'Model one', efforts: [] }],
-    agent: target,
+    current: target.model.current(),
     i18n,
     theme,
     onApply: () => { applied += 1 },

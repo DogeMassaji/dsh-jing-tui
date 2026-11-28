@@ -47,6 +47,9 @@ interface SessionHeaderShape {
 }
 
 class FakeQuery implements SessionQueryEngine {
+  /** Reads of non-current sessions, i.e. workbench enrichment. */
+  reads = 0
+
   constructor(private readonly records: SessionHeaderShape[] = []) {}
 
   async listSessions(): Promise<unknown[]> {
@@ -57,7 +60,8 @@ class FakeQuery implements SessionQueryEngine {
     return ids.map((id) => ({ sessionId: id, status: 'fulfilled', value: { title: { title: `title ${id}` } } }))
   }
 
-  async readSession(): Promise<{ events: unknown[] }> {
+  async readSession(id?: string): Promise<{ events: unknown[] }> {
+    if (id !== undefined && id !== 'session-test') this.reads += 1
     return { events: [] }
   }
 }
@@ -68,6 +72,7 @@ class FakeFiles implements WorkspaceFilesLike {
       path: '',
       entries: [
         { name: 'README.md', type: 'file' },
+        { name: 'my docs', type: 'directory' },
         { name: 'src', type: 'directory' },
       ],
       truncated: false,
@@ -83,6 +88,8 @@ class FakeFiles implements WorkspaceFilesLike {
     return {
       matches: [
         { path: 'README.md', type: 'file' as const },
+        { path: 'my docs', type: 'directory' as const },
+        { path: 'my docs/note.md', type: 'file' as const },
         { path: 'src/main.ts', type: 'file' as const },
       ].filter((match) => match.path.toLocaleLowerCase().includes(query)),
       truncated: false,
@@ -96,6 +103,7 @@ interface Harness {
   tui: TuiAltScreen
   terminal: FakeTerminal
   registry: Registry
+  query: FakeQuery
   renamed: Array<{ session: unknown; title: string }>
   screen: () => string
 }
@@ -106,10 +114,11 @@ async function harness(columns: number, rows: number): Promise<Harness> {
   terminal.rows = rows
   const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
   const registry = new Registry()
+  const query = new FakeQuery([{ id: 'session-test', createdAt: 1, cwd: '/tmp/project' }, { id: 'older', createdAt: 2, cwd: '/tmp/project' }])
   const renamed: Array<{ session: unknown; title: string }> = []
   const runtime = new DshRuntime({
     agents: registry,
-    sessionQuery: new FakeQuery([{ id: 'session-test', createdAt: 1, cwd: '/tmp/project' }, { id: 'older', createdAt: 2, cwd: '/tmp/project' }]),
+    sessionQuery: query,
     workspaceFiles: new FakeFiles(),
     llm: {
       listProviders: () => [{ id: 'p', name: 'Provider' }],
@@ -150,14 +159,16 @@ async function harness(columns: number, rows: number): Promise<Harness> {
     tui,
     terminal,
     registry,
+    query,
     renamed,
     screen: () => stripTerminalSequences(tui.getScreenLines().join('\n')),
   }
 }
 
 test('wide terminal: Ctrl+B toggles the Dock, focus is isolated, Tab cycles panels and Esc returns', async () => {
-  const { app, tui, terminal, registry, screen } = await harness(120, 40)
+  const { app, tui, terminal, registry, query, screen } = await harness(120, 40)
   assert.match(screen(), /agents/)
+  assert.ok(query.reads > 0)
   assert.match(screen(), /fix tool border|No sessions|title session-test/i)
 
   terminal.input('\x02')
@@ -165,9 +176,11 @@ test('wide terminal: Ctrl+B toggles the Dock, focus is isolated, Tab cycles pane
   assert.doesNotMatch(screen(), /\bagents\b/)
 
   terminal.input('\x02')
+  await tick(20)
   tui.renderNow(true)
   assert.match(screen(), /\bagents\b/)
   assert.match(screen(), /Esc back/)
+  assert.ok(query.reads > 0)
   terminal.input('x')
   terminal.input('\r')
   await tick()
@@ -197,13 +210,16 @@ test('wide terminal: Ctrl+B toggles the Dock, focus is isolated, Tab cycles pane
 })
 
 test('narrow terminal: the Dock starts collapsed, opens as an overlay and keeps Dock state across Esc', async () => {
-  const { app, tui, terminal, screen } = await harness(80, 24)
+  const { app, tui, terminal, registry, query, screen } = await harness(80, 24)
   assert.doesNotMatch(screen(), /\bagents\b/)
+  assert.equal(query.reads, 0)
 
   terminal.input('\x02')
+  await tick(20)
   tui.renderNow(true)
   assert.match(screen(), /\bagents\b/)
   assert.match(screen(), /Esc back/)
+  assert.ok(query.reads > 0)
 
   terminal.input('\t')
   tui.renderNow(true)
@@ -213,6 +229,11 @@ test('narrow terminal: the Dock starts collapsed, opens as an overlay and keeps 
   tui.renderNow(true)
   assert.match(screen(), /\bagents\b/)
   assert.match(screen(), /Ctrl\+J newline/)
+  terminal.input('hello')
+  terminal.input('\r')
+  await tick(20)
+  assert.equal(registry.agent?.followups.length, 1)
+  assert.match(screen(), /\bagents\b/)
 
   terminal.input('\x02')
   tui.renderNow(true)
@@ -301,6 +322,7 @@ test('switching sessions while running asks for confirmation and keeps the curre
   const { app, tui, terminal, registry, screen } = await harness(80, 24)
   registry.agent.status = 'running'
   terminal.input('\x02')
+  await tick(20)
   tui.renderNow(true)
   terminal.input('\u001b[B')
   terminal.input('\r')
@@ -341,5 +363,87 @@ test('a model switch during a running turn is marked as next-request and empty r
   tui.renderNow(true)
   assert.match(screen(), /A title is required/)
   assert.deepEqual(renamed, [])
+  await app.quit(0)
+})
+
+test('an overlay opened in a narrow terminal becomes the visible inline Dock when widened after closing it', async () => {
+  const { app, tui, terminal, registry, screen } = await harness(120, 40)
+  terminal.input('\x02')
+  tui.renderNow(true)
+  assert.doesNotMatch(screen(), /\bagents\b/)
+
+  terminal.resize(80, 24)
+  tui.renderNow(true)
+  terminal.input('\x02')
+  await tick(20)
+  tui.renderNow(true)
+  assert.match(screen(), /\bagents\b/)
+
+  terminal.resize(120, 40)
+  tui.renderNow(true)
+  assert.match(screen(), /\bagents\b/)
+
+  terminal.input('\u001b')
+  terminal.input('hello')
+  terminal.input('\r')
+  await tick(20)
+  assert.equal(registry.agent?.followups.length, 1)
+  await app.quit(0)
+})
+
+
+test('accepting a directory with spaces keeps the quoted @ token completable', async () => {
+  const { app, terminal, registry, tui } = await harness(120, 40)
+  terminal.input('@my')
+  await tick(150)
+  tui.renderNow(true)
+  assert.match(stripTerminalSequences(tui.getScreenLines().join('\n')), /my docs\//)
+  terminal.input('\t')
+  await tick(30)
+  terminal.input('note')
+  await tick(150)
+  tui.renderNow(true)
+  assert.match(stripTerminalSequences(tui.getScreenLines().join('\n')), /my docs\/note\.md/)
+  terminal.input('\t')
+  terminal.input('\r')
+  await tick(20)
+  const message = registry.agent?.followups[0]
+  const text = message?.content.find((block) => block.type === 'text')
+  assert.equal(text?.type === 'text' ? text.text : '', '@"my docs/note.md"')
+  await app.quit(0)
+})
+
+test('focus moving to the editor from a mouse-style setFocus resynchronizes Dock state', async () => {
+  const { app, tui, terminal, registry, screen } = await harness(120, 40)
+  registry.agent.emitSession({
+    type: 'assistant/message',
+    seq: 1,
+    time: 1,
+    data: {
+      turn: 1,
+      step: 1,
+      message: {
+        id: 'assistant-1',
+        role: 'assistant',
+        content: [{ type: 'reasoning', text: 'consider this' }, { type: 'text', text: 'answer' }],
+        source: { kind: 'model' },
+      },
+      stream: [],
+    },
+  } as never)
+  tui.renderNow(true)
+  terminal.input('\x02')
+  tui.renderNow(true)
+  terminal.input('\x02')
+  tui.renderNow(true)
+  assert.match(screen(), /Esc back/)
+
+  const editor = (app as unknown as { editor: { editor: unknown } }).editor.editor
+  tui.setFocus(editor as never)
+  tui.renderNow(true)
+  assert.match(screen(), /Ctrl\+J newline/)
+  terminal.input('\x14')
+  tui.renderNow(true)
+  assert.match(screen(), /consider this/)
   await app.quit(0)
 })

@@ -8,14 +8,14 @@ import {
 } from '@earendil-works/pi-tui'
 import type { I18n } from '../i18n/index.js'
 import type { ModelChoice, ModelSelectionChoice } from '../dsh/model-catalog.js'
-import { currentSelection, sameSelection } from '../dsh/model-catalog.js'
-import type { Agent } from '@deepseek-ai/dsh-agent'
+import { sameSelection } from '../dsh/model-catalog.js'
 import { modalFrame } from './modal.js'
 import type { Theme } from './theme.js'
 
 export interface ModelModalOptions {
   rows: readonly ModelChoice[]
-  agent: Agent
+  /** Selection the live agent currently reports, used for the current marker. */
+  current?: ModelSelectionChoice
   i18n: I18n
   theme: Theme
   /** False when the DSH LLM service itself is missing. */
@@ -39,7 +39,7 @@ export class ModelModal implements Component, Focusable {
   constructor(private readonly options: ModelModalOptions) {
     this.rows = options.rows
     this.maxVisible = Math.max(1, options.maxVisible ?? 8)
-    this.current = currentSelection(options.agent)
+    this.current = options.current
     this.input = new Input({
       placeholder: options.i18n.t('modal.model.search'),
       placeholderStyle: options.theme.muted,

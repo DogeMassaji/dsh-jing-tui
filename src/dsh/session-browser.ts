@@ -64,7 +64,10 @@ export class SessionBrowser {
   private readonly cache = new Map<string, Enrichment>()
   private generation = 0
   private disposed = false
+  private failed = false
+  private errorText: string | undefined
   private loading: Promise<void> = Promise.resolve()
+  private readonly listeners = new Set<(rows: readonly SessionRow[]) => void>()
 
   constructor(options: SessionBrowserOptions) {
     this.options = options
@@ -79,6 +82,21 @@ export class SessionBrowser {
     return this.loading
   }
 
+  get hasError(): boolean {
+    return this.failed
+  }
+
+  get error(): string | undefined {
+    return this.errorText
+  }
+
+  /** Observe every row emission (Dock and `/resume` share one corpus). */
+  subscribe(listener: (rows: readonly SessionRow[]) => void): () => void {
+    this.listeners.add(listener)
+    listener(this.rows)
+    return () => this.listeners.delete(listener)
+  }
+
   /** Follow the active session's workspace without discarding cached rows. */
   setCwd(cwd: string): void {
     this.options.cwd = cwd
@@ -89,12 +107,16 @@ export class SessionBrowser {
     let records
     try {
       records = await this.options.query.listSessions()
-    } catch {
+    } catch (error) {
       if (generation !== this.generation || this.disposed) return this.rows
+      this.failed = true
+      this.errorText = error instanceof Error ? error.message : String(error)
       this.rows = []
       this.emit()
       return this.rows
     }
+    this.failed = false
+    this.errorText = undefined
     if (generation !== this.generation || this.disposed) return this.rows
 
     const selected = records
@@ -106,24 +128,6 @@ export class SessionBrowser {
     this.emit()
     this.loading = this.enrich(generation, selected)
     return this.rows
-  }
-
-  /** Re-apply cached metadata to the current rows (cheap local refresh). */
-  refreshFromCache(): void {
-    if (this.titles.size === 0 && this.cache.size === 0) return
-    this.rows = this.rows.map((row) => this.applyCache(row))
-    this.emit()
-  }
-
-  /** Drop the title/enrichment cache for one session or all of them. */
-  invalidate(sessionId?: string): void {
-    if (sessionId === undefined) {
-      this.titles.clear()
-      this.cache.clear()
-      return
-    }
-    this.titles.delete(sessionId)
-    this.cache.delete(sessionId)
   }
 
   /** Apply a title event immediately so the list does not wait for a reload. */
@@ -143,6 +147,7 @@ export class SessionBrowser {
     this.generation += 1
     this.titles.clear()
     this.cache.clear()
+    this.listeners.clear()
   }
 
   private headerRow(record: {
@@ -227,7 +232,18 @@ export class SessionBrowser {
 
   private emit(): void {
     if (this.disposed) return
-    this.options.onUpdate?.(this.rows)
+    try {
+      this.options.onUpdate?.(this.rows)
+    } catch {
+      // A broken consumer must not stop the corpus refresh.
+    }
+    for (const listener of this.listeners) {
+      try {
+        listener(this.rows)
+      } catch {
+        // Isolate observers.
+      }
+    }
   }
 }
 
@@ -333,8 +349,15 @@ export function workspaceLabel(cwd: string, home: string | undefined = process.e
 export function sessionLabel(row: SessionRow): string {
   for (const candidate of [row.title, row.firstUserText]) {
     if (candidate === undefined) continue
-    const text = candidate.replace(/\s+/gu, ' ').trim()
+    const text = stripAnsi(candidate)
+      .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/gu, '')
+      .replace(/\s+/gu, ' ')
+      .trim()
     if (text !== '') return text
   }
   return row.id
+}
+
+function stripAnsi(value: string): string {
+  return value.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/gu, '')
 }

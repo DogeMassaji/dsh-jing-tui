@@ -68,6 +68,8 @@ export interface TranscriptState {
   title?: string
   /** Latest `todo/write` snapshot; last write wins. */
   todos?: readonly TodoItem[]
+  /** Event time of the latest todo snapshot. */
+  todosUpdatedAt?: number
 }
 
 export interface ToolResolvers {

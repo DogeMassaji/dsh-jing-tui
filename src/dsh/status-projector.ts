@@ -12,6 +12,8 @@ export interface StatusState {
   model?: string
   /** A model selection was recorded while a turn was active; it applies next request. */
   modelPending?: boolean
+  /** Exact model the pending selection expects to see in the next request header. */
+  pendingModel?: string
 }
 
 export interface StatusSnapshot {
@@ -31,25 +33,36 @@ export function createStatusState(): StatusState {
 export function applyStatusEvent(state: StatusState, event: SessionEvent): StatusState {
   switch (event.type) {
     case 'turn/start':
-      return { ...state, phase: 'running', turnStartedAt: event.time, modelPending: undefined }
+      return {
+        ...state,
+        phase: 'running',
+        turnStartedAt: event.time,
+        modelPending: undefined,
+        pendingModel: undefined,
+      }
 
     case 'turn/end':
       return {
         ...state,
         phase: 'idle',
         turnStartedAt: undefined,
-        modelPending: undefined,
         lastDurationMs:
           state.turnStartedAt === undefined ? state.lastDurationMs : Math.max(0, event.time - state.turnStartedAt),
       }
 
     case 'assistant/message': {
-      const cleared = state.modelPending === true ? { ...state, modelPending: undefined } : state
-      if (event.data.usage === undefined) return cleared
+      if (event.data.usage === undefined) return state
       const tokens = usageTokens(event.data.usage)
       return tokens === undefined
-        ? cleared
-        : { ...cleared, contextTokens: tokens, contextWindow: state.contextWindow }
+        ? state
+        : { ...state, contextTokens: tokens, contextWindow: state.contextWindow }
+    }
+
+    case 'request/header': {
+      const model = event.data.header.config.model
+      const pending = state.pendingModel !== undefined && state.pendingModel === model
+      const next = setModel(state, model)
+      return pending ? { ...next, modelPending: undefined, pendingModel: undefined } : next
     }
 
     default:
@@ -78,8 +91,14 @@ export function setModel(state: StatusState, model: string | undefined): StatusS
 }
 
 /** Mark that a mid-turn model selection will apply from the next request. */
-export function markModelPending(state: StatusState): StatusState {
-  return state.modelPending === true ? state : { ...state, modelPending: true }
+export function markModelPending(state: StatusState, model?: string): StatusState {
+  return { ...state, modelPending: true, ...(model === undefined ? {} : { pendingModel: model }) }
+}
+
+/** Clear a pending marker without touching the current model. */
+export function clearModelPending(state: StatusState): StatusState {
+  if (state.modelPending !== true && state.pendingModel === undefined) return state
+  return { ...state, modelPending: undefined, pendingModel: undefined }
 }
 
 export function markCancelling(state: StatusState): StatusState {

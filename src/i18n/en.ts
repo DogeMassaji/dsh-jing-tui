@@ -147,6 +147,8 @@ export const en = {
   'dock.detail.hint': 'Enter back · PgUp/PgDn scroll',
   'dock.turn': '1 turn',
   'dock.turns': '{count} turns',
+  'dock.turnShort': '1t',
+  'dock.turnsShort': '{count}t',
   'dock.hint': 'Esc back · Tab switch · Ctrl+B close',
   'dock.hint.workspace': '↑/↓ sessions · ←/→ groups · Enter switch',
   'dock.hint.subagents': '↑/↓ select · Enter detail',

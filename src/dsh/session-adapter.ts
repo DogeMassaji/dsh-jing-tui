@@ -15,6 +15,7 @@ import {
 import {
   applyStatusEvent,
   createStatusState,
+  clearModelPending,
   markCancelling,
   markIdle,
   markModelPending,
@@ -169,7 +170,7 @@ export class SessionAdapter {
   /** Reflect a model selection and whether it applies from the next request. */
   modelChanged(model: string, pending: boolean): void {
     this.status = setModel(this.status, model)
-    if (pending) this.status = markModelPending(this.status)
+    this.status = pending ? markModelPending(this.status, model) : clearModelPending(this.status)
     this.emit()
   }
 

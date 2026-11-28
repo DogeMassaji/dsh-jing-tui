@@ -19,9 +19,9 @@ import type { StatusSnapshot } from '../dsh/status-projector.js'
 import type { TranscriptEntry, TranscriptState } from '../dsh/types.js'
 import { DockController } from '../dsh/dock-controller.js'
 import { FileCompletionProvider } from '../dsh/file-completion.js'
-import { ModelCatalog, applyModelSelection } from '../dsh/model-catalog.js'
+import { ModelCatalog, applyModelSelection, currentSelection } from '../dsh/model-catalog.js'
 import type { ModelChoice, ModelSelectionChoice } from '../dsh/model-catalog.js'
-import { SessionBrowser, workspaceLabel, type SessionRow } from '../dsh/session-browser.js'
+import { workspaceLabel, type SessionRow } from '../dsh/session-browser.js'
 import { validateSessionTitle } from '../dsh/session-title.js'
 import type { I18n } from '../i18n/index.js'
 import { SlashCommandProvider, TuiAutocompleteProvider } from './autocomplete.js'
@@ -48,6 +48,10 @@ export interface AppOptions {
   onExit: (code: number) => void
   clock?: () => number
   preferences?: PreferencesStore
+  /** Test seam: events per hydration chunk before yielding a frame. */
+  loadChunkSize?: number
+  /** Test seam: hydration yield; defaults to a macrotask. */
+  yieldToLoop?: () => Promise<void>
 }
 
 interface ActiveOverlay {
@@ -93,14 +97,13 @@ export class App {
   private dockOverlay: DockOverlayState | undefined
   private overlayOpen = false
   private transcriptState: TranscriptState | undefined
+  private mergedState: TranscriptState | undefined
   private localEntries: TranscriptEntry[] = []
   private draft: StreamDraft | undefined
   private statusSnapshot: StatusSnapshot | undefined
   private statusTimer: NodeJS.Timeout | undefined
   private dockTimer: NodeJS.Timeout | undefined
   private dockRefreshTimer: NodeJS.Timeout | undefined
-  private resumeBrowser: SessionBrowser | undefined
-  private resumeModal: ResumeModal | undefined
   private localSeq = 0
   private quitting = false
   private switching = false
@@ -109,6 +112,7 @@ export class App {
   private lastTitle: string | undefined
   private originalOnResize: (() => void) | undefined
   private resizeMode: 'terminal' | 'stdout' | undefined
+  private lastColumns: number
   private readonly stdoutResize = (): void => this.handleResize()
 
   constructor(options: AppOptions) {
@@ -118,6 +122,7 @@ export class App {
     this.theme = options.theme
     this.clock = options.clock ?? Date.now
     this.currentCwd = options.runtime.cwd
+    this.lastColumns = options.terminal.columns
     this.preferencesStore = options.preferences ?? new FilePreferencesStore()
     this.preferences = this.preferencesStore.load()
 
@@ -191,6 +196,12 @@ export class App {
         new SlashCommandProvider(() => this.commands?.list() ?? []),
         this.fileCompletion,
       ),
+      onFocusChange: (focused) => {
+        if (!focused) return
+        if (this.dockView.focused) this.dockView.focused = false
+        this.hintBar.setMode('chat')
+        this.tui.requestRender()
+      },
       onSubmit: (text) => this.submit(text),
       onError: (error) => this.pushNotice('error', 'error.submit', { reason: errorMessage(error) }),
     })
@@ -215,10 +226,19 @@ export class App {
   async start(sessionId?: string): Promise<void> {
     if (this.started) return
     this.started = true
-    await this.openSession(sessionId)
+    // Enter the alternate screen first so a long session restore can paint the
+    // chrome and the partial transcript while history is still folding.
     this.tui.setLayoutRoot(this.root)
     this.tui.start()
     this.attachResize()
+    this.editor.setDisabled(true)
+    this.tui.setFocus(this.editor.editor)
+    this.tui.requestRender(true)
+    try {
+      await this.openSession(sessionId)
+    } finally {
+      this.editor.setDisabled(false)
+    }
     this.tui.setFocus(this.editor.editor)
     this.tui.requestRender(true)
   }
@@ -231,8 +251,6 @@ export class App {
     this.stopDockRefresh()
     this.hideDockOverlay()
     this.closeOverlay()
-    this.resumeBrowser?.dispose()
-    this.resumeBrowser = undefined
     this.editor.setDisabled(true)
     try {
       await this.adapter?.shutdown()
@@ -257,8 +275,6 @@ export class App {
     this.stopDockRefresh()
     this.hideDockOverlay()
     this.closeOverlay()
-    this.resumeBrowser?.dispose()
-    this.resumeBrowser = undefined
     this.editor.setDisabled(true)
     try {
       await this.adapter?.shutdown()
@@ -278,6 +294,7 @@ export class App {
     let adapter: SessionAdapter | undefined
     let approvalBroker: ApprovalBroker | undefined
     let questionBroker: QuestionBroker | undefined
+    let committed = false
     try {
       let created!: SessionAdapter
       created = new SessionAdapter({
@@ -288,12 +305,15 @@ export class App {
           : { sessionQuery: this.options.runtime.sessionQuery }),
         ...(this.options.runtime.tokenMeter === undefined ? {} : { tokenMeter: this.options.runtime.tokenMeter }),
         ...(this.options.runtime.defaultModel === undefined ? {} : { defaultModel: this.options.runtime.defaultModel() }),
+        ...(this.options.loadChunkSize === undefined ? {} : { loadChunkSize: this.options.loadChunkSize }),
+        ...(this.options.yieldToLoop === undefined ? {} : { yieldToLoop: this.options.yieldToLoop }),
         onState: (state) => {
-          if (this.adapter !== created) return
+          if (this.adapter !== undefined && this.adapter !== created) return
           const previousTitle = this.lastTitle
           this.transcriptState = state
+          this.mergedState = undefined
           this.lastTitle = state.title
-          this.dockController.setTodos(state.todos)
+          this.dockController.setTodos(state.todos, state.todosUpdatedAt)
           if (state.title !== undefined && state.title !== previousTitle) {
             this.dockController.applyTitle(created.sessionId, state.title)
           }
@@ -301,12 +321,12 @@ export class App {
           this.scheduleDockRefresh()
         },
         onDraft: (draft) => {
-          if (this.adapter !== created) return
+          if (this.adapter !== undefined && this.adapter !== created) return
           this.draft = draft
           this.refreshTranscript()
         },
         onStatus: (status) => {
-          if (this.adapter !== created) return
+          if (this.adapter !== undefined && this.adapter !== created) return
           this.statusSnapshot = status
           this.refreshStatus()
         },
@@ -322,16 +342,26 @@ export class App {
       })
       await created.load()
 
-      this.stopStatusTimer()
-      await this.adapter?.shutdown()
-      this.approvalBroker?.close()
-      this.questionBroker?.close()
       await this.options.runtime.commit(prepared)
-
+      committed = true
+      const previousAdapter = this.adapter
+      const previousApproval = this.approvalBroker
+      const previousQuestion = this.questionBroker
+      this.stopStatusTimer()
       this.adapter = created
       this.approvalBroker = approvalBroker
       this.questionBroker = questionBroker
+      // The new session is committed and live. Old-session teardown is best
+      // effort: a failure here must not roll back the session the user sees.
+      try {
+        await previousAdapter?.shutdown()
+      } catch {
+        // The old agent may already be disposed by runtime.commit.
+      }
+      previousApproval?.close()
+      previousQuestion?.close()
       this.localEntries = []
+      this.mergedState = undefined
       this.transcriptView.reset()
       this.transcriptState = created.state
       this.draft = created.currentDraft
@@ -340,13 +370,13 @@ export class App {
       this.currentCwd = sessionCwd(prepared.agent, this.options.runtime.cwd)
       this.fileCompletion.setScope({ sessionId: created.sessionId, workspaceRoot: this.currentCwd })
       this.dockController.setRootSession(created.sessionId, this.currentCwd)
-      this.dockController.setTodos(created.state.todos)
+      this.dockController.setTodos(created.state.todos, created.state.todosUpdatedAt)
       this.commands = new CommandController({
         agent: prepared.agent,
         ...(this.options.runtime.commands === undefined ? {} : { commands: this.options.runtime.commands }),
         i18n: this.i18n,
         host: {
-          newSession: () => this.switchSession(),
+          newSession: () => this.requestNewSession(),
           resumeSession: () => this.showResume(),
           chooseModel: () => this.showModel(),
           renameSession: (title) => this.renameSession(title),
@@ -360,20 +390,23 @@ export class App {
       this.refreshStatus()
       this.refreshTranscript()
       this.syncDockTimer()
-      void this.dockController.refreshSessions()
+      if (this.started && this.isDockActive()) void this.dockController.refreshSessions()
       this.guardServiceAvailability()
     } catch (error) {
-      await adapter?.shutdown()
-      approvalBroker?.close()
-      questionBroker?.close()
-      await this.options.runtime.rollback(prepared)
+      if (!committed) {
+        await adapter?.shutdown()
+        approvalBroker?.close()
+        questionBroker?.close()
+        await this.options.runtime.rollback(prepared)
+        this.refreshStatus()
+      }
       throw error
     }
   }
 
   private async switchSession(sessionId?: string): Promise<void> {
     if (this.switching) return
-    const wasDock = this.dockView.focused
+    const wasDock = this.isDockFocused()
     this.switching = true
     this.editor.setDisabled(true)
     try {
@@ -397,16 +430,24 @@ export class App {
     await this.switchSession(row.id)
   }
 
-  private showSwitchConfirmation(row: SessionRow): void {
+  private async requestNewSession(): Promise<void> {
+    if (this.isRunning()) {
+      this.showSwitchConfirmation(undefined)
+      return
+    }
+    void this.switchSession()
+  }
+
+  private showSwitchConfirmation(row: SessionRow | undefined): void {
     this.closeOverlay()
     this.editor.setDisabled(true)
-    this.focusReturn = this.dockView.focused ? 'dock' : 'editor'
+    this.focusReturn = this.isDockFocused() ? 'dock' : 'editor'
     let done = false
     const finish = (confirmed: boolean): void => {
       if (done) return
       done = true
       this.finishOverlay()
-      if (confirmed) void this.switchSession(row.id)
+      if (confirmed) void this.switchSession(row?.id)
     }
     const modal = new ConfirmModal({
       title: this.i18n.t('modal.confirm.title'),
@@ -452,10 +493,16 @@ export class App {
       return { consume: true }
     }
 
-    if (this.dockView.focused) {
+    if (this.isDockFocused()) {
       // While the Dock owns focus, chat-only shortcuts must not fire.
       if (matchesKey(data, 'ctrl+t') || matchesKey(data, 'ctrl+c')) return { consume: true }
       return undefined
+    }
+    if (this.dockView.focused) {
+      // The renderer moved focus without going through focusChat (e.g. a mouse
+      // click on the editor); resynchronize the shadow flag and hint bar.
+      this.dockView.focused = false
+      this.hintBar.setMode('chat')
     }
 
     if (matchesKey(data, 'alt+h')) {
@@ -501,7 +548,7 @@ export class App {
 
   private presentApproval(prompt: ApprovalPrompt): Promise<ApprovalOutcome> {
     this.closeOverlay()
-    this.focusReturn = this.dockView.focused ? 'dock' : 'editor'
+    this.focusReturn = this.isDockFocused() ? 'dock' : 'editor'
     this.dockView.focused = false
     this.editor.setDisabled(true)
     this.hintBar.setMode('chat')
@@ -520,7 +567,7 @@ export class App {
 
   private presentQuestion(prompt: QuestionPrompt): Promise<AskUserQuestionAnswer> {
     this.closeOverlay()
-    this.focusReturn = this.dockView.focused ? 'dock' : 'editor'
+    this.focusReturn = this.isDockFocused() ? 'dock' : 'editor'
     this.dockView.focused = false
     this.editor.setDisabled(true)
     this.hintBar.setMode('chat')
@@ -567,6 +614,12 @@ export class App {
     this.activeOverlay?.cancel()
   }
 
+  private isDockFocused(): boolean {
+    const focused = this.tui.getFocusedComponent()
+    if (focused === this.dockView) return true
+    return this.dockOverlay !== undefined && focused === this.dockOverlay.wrapper
+  }
+
   private restoreFocus(): void {
     if (this.focusReturn === 'dock' && this.isDockActive()) {
       this.focusDock()
@@ -578,11 +631,13 @@ export class App {
   private refreshTranscript(): void {
     const state = this.transcriptState
     if (state === undefined) return
-    const merged: TranscriptState = {
-      ...state,
-      entries: [...state.entries, ...this.localEntries],
+    if (this.mergedState === undefined) {
+      this.mergedState = {
+        ...state,
+        entries: [...state.entries, ...this.localEntries],
+      }
     }
-    this.transcriptView.setState(merged, this.draft)
+    this.transcriptView.setState(this.mergedState, this.draft)
     this.tui.requestRender()
   }
 
@@ -687,6 +742,7 @@ export class App {
   }
 
   private openDock(): void {
+    void this.dockController.refreshSessions()
     if (this.options.terminal.columns >= 100) {
       this.preferences = { ...this.preferences, expanded: true }
       this.savePreferences()
@@ -717,6 +773,12 @@ export class App {
       this.ensureDockOverlay()
       this.dockOverlay?.handle.focus()
     } else {
+      // An overlay opened in a narrow terminal becomes the persistent Dock when
+      // the terminal grows again; never focus an invisible inline Dock.
+      if (!this.preferences.expanded) {
+        this.preferences = { ...this.preferences, expanded: true }
+        this.savePreferences()
+      }
       this.tui.setFocus(this.dockView)
     }
     this.dockView.focused = true
@@ -789,17 +851,25 @@ export class App {
 
   private handleResize(): void {
     const columns = this.options.terminal.columns
+    const wasWide = this.lastColumns >= 100
+    this.lastColumns = columns
     if (columns < 100) {
-      if (this.overlayOpen) {
+      // Crossing into a narrow terminal drops the inline Dock; a Dock the user
+      // opened as an overlay stays open across further narrow resizes.
+      if (wasWide) {
         this.hideDockOverlay()
         this.overlayOpen = false
+        if (this.isDockFocused()) this.focusChat()
       }
-      if (this.dockView.focused) this.focusChat()
-    } else if (this.overlayOpen) {
-      const focused = this.dockView.focused
-      this.hideDockOverlay()
-      this.overlayOpen = false
-      if (focused) this.focusDock()
+    } else {
+      if (this.overlayOpen) {
+        const focused = this.isDockFocused()
+        this.hideDockOverlay()
+        this.overlayOpen = false
+        if (focused) this.focusDock()
+      } else if (this.preferences.expanded && (this.dockController.browser?.currentRows.length ?? 0) === 0) {
+        void this.dockController.refreshSessions()
+      }
     }
     this.tui.requestRender()
   }
@@ -816,7 +886,7 @@ export class App {
     const adapter = this.adapter
     if (adapter === undefined) return
     this.closeOverlay()
-    this.focusReturn = this.dockView.focused ? 'dock' : 'editor'
+    this.focusReturn = this.isDockFocused() ? 'dock' : 'editor'
     this.dockView.focused = false
     this.editor.setDisabled(true)
     let rows: readonly ModelChoice[] = []
@@ -844,12 +914,14 @@ export class App {
       done = true
       this.finishOverlay()
     }
+    const current = currentSelection(adapter.agent)
     const modal = new ModelModal({
       rows,
-      agent: adapter.agent,
+      ...(current === undefined ? {} : { current }),
       i18n: this.i18n,
       theme: this.theme,
       available: this.options.runtime.llm !== undefined,
+      maxVisible: this.choiceWindowSize(),
       onApply: finish,
       onCancel: cancel,
     })
@@ -870,41 +942,39 @@ export class App {
       return
     }
     try {
-      service.rename(adapter.session, title)
-      this.dockController.applyTitle(adapter.sessionId, title)
-      this.pushNotice('info', 'notice.rename', { title })
+      const snapshot = service.rename(adapter.session, title)
+      const applied = snapshot?.title ?? title
+      this.dockController.applyTitle(adapter.sessionId, applied)
+      this.pushNotice('info', 'notice.rename', { title: applied })
     } catch (error) {
       this.pushNotice('error', 'command.rename.failed', { reason: errorMessage(error) })
     }
   }
 
   private async showResume(): Promise<void> {
-    const query = this.options.runtime.sessionQuery
-    if (query === undefined) {
+    if (this.options.runtime.sessionQuery === undefined) {
       this.pushNotice('warn', 'error.noSessionQuery')
       return
     }
     this.closeOverlay()
-    this.focusReturn = this.dockView.focused ? 'dock' : 'editor'
+    this.focusReturn = this.isDockFocused() ? 'dock' : 'editor'
     this.dockView.focused = false
     this.editor.setDisabled(true)
     this.hintBar.setMode('chat')
 
-    const browser = new SessionBrowser({
-      query,
-      cwd: this.currentCwd,
-      onUpdate: (rows) => {
-        this.resumeModal?.setRows(rows)
-        this.tui.requestRender()
-      },
-    })
+    const browser = this.dockController.browser
+    if (browser === undefined) {
+      this.pushNotice('warn', 'error.noSessionQuery')
+      this.restoreFocus()
+      return
+    }
+    browser.setCwd(this.currentCwd)
     let done = false
+    let unsubscribe = (): void => {}
     const finish = (selected: SessionRow | undefined): void => {
       if (done) return
       done = true
-      this.resumeModal = undefined
-      this.resumeBrowser = undefined
-      browser.dispose()
+      unsubscribe()
       this.finishOverlay()
       if (selected !== undefined) void this.requestSessionSwitch(selected)
     }
@@ -912,14 +982,22 @@ export class App {
       rows: browser.currentRows,
       cwd: this.currentCwd,
       now: this.clock(),
+      ...(this.adapter === undefined ? {} : { currentSessionId: this.adapter.sessionId }),
       i18n: this.i18n,
       theme: this.theme,
       maxVisible: this.choiceWindowSize(),
       onSelect: (row) => finish(row),
       onCancel: () => finish(undefined),
     })
-    this.resumeBrowser = browser
-    this.resumeModal = modal
+    unsubscribe = browser.subscribe((rows) => {
+      modal.setRows(rows)
+      modal.setError(
+        browser.hasError
+          ? this.i18n.t('modal.resume.failed', { reason: browser.error ?? 'unknown' })
+          : undefined,
+      )
+      this.tui.requestRender()
+    })
     this.activeOverlay = { handle: this.showOverlay(modal, 80), cancel: () => modal.handleInput('\u001b') }
     await browser.load()
   }
@@ -947,6 +1025,7 @@ export class App {
       messageKey,
       ...(params === undefined ? {} : { params }),
     })
+    this.mergedState = undefined
     this.refreshTranscript()
   }
 
@@ -959,6 +1038,7 @@ export class App {
       level: 'info',
       text,
     })
+    this.mergedState = undefined
     this.refreshTranscript()
   }
 

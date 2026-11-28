@@ -5,6 +5,8 @@ import { groupSessions, SessionBrowser as Browser } from './session-browser.js'
 
 export type DockPanel = 'workspace' | 'subagents' | 'jobs' | 'todo'
 
+const EMPTY_TODOS: readonly TodoItem[] = []
+
 export type SubagentStatus = 'running' | 'completed' | 'failed' | 'cancelled' | 'inactive'
 
 export interface SubagentRow {
@@ -41,6 +43,7 @@ export interface DockData {
   subagents: readonly SubagentRow[]
   jobs: readonly JobRow[]
   todos: readonly TodoItem[]
+  todosUpdatedAt?: number
   availability: DockAvailability
 }
 
@@ -72,13 +75,15 @@ interface SubagentCacheEntry {
 export class DockController {
   readonly browser: SessionBrowser | undefined
   private readonly options: DockControllerOptions
-  private todos: readonly TodoItem[] = []
+  private todos: readonly TodoItem[] = EMPTY_TODOS
+  private todosUpdatedAt: number | undefined
   private data: DockData
   private readonly subagentCache = new Map<string, SubagentCacheEntry>()
   private disposing = false
   private activeRefresh: Promise<void> | undefined
   private subagentsReady = false
   private jobsReady = false
+  private rootGeneration = 0
 
   constructor(options: DockControllerOptions) {
     this.options = options
@@ -102,10 +107,11 @@ export class DockController {
     return this.data
   }
 
-  setTodos(todos: readonly TodoItem[] | undefined): void {
-    const next = todos ?? []
-    if (next === this.todos) return
+  setTodos(todos: readonly TodoItem[] | undefined, updatedAt?: number): void {
+    const next = todos ?? EMPTY_TODOS
+    if (next === this.todos && updatedAt === this.todosUpdatedAt) return
     this.todos = next
+    this.todosUpdatedAt = updatedAt
     this.rebuild()
     this.emit()
   }
@@ -114,10 +120,19 @@ export class DockController {
     if (this.options.rootSessionId === rootSessionId && this.options.cwd === cwd) return
     this.options.rootSessionId = rootSessionId
     this.options.cwd = cwd
+    this.rootGeneration += 1
     this.browser?.setCwd(cwd)
     this.subagentCache.clear()
+    this.subagents = []
+    this.jobs = []
+    this.subagentsReady = this.options.subagents !== undefined
+    this.jobsReady = this.options.jobs !== undefined
+    // Abandon any in-flight refresh for the previous root; its generation
+    // check prevents it from publishing stale rows.
+    this.activeRefresh = undefined
     this.rebuild()
     this.emit()
+    void this.refreshActivity()
   }
 
   applyTitle(sessionId: string, title: string): void {
@@ -132,10 +147,12 @@ export class DockController {
 
   async refreshActivity(): Promise<void> {
     if (this.activeRefresh !== undefined) return this.activeRefresh
-    this.activeRefresh = this.refreshActivityInner().finally(() => {
-      this.activeRefresh = undefined
+    const generation = this.rootGeneration
+    const task = this.refreshActivityInner(generation).finally(() => {
+      if (this.activeRefresh === task) this.activeRefresh = undefined
     })
-    return this.activeRefresh
+    this.activeRefresh = task
+    return task
   }
 
   async refreshAll(): Promise<void> {
@@ -148,9 +165,12 @@ export class DockController {
     this.subagentCache.clear()
   }
 
-  private async refreshActivityInner(): Promise<void> {
-    const [subagents, jobs] = await Promise.all([this.loadSubagents(), this.loadJobs()])
-    if (this.disposing) return
+  private async refreshActivityInner(generation: number): Promise<void> {
+    const [subagents, jobs] = await Promise.all([
+      this.loadSubagents(generation),
+      this.loadJobs(generation),
+    ])
+    if (this.disposing || generation !== this.rootGeneration) return
     this.subagents = subagents
     this.jobs = jobs
     this.rebuild()
@@ -160,16 +180,16 @@ export class DockController {
   private subagents: readonly SubagentRow[] = []
   private jobs: readonly JobRow[] = []
 
-  private async loadSubagents(): Promise<readonly SubagentRow[]> {
+  private async loadSubagents(generation: number): Promise<readonly SubagentRow[]> {
     const service = this.options.subagents
     const root = this.options.rootSessionId
     if (service === undefined || root === undefined) return []
     let entries
     try {
       entries = await service.listDescendants(root)
-      this.subagentsReady = true
+      if (generation === this.rootGeneration) this.subagentsReady = true
     } catch {
-      this.subagentsReady = false
+      if (generation === this.rootGeneration) this.subagentsReady = false
       return []
     }
     const now = this.options.now?.() ?? Date.now()
@@ -247,16 +267,16 @@ export class DockController {
     }
   }
 
-  private async loadJobs(): Promise<readonly JobRow[]> {
+  private async loadJobs(generation: number): Promise<readonly JobRow[]> {
     const service = this.options.jobs
     const root = this.options.rootSessionId
     if (service === undefined) return []
     let jobs
     try {
       jobs = service.list(root)
-      this.jobsReady = true
+      if (generation === this.rootGeneration) this.jobsReady = true
     } catch {
-      this.jobsReady = false
+      if (generation === this.rootGeneration) this.jobsReady = false
       return []
     }
     const now = this.options.now?.() ?? Date.now()
@@ -289,8 +309,9 @@ export class DockController {
       subagents: this.subagents,
       jobs: this.jobs,
       todos: this.todos,
+      ...(this.todosUpdatedAt === undefined ? {} : { todosUpdatedAt: this.todosUpdatedAt }),
       availability: {
-        sessions: this.options.sessionQuery !== undefined,
+        sessions: this.options.sessionQuery !== undefined && this.browser?.hasError !== true,
         subagents: this.options.subagents !== undefined && this.subagentsReady,
         jobs: this.options.jobs !== undefined && this.jobsReady,
         todo: true,

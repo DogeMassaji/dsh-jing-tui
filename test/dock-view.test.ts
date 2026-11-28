@@ -195,3 +195,25 @@ test('overlay wrapper forwards focus and input to the same Dock state', () => {
   assert.equal(dock.currentPanel, 'subagents')
   assert.match(plain(overlay.render(32)), /reviewer/)
 })
+
+test('Dock captures viewport keys and wheel events instead of chaining to the transcript', () => {
+  const dock = view()
+  assert.equal(dock.capturesViewportInput, true)
+  dock.setPanel('subagents')
+  const wheel = {
+    type: 'wheel' as const,
+    button: 'none' as const,
+    x: 1,
+    y: 2,
+    screenX: 1,
+    screenY: 2,
+    width: 32,
+    height: 24,
+    shift: false,
+    alt: false,
+    ctrl: false,
+    wheelDelta: 1,
+  }
+  assert.equal(dock.handleMouse(wheel)?.handled, true)
+  assert.equal(dock.handleMouse({ ...wheel, wheelDelta: -1 })?.handled, true)
+})

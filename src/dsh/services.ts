@@ -131,13 +131,3 @@ export interface LlmLike {
   listModels(provider: string): Promise<readonly LlmModelLike[]>
   resolveModelInfo(provider: string, model: string, signal?: AbortSignal): Promise<LlmResolvedModelLike>
 }
-
-/** Tri-state availability for one Dock sub-interface. */
-export type ServiceAvailability = 'ready' | 'unavailable'
-
-export interface DockAvailability {
-  sessions: ServiceAvailability
-  subagents: ServiceAvailability
-  jobs: ServiceAvailability
-  title: ServiceAvailability
-}

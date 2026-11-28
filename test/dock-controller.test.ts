@@ -99,21 +99,39 @@ test('missing services degrade to empty panels without failing the rest', async 
   controller.dispose()
 })
 
-test('switching the root session clears subagent cache and re-scopes jobs', async () => {
+test('switching the root session clears old rows and re-scopes jobs immediately', async () => {
   const seen: Array<string | undefined> = []
   const service: JobsLike = {
     list: (caller) => {
       seen.push(caller)
-      return []
+      return caller === 'root'
+        ? [{ id: 'old-job', kind: 'bash', label: 'old', status: 'running', startedAt: 1 }]
+        : []
     },
   }
-  const controller = new DockController({ cwd: '/w/a', rootSessionId: 'root', jobs: service, now })
+  const controller = new DockController({
+    cwd: '/w/a',
+    rootSessionId: 'root',
+    jobs: service,
+    subagents: subagents(),
+    now,
+  })
   await controller.refreshActivity()
+  assert.equal(controller.current.jobs[0]?.id, 'old-job')
+  assert.equal(controller.current.subagents.length, 2)
+
   controller.setRootSession('next', '/w/b')
-  await controller.refreshActivity()
+  // Old rows disappear synchronously; the new root's refresh is in flight.
+  assert.deepEqual(controller.current.jobs, [])
+  assert.deepEqual(controller.current.subagents, [])
+  await tick()
   assert.deepEqual(seen, ['root', 'next'])
   controller.dispose()
 })
+
+function tick(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0))
+}
 
 test('three concurrent subagents refresh well within one second', async () => {
   const children = Array.from({ length: 3 }, (_, index) => ({
