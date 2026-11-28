@@ -119,6 +119,46 @@ test('choice modal selects and cancels', () => {
   assert.deepEqual(selected, ['b', 'cancelled'])
 })
 
+test('choice modal windows long lists and keeps the selection on screen', () => {
+  const items = Array.from({ length: 20 }, (_, index) => ({
+    id: String(index),
+    label: `Session ${index + 1}`,
+    description: `${index} turns`,
+  }))
+  const selected: string[] = []
+  const modal = new ChoiceModal(
+    i18n,
+    theme,
+    'Resume session',
+    items,
+    '↑/↓ select · Enter resume · Esc cancel',
+    (item) => selected.push(item.id),
+    () => {},
+    { maxVisible: 7 },
+  )
+  const plain = (width = 72): string[] =>
+    modal.render(width).map((line) => line.replace(/\u001b\[[0-9;]*m/gu, ''))
+
+  const first = plain()
+  assert.ok(first.length <= 20)
+  assert.match(first.join('\n'), /Session 1\b/)
+  assert.doesNotMatch(first.join('\n'), /Session 8\b/)
+
+  for (let step = 0; step < 15; step += 1) modal.handleInput('\u001b[B')
+  const moved = plain()
+  assert.match(moved.join('\n'), /Session 16\b/)
+  assert.match(moved.join('\n'), /\(16\/20\)/)
+  assert.doesNotMatch(moved.join('\n'), /Session 1\b/)
+
+  modal.handleInput('\u001b[6~')
+  assert.match(plain().join('\n'), /Session 20\b/)
+  modal.handleInput('\u001b[5~')
+  assert.match(plain().join('\n'), /Session 13\b/)
+
+  modal.handleInput('\r')
+  assert.deepEqual(selected, ['12'])
+})
+
 test('approval broker queues FIFO, aborts and closes', async () => {
   const agent = new FakeAgent()
   const prompts: string[] = []

@@ -515,8 +515,18 @@ export class App {
       this.i18n.t('modal.resume.hint'),
       (item) => finish(item.id),
       () => finish(undefined),
+      { maxVisible: this.choiceWindowSize() },
     )
     this.activeOverlay = { handle: this.showOverlay(modal, 72), cancel: () => modal.handleInput('\u001b') }
+  }
+
+  /**
+   * Each resume row uses two lines (label + description), so the window must
+   * leave room for the modal frame, the blank line and the hint.
+   */
+  private choiceWindowSize(): number {
+    const overlayHeight = Math.max(8, this.options.terminal.rows - 4)
+    return Math.max(1, Math.min(12, Math.floor((overlayHeight - 5) / 2)))
   }
 }
 
