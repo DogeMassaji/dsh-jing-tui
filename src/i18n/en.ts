@@ -174,6 +174,7 @@ export const en = {
 
   'modal.model.title': 'Model and reasoning',
   'modal.model.search': 'Search provider or model',
+  'modal.model.loading': 'Loading models…',
   'modal.model.empty': 'No models in the catalog.',
   'modal.model.unavailable': 'The model catalog is unavailable.',
   'modal.model.current': 'current',

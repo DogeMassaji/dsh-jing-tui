@@ -132,6 +132,16 @@ fenced code block 按语言高亮：TypeScript / JavaScript / JSON / Python / Go
 
 不做 regular / inline 模式、多窗口、多根会话并行、图片 / Mermaid / LaTeX、语音、删除 / 归档 / fork / rewind / export、Dock 内文件树、`!` shell、启动动画、第三方 TUI 插件 API、多后端登录。F14 运行态第二行、F15 `zh-CN`、F16 完成通知为 P1；F17 工具输出流式等待 DSH 进度契约。
 
+## 手工验收清单
+
+自动化测试覆盖 80×24 / 120×40 的渲染与 resize，但以下项需在真实终端执行并记录：
+
+1. `tmux`：默认 `C-b` 是 tmux prefix，TUI 收不到；用 `Ctrl+G` 验证 Dock 开合，或 `set -g prefix C-a` 后重试 `Ctrl+B`。
+2. `tmux` 内缩放：80×24 ↔ 120×40 各 10 次，确认 Dock 覆盖层/常驻切换、焦点与输入不丢。
+3. 真实 IME：中文组合输入 `@文件` 与普通消息，确认不丢字、不误发送。
+4. 2 小时 soak：3 个子代理 + 多次工具调用 + `/model` 切换，观察输入回显、RSS 与退出恢复。
+5. 120×40 常驻 Dock 下滚动主 transcript，确认滚轮不链式滚动 Dock，反之亦然。
+
 ## 开发
 
 ```sh

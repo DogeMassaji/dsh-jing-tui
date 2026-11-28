@@ -165,3 +165,20 @@ test('model modal cancels without applying the current selection', () => {
   assert.equal(applied, 0)
   assert.equal(cancelled, 1)
 })
+
+test('model modal shows a loading state that can be replaced or cancelled', () => {
+  let cancelled = 0
+  const modal = new ModelModal({
+    rows: [],
+    current: undefined,
+    i18n,
+    theme,
+    onApply: () => {},
+    onCancel: () => { cancelled += 1 },
+  })
+  assert.match(modal.render(80).map((line) => line.replace(/\u001b\[[0-9;]*m/gu, '')).join('\n'), /Loading models/)
+  modal.setRows([{ provider: 'p', providerName: 'P', model: 'm', name: 'Model', efforts: [] }])
+  assert.match(modal.render(80).map((line) => line.replace(/\u001b\[[0-9;]*m/gu, '')).join('\n'), /p\/m/)
+  modal.handleInput('\u001b')
+  assert.equal(cancelled, 1)
+})

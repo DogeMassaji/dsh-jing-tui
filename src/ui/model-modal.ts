@@ -28,16 +28,19 @@ export interface ModelModalOptions {
 /** Searchable model / reasoning-effort picker. */
 export class ModelModal implements Component, Focusable {
   private _focused = true
-  private readonly rows: readonly ModelChoice[]
+  private rows: readonly ModelChoice[]
   private readonly filtered: ModelChoice[]
   private selected = 0
   private effortIndex = 0
   private readonly input: Input
   private readonly maxVisible: number
+  private loading = true
+  private error: string | undefined
   private readonly current: ModelSelectionChoice | undefined
 
   constructor(private readonly options: ModelModalOptions) {
     this.rows = options.rows
+    this.loading = options.rows.length === 0
     this.maxVisible = Math.max(1, options.maxVisible ?? 8)
     this.current = options.current
     this.input = new Input({
@@ -60,6 +63,18 @@ export class ModelModal implements Component, Focusable {
 
   invalidate(): void {
     this.input.invalidate()
+  }
+
+  setRows(rows: readonly ModelChoice[]): void {
+    this.rows = rows
+    this.loading = false
+    this.recompute()
+    this.syncSelectionToCurrent()
+  }
+
+  setError(error: string | undefined): void {
+    this.error = error
+    this.loading = false
   }
 
   handleInput(data: string): void {
@@ -107,11 +122,17 @@ export class ModelModal implements Component, Focusable {
       `${this.options.theme.muted('> ')}${fit(this.input.render(Math.max(1, inner - 2)).join(' '), inner - 2)}`,
     )
     body.push('')
-    if (this.rows.length === 0) {
+    if (this.error !== undefined) {
+      body.push(this.options.theme.error(fit(this.error, inner)))
+    } else if (this.rows.length === 0) {
       body.push(
         this.options.theme.muted(
           this.options.i18n.t(
-            this.options.available === false ? 'modal.model.unavailable' : 'modal.model.empty',
+            this.options.available === false
+              ? 'modal.model.unavailable'
+              : this.loading
+                ? 'modal.model.loading'
+                : 'modal.model.empty',
           ),
         ),
       )

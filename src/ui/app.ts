@@ -889,13 +889,6 @@ export class App {
     this.focusReturn = this.isDockFocused() ? 'dock' : 'editor'
     this.dockView.focused = false
     this.editor.setDisabled(true)
-    let rows: readonly ModelChoice[] = []
-    try {
-      rows = await this.modelCatalog.list()
-    } catch (error) {
-      this.pushNotice('warn', 'error.modelCatalog', { reason: errorMessage(error) })
-    }
-    if (this.quitting) return
     let done = false
     const finish = (choice: ModelChoice, selection: ModelSelectionChoice): void => {
       if (done) return
@@ -916,16 +909,29 @@ export class App {
     }
     const current = currentSelection(adapter.agent)
     const modal = new ModelModal({
-      rows,
+      rows: [],
       ...(current === undefined ? {} : { current }),
       i18n: this.i18n,
       theme: this.theme,
-      available: this.options.runtime.llm !== undefined,
+      available: true,
       maxVisible: this.choiceWindowSize(),
       onApply: finish,
       onCancel: cancel,
     })
     this.activeOverlay = { handle: this.showOverlay(modal, 72), cancel: () => modal.handleInput('\u001b') }
+    void this.modelCatalog
+      .list()
+      .then((rows) => {
+        if (done || this.quitting) return
+        modal.setRows(rows)
+        this.tui.requestRender()
+      })
+      .catch((error: unknown) => {
+        if (done || this.quitting) return
+        modal.setError(this.i18n.t('error.modelCatalog'))
+        this.pushNotice('warn', 'error.modelCatalog', { reason: errorMessage(error) })
+        this.tui.requestRender()
+      })
   }
 
   private async renameSession(rawTitle: string): Promise<void> {
