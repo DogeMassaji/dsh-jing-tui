@@ -1,5 +1,6 @@
 import {
   matchesKey,
+  stripTerminalSequences,
   truncateToWidth,
   visibleWidth,
   type Component,
@@ -353,10 +354,13 @@ export class DockView implements Component, Focusable {
   /**
    * Selected rows invert like the app's modals; the `❯` marker keeps the
    * selection legible on monochrome terminals where inverse is a no-op.
+   * Truncation inserts SGR resets, so strip them before painting or the
+   * highlight would only cover the trailing padding.
    */
   private highlightSelection(line: string, width: number, selected: boolean): string {
     if (!selected) return line
-    const padded = `${line}${' '.repeat(Math.max(0, width - visibleWidth(line)))}`
+    const plain = stripTerminalSequences(truncateToWidth(line, width, '…'))
+    const padded = `${plain}${' '.repeat(Math.max(0, width - visibleWidth(plain)))}`
     return this.theme.inverse(padded)
   }
 

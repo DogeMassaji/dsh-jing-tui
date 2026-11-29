@@ -179,6 +179,21 @@ test('workspace selection is marked with a cursor and highlighted', () => {
   assert.doesNotMatch(monochromeLine, /\x1b\[7m/)
 })
 
+test('a truncated selected row still highlights its text, not just the padding', () => {
+  const long = data()
+  const first = long.workspaces[0]?.sessions[0]
+  assert.ok(first !== undefined)
+  first.title = 'a very long session title that must be truncated at the dock edge'.repeat(2)
+  const dock = view({ data: long })
+  dock.handleInput('\u001b[B')
+  const line = dock.render(32)[2] ?? ''
+  assert.ok(line.startsWith('\x1b[7m'))
+  assert.match(line, /\x1b\[27m$/)
+  assert.doesNotMatch(line, /\x1b\[0m/)
+  assert.equal(visibleWidth(line), 32)
+  assert.match(plain([line]), /❯ .*a very long sessi/)
+})
+
 test('width is clamped to 24-60 and every line stays bounded at 80/120 columns', () => {
   const dock = view({ width: 10 })
   assert.equal(dock.width, 24)
