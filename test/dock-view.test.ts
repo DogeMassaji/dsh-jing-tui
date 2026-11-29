@@ -155,6 +155,30 @@ test('todo panel renders status boxes and empty states explain missing services'
   assert.match(plain(dock.render(32)), /Background jobs are unavailabl/)
 })
 
+test('workspace selection is marked with a cursor and highlighted', () => {
+  const dock = view()
+  const initial = dock.render(32)
+  // The first workspace group is selected initially.
+  assert.match(initial[1] ?? '', /❯/)
+  assert.match(initial[1] ?? '', /\x1b\[7m/)
+  assert.equal(visibleWidth(initial[1] ?? ''), 32)
+
+  dock.handleInput('\u001b[B')
+  const session = dock.render(32)
+  assert.doesNotMatch(session[1] ?? '', /\x1b\[7m/)
+  assert.match(session[2] ?? '', /❯/)
+  assert.match(session[2] ?? '', /\x1b\[7m/)
+  assert.match(plain(session), /❯ .*fix tool border/)
+  assert.equal(visibleWidth(session[2] ?? ''), 32)
+
+  // Inverse is a no-op without color, but the cursor marker still identifies
+  // the selection.
+  const monochrome = view({ theme: createTheme('256color', false) })
+  const monochromeLine = monochrome.render(32)[1] ?? ''
+  assert.match(monochromeLine, /❯/)
+  assert.doesNotMatch(monochromeLine, /\x1b\[7m/)
+})
+
 test('width is clamped to 24-60 and every line stays bounded at 80/120 columns', () => {
   const dock = view({ width: 10 })
   assert.equal(dock.width, 24)

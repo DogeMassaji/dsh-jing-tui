@@ -4,6 +4,25 @@ import type { CommandItem } from '../dsh/commands.js'
 import { SlashCommandProvider } from './autocomplete.js'
 import type { Theme } from './theme.js'
 
+// pi-tui draws a reverse-video fake cursor even for an unfocused Editor; the
+// markers below are its zero-width APC protocol (pinned with pi-tui 1.6.1).
+const FAKE_CURSOR_START = '\x1b_pi:fc\x07'
+const FAKE_CURSOR_END = '\x1b_pi:/fc\x07'
+
+/**
+ * pi-tui keeps the fake cursor visible when an Editor loses focus. In this
+ * app the only reason the editor loses focus is that the Dock owns the
+ * keyboard, so a lingering cursor falsely suggests the prompt is still active.
+ * Strip the fake-cursor markers while unfocused; the text itself stays intact.
+ */
+class FocusAwareEditor extends Editor {
+  override render(width: number): string[] {
+    const lines = super.render(width)
+    if (this.focused) return lines
+    return lines.map((line) => line.replaceAll(FAKE_CURSOR_START, '').replaceAll(FAKE_CURSOR_END, ''))
+  }
+}
+
 export interface EditorPaneOptions {
   tui: TUI
   i18n: I18n
@@ -25,7 +44,7 @@ export class EditorPane {
   private submitting = false
 
   constructor(private readonly options: EditorPaneOptions) {
-    this.editor = new Editor(options.tui, options.theme.editor, { paddingX: 1, autocompleteMaxVisible: 8 })
+    this.editor = new FocusAwareEditor(options.tui, options.theme.editor, { paddingX: 1, autocompleteMaxVisible: 8 })
     // pi-tui focuses the Editor directly on a mouse click; mirror that focus so
     // the App's Dock state and hint bar never become stale.
     let focused = this.editor.focused

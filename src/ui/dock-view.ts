@@ -235,8 +235,10 @@ export class DockView implements Component, Focusable {
       if (!availability.sessions) return this.emptyLines(width, height, 'dock.unavailable.sessions')
       const items = this.workspaceItems()
       if (items.length === 0) return this.emptyLines(width, height, 'dock.empty.workspace')
-      const lines = items.map((item) =>
-        item.kind === 'group' ? this.groupLine(item.group, width) : this.sessionLine(item.row, width),
+      const lines = items.map((item, index) =>
+        item.kind === 'group'
+          ? this.groupLine(item.group, width, index === this.selected.workspace)
+          : this.sessionLine(item.row, width, index === this.selected.workspace),
       )
       return this.window(lines, height, this.selected.workspace)
     }
@@ -296,15 +298,16 @@ export class DockView implements Component, Focusable {
     return wrapped.slice(scroll, scroll + height)
   }
 
-  private groupLine(group: WorkspaceGroup, width: number): string {
+  private groupLine(group: WorkspaceGroup, width: number, selected: boolean): string {
     const collapsed = this.collapsed.has(group.cwd)
     const marker = collapsed ? '▸' : '▾'
     const current = group.current ? ` ${this.theme.accent('●')}` : ''
-    const text = ` ${this.theme.muted(marker)} ${this.theme.bold(group.label)}${current}`
-    return truncateToWidth(text, width, '…')
+    const selector = selected ? '❯ ' : ' '
+    const text = `${selector}${this.theme.muted(marker)} ${this.theme.bold(group.label)}${current}`
+    return this.highlightSelection(truncateToWidth(text, width, '…'), width, selected)
   }
 
-  private sessionLine(row: SessionRow, width: number): string {
+  private sessionLine(row: SessionRow, width: number, selected: boolean): string {
     const current = this.currentSessionId() === row.id
     const marker = current ? this.theme.accent('●') : ' '
     const title = sessionLabel(row)
@@ -319,9 +322,21 @@ export class DockView implements Component, Focusable {
     }
     if (row.lastActiveAt > 0) meta.push(formatClock(row.lastActiveAt))
     const suffix = meta.length === 0 ? '' : ` ${this.theme.muted(meta.join(' '))}`
-    const prefix = `   ${marker} `
+    const selector = selected ? '❯' : ' '
+    const prefix = ` ${selector} ${marker} `
     const label = truncateToWidth(title, Math.max(1, width - visibleWidth(prefix) - visibleWidth(suffix)), '…')
-    return truncateToWidth(`${prefix}${current ? this.theme.accent(label) : label}${suffix}`, width, '…')
+    const line = `${prefix}${current ? this.theme.accent(label) : label}${suffix}`
+    return this.highlightSelection(truncateToWidth(line, width, '…'), width, selected)
+  }
+
+  /**
+   * Selected rows invert like the app's modals; the `❯` marker keeps the
+   * selection legible on monochrome terminals where inverse is a no-op.
+   */
+  private highlightSelection(line: string, width: number, selected: boolean): string {
+    if (!selected) return line
+    const padded = `${line}${' '.repeat(Math.max(0, width - visibleWidth(line)))}`
+    return this.theme.inverse(padded)
   }
 
   private subagentLine(row: SubagentRow, width: number, selected: boolean): string {

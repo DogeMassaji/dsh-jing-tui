@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { CommandDescriptor, CommandExecution, CommandRuntime } from '@deepseek-ai/dsh-commands'
-import type { TUI } from '@earendil-works/pi-tui'
+import { stripTerminalSequences, type TUI } from '@earendil-works/pi-tui'
 import { CommandController, parseSlashCommand, type CommandHost } from '../src/dsh/commands.js'
 import { I18n } from '../src/i18n/index.js'
 import { en } from '../src/i18n/en.js'
@@ -148,4 +148,32 @@ test('failed submit restores the text and reports instead of rejecting', async (
   await pane.submit('do not lose me')
   assert.equal(pane.text, 'do not lose me')
   assert.equal(errors.length, 1)
+})
+
+test('an unfocused editor hides the fake cursor without hiding its text', () => {
+  const tui = {
+    requestRender: () => {},
+    terminal: { columns: 80, rows: 24 },
+    setFocus: () => {},
+  } as unknown as TUI
+  const pane = new EditorPane({
+    tui,
+    i18n,
+    theme,
+    commands: () => [],
+    onSubmit: async () => {},
+  })
+  pane.setText('draft while the Dock has focus')
+
+  pane.editor.focused = true
+  const focused = pane.editor.render(40).join('\n')
+  assert.match(focused, /\x1b_pi:c\x07/)
+  assert.match(focused, /\x1b_pi:fc\x07/)
+
+  // Moving focus to the Dock sets Editor.focused=false. pi-tui would keep the
+  // reverse-video fake cursor visible; the pane must strip it.
+  pane.editor.focused = false
+  const blurred = pane.editor.render(40).join('\n')
+  assert.doesNotMatch(blurred, /\x1b_pi:(?:c|fc|\/fc)\x07/)
+  assert.match(stripTerminalSequences(blurred), /draft while the Dock has focus/)
 })
