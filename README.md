@@ -99,7 +99,7 @@ fullscreen 期间宿主写入 stderr 的日志会改道到 `$DSH_HOME/logs/dsh-j
 | `Ctrl+C` | 运行中中断；空闲时退出 |
 | `Esc` | 关闭模态 |
 | `PgUp` / `PgDn` | 滚动 transcript |
-| `Ctrl+B` / `Ctrl+G` | 展开 / 收起右侧 Dock（`Ctrl+G` 为 tmux 冲突备用键） |
+| `Ctrl+B` / `Ctrl+G` | 右侧 Dock：收起时展开并聚焦；已展开但焦点在聊天时聚焦；已在 Dock 时收起（`Ctrl+G` 为 tmux 冲突备用键） |
 | `Alt+H` | `@` 补全时切换隐藏 / ignored 文件 |
 | `Tab` / `Shift+Tab` | Dock 聚焦时循环四个子界面 |
 | `←` / `→` | Dock 工作区折叠 / 展开工作区分组 |
@@ -110,7 +110,7 @@ fullscreen 期间宿主写入 stderr 的日志会改道到 `$DSH_HOME/logs/dsh-j
 
 ### 右侧 Dock
 
-- 宽终端（≥100 列）常驻；窄终端默认收起，`Ctrl+B` 以覆盖层打开。
+- 宽终端首次启动收起，`Ctrl+B` 展开并聚焦；之后按上次展开状态恢复。窄终端默认收起，`Ctrl+B` 以覆盖层打开。
 - `Tab` / `Shift+Tab` 在 `workspace → subagents → jobs → todo` 间循环；`Esc` 回聊天。
 - `workspace` 只展示「工作区 → 会话」两级树，不做文件树；会话切换失败保留当前会话。
 - 子代理、job 与 TODO 来自 DSH 服务或会话事件；服务缺失时显示空态，不影响其他面板。

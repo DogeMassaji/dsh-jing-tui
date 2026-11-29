@@ -333,11 +333,17 @@ export function groupSessions(
       cwd,
       label: workspaceLabel(cwd, home),
       current: cwd === currentCwd,
-      sessions: [...sessions].sort((a, b) => b.lastActiveAt - a.lastActiveAt),
+      // Order by creation time, not live activity: lastActiveAt is filled in by
+      // async enrichment, so recency sorting made rows jump while the Dock was
+      // being read. createdAt is fixed for the life of a session.
+      sessions: [...sessions].sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id)),
     }))
     .sort((a, b) => {
       if (a.current !== b.current) return a.current ? -1 : 1
-      return (b.sessions[0]?.lastActiveAt ?? 0) - (a.sessions[0]?.lastActiveAt ?? 0)
+      return (
+        (b.sessions[0]?.createdAt ?? 0) - (a.sessions[0]?.createdAt ?? 0) ||
+        a.cwd.localeCompare(b.cwd)
+      )
     })
 }
 

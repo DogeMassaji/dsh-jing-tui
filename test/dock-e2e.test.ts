@@ -147,7 +147,7 @@ async function harness(columns: number, rows: number): Promise<Harness> {
     runtime,
     i18n: new I18n(en),
     theme: createTheme('256color'),
-    preferences: new MemoryPreferencesStore({ expanded: true, width: 32, panel: 'workspace' }),
+    preferences: new MemoryPreferencesStore({ expanded: false, width: 32, panel: 'workspace' }),
     onExit: () => {},
   })
   await app.start()
@@ -165,15 +165,10 @@ async function harness(columns: number, rows: number): Promise<Harness> {
   }
 }
 
-test('wide terminal: Ctrl+B toggles the Dock, focus is isolated, Tab cycles panels and Esc returns', async () => {
+test('wide terminal: Ctrl+B opens, focuses and only then closes the Dock', async () => {
   const { app, tui, terminal, registry, query, screen } = await harness(120, 40)
-  assert.match(screen(), /agents/)
-  assert.ok(query.reads > 0)
-  assert.match(screen(), /fix tool border|No sessions|title session-test/i)
-
-  terminal.input('\x02')
-  tui.renderNow(true)
   assert.doesNotMatch(screen(), /\bagents\b/)
+  assert.equal(query.reads, 0)
 
   terminal.input('\x02')
   await tick(20)
@@ -181,6 +176,30 @@ test('wide terminal: Ctrl+B toggles the Dock, focus is isolated, Tab cycles pane
   assert.match(screen(), /\bagents\b/)
   assert.match(screen(), /Esc back/)
   assert.ok(query.reads > 0)
+
+  // Esc returns to the composer without closing the Dock.
+  terminal.input('\u001b')
+  tui.renderNow(true)
+  assert.match(screen(), /Ctrl\+J newline/)
+  assert.match(screen(), /\bagents\b/)
+
+  // Ctrl+B with the Dock already visible but unfocused must focus it, not close it.
+  terminal.input('\x02')
+  await tick(20)
+  tui.renderNow(true)
+  assert.match(screen(), /\bagents\b/)
+  assert.match(screen(), /Esc back/)
+
+  // A second Ctrl+B, now from the Dock, closes it.
+  terminal.input('\x02')
+  tui.renderNow(true)
+  assert.doesNotMatch(screen(), /\bagents\b/)
+
+  // Reopen for the remaining interactions.
+  terminal.input('\x02')
+  await tick(20)
+  tui.renderNow(true)
+  assert.match(screen(), /Esc back/)
   terminal.input('x')
   terminal.input('\r')
   await tick()
@@ -202,10 +221,6 @@ test('wide terminal: Ctrl+B toggles the Dock, focus is isolated, Tab cycles pane
   terminal.input('\r')
   await tick()
   assert.equal(registry.agent?.followups.length, 1)
-
-  terminal.input('\x02')
-  tui.renderNow(true)
-  assert.doesNotMatch(screen(), /\bagents\b/)
   await app.quit(0)
 })
 
@@ -235,6 +250,10 @@ test('narrow terminal: the Dock starts collapsed, opens as an overlay and keeps 
   assert.equal(registry.agent?.followups.length, 1)
   assert.match(screen(), /\bagents\b/)
 
+  // The overlay is still open; the first Ctrl+B focuses it, the second closes it.
+  terminal.input('\x02')
+  tui.renderNow(true)
+  assert.match(screen(), /Esc back/)
   terminal.input('\x02')
   tui.renderNow(true)
   assert.doesNotMatch(screen(), /\bagents\b/)
@@ -290,13 +309,14 @@ test('/model applies a selection, /rename calls the title service, /resume switc
 
 test('resize collapses the inline Dock, reopens it as an overlay and restores it on a wide terminal', async () => {
   const { app, tui, terminal, screen } = await harness(120, 40)
-  assert.match(screen(), /\bagents\b/)
+  assert.doesNotMatch(screen(), /\bagents\b/)
 
   terminal.resize(80, 24)
   tui.renderNow(true)
   assert.doesNotMatch(screen(), /\bagents\b/)
 
   terminal.input('\x02')
+  await tick(20)
   tui.renderNow(true)
   assert.match(screen(), /\bagents\b/)
 
@@ -312,6 +332,10 @@ test('resize collapses the inline Dock, reopens it as an overlay and restores it
   tui.renderNow(true)
   assert.match(screen(), /\bagents\b/)
 
+  // The resize leaves focus in the composer; focus first, then close.
+  terminal.input('\x02')
+  tui.renderNow(true)
+  assert.match(screen(), /Esc back/)
   terminal.input('\x02')
   tui.renderNow(true)
   assert.doesNotMatch(screen(), /\bagents\b/)
@@ -366,14 +390,12 @@ test('a model switch during a running turn is marked as next-request and empty r
   await app.quit(0)
 })
 
-test('an overlay opened in a narrow terminal becomes the visible inline Dock when widened after closing it', async () => {
+test('an overlay opened in a narrow terminal becomes the visible inline Dock when widened', async () => {
   const { app, tui, terminal, registry, screen } = await harness(120, 40)
-  terminal.input('\x02')
+  terminal.resize(80, 24)
   tui.renderNow(true)
   assert.doesNotMatch(screen(), /\bagents\b/)
 
-  terminal.resize(80, 24)
-  tui.renderNow(true)
   terminal.input('\x02')
   await tick(20)
   tui.renderNow(true)
@@ -434,14 +456,14 @@ test('focus moving to the editor from a mouse-style setFocus resynchronizes Dock
   tui.renderNow(true)
   terminal.input('\x02')
   tui.renderNow(true)
-  terminal.input('\x02')
-  tui.renderNow(true)
   assert.match(screen(), /Esc back/)
+  assert.match(screen(), /\bagents\b/)
 
   const editor = (app as unknown as { editor: { editor: unknown } }).editor.editor
   tui.setFocus(editor as never)
   tui.renderNow(true)
   assert.match(screen(), /Ctrl\+J newline/)
+  assert.match(screen(), /\bagents\b/)
   terminal.input('\x14')
   tui.renderNow(true)
   assert.match(screen(), /consider this/)

@@ -210,6 +210,30 @@ test('mouse clicks focus the Dock and select a tab', () => {
   assert.equal(dock.currentPanel, 'subagents')
 })
 
+test('mouse clicks select a workspace row so the highlight follows the pointer', () => {
+  const opened: string[] = []
+  const dock = view({ onSelectSession: (row) => opened.push(row.id) })
+  dock.render(32)
+  const click = {
+    type: 'click' as const,
+    button: 'left' as const,
+    x: 4,
+    y: 3,
+    screenX: 4,
+    screenY: 3,
+    width: 32,
+    height: 24,
+    shift: false,
+    alt: false,
+    ctrl: false,
+  }
+  assert.equal(dock.handleMouse(click)?.handled, true)
+  // Body row 3 is the second session (group, s1, s2).
+  dock.handleInput('\r')
+  assert.deepEqual(opened, ['s2'])
+  assert.match(plain(dock.render(32)), /❯ .*stream revisions/)
+})
+
 test('overlay wrapper forwards focus and input to the same Dock state', () => {
   const dock = view()
   const overlay = new DockOverlay(dock)

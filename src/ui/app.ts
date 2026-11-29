@@ -737,8 +737,17 @@ export class App {
   }
 
   private toggleDock(): void {
-    if (this.isDockActive()) this.closeDock()
-    else this.openDock()
+    if (!this.isDockActive()) {
+      this.openDock()
+      return
+    }
+    // An open Dock whose focus is in the composer is one Ctrl+B away from
+    // being usable; only a second press (from the Dock) closes it.
+    if (!this.isDockFocused()) {
+      this.focusDock()
+      return
+    }
+    this.closeDock()
   }
 
   private openDock(): void {
@@ -751,7 +760,7 @@ export class App {
       this.overlayOpen = true
       this.focusDock()
     }
-    this.tui.requestRender()
+    this.tui.requestRender(true)
   }
 
   private closeDock(): void {
@@ -764,7 +773,7 @@ export class App {
     }
     this.dockView.focused = false
     this.focusChat()
-    this.tui.requestRender()
+    this.tui.requestRender(true)
   }
 
   private focusDock(): void {
@@ -819,8 +828,12 @@ export class App {
   }
 
   private hideDockOverlay(): void {
-    this.dockOverlay?.handle.hide()
+    if (this.dockOverlay === undefined) return
+    this.dockOverlay.handle.hide()
     this.dockOverlay = undefined
+    // A hidden overlay can leave one stale composited row behind on some
+    // terminals; force a full frame so the next render starts clean.
+    this.tui.requestRender(true)
   }
 
   private attachResize(): void {
@@ -871,7 +884,7 @@ export class App {
         void this.dockController.refreshSessions()
       }
     }
-    this.tui.requestRender()
+    this.tui.requestRender(true)
   }
 
   private savePreferences(): void {

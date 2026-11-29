@@ -291,12 +291,7 @@ export class DockController {
         ...(job.progress === undefined ? {} : { progress: job.progress }),
         ...(job.detail === undefined ? {} : { detail: job.detail }),
       }))
-      .sort((a, b) => {
-        const runningA = a.status === 'running' || a.status === 'stopping'
-        const runningB = b.status === 'running' || b.status === 'stopping'
-        if (runningA !== runningB) return runningA ? -1 : 1
-        return b.startedAt - a.startedAt
-      })
+      .sort((a, b) => b.startedAt - a.startedAt)
   }
 
   private rebuild(): void {

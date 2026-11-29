@@ -172,9 +172,30 @@ export class DockView implements Component, Focusable {
     if (event.y === 0) {
       const index = this.tabIndexAt(event.x)
       if (index !== undefined) this.setPanel(PANELS[index] as DockPanel)
-      return { handled: true, focus: true }
+      return { handled: true, focus: true, ...(event.type === 'press' ? { capture: true } : {}) }
     }
-    return { handled: true, focus: true }
+    if (this.detail === undefined) {
+      const index = this.rowAt(event.y)
+      if (index !== undefined) this.selectIndex(index)
+    }
+    return { handled: true, focus: true, ...(event.type === 'press' ? { capture: true } : {}) }
+  }
+
+  private rowAt(y: number): number | undefined {
+    if (y < 1) return undefined
+    const index = this.scroll[this.panel] + y - 1
+    const length =
+      this.panel === 'workspace'
+        ? this.workspaceItems().length
+        : this.panel === 'todo'
+          ? this.data.todos.length
+          : this.data[this.panel].length
+    return index >= 0 && index < length ? index : undefined
+  }
+
+  private selectIndex(index: number): void {
+    if (this.panel === 'workspace') this.selected.workspace = index
+    else this.selected[this.panel] = index
   }
 
   render(width: number): readonly string[] {

@@ -29,10 +29,11 @@ test('dock preferences clamp width and fall back to safe defaults', () => {
     panel: 'todo',
   })
   assert.deepEqual(sanitizePreferences({ expanded: 'yes', width: -1, panel: 'bogus' }), {
-    expanded: true,
+    expanded: false,
     width: 24,
     panel: 'workspace',
   })
+  assert.equal(DEFAULT_DOCK_PREFERENCES.expanded, false)
 })
 
 test('memory preferences store round-trips a sanitized value', () => {

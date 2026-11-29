@@ -15,7 +15,7 @@ export interface PreferencesStore {
 }
 
 export const DEFAULT_DOCK_PREFERENCES: DockPreferences = {
-  expanded: true,
+  expanded: false,
   width: 32,
   panel: 'workspace',
 }

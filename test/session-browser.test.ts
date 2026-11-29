@@ -142,15 +142,23 @@ test('filters by cwd, all workspaces, title and first message', () => {
 
 test('groups sessions with the current workspace first and shortens home paths', () => {
   const rows = [
-    { id: 'old', cwd: '/w/b', createdAt: 1, lastActiveAt: 10, turns: 1, live: false, enriched: true },
+    { id: 'old', cwd: '/w/b', createdAt: 1, lastActiveAt: 30, turns: 1, live: false, enriched: true },
     { id: 'current', cwd: '/home/me/project', createdAt: 2, lastActiveAt: 20, turns: 1, live: false, enriched: true },
-    { id: 'new', cwd: '/w/b', createdAt: 3, lastActiveAt: 30, turns: 1, live: false, enriched: true },
+    { id: 'new', cwd: '/w/b', createdAt: 3, lastActiveAt: 10, turns: 1, live: false, enriched: true },
   ]
   const groups = groupSessions(rows, '/home/me/project', '/home/me')
   assert.equal(groups[0]?.current, true)
   assert.equal(groups[0]?.label, '~/project')
+  // createdAt, not lastActiveAt: enrichment updates recency after headers are
+  // shown, and the list must not jump while the user is reading it.
   assert.deepEqual(groups[1]?.sessions.map((row) => row.id), ['new', 'old'])
   assert.equal(workspaceLabel('/home/me/project', '/home/me'), '~/project')
+
+  const enriched = rows.map((row) => ({ ...row, lastActiveAt: row.lastActiveAt + (row.id === 'new' ? 100 : 0) }))
+  assert.deepEqual(groupSessions(enriched, '/home/me/project', '/home/me')[1]?.sessions.map((row) => row.id), [
+    'new',
+    'old',
+  ])
 })
 
 test('summarizes raw events without trusting malformed payloads', () => {
