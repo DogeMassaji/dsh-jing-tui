@@ -261,7 +261,10 @@ export class App {
     } finally {
       this.removeInputListener()
       this.detachResize()
-      this.tui.stop()
+      // Leaving the alternate screen is enough; pi-tui's default stop also
+      // paints the TUI document onto the shell's main screen, which leaves the
+      // Dock and status bar behind after exit.
+      this.tui.stop({ preserveScreen: true })
       this.options.onExit(code)
     }
   }
@@ -285,7 +288,7 @@ export class App {
     } finally {
       this.removeInputListener()
       this.detachResize()
-      this.tui.stop()
+      this.tui.stop({ preserveScreen: true })
     }
   }
 

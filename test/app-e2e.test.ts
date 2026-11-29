@@ -134,6 +134,10 @@ test('app boots, streams, shows cards, resolves approval, cancels and restores t
   assert.equal(exitCode, 0)
   assert.equal(terminal.stopped, true)
   assert.match(terminal.output, /\u001b\[\?1049l/)
+  // Exiting must restore the shell screen instead of repainting the transcript
+  // and Dock onto the main screen.
+  const afterAltScreen = terminal.output.slice(terminal.output.lastIndexOf('\u001b[?1049l'))
+  assert.doesNotMatch(afterAltScreen, /Assistant|dsh-jing-tui|workspace/)
 })
 
 test('a failed /new keeps the live session usable', async () => {
