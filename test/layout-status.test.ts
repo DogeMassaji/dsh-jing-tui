@@ -77,3 +77,49 @@ test('layout composes transcript, editor, hint and status', () => {
   assert.match(rendered, /HINT/)
   assert.match(rendered, /STATUS/)
 })
+
+test('dock modal replaces the editor and hint bar while keeping status', () => {
+  const layout = createLayout({
+    transcript: text('TRANSCRIPT'),
+    editor: text('EDITOR'),
+    hintBar: text('HINT'),
+    statusBar: text('STATUS'),
+  })
+  const lines = (): string[] => layout.render(80).map(plain)
+  assert.equal(layout.modal, undefined)
+
+  const modal: Component = {
+    render: () => ['╭─ dock modal ─╮', '│ choice      │', '╰─────────────╯'],
+    invalidate: () => {},
+  }
+  layout.setModal(modal)
+  assert.equal(layout.modal, modal)
+  const open = lines()
+  const openText = open.join('\n')
+  assert.match(openText, /dock modal/)
+  assert.doesNotMatch(openText, /EDITOR|HINT/)
+  assert.match(openText, /TRANSCRIPT/)
+  assert.equal(open.at(-1), 'STATUS')
+
+  layout.setModal(undefined)
+  const closed = lines().join('\n')
+  assert.match(closed, /EDITOR/)
+  assert.match(closed, /HINT/)
+  assert.doesNotMatch(closed, /dock modal/)
+})
+
+test('dock modal stays width-bounded at 80 and 120 columns', () => {
+  const layout = createLayout({
+    transcript: text('TRANSCRIPT'),
+    editor: text('EDITOR'),
+    hintBar: text('HINT'),
+    statusBar: text('STATUS'),
+  })
+  layout.setModal({
+    render: (width) => [`MODAL ${width}`, 'x'.repeat(width)],
+    invalidate: () => {},
+  })
+  for (const width of [80, 120]) {
+    for (const line of layout.render(width)) assert.ok(visibleWidth(line) <= width)
+  }
+})

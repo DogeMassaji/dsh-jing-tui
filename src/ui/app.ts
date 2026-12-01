@@ -1,6 +1,7 @@
 import {
   isKeyRelease,
   matchesKey,
+  type Component,
   type OverlayHandle,
   type Terminal,
   type TuiInputListenerResult,
@@ -28,7 +29,6 @@ import { EditorPane } from './editor-pane.js'
 import { HintBar } from './hint-bar.js'
 import { createLayout } from './layout.js'
 import { ApprovalModal, QuestionModal } from './modal.js'
-import { ConfirmModal } from './confirm-modal.js'
 import { ModelModal } from './model-modal.js'
 import { ResumeModal } from './resume-modal.js'
 import { StatusBar } from './status-bar.js'
@@ -51,6 +51,11 @@ export interface AppOptions {
 
 interface ActiveOverlay {
   handle: OverlayHandle
+  cancel: () => void
+}
+
+interface ActiveDockModal {
+  component: Component
   cancel: () => void
 }
 
@@ -80,6 +85,7 @@ export class App {
   private questionBroker: QuestionBroker | undefined
   private commands: CommandController | undefined
   private activeOverlay: ActiveOverlay | undefined
+  private activeDockModal: ActiveDockModal | undefined
   private transcriptState: TranscriptState | undefined
   private mergedState: TranscriptState | undefined
   private localEntries: TranscriptEntry[] = []
@@ -170,6 +176,7 @@ export class App {
     this.quitting = true
     this.stopStatusTimer()
     this.closeOverlay()
+    this.cancelDockModal()
     this.editor.setDisabled(true)
     try {
       await this.adapter?.shutdown()
@@ -193,6 +200,7 @@ export class App {
     this.quitting = true
     this.stopStatusTimer()
     this.closeOverlay()
+    this.cancelDockModal()
     this.editor.setDisabled(true)
     try {
       await this.adapter?.shutdown()
@@ -332,42 +340,12 @@ export class App {
     }
   }
 
-  private async requestSessionSwitch(row: SessionRow): Promise<void> {
-    if (this.isRunning()) {
-      this.showSwitchConfirmation(row)
-      return
-    }
-    await this.switchSession(row.id)
+  private requestSessionSwitch(row: SessionRow): Promise<void> {
+    return this.switchSession(row.id)
   }
 
   private async requestNewSession(): Promise<void> {
-    if (this.isRunning()) {
-      this.showSwitchConfirmation(undefined)
-      return
-    }
     void this.switchSession()
-  }
-
-  private showSwitchConfirmation(row: SessionRow | undefined): void {
-    this.closeOverlay()
-    this.editor.setDisabled(true)
-    let done = false
-    const finish = (confirmed: boolean): void => {
-      if (done) return
-      done = true
-      this.finishOverlay()
-      if (confirmed) void this.switchSession(row?.id)
-    }
-    const modal = new ConfirmModal({
-      title: this.i18n.t('modal.confirm.title'),
-      message: this.i18n.t('modal.confirm.running'),
-      hint: this.i18n.t('modal.confirm.hint'),
-      i18n: this.i18n,
-      theme: this.theme,
-      onConfirm: () => finish(true),
-      onCancel: () => finish(false),
-    })
-    this.activeOverlay = { handle: this.showOverlay(modal, 60), cancel: () => modal.handleInput('\u001b') }
   }
 
   private async submit(text: string): Promise<void> {
@@ -392,6 +370,14 @@ export class App {
       if (matchesKey(data, 'escape')) return undefined
       if (matchesKey(data, 'ctrl+c')) {
         this.activeOverlay.cancel()
+        return { consume: true }
+      }
+      return undefined
+    }
+
+    if (this.activeDockModal !== undefined) {
+      if (matchesKey(data, 'ctrl+c')) {
+        this.activeDockModal.cancel()
         return { consume: true }
       }
       return undefined
@@ -491,13 +477,41 @@ export class App {
     const active = this.activeOverlay
     this.activeOverlay = undefined
     active?.handle.hide()
-    this.editor.setDisabled(false)
-    this.focusChat()
+    if (this.activeDockModal === undefined) {
+      this.editor.setDisabled(false)
+      this.focusChat()
+    } else {
+      this.tui.setFocus(this.activeDockModal.component)
+    }
     this.tui.requestRender()
   }
 
   private closeOverlay(): void {
     this.activeOverlay?.cancel()
+  }
+
+  private openDockModal(component: Component, cancel: () => void): void {
+    this.cancelDockModal()
+    this.activeDockModal = { component, cancel }
+    this.editor.setDisabled(true)
+    this.root.setModal(component)
+    this.tui.setFocus(component)
+    this.tui.requestRender(true)
+  }
+
+  private finishDockModal(): void {
+    if (this.activeDockModal === undefined) return
+    this.activeDockModal = undefined
+    this.root.setModal(undefined)
+    if (this.activeOverlay === undefined) {
+      this.editor.setDisabled(false)
+      this.focusChat()
+    }
+    this.tui.requestRender(true)
+  }
+
+  private cancelDockModal(): void {
+    this.activeDockModal?.cancel()
   }
 
   private refreshTranscript(): void {
@@ -568,13 +582,11 @@ export class App {
     }
     const adapter = this.adapter
     if (adapter === undefined) return
-    this.closeOverlay()
-    this.editor.setDisabled(true)
     let done = false
     const finish = (choice: ModelChoice, selection: ModelSelectionChoice): void => {
       if (done) return
       done = true
-      this.finishOverlay()
+      this.finishDockModal()
       const running = this.isRunning()
       try {
         applyModelSelection(adapter.agent, selection)
@@ -586,7 +598,7 @@ export class App {
     const cancel = (): void => {
       if (done) return
       done = true
-      this.finishOverlay()
+      this.finishDockModal()
     }
     const current = currentSelection(adapter.agent)
     const modal = new ModelModal({
@@ -595,11 +607,11 @@ export class App {
       i18n: this.i18n,
       theme: this.theme,
       available: true,
-      maxVisible: this.choiceWindowSize(),
+      maxVisible: () => this.dockWindowSize(),
       onApply: finish,
       onCancel: cancel,
     })
-    this.activeOverlay = { handle: this.showOverlay(modal, 72), cancel: () => modal.handleInput('\u001b') }
+    this.openDockModal(modal, () => modal.handleInput('\u001b'))
     void this.modelCatalog
       .list()
       .then((rows) => {
@@ -643,13 +655,10 @@ export class App {
       this.pushNotice('warn', 'error.noSessionQuery')
       return
     }
-    this.closeOverlay()
-    this.editor.setDisabled(true)
 
     const browser = this.sessionBrowser
     if (browser === undefined) {
       this.pushNotice('warn', 'error.noSessionQuery')
-      this.focusChat()
       return
     }
     browser.setCwd(this.currentCwd)
@@ -659,7 +668,7 @@ export class App {
       if (done) return
       done = true
       unsubscribe()
-      this.finishOverlay()
+      this.finishDockModal()
       if (selected !== undefined) void this.requestSessionSwitch(selected)
     }
     const modal = new ResumeModal({
@@ -669,11 +678,12 @@ export class App {
       ...(this.adapter === undefined ? {} : { currentSessionId: this.adapter.sessionId }),
       i18n: this.i18n,
       theme: this.theme,
-      maxVisible: this.choiceWindowSize(),
+      maxVisible: () => this.dockWindowSize(),
       onSelect: (row) => finish(row),
       onCancel: () => finish(undefined),
     })
     unsubscribe = browser.subscribe((rows) => {
+      if (done || this.quitting) return
       modal.setRows(rows)
       modal.setError(
         browser.hasError
@@ -682,17 +692,21 @@ export class App {
       )
       this.tui.requestRender()
     })
-    this.activeOverlay = { handle: this.showOverlay(modal, 80), cancel: () => modal.handleInput('\u001b') }
+    this.openDockModal(modal, () => modal.handleInput('\u001b'))
     await browser.load()
   }
 
   /**
-   * Each resume row uses two lines (label + meta), so the window must leave
-   * room for the modal frame, the search line and the hint.
+   * Each picker row uses two lines. The modal replaces the editor and hint bar
+   * in the dock, so the budget must cover the worst-case frame (2 rows plus
+   * search, scope, two blank lines, pager and hint = 8) and still leave the
+   * status bar plus one transcript row. Re-evaluated on each render so a
+   * resize reflows instead of clipping the modal's bottom border.
    */
-  private choiceWindowSize(): number {
-    const overlayHeight = Math.max(8, this.options.terminal.rows - 4)
-    return Math.max(1, Math.min(12, Math.floor((overlayHeight - 7) / 2)))
+  private dockWindowSize(): number {
+    const chromeRows = 8
+    const reservedRows = 2
+    return Math.max(1, Math.min(12, Math.floor((this.options.terminal.rows - chromeRows - reservedRows) / 2)))
   }
 
   private pushNotice(

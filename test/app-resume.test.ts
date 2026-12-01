@@ -91,7 +91,7 @@ interface Harness {
   screen: () => string
 }
 
-async function harness(columns: number, rows: number): Promise<Harness> {
+async function harness(columns: number, rows: number, extraSessions = 0): Promise<Harness> {
   const terminal = new FakeTerminal()
   terminal.columns = columns
   terminal.rows = rows
@@ -100,6 +100,11 @@ async function harness(columns: number, rows: number): Promise<Harness> {
   const query = new FakeQuery([
     { id: 'session-test', createdAt: 1, cwd: '/tmp/project' },
     { id: 'older', createdAt: 2, cwd: '/tmp/project' },
+    ...Array.from({ length: extraSessions }, (_, index) => ({
+      id: `extra-${index}`,
+      createdAt: 100 + index,
+      cwd: '/tmp/project',
+    })),
   ])
   const renamed: Array<{ session: unknown; title: string }> = []
   const runtime = new DshRuntime({
@@ -172,8 +177,16 @@ test('/model applies a selection, /rename calls the title service, /resume switc
   tui.renderNow(true)
   assert.match(screen(), /Model and reasoning/)
   assert.match(screen(), /p\/m1/)
+  // The picker lives in the dock: the editor/hint slot is replaced, while the
+  // status bar stays at the bottom of the frame.
+  assert.doesNotMatch(screen(), /Ctrl\+J newline/)
+  const modelLines = tui.getScreenLines().map((line) => stripTerminalSequences(line))
+  const modelTitleLine = modelLines.findIndex((line) => line.includes('Model and reasoning'))
+  assert.ok(modelTitleLine >= 0 && modelTitleLine < modelLines.length - 1)
+  assert.match(modelLines.at(-1) ?? '', /dsh-jing-tui/)
   terminal.input('\r')
   await tick(20)
+  assert.match(screen(), /Ctrl\+J newline/)
   assert.deepEqual(registry.agent?.selections, [{ provider: 'p', model: 'm1', reasoningEffort: 'low' }])
 
   terminal.input('/rename New title')
@@ -216,33 +229,132 @@ test('resize keeps every frame bounded and leaves the composer usable', async ()
   await app.quit(0)
 })
 
-test('switching sessions while running asks for confirmation and keeps the current one on cancel', async () => {
-  const { app, tui, terminal, registry, screen } = await harness(80, 24)
-  registry.agent.status = 'running'
+test('an approval overlay returns focus to the dock modal that was open', async () => {
+  const { app, tui, terminal, registry, screen } = await harness(120, 40)
 
-  terminal.input('/resume')
+  terminal.input('/model')
   terminal.input('\r')
   await tick(50)
-  terminal.input('\r')
-  await tick(30)
   tui.renderNow(true)
-  assert.match(screen(), /Session is running/)
-  assert.deepEqual(registry.resumed, [])
+  assert.match(screen(), /Model and reasoning/)
+
+  const agent = registry.agent
+  assert.ok(agent !== undefined)
+  const approval = agent.emitApproval({
+    agent: agent.asAgent(),
+    toolName: 'bash',
+    reason: 'run tests',
+  } as never)
+  await tick(20)
+  tui.renderNow(true)
+  assert.match(screen(), /Confirmation needed/)
+
+  terminal.input('\r')
+  assert.equal(await approval, 'allowed-once')
+  await tick(20)
+  tui.renderNow(true)
+  assert.match(screen(), /Model and reasoning/)
+  assert.doesNotMatch(screen(), /Confirmation needed/)
 
   terminal.input('\u001b')
   await tick(20)
-  assert.deepEqual(registry.resumed, [])
+  tui.renderNow(true)
+  assert.doesNotMatch(screen(), /Model and reasoning/)
+  assert.match(screen(), /Ctrl\+J newline/)
+  await app.quit(0)
+})
+
+test('/model and /resume dock modals close with Esc and Ctrl+C and restore input', async () => {
+  const { app, tui, terminal, registry, screen } = await harness(80, 24)
+
+  terminal.input('/model')
+  terminal.input('\r')
+  await tick(50)
+  tui.renderNow(true)
+  assert.match(screen(), /Model and reasoning/)
+  assert.doesNotMatch(screen(), /Ctrl\+J newline/)
+  terminal.input('\u001b')
+  await tick(20)
+  tui.renderNow(true)
+  assert.doesNotMatch(screen(), /Model and reasoning/)
+  assert.match(screen(), /Ctrl\+J newline/)
+
+  terminal.input('/resume')
+  terminal.input('\r')
+  await tick(50)
+  tui.renderNow(true)
+  assert.match(screen(), /Resume session/)
+  assert.doesNotMatch(screen(), /Ctrl\+J newline/)
+  terminal.input('\u0003')
+  await tick(20)
+  tui.renderNow(true)
+  assert.doesNotMatch(screen(), /Resume session/)
+  assert.match(screen(), /Ctrl\+J newline/)
+
+  terminal.input('still here')
+  terminal.input('\r')
+  await tick(20)
+  const message = registry.agent?.followups.at(-1)
+  const text = message?.content.find((block) => block.type === 'text')
+  assert.equal(text?.type === 'text' ? text.text : '', 'still here')
+  await app.quit(0)
+})
+
+test('switching sessions while running interrupts the old turn without a confirmation dialog', async () => {
+  const { app, tui, terminal, registry, screen } = await harness(80, 24)
+  registry.agent.status = 'running'
+  const previous = registry.agent
 
   terminal.input('/resume')
   terminal.input('\r')
   await tick(50)
   terminal.input('\r')
-  await tick(30)
+  await tick(100)
   tui.renderNow(true)
-  assert.match(screen(), /Session is running/)
+  assert.deepEqual(registry.resumed, ['older'])
+  assert.equal(previous.cancels.length, 1)
+  assert.doesNotMatch(screen(), /Session is running/)
+  await app.quit(0)
+})
+
+test('a dock modal reflows after a resize instead of clipping its bottom border', async () => {
+  const { app, tui, terminal, screen } = await harness(120, 40, 10)
+  terminal.input('/resume')
   terminal.input('\r')
   await tick(80)
-  assert.deepEqual(registry.resumed, ['older'])
+  tui.renderNow(true)
+  assert.match(screen(), /Resume session/)
+  assert.match(screen(), /╰/)
+
+  terminal.resize(80, 24)
+  tui.renderNow(true)
+  const lines = tui.getScreenLines()
+  assert.match(screen(), /╰/)
+  assert.match(screen(), /Esc cancel/)
+  assert.match(stripTerminalSequences(lines.at(-1) ?? ''), /dsh-jing-tui/)
+  for (const line of lines) assert.ok(stripTerminalSequences(line).length <= 80)
+  await app.quit(0)
+})
+
+test('running /new starts a session without a confirmation dialog', async () => {
+  const { app, tui, terminal, registry, screen } = await harness(80, 24)
+  registry.agent.status = 'running'
+  const previous = registry.agent
+
+  terminal.input('/new')
+  terminal.input('\r')
+  await tick(100)
+  tui.renderNow(true)
+  assert.notEqual(registry.agent, previous)
+  assert.equal(previous.cancels.length, 1)
+  assert.doesNotMatch(screen(), /Session is running/)
+
+  terminal.input('after new')
+  terminal.input('\r')
+  await tick(20)
+  const message = registry.agent?.followups.at(-1)
+  const text = message?.content.find((block) => block.type === 'text')
+  assert.equal(text?.type === 'text' ? text.text : '', 'after new')
   await app.quit(0)
 })
 

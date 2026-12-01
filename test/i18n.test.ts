@@ -37,7 +37,6 @@ test('english catalog contains the full v0.1.0-dev.1 UI surface', () => {
     'modal.resume.scope.all',
     'modal.model.title',
     'modal.model.unavailable',
-    'modal.confirm.running',
     'command.model.description',
     'command.rename.description',
     'completion.file.unavailable',

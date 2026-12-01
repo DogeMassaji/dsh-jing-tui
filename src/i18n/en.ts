@@ -138,10 +138,6 @@ export const en = {
   'modal.model.applyFailed': 'Could not switch model: {reason}',
   'modal.model.selected': 'Model: {model}',
 
-  'modal.confirm.title': 'Session is running',
-  'modal.confirm.running': 'Switching sessions will interrupt the current turn. Continue?',
-  'modal.confirm.hint': 'Enter confirm · Esc cancel',
-
   'command.rename.description': 'Rename the current session',
   'command.model.description': 'Choose the model and reasoning effort',
   'command.rename.empty': 'A title is required.',

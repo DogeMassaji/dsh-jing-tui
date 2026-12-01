@@ -21,7 +21,8 @@ export interface ResumeModalOptions {
   theme: Theme
   scope?: SessionScope
   currentSessionId?: string
-  maxVisible?: number
+  /** Rows to render at once; a function lets the dock reflow on resize. */
+  maxVisible?: number | (() => number)
   onSelect: (row: SessionRow) => void
   onCancel: () => void
 }
@@ -40,12 +41,12 @@ export class ResumeModal implements Component, Focusable {
   private error: string | undefined
   private scope: SessionScope
   private readonly input: Input
-  private readonly maxVisible: number
+  private readonly maxVisible: number | (() => number)
 
   constructor(private readonly options: ResumeModalOptions) {
     this.rows = options.rows
     this.scope = options.scope ?? 'current-cwd'
-    this.maxVisible = Math.max(1, options.maxVisible ?? 8)
+    this.maxVisible = options.maxVisible ?? 8
     this.input = new Input({
       placeholder: options.i18n.t('modal.resume.search'),
       placeholderStyle: options.theme.muted,
@@ -53,6 +54,12 @@ export class ResumeModal implements Component, Focusable {
     this.input.focused = true
     this.filtered = this.computeFiltered()
     this.loading = options.rows.length === 0
+  }
+
+  /** Evaluated on every render so a dock resize never keeps a stale window. */
+  private rowWindow(): number {
+    const value = typeof this.maxVisible === 'function' ? this.maxVisible() : this.maxVisible
+    return Math.max(1, Math.floor(value))
   }
 
   get focused(): boolean {
@@ -98,11 +105,11 @@ export class ResumeModal implements Component, Focusable {
       return
     }
     if (matchesKey(data, 'pageUp')) {
-      this.move(-this.maxVisible)
+      this.move(-this.rowWindow())
       return
     }
     if (matchesKey(data, 'pageDown')) {
-      this.move(this.maxVisible)
+      this.move(this.rowWindow())
       return
     }
     if (matchesKey(data, 'enter')) {
@@ -139,11 +146,12 @@ export class ResumeModal implements Component, Focusable {
     } else if (this.filtered.length === 0) {
       body.push(this.options.theme.muted(this.options.i18n.t('modal.resume.noMatch')))
     } else {
+      const windowSize = this.rowWindow()
       const start = Math.max(
         0,
-        Math.min(this.selected - Math.floor(this.maxVisible / 2), this.filtered.length - this.maxVisible),
+        Math.min(this.selected - Math.floor(windowSize / 2), this.filtered.length - windowSize),
       )
-      const end = Math.min(start + this.maxVisible, this.filtered.length)
+      const end = Math.min(start + windowSize, this.filtered.length)
       for (let index = start; index < end; index += 1) {
         const row = this.filtered[index]
         if (row === undefined) continue
