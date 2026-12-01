@@ -523,7 +523,6 @@ agent.followup(message) // 新轮
 - 压缩展示：`compaction/*` 事件是否进入 transcript，v0.1.0-dev.0 可先只显示一条 notice。
 - `sessionQuery` 缺失时的降级：仅实时 + 诊断，还是允许兼容读取；不引入文件解析。
 - 计时提问：`pending` 结果的 UI 语义与后续回答入口。
-- 鼠标与 Dock：按布局设计文档后置。
 
 ---
 

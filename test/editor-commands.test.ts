@@ -163,17 +163,17 @@ test('an unfocused editor hides the fake cursor without hiding its text', () => 
     commands: () => [],
     onSubmit: async () => {},
   })
-  pane.setText('draft while the Dock has focus')
+  pane.setText('draft while the editor is blurred')
 
   pane.editor.focused = true
   const focused = pane.editor.render(40).join('\n')
   assert.match(focused, /\x1b_pi:c\x07/)
   assert.match(focused, /\x1b_pi:fc\x07/)
 
-  // Moving focus to the Dock sets Editor.focused=false. pi-tui would keep the
+  // Moving focus elsewhere sets Editor.focused=false. pi-tui would keep the
   // reverse-video fake cursor visible; the pane must strip it.
   pane.editor.focused = false
   const blurred = pane.editor.render(40).join('\n')
   assert.doesNotMatch(blurred, /\x1b_pi:(?:c|fc|\/fc)\x07/)
-  assert.match(stripTerminalSequences(blurred), /draft while the Dock has focus/)
+  assert.match(stripTerminalSequences(blurred), /draft while the editor is blurred/)
 })

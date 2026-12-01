@@ -1,11 +1,11 @@
 /**
  * Structural interfaces for the optional DSH services the TUI soft-probes.
  *
- * The concrete packages (`dsh-workspace`, `dsh-subagent`, `dsh-jobs`,
- * `dsh-api-workspace-files`) are optional parts of a deployment and are not
- * installed as dev dependencies here. The TUI only relies on the small
- * surface below, so a missing service or a changed signature degrades to an
- * empty panel instead of a build or runtime failure.
+ * The concrete packages (`dsh-workspace`, `dsh-api-workspace-files`) are
+ * optional parts of a deployment and are not installed as dev dependencies
+ * here. The TUI only relies on the small surface below, so a missing service
+ * or a changed signature degrades to an empty list or a diagnostic instead of
+ * a build or runtime failure.
  */
 
 /** Header-derived resolution context for one workspace file read. */
@@ -54,44 +54,6 @@ export interface WorkspaceFilesLike {
     signal: AbortSignal,
   ): Promise<WorkspaceFileSearchResult>
   list(scope: WorkspaceFileScope, path: string, signal: AbortSignal): Promise<WorkspaceDirectoryListing>
-}
-
-export type SubagentMode = 'one-shot' | 'continuable' | 'external' | 'unknown'
-
-export interface SubagentDescendantLike {
-  kind: 'child' | 'diagnostic'
-  id: string
-  activity: 'running' | 'inactive'
-  mode: SubagentMode
-  label?: string
-  path?: string
-  depth: number
-  parentId: string
-  createdAt?: number
-}
-
-/** Recursive catalog discovery for one subagent tree root. */
-export interface SubagentsLike {
-  listDescendants(rootSessionId: string, signal?: AbortSignal): Promise<readonly SubagentDescendantLike[]>
-}
-
-export type JobStatusLike = 'running' | 'stopping' | 'completed' | 'killed' | 'failed'
-
-export interface JobViewLike {
-  id: string
-  kind: string
-  label: string
-  owner?: string
-  status: JobStatusLike
-  progress?: string
-  detail?: string
-  startedAt: number
-  finishedAt?: number
-}
-
-/** Background job registry, scoped by the owning session id. */
-export interface JobsLike {
-  list(caller?: string): readonly JobViewLike[]
 }
 
 /** Log-backed session title service. */

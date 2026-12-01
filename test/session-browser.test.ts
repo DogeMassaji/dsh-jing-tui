@@ -3,7 +3,6 @@ import test from 'node:test'
 import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import {
   filterSessionRows,
-  groupSessions,
   SessionBrowser,
   summarizeEvents,
   workspaceLabel,
@@ -77,19 +76,16 @@ test('emits header rows before enrichment and fills title, first message, turns 
   const query = new FakeQuery(records)
   query.titles.set('s1', 'Refactor parser')
   query.sessions.set('s1', events(2, 'Read the README'))
-  const emissions: number[] = []
   const browser = new SessionBrowser({
     query: query.asQuery(),
     cwd: '/w/a',
     concurrency: 2,
-    onUpdate: (rows) => emissions.push(rows.length),
   })
 
   const initial = await browser.load()
   assert.equal(initial.length, 3)
   assert.equal(initial[0]?.id, 's1')
   assert.equal(initial[0]?.enriched, false)
-  assert.equal(emissions.length >= 1, true)
 
   await browser.settled
   const rows = browser.currentRows
@@ -132,33 +128,17 @@ test('excludes subagent sessions, respects maxSessions and survives unreadable h
 test('filters by cwd, all workspaces, title and first message', () => {
   const rows = [
     { id: '1', cwd: '/w/a', createdAt: 1, lastActiveAt: 1, turns: 1, live: false, enriched: true, title: 'Parser fix', firstUserText: 'Read README' },
-    { id: '2', cwd: '/w/b', createdAt: 2, lastActiveAt: 2, turns: 2, live: false, enriched: true, firstUserText: 'Dock design' },
+    { id: '2', cwd: '/w/b', createdAt: 2, lastActiveAt: 2, turns: 2, live: false, enriched: true, firstUserText: 'Resume design' },
   ]
   assert.deepEqual(filterSessionRows(rows, { scope: 'current-cwd', cwd: '/w/a' }).map((row) => row.id), ['1'])
   assert.deepEqual(filterSessionRows(rows, { scope: 'all', cwd: '/w/a' }).map((row) => row.id), ['1', '2'])
-  assert.deepEqual(filterSessionRows(rows, { scope: 'all', cwd: '/w/a', query: 'dock' }).map((row) => row.id), ['2'])
+  assert.deepEqual(filterSessionRows(rows, { scope: 'all', cwd: '/w/a', query: 'resume' }).map((row) => row.id), ['2'])
   assert.deepEqual(filterSessionRows(rows, { scope: 'all', cwd: '/w/a', query: 'readme' }).map((row) => row.id), ['1'])
 })
 
-test('groups sessions with the current workspace first and shortens home paths', () => {
-  const rows = [
-    { id: 'old', cwd: '/w/b', createdAt: 1, lastActiveAt: 30, turns: 1, live: false, enriched: true },
-    { id: 'current', cwd: '/home/me/project', createdAt: 2, lastActiveAt: 20, turns: 1, live: false, enriched: true },
-    { id: 'new', cwd: '/w/b', createdAt: 3, lastActiveAt: 10, turns: 1, live: false, enriched: true },
-  ]
-  const groups = groupSessions(rows, '/home/me/project', '/home/me')
-  assert.equal(groups[0]?.current, true)
-  assert.equal(groups[0]?.label, '~/project')
-  // createdAt, not lastActiveAt: enrichment updates recency after headers are
-  // shown, and the list must not jump while the user is reading it.
-  assert.deepEqual(groups[1]?.sessions.map((row) => row.id), ['new', 'old'])
+test('shortens home paths for display', () => {
   assert.equal(workspaceLabel('/home/me/project', '/home/me'), '~/project')
-
-  const enriched = rows.map((row) => ({ ...row, lastActiveAt: row.lastActiveAt + (row.id === 'new' ? 100 : 0) }))
-  assert.deepEqual(groupSessions(enriched, '/home/me/project', '/home/me')[1]?.sessions.map((row) => row.id), [
-    'new',
-    'old',
-  ])
+  assert.equal(workspaceLabel('/tmp/project', '/home/me'), '/tmp/project')
 })
 
 test('summarizes raw events without trusting malformed payloads', () => {
@@ -180,7 +160,7 @@ test('200 sessions produce a usable first batch and search within the workbench 
   )
   const query = new FakeQuery(records)
   for (let index = 0; index < 200; index += 1) {
-    query.titles.set(`s${index}`, index % 2 === 0 ? `Parser task ${index}` : `Dock task ${index}`)
+    query.titles.set(`s${index}`, index % 2 === 0 ? `Parser task ${index}` : `Resume task ${index}`)
     query.sessions.set(`s${index}`, events(1, `first message ${index}`, 'm'))
   }
   const browser = new SessionBrowser({ query: query.asQuery(), cwd: '/w/a', concurrency: 8 })
@@ -194,7 +174,7 @@ test('200 sessions produce a usable first batch and search within the workbench 
   assert.equal(browser.currentRows.filter((row) => row.enriched).length, 200)
 
   const searchStarted = performance.now()
-  const hits = filterSessionRows(browser.currentRows, { scope: 'all', cwd: '/w/a', query: 'dock task 19' })
+  const hits = filterSessionRows(browser.currentRows, { scope: 'all', cwd: '/w/a', query: 'resume task 19' })
   const searchMs = performance.now() - searchStarted
   assert.ok(hits.length >= 1)
   assert.ok(searchMs < 200, `search took ${searchMs.toFixed(0)}ms`)
@@ -215,4 +195,21 @@ test('reports a corpus failure instead of pretending the workspace is empty', as
   assert.equal(browser.error, 'storage offline')
   assert.deepEqual(browser.currentRows, [])
   browser.dispose()
+})
+
+test('subscribe emits the current rows and stops after unsubscribe', async () => {
+  const query = new FakeQuery([record('s1', 1)])
+  const browser = new SessionBrowser({ query: query.asQuery(), cwd: '/w/a' })
+  const seen: number[] = []
+  const unsubscribe = browser.subscribe((rows) => seen.push(rows.length))
+  assert.deepEqual(seen, [0])
+  await browser.load()
+  await browser.settled
+  assert.ok(seen.includes(1))
+
+  unsubscribe()
+  const emitted = seen.length
+  await browser.load()
+  await browser.settled
+  assert.equal(seen.length, emitted)
 })

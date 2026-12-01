@@ -16,13 +16,6 @@ export interface SessionRow {
   model?: string
 }
 
-export interface WorkspaceGroup {
-  cwd: string
-  label: string
-  current: boolean
-  sessions: readonly SessionRow[]
-}
-
 export interface SessionFilter {
   scope: SessionScope
   cwd: string
@@ -38,7 +31,6 @@ export interface SessionBrowserOptions {
   /** Concurrent history reads while enriching. */
   concurrency?: number
   now?: () => number
-  onUpdate?: (rows: readonly SessionRow[]) => void
 }
 
 interface Enrichment {
@@ -49,7 +41,7 @@ interface Enrichment {
 }
 
 /**
- * Loads the session corpus for the Dock and `/resume`.
+ * Loads the session corpus for `/resume`.
  *
  * The first emission contains headers only, so the list is usable before any
  * history reads finish. Titles are folded in one batch; first message, turns,
@@ -90,7 +82,7 @@ export class SessionBrowser {
     return this.errorText
   }
 
-  /** Observe every row emission (Dock and `/resume` share one corpus). */
+  /** Observe every row emission. */
   subscribe(listener: (rows: readonly SessionRow[]) => void): () => void {
     this.listeners.add(listener)
     listener(this.rows)
@@ -232,11 +224,6 @@ export class SessionBrowser {
 
   private emit(): void {
     if (this.disposed) return
-    try {
-      this.options.onUpdate?.(this.rows)
-    } catch {
-      // A broken consumer must not stop the corpus refresh.
-    }
     for (const listener of this.listeners) {
       try {
         listener(this.rows)
@@ -305,7 +292,7 @@ export function summarizeEvents(
   }
 }
 
-/** Filter rows for the resume list or the Dock tree. */
+/** Filter rows for the resume list. */
 export function filterSessionRows(rows: readonly SessionRow[], filter: SessionFilter): SessionRow[] {
   const query = filter.query?.trim().toLocaleLowerCase() ?? ''
   return rows.filter((row) => {
@@ -314,37 +301,6 @@ export function filterSessionRows(rows: readonly SessionRow[], filter: SessionFi
     const haystack = `${row.title ?? ''}\n${row.firstUserText ?? ''}\n${row.cwd}`.toLocaleLowerCase()
     return haystack.includes(query)
   })
-}
-
-/** Group rows into the Dock's workspace → session two-level tree. */
-export function groupSessions(
-  rows: readonly SessionRow[],
-  currentCwd: string,
-  home: string | undefined = process.env.HOME,
-): WorkspaceGroup[] {
-  const groups = new Map<string, SessionRow[]>()
-  for (const row of rows) {
-    const list = groups.get(row.cwd) ?? []
-    list.push(row)
-    groups.set(row.cwd, list)
-  }
-  return [...groups.entries()]
-    .map(([cwd, sessions]) => ({
-      cwd,
-      label: workspaceLabel(cwd, home),
-      current: cwd === currentCwd,
-      // Order by creation time, not live activity: lastActiveAt is filled in by
-      // async enrichment, so recency sorting made rows jump while the Dock was
-      // being read. createdAt is fixed for the life of a session.
-      sessions: [...sessions].sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id)),
-    }))
-    .sort((a, b) => {
-      if (a.current !== b.current) return a.current ? -1 : 1
-      return (
-        (b.sessions[0]?.createdAt ?? 0) - (a.sessions[0]?.createdAt ?? 0) ||
-        a.cwd.localeCompare(b.cwd)
-      )
-    })
 }
 
 export function workspaceLabel(cwd: string, home: string | undefined = process.env.HOME): string {

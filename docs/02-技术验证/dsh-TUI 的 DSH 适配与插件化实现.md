@@ -78,7 +78,7 @@ TUI 将可扩展点拆成 Cordis 服务，而不是要求插件修改 Chat 组�
 
 - `dsh-tui-extensions` 集中挂载 dialogs、status、shortcuts、renderers、toast、themes 和 mentions 等 UI 服务；decision events 由 channel 发出，经 plugin-host 管理的 registry 处理（`src/dsh-adapter/extensions.ts:7-32, 47-58`）。
 - `dsh-tui-scenes` 提供全屏 scene 注册表；scene 使用宿主 React 与 UI kit，防止插件自带的 React 破坏宿主 reconciler（`src/dsh-adapter/scenes.ts:14-49, 129-183`）。
-- `dsh-tui-panels` 通过描述符注册侧栏面板；宿主负责 ID 前缀、API 版本、尺寸校验、每插件/全局预算、激活归属和卸载清理（每插件最多 4 个、总计最多 32 个，`src/dsh-adapter/panels.ts:48-62, 409-583`）。
+- `dsh-tui-panels` 通过描述符注册面板；宿主负责 ID 前缀、API 版本、尺寸校验、每插件/全局预算、激活归属和卸载清理（每插件最多 4 个、总计最多 32 个，`src/dsh-adapter/panels.ts:48-62, 409-583`）。
 - `tuiPluginHost` 是插件互操作锚点，暴露 runtime generation、grants、Host Descriptor、受控 decision 注册和 command 注册等能力；实现将权限和调用身份绑定到当前 activation（`src/dsh-adapter/plugin-host.ts:7-23, 106-129, 1002-1017`）。
 - `tuiPluginStorage` 按已验证的 Component 身份分配私有命名空间；读取/写入分别检查实时 grant，并限制配额，关闭 context 时关闭句柄但保留数据（`src/dsh-adapter/plugin-storage.ts:1-34, 391-417, 517-538`）。
 

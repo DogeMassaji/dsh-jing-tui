@@ -32,14 +32,14 @@ test('shows loading, then empty, then searchable rows with cwd scope', () => {
 
   modal.setRows([
     row('a1', 'Alpha parser', '/w/a', 3),
-    row('a2', 'Beta dock', '/w/a', 2),
+    row('a2', 'Beta resume', '/w/a', 2),
     row('b1', 'Gamma elsewhere', '/w/b', 1),
   ])
   assert.match(plain(modal.render(80)), /Alpha parser/)
   assert.doesNotMatch(plain(modal.render(80)), /Gamma elsewhere/)
 
   for (const char of 'beta') modal.handleInput(char)
-  assert.match(plain(modal.render(80)), /Beta dock/)
+  assert.match(plain(modal.render(80)), /Beta resume/)
   assert.doesNotMatch(plain(modal.render(80)), /Alpha parser/)
   modal.handleInput('\r')
   assert.deepEqual(selected, ['a2'])

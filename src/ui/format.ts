@@ -4,7 +4,7 @@ const MINUTE = 60_000
 const HOUR = 60 * MINUTE
 const DAY = 24 * HOUR
 
-/** Compact relative timestamp used by the Dock and the resume list. */
+/** Compact relative timestamp used by the resume list. */
 export function formatRelativeTime(timestamp: number, now: number, i18n: I18n): string {
   const delta = Math.max(0, now - timestamp)
   if (delta < MINUTE) return i18n.t('time.justNow')
@@ -20,10 +20,4 @@ export function formatDate(timestamp: number): string {
   const date = new Date(timestamp)
   const pad = (value: number): string => String(value).padStart(2, '0')
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
-}
-
-/** Clock-only time (`HH:mm`) for same-day dock rows. */
-export function formatClock(timestamp: number): string {
-  const date = new Date(timestamp)
-  return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
 }

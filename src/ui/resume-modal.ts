@@ -169,8 +169,8 @@ export class ResumeModal implements Component, Focusable {
     if (row.enriched) {
       pieces.push(
         row.turns === 1
-          ? this.options.i18n.t('dock.turn')
-          : this.options.i18n.t('dock.turns', { count: row.turns }),
+          ? this.options.i18n.t('modal.resume.turn')
+          : this.options.i18n.t('modal.resume.turns', { count: row.turns }),
       )
       if (row.model !== undefined) pieces.push(this.options.i18n.t('modal.resume.model', { model: row.model }))
     } else {

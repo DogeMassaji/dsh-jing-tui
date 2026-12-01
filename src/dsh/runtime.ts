@@ -4,13 +4,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import type { CommandRuntime } from '@deepseek-ai/dsh-commands'
 import type { ContextPressureService } from './session-adapter.js'
-import type {
-  JobsLike,
-  LlmLike,
-  SessionTitleLike,
-  SubagentsLike,
-  WorkspaceFilesLike,
-} from './services.js'
+import type { LlmLike, SessionTitleLike, WorkspaceFilesLike } from './services.js'
 import type { ToolRegistryLike } from './tool-presenters.js'
 
 export interface AgentRegistryLike {
@@ -39,8 +33,6 @@ export interface RuntimeServices {
   tokenMeter?: ContextPressureService
   agentDefaultModel?: AgentDefaultModelService
   workspaceFiles?: WorkspaceFilesLike
-  subagents?: SubagentsLike
-  jobs?: JobsLike
   sessionTitle?: SessionTitleLike
   llm?: LlmLike
   cwd?: string
@@ -68,8 +60,6 @@ export class DshRuntime {
   readonly tokenMeter: ContextPressureService | undefined
   readonly agentDefaultModel: AgentDefaultModelService | undefined
   readonly workspaceFiles: WorkspaceFilesLike | undefined
-  readonly subagents: SubagentsLike | undefined
-  readonly jobs: JobsLike | undefined
   readonly sessionTitle: SessionTitleLike | undefined
   readonly llm: LlmLike | undefined
   readonly cwd: string
@@ -84,8 +74,6 @@ export class DshRuntime {
     this.tokenMeter = services.tokenMeter
     this.agentDefaultModel = services.agentDefaultModel
     this.workspaceFiles = services.workspaceFiles
-    this.subagents = services.subagents
-    this.jobs = services.jobs
     this.sessionTitle = services.sessionTitle
     this.llm = services.llm
     this.cwd = services.cwd ?? process.cwd()
@@ -93,11 +81,6 @@ export class DshRuntime {
 
   get agent(): Agent | undefined {
     return this.handle?.agent
-  }
-
-  /** Root session id of the live agent, used to scope Dock queries. */
-  get rootSessionId(): string | undefined {
-    return this.handle?.agent.id
   }
 
   get isOwned(): boolean {

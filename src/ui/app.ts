@@ -17,22 +17,18 @@ import { SessionAdapter } from '../dsh/session-adapter.js'
 import type { StreamDraft } from '../dsh/stream-draft.js'
 import type { StatusSnapshot } from '../dsh/status-projector.js'
 import type { TranscriptEntry, TranscriptState } from '../dsh/types.js'
-import { DockController } from '../dsh/dock-controller.js'
+import { workspaceLabel, SessionBrowser, type SessionRow } from '../dsh/session-browser.js'
 import { FileCompletionProvider } from '../dsh/file-completion.js'
 import { ModelCatalog, applyModelSelection, currentSelection } from '../dsh/model-catalog.js'
 import type { ModelChoice, ModelSelectionChoice } from '../dsh/model-catalog.js'
-import { workspaceLabel, type SessionRow } from '../dsh/session-browser.js'
 import { validateSessionTitle } from '../dsh/session-title.js'
 import type { I18n } from '../i18n/index.js'
 import { SlashCommandProvider, TuiAutocompleteProvider } from './autocomplete.js'
 import { EditorPane } from './editor-pane.js'
 import { HintBar } from './hint-bar.js'
-import { createDockLayout, type DockLayout } from './layout.js'
+import { createLayout } from './layout.js'
 import { ApprovalModal, QuestionModal } from './modal.js'
 import { ConfirmModal } from './confirm-modal.js'
-import { DockView, DockOverlay } from './dock-view.js'
-import type { DockPreferences, PreferencesStore } from './dock-preferences.js'
-import { FilePreferencesStore } from './dock-preferences.js'
 import { ModelModal } from './model-modal.js'
 import { ResumeModal } from './resume-modal.js'
 import { StatusBar } from './status-bar.js'
@@ -47,7 +43,6 @@ export interface AppOptions {
   theme: Theme
   onExit: (code: number) => void
   clock?: () => number
-  preferences?: PreferencesStore
   /** Test seam: events per hydration chunk before yielding a frame. */
   loadChunkSize?: number
   /** Test seam: hydration yield; defaults to a macrotask. */
@@ -59,14 +54,9 @@ interface ActiveOverlay {
   cancel: () => void
 }
 
-interface DockOverlayState {
-  wrapper: DockOverlay
-  handle: OverlayHandle
-}
-
 /**
  * The interactive terminal frontend. It owns the view state, the current
- * SessionAdapter, the interaction brokers, the Dock and the pi-tui renderer.
+ * SessionAdapter, the interaction brokers and the pi-tui renderer.
  */
 export class App {
   private readonly options: AppOptions
@@ -77,13 +67,9 @@ export class App {
   private readonly hintBar: HintBar
   private readonly statusBar: StatusBar
   private readonly editor: EditorPane
-  private readonly layout: DockLayout
-  private readonly root: ReturnType<typeof createDockLayout>['root']
+  private readonly root: ReturnType<typeof createLayout>
   private readonly removeInputListener: () => void
-  private readonly preferencesStore: PreferencesStore
-  private preferences: DockPreferences
-  private readonly dockController: DockController
-  private readonly dockView: DockView
+  private readonly sessionBrowser: SessionBrowser | undefined
   private readonly fileCompletion: FileCompletionProvider
   private readonly modelCatalog: ModelCatalog
   private readonly clock: () => number
@@ -94,26 +80,17 @@ export class App {
   private questionBroker: QuestionBroker | undefined
   private commands: CommandController | undefined
   private activeOverlay: ActiveOverlay | undefined
-  private dockOverlay: DockOverlayState | undefined
-  private overlayOpen = false
   private transcriptState: TranscriptState | undefined
   private mergedState: TranscriptState | undefined
   private localEntries: TranscriptEntry[] = []
   private draft: StreamDraft | undefined
   private statusSnapshot: StatusSnapshot | undefined
   private statusTimer: NodeJS.Timeout | undefined
-  private dockTimer: NodeJS.Timeout | undefined
-  private dockRefreshTimer: NodeJS.Timeout | undefined
   private localSeq = 0
   private quitting = false
   private switching = false
   private started = false
-  private focusReturn: 'editor' | 'dock' = 'editor'
   private lastTitle: string | undefined
-  private originalOnResize: (() => void) | undefined
-  private resizeMode: 'terminal' | 'stdout' | undefined
-  private lastColumns: number
-  private readonly stdoutResize = (): void => this.handleResize()
 
   constructor(options: AppOptions) {
     this.options = options
@@ -122,9 +99,6 @@ export class App {
     this.theme = options.theme
     this.clock = options.clock ?? Date.now
     this.currentCwd = options.runtime.cwd
-    this.lastColumns = options.terminal.columns
-    this.preferencesStore = options.preferences ?? new FilePreferencesStore()
-    this.preferences = this.preferencesStore.load()
 
     this.transcriptView = new TranscriptView(this.i18n, this.theme, this.clock)
     this.hintBar = new HintBar(this.i18n, this.theme)
@@ -145,47 +119,10 @@ export class App {
       now: this.clock,
     })
 
-    this.dockController = new DockController({
-      cwd: this.currentCwd,
-      ...(options.runtime.sessionQuery === undefined ? {} : { sessionQuery: options.runtime.sessionQuery }),
-      ...(options.runtime.subagents === undefined ? {} : { subagents: options.runtime.subagents }),
-      ...(options.runtime.jobs === undefined ? {} : { jobs: options.runtime.jobs }),
-      now: this.clock,
-      onUpdate: (data) => {
-        this.dockView.setData(data)
-        this.tui.requestRender()
-        this.syncDockTimer()
-      },
-    })
-    this.dockView = new DockView({
-      i18n: this.i18n,
-      theme: this.theme,
-      data: this.dockController.current,
-      panel: this.preferences.panel,
-      width: this.preferences.width,
-      height: () => this.options.terminal.rows,
-      now: this.clock,
-      currentSessionId: () => this.adapter?.sessionId,
-      onSelectSession: (row) => {
-        void this.requestSessionSwitch(row)
-      },
-      onEscape: () => this.focusChat(),
-      onPanelChange: (panel) => {
-        this.preferences = { ...this.preferences, panel }
-        this.savePreferences()
-      },
-      onWidthChange: (width) => {
-        this.preferences = { ...this.preferences, width }
-        this.savePreferences()
-        if (this.overlayOpen) this.recreateDockOverlay()
-        this.tui.requestRender()
-      },
-      onFocusChange: (focused) => {
-        this.hintBar.setMode(focused ? 'dock' : 'chat')
-        this.tui.requestRender()
-        if (focused) void this.dockController.refreshActivity()
-      },
-    })
+    this.sessionBrowser =
+      options.runtime.sessionQuery === undefined
+        ? undefined
+        : new SessionBrowser({ query: options.runtime.sessionQuery, cwd: this.currentCwd, now: this.clock })
 
     this.editor = new EditorPane({
       tui: this.tui,
@@ -196,30 +133,16 @@ export class App {
         new SlashCommandProvider(() => this.commands?.list() ?? []),
         this.fileCompletion,
       ),
-      onFocusChange: (focused) => {
-        if (!focused) return
-        if (this.dockView.focused) this.dockView.focused = false
-        this.hintBar.setMode('chat')
-        this.tui.requestRender()
-      },
       onSubmit: (text) => this.submit(text),
       onError: (error) => this.pushNotice('error', 'error.submit', { reason: errorMessage(error) }),
     })
 
-    this.layout = createDockLayout({
+    this.root = createLayout({
       transcript: this.transcriptView,
       editor: this.editor.component,
       hintBar: this.hintBar,
       statusBar: this.statusBar,
-      dock: this.dockView,
-      themeIsBorder: this.theme.border,
-      height: () => this.options.terminal.rows,
-      isDockVisible: (columns) => columns >= 100 && this.preferences.expanded,
-      onDockResize: (screenX) => {
-        this.dockView.setWidth(this.options.terminal.columns - screenX - 1)
-      },
     })
-    this.root = this.layout.root
     this.removeInputListener = this.tui.addInputListener((data) => this.handleGlobalInput(data))
   }
 
@@ -230,7 +153,6 @@ export class App {
     // chrome and the partial transcript while history is still folding.
     this.tui.setLayoutRoot(this.root)
     this.tui.start()
-    this.attachResize()
     this.editor.setDisabled(true)
     this.tui.setFocus(this.editor.editor)
     this.tui.requestRender(true)
@@ -247,23 +169,19 @@ export class App {
     if (this.quitting) return
     this.quitting = true
     this.stopStatusTimer()
-    this.stopDockTimer()
-    this.stopDockRefresh()
-    this.hideDockOverlay()
     this.closeOverlay()
     this.editor.setDisabled(true)
     try {
       await this.adapter?.shutdown()
       this.approvalBroker?.close()
       this.questionBroker?.close()
-      this.dockController.dispose()
+      this.sessionBrowser?.dispose()
       await this.options.runtime.dispose()
     } finally {
       this.removeInputListener()
-      this.detachResize()
       // Leaving the alternate screen is enough; pi-tui's default stop also
       // paints the TUI document onto the shell's main screen, which leaves the
-      // Dock and status bar behind after exit.
+      // status bar behind after exit.
       this.tui.stop({ preserveScreen: true })
       this.options.onExit(code)
     }
@@ -274,20 +192,16 @@ export class App {
     if (this.quitting) return
     this.quitting = true
     this.stopStatusTimer()
-    this.stopDockTimer()
-    this.stopDockRefresh()
-    this.hideDockOverlay()
     this.closeOverlay()
     this.editor.setDisabled(true)
     try {
       await this.adapter?.shutdown()
       this.approvalBroker?.close()
       this.questionBroker?.close()
-      this.dockController.dispose()
+      this.sessionBrowser?.dispose()
       await this.options.runtime.dispose()
     } finally {
       this.removeInputListener()
-      this.detachResize()
       this.tui.stop({ preserveScreen: true })
     }
   }
@@ -316,12 +230,10 @@ export class App {
           this.transcriptState = state
           this.mergedState = undefined
           this.lastTitle = state.title
-          this.dockController.setTodos(state.todos, state.todosUpdatedAt)
           if (state.title !== undefined && state.title !== previousTitle) {
-            this.dockController.applyTitle(created.sessionId, state.title)
+            this.sessionBrowser?.applyTitle(created.sessionId, state.title)
           }
           this.refreshTranscript()
-          this.scheduleDockRefresh()
         },
         onDraft: (draft) => {
           if (this.adapter !== undefined && this.adapter !== created) return
@@ -372,8 +284,7 @@ export class App {
       this.lastTitle = created.state.title
       this.currentCwd = sessionCwd(prepared.agent, this.options.runtime.cwd)
       this.fileCompletion.setScope({ sessionId: created.sessionId, workspaceRoot: this.currentCwd })
-      this.dockController.setRootSession(created.sessionId, this.currentCwd)
-      this.dockController.setTodos(created.state.todos, created.state.todosUpdatedAt)
+      this.sessionBrowser?.setCwd(this.currentCwd)
       this.commands = new CommandController({
         agent: prepared.agent,
         ...(this.options.runtime.commands === undefined ? {} : { commands: this.options.runtime.commands }),
@@ -392,8 +303,6 @@ export class App {
       })
       this.refreshStatus()
       this.refreshTranscript()
-      this.syncDockTimer()
-      if (this.started && this.isDockActive()) void this.dockController.refreshSessions()
       this.guardServiceAvailability()
     } catch (error) {
       if (!committed) {
@@ -409,7 +318,6 @@ export class App {
 
   private async switchSession(sessionId?: string): Promise<void> {
     if (this.switching) return
-    const wasDock = this.isDockFocused()
     this.switching = true
     this.editor.setDisabled(true)
     try {
@@ -419,8 +327,7 @@ export class App {
     } finally {
       this.switching = false
       this.editor.setDisabled(false)
-      if (wasDock && this.isDockActive()) this.focusDock()
-      else this.focusChat()
+      this.focusChat()
       this.tui.requestRender(true)
     }
   }
@@ -444,7 +351,6 @@ export class App {
   private showSwitchConfirmation(row: SessionRow | undefined): void {
     this.closeOverlay()
     this.editor.setDisabled(true)
-    this.focusReturn = this.isDockFocused() ? 'dock' : 'editor'
     let done = false
     const finish = (confirmed: boolean): void => {
       if (done) return
@@ -491,23 +397,6 @@ export class App {
       return undefined
     }
 
-    if (matchesKey(data, 'ctrl+b') || matchesKey(data, 'ctrl+g')) {
-      this.toggleDock()
-      return { consume: true }
-    }
-
-    if (this.isDockFocused()) {
-      // While the Dock owns focus, chat-only shortcuts must not fire.
-      if (matchesKey(data, 'ctrl+t') || matchesKey(data, 'ctrl+c')) return { consume: true }
-      return undefined
-    }
-    if (this.dockView.focused) {
-      // The renderer moved focus without going through focusChat (e.g. a mouse
-      // click on the editor); resynchronize the shadow flag and hint bar.
-      this.dockView.focused = false
-      this.hintBar.setMode('chat')
-    }
-
     if (matchesKey(data, 'alt+h')) {
       const hidden = this.fileCompletion.toggleHidden()
       this.pushNotice('info', hidden ? 'completion.file.hiddenOn' : 'completion.file.hiddenOff')
@@ -551,10 +440,7 @@ export class App {
 
   private presentApproval(prompt: ApprovalPrompt): Promise<ApprovalOutcome> {
     this.closeOverlay()
-    this.focusReturn = this.isDockFocused() ? 'dock' : 'editor'
-    this.dockView.focused = false
     this.editor.setDisabled(true)
-    this.hintBar.setMode('chat')
     return new Promise<ApprovalOutcome>((resolve) => {
       let done = false
       const finish = (outcome: ApprovalOutcome): void => {
@@ -570,10 +456,7 @@ export class App {
 
   private presentQuestion(prompt: QuestionPrompt): Promise<AskUserQuestionAnswer> {
     this.closeOverlay()
-    this.focusReturn = this.isDockFocused() ? 'dock' : 'editor'
-    this.dockView.focused = false
     this.editor.setDisabled(true)
-    this.hintBar.setMode('chat')
     return new Promise<AskUserQuestionAnswer>((resolve, reject) => {
       let done = false
       const finish = (answer: AskUserQuestionAnswer): void => {
@@ -609,26 +492,12 @@ export class App {
     this.activeOverlay = undefined
     active?.handle.hide()
     this.editor.setDisabled(false)
-    this.restoreFocus()
+    this.focusChat()
     this.tui.requestRender()
   }
 
   private closeOverlay(): void {
     this.activeOverlay?.cancel()
-  }
-
-  private isDockFocused(): boolean {
-    const focused = this.tui.getFocusedComponent()
-    if (focused === this.dockView) return true
-    return this.dockOverlay !== undefined && focused === this.dockOverlay.wrapper
-  }
-
-  private restoreFocus(): void {
-    if (this.focusReturn === 'dock' && this.isDockActive()) {
-      this.focusDock()
-      return
-    }
-    this.focusChat()
   }
 
   private refreshTranscript(): void {
@@ -654,7 +523,6 @@ export class App {
     this.tui.requestRender()
     if (snapshot?.phase === 'running') this.startStatusTimer()
     else this.stopStatusTimer()
-    this.syncDockTimer()
   }
 
   private startStatusTimer(): void {
@@ -678,53 +546,6 @@ export class App {
     this.statusTimer = undefined
   }
 
-  private syncDockTimer(): void {
-    const active = this.isDockActive() && this.hasDockActivity()
-    if (!active) {
-      this.stopDockTimer()
-      return
-    }
-    if (this.dockTimer !== undefined) return
-    this.dockTimer = setInterval(() => {
-      if (!this.isDockActive()) {
-        this.stopDockTimer()
-        return
-      }
-      void this.dockController.refreshActivity()
-    }, 1_000)
-    this.dockTimer.unref?.()
-  }
-
-  private stopDockTimer(): void {
-    if (this.dockTimer === undefined) return
-    clearInterval(this.dockTimer)
-    this.dockTimer = undefined
-  }
-
-  private scheduleDockRefresh(): void {
-    if (!this.isDockActive()) return
-    if (this.dockRefreshTimer !== undefined) return
-    this.dockRefreshTimer = setTimeout(() => {
-      this.dockRefreshTimer = undefined
-      if (this.isDockActive()) void this.dockController.refreshActivity()
-    }, 250)
-    this.dockRefreshTimer.unref?.()
-  }
-
-  private stopDockRefresh(): void {
-    if (this.dockRefreshTimer === undefined) return
-    clearTimeout(this.dockRefreshTimer)
-    this.dockRefreshTimer = undefined
-  }
-
-  private hasDockActivity(): boolean {
-    if (this.isRunning()) return true
-    return (
-      this.dockController.current.jobs.some((job) => job.status === 'running' || job.status === 'stopping') ||
-      this.dockController.current.subagents.some((agent) => agent.status === 'running')
-    )
-  }
-
   private isRunning(): boolean {
     return (
       this.statusSnapshot?.phase === 'running' ||
@@ -735,163 +556,9 @@ export class App {
     )
   }
 
-  private isDockActive(): boolean {
-    return this.options.terminal.columns >= 100 ? this.preferences.expanded : this.overlayOpen
-  }
-
-  private toggleDock(): void {
-    if (!this.isDockActive()) {
-      this.openDock()
-      return
-    }
-    // An open Dock whose focus is in the composer is one Ctrl+B away from
-    // being usable; only a second press (from the Dock) closes it.
-    if (!this.isDockFocused()) {
-      this.focusDock()
-      return
-    }
-    this.closeDock()
-  }
-
-  private openDock(): void {
-    void this.dockController.refreshSessions()
-    if (this.options.terminal.columns >= 100) {
-      this.preferences = { ...this.preferences, expanded: true }
-      this.savePreferences()
-      this.focusDock()
-    } else {
-      this.overlayOpen = true
-      this.focusDock()
-    }
-    this.tui.requestRender(true)
-  }
-
-  private closeDock(): void {
-    if (this.overlayOpen) {
-      this.hideDockOverlay()
-      this.overlayOpen = false
-    } else {
-      this.preferences = { ...this.preferences, expanded: false }
-      this.savePreferences()
-    }
-    this.dockView.focused = false
-    this.focusChat()
-    this.tui.requestRender(true)
-  }
-
-  private focusDock(): void {
-    if (this.options.terminal.columns < 100) {
-      this.overlayOpen = true
-      this.ensureDockOverlay()
-      this.dockOverlay?.handle.focus()
-    } else {
-      // An overlay opened in a narrow terminal becomes the persistent Dock when
-      // the terminal grows again; never focus an invisible inline Dock.
-      if (!this.preferences.expanded) {
-        this.preferences = { ...this.preferences, expanded: true }
-        this.savePreferences()
-      }
-      this.tui.setFocus(this.dockView)
-    }
-    this.dockView.focused = true
-    this.hintBar.setMode('dock')
-    this.tui.requestRender()
-    if (!this.dockController.browser) return
-    void this.dockController.refreshActivity()
-  }
-
   private focusChat(): void {
-    if (this.overlayOpen && this.dockOverlay !== undefined) {
-      this.dockOverlay.handle.unfocus({ target: this.editor.editor })
-    } else {
-      this.tui.setFocus(this.editor.editor)
-    }
-    this.dockView.focused = false
-    this.hintBar.setMode('chat')
+    this.tui.setFocus(this.editor.editor)
     this.tui.requestRender()
-  }
-
-  private ensureDockOverlay(): void {
-    if (this.dockOverlay !== undefined) return
-    const wrapper = new DockOverlay(this.dockView)
-    const handle = this.tui.showOverlay(wrapper, {
-      width: this.preferences.width,
-      maxHeight: this.options.terminal.rows,
-      anchor: 'right-center',
-      margin: 0,
-    })
-    this.dockOverlay = { wrapper, handle }
-  }
-
-  private recreateDockOverlay(): void {
-    this.hideDockOverlay()
-    if (!this.overlayOpen) return
-    this.ensureDockOverlay()
-    this.dockOverlay?.handle.focus()
-  }
-
-  private hideDockOverlay(): void {
-    if (this.dockOverlay === undefined) return
-    this.dockOverlay.handle.hide()
-    this.dockOverlay = undefined
-    // A hidden overlay can leave one stale composited row behind on some
-    // terminals; force a full frame so the next render starts clean.
-    this.tui.requestRender(true)
-  }
-
-  private attachResize(): void {
-    const terminal = this.options.terminal as Terminal & { onResize?: () => void }
-    if (typeof terminal.onResize === 'function') {
-      const previous = terminal.onResize
-      this.originalOnResize = previous
-      this.resizeMode = 'terminal'
-      terminal.onResize = () => {
-        previous()
-        this.handleResize()
-      }
-      return
-    }
-    this.resizeMode = 'stdout'
-    process.stdout.on('resize', this.stdoutResize)
-  }
-
-  private detachResize(): void {
-    if (this.resizeMode === 'terminal') {
-      const terminal = this.options.terminal as Terminal & { onResize?: () => void }
-      if (this.originalOnResize !== undefined) terminal.onResize = this.originalOnResize
-    } else if (this.resizeMode === 'stdout') {
-      process.stdout.off('resize', this.stdoutResize)
-    }
-    this.resizeMode = undefined
-  }
-
-  private handleResize(): void {
-    const columns = this.options.terminal.columns
-    const wasWide = this.lastColumns >= 100
-    this.lastColumns = columns
-    if (columns < 100) {
-      // Crossing into a narrow terminal drops the inline Dock; a Dock the user
-      // opened as an overlay stays open across further narrow resizes.
-      if (wasWide) {
-        this.hideDockOverlay()
-        this.overlayOpen = false
-        if (this.isDockFocused()) this.focusChat()
-      }
-    } else {
-      if (this.overlayOpen) {
-        const focused = this.isDockFocused()
-        this.hideDockOverlay()
-        this.overlayOpen = false
-        if (focused) this.focusDock()
-      } else if (this.preferences.expanded && (this.dockController.browser?.currentRows.length ?? 0) === 0) {
-        void this.dockController.refreshSessions()
-      }
-    }
-    this.tui.requestRender(true)
-  }
-
-  private savePreferences(): void {
-    this.preferencesStore.save(this.preferences)
   }
 
   private async showModel(): Promise<void> {
@@ -902,8 +569,6 @@ export class App {
     const adapter = this.adapter
     if (adapter === undefined) return
     this.closeOverlay()
-    this.focusReturn = this.isDockFocused() ? 'dock' : 'editor'
-    this.dockView.focused = false
     this.editor.setDisabled(true)
     let done = false
     const finish = (choice: ModelChoice, selection: ModelSelectionChoice): void => {
@@ -966,7 +631,7 @@ export class App {
     try {
       const snapshot = service.rename(adapter.session, title)
       const applied = snapshot?.title ?? title
-      this.dockController.applyTitle(adapter.sessionId, applied)
+      this.sessionBrowser?.applyTitle(adapter.sessionId, applied)
       this.pushNotice('info', 'notice.rename', { title: applied })
     } catch (error) {
       this.pushNotice('error', 'command.rename.failed', { reason: errorMessage(error) })
@@ -979,15 +644,12 @@ export class App {
       return
     }
     this.closeOverlay()
-    this.focusReturn = this.isDockFocused() ? 'dock' : 'editor'
-    this.dockView.focused = false
     this.editor.setDisabled(true)
-    this.hintBar.setMode('chat')
 
-    const browser = this.dockController.browser
+    const browser = this.sessionBrowser
     if (browser === undefined) {
       this.pushNotice('warn', 'error.noSessionQuery')
-      this.restoreFocus()
+      this.focusChat()
       return
     }
     browser.setCwd(this.currentCwd)

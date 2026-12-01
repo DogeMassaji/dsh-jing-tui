@@ -10,10 +10,10 @@ const FAKE_CURSOR_START = '\x1b_pi:fc\x07'
 const FAKE_CURSOR_END = '\x1b_pi:/fc\x07'
 
 /**
- * pi-tui keeps the fake cursor visible when an Editor loses focus. In this
- * app the only reason the editor loses focus is that the Dock owns the
- * keyboard, so a lingering cursor falsely suggests the prompt is still active.
- * Strip the fake-cursor markers while unfocused; the text itself stays intact.
+ * pi-tui keeps the fake cursor visible when an Editor loses focus. When a
+ * modal or another component owns the keyboard, a lingering cursor falsely
+ * suggests the prompt is still active. Strip the fake-cursor markers while
+ * unfocused; the text itself stays intact.
  */
 class FocusAwareEditor extends Editor {
   override render(width: number): string[] {
@@ -46,7 +46,7 @@ export class EditorPane {
   constructor(private readonly options: EditorPaneOptions) {
     this.editor = new FocusAwareEditor(options.tui, options.theme.editor, { paddingX: 1, autocompleteMaxVisible: 8 })
     // pi-tui focuses the Editor directly on a mouse click; mirror that focus so
-    // the App's Dock state and hint bar never become stale.
+    // the App's focus state never becomes stale.
     let focused = this.editor.focused
     Object.defineProperty(this.editor, 'focused', {
       configurable: true,

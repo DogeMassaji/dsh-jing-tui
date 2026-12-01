@@ -7,7 +7,6 @@ import { DshRuntime, type AgentRegistryLike } from '../src/dsh/runtime.js'
 import { I18n } from '../src/i18n/index.js'
 import { en } from '../src/i18n/en.js'
 import { App } from '../src/ui/app.js'
-import { MemoryPreferencesStore } from '../src/ui/dock-preferences.js'
 import { createTheme } from '../src/ui/theme.js'
 import { FakeAgent } from './fake-dsh.js'
 import { FakeTerminal } from './fake-terminal.js'
@@ -58,7 +57,6 @@ test('the first hydrated chunk is painted before the whole history finishes', as
     runtime: new DshRuntime({ agents: new Registry(), sessionQuery: query, cwd: '/tmp/project' }),
     i18n: new I18n(en),
     theme: createTheme('256color'),
-    preferences: new MemoryPreferencesStore({ expanded: false }),
     loadChunkSize: 1,
     yieldToLoop: async () => gate,
     onExit: () => {},

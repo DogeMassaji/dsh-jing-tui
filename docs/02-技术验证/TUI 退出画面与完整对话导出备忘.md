@@ -4,7 +4,7 @@
 
 ## 背景
 
-用户反馈：退出 `dsh-jing-tui` 后，终端仍残留右侧 Dock 和 status bar；即使强制重绘，画面里也只有用户提问和侧栏，没有 assistant 回答。
+用户反馈：退出 `dsh-jing-tui` 后，终端仍残留 TUI 画面和 status bar；即使强制重绘，画面里也只有用户提问，没有 assistant 回答。
 
 当前修复（`a022eac`）选择**退出时不重绘 TUI**：
 
@@ -12,7 +12,7 @@
 this.tui.stop({ preserveScreen: true })
 ```
 
-只退出 alternate screen，恢复 shell 原有画面。这样不会残留侧栏，也不会打印一份残缺对话。
+只退出 alternate screen，恢复 shell 原有画面。这样不会残留残缺画面，也不会打印一份残缺对话。
 
 ## 为什么默认 stop 的重绘内容不对
 
@@ -34,7 +34,7 @@ layoutRoot.render(width)
 renderLayoutFrame(root, width, height)
 ```
 
-因此它没有完整的视口高度、滚动位置、overlay 合成与 cursor 处理。`ScrollView` 只能给出当前状态下的残缺内容，assistant 回答很容易落在视口外；`DockView` 又按 `terminal.rows` 自己渲染，所以侧栏反而完整出现。
+因此它没有完整的视口高度、滚动位置、overlay 合成与 cursor 处理。`ScrollView` 只能给出当前状态下的残缺内容，assistant 回答很容易落在视口外。
 
 结论：**不能把 alt-screen 的最后一帧当作可靠 transcript 快照**，也不应该为了“保留对话”去修补这条兜底路径。
 
