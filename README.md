@@ -5,7 +5,7 @@ DSH 的终端前端：把 DSH Agent 的对话、工具调用、审批与提问�
 - 只接 DSH 后端，模型与会话来自 DSH profile
 - fullscreen 备用屏；退出、`SIGINT`、异常退出恢复终端
 - 工具卡、审批 / 提问模态、会话工作台、`/model` 与推理强度、`@` 文件补全
-- 命令选择器（`/model`、`/resume`）在底部 dock 区以模态展开，不遮挡对话；`Esc` / `Ctrl+C` 取消
+- 命令选择器、审批与提问都在底部 dock 区以模态展开，不再使用居中弹框；`Esc` / `Ctrl+C` 取消
 - 12 种语言语法高亮与 diff 着色
 - 长会话增量渲染：10,000 事件后仍只重排尾部
 - 英文界面；文案从第一天走 i18n 消息目录
@@ -96,7 +96,7 @@ fullscreen 期间宿主写入 stderr 的日志会改道到 `$DSH_HOME/logs/dsh-j
 | `Ctrl+J` | 换行 |
 | `↑` / `↓` | 历史 / 模态内选择 |
 | `Ctrl+T` | 展开 / 折叠 thinking |
-| `Ctrl+C` | 运行中中断；空闲时退出 |
+| `Ctrl+C` | 模态打开时取消；运行中中断；空闲时退出 |
 | `Esc` | 关闭模态 |
 | `PgUp` / `PgDn` | 滚动 transcript |
 | `Alt+H` | `@` 补全时切换隐藏 / ignored 文件 |

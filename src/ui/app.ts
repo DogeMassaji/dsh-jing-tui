@@ -2,7 +2,6 @@ import {
   isKeyRelease,
   matchesKey,
   type Component,
-  type OverlayHandle,
   type Terminal,
   type TuiInputListenerResult,
   TuiAltScreen,
@@ -49,14 +48,21 @@ export interface AppOptions {
   yieldToLoop?: () => Promise<void>
 }
 
-interface ActiveOverlay {
-  handle: OverlayHandle
-  cancel: () => void
+type DockModalKind = 'picker' | 'approval' | 'question'
+
+/** Higher-priority prompts surface above pickers; one modal is visible at a time. */
+const DOCK_MODAL_PRIORITY: Record<DockModalKind, number> = {
+  picker: 0,
+  question: 1,
+  approval: 2,
 }
 
 interface ActiveDockModal {
   component: Component
   cancel: () => void
+  kind: DockModalKind
+  /** Broker token; lets a closing session cancel only its own prompts. */
+  owner?: object
 }
 
 /**
@@ -84,8 +90,7 @@ export class App {
   private approvalBroker: ApprovalBroker | undefined
   private questionBroker: QuestionBroker | undefined
   private commands: CommandController | undefined
-  private activeOverlay: ActiveOverlay | undefined
-  private activeDockModal: ActiveDockModal | undefined
+  private dockModals: ActiveDockModal[] = []
   private transcriptState: TranscriptState | undefined
   private mergedState: TranscriptState | undefined
   private localEntries: TranscriptEntry[] = []
@@ -152,6 +157,10 @@ export class App {
     this.removeInputListener = this.tui.addInputListener((data) => this.handleGlobalInput(data))
   }
 
+  private get activeDockModal(): ActiveDockModal | undefined {
+    return this.dockModals[this.dockModals.length - 1]
+  }
+
   async start(sessionId?: string): Promise<void> {
     if (this.started) return
     this.started = true
@@ -175,8 +184,7 @@ export class App {
     if (this.quitting) return
     this.quitting = true
     this.stopStatusTimer()
-    this.closeOverlay()
-    this.cancelDockModal()
+    this.cancelDockModals()
     this.editor.setDisabled(true)
     try {
       await this.adapter?.shutdown()
@@ -199,8 +207,7 @@ export class App {
     if (this.quitting) return
     this.quitting = true
     this.stopStatusTimer()
-    this.closeOverlay()
-    this.cancelDockModal()
+    this.cancelDockModals()
     this.editor.setDisabled(true)
     try {
       await this.adapter?.shutdown()
@@ -255,8 +262,10 @@ export class App {
         },
       })
       adapter = created
-      approvalBroker = new ApprovalBroker(prepared.agent, this.approvalHost())
-      questionBroker = new QuestionBroker(prepared.agent, this.questionHost())
+      const approvalOwner = {}
+      const questionOwner = {}
+      approvalBroker = new ApprovalBroker(prepared.agent, this.approvalHost(approvalOwner))
+      questionBroker = new QuestionBroker(prepared.agent, this.questionHost(questionOwner))
       created.setInteractions({
         close: () => {
           approvalBroker?.close()
@@ -366,15 +375,6 @@ export class App {
     // release would otherwise toggle shortcuts a second time.
     if (isKeyRelease(data)) return undefined
 
-    if (this.activeOverlay !== undefined) {
-      if (matchesKey(data, 'escape')) return undefined
-      if (matchesKey(data, 'ctrl+c')) {
-        this.activeOverlay.cancel()
-        return { consume: true }
-      }
-      return undefined
-    }
-
     if (this.activeDockModal !== undefined) {
       if (matchesKey(data, 'ctrl+c')) {
         this.activeDockModal.cancel()
@@ -410,108 +410,118 @@ export class App {
     return undefined
   }
 
-  private approvalHost(): ApprovalHost {
+  private approvalHost(owner: object): ApprovalHost {
     return {
-      approval: (prompt) => this.presentApproval(prompt),
-      close: () => this.closeOverlay(),
+      approval: (prompt) => this.presentApproval(prompt, owner),
+      close: () => this.closeOwnedDockModals(owner),
     }
   }
 
-  private questionHost(): QuestionHost {
+  private questionHost(owner: object): QuestionHost {
     return {
-      question: (prompt) => this.presentQuestion(prompt),
-      close: () => this.closeOverlay(),
+      question: (prompt) => this.presentQuestion(prompt, owner),
+      close: () => this.closeOwnedDockModals(owner),
     }
   }
 
-  private presentApproval(prompt: ApprovalPrompt): Promise<ApprovalOutcome> {
-    this.closeOverlay()
-    this.editor.setDisabled(true)
+  private presentApproval(prompt: ApprovalPrompt, owner: object): Promise<ApprovalOutcome> {
     return new Promise<ApprovalOutcome>((resolve) => {
       let done = false
+      let entry: ActiveDockModal | undefined
       const finish = (outcome: ApprovalOutcome): void => {
         if (done) return
         done = true
-        this.finishOverlay()
+        if (entry !== undefined) this.finishDockModal(entry)
         resolve(outcome)
       }
       const modal = new ApprovalModal(prompt, this.i18n, this.theme, finish)
-      this.activeOverlay = { handle: this.showOverlay(modal, 64), cancel: () => modal.handleInput('\u001b') }
+      entry = this.openDockModal(modal, () => modal.handleInput('\u001b'), 'approval', owner)
     })
   }
 
-  private presentQuestion(prompt: QuestionPrompt): Promise<AskUserQuestionAnswer> {
-    this.closeOverlay()
-    this.editor.setDisabled(true)
+  private presentQuestion(prompt: QuestionPrompt, owner: object): Promise<AskUserQuestionAnswer> {
     return new Promise<AskUserQuestionAnswer>((resolve, reject) => {
       let done = false
+      let entry: ActiveDockModal | undefined
       const finish = (answer: AskUserQuestionAnswer): void => {
         if (done) return
         done = true
-        this.finishOverlay()
+        if (entry !== undefined) this.finishDockModal(entry)
         resolve(answer)
       }
       const cancel = (): void => {
         if (done) return
         done = true
-        this.finishOverlay()
+        if (entry !== undefined) this.finishDockModal(entry)
         const error = new Error('ASK_ABORTED')
         error.name = 'AbortError'
         reject(error)
       }
       const modal = new QuestionModal(prompt.request, this.i18n, this.theme, finish, cancel)
-      this.activeOverlay = { handle: this.showOverlay(modal, 72), cancel }
+      entry = this.openDockModal(modal, cancel, 'question', owner)
     })
   }
 
-  private showOverlay(component: Parameters<TuiAltScreen['showOverlay']>[0], width: number): OverlayHandle {
-    return this.tui.showOverlay(component, {
-      width,
-      maxHeight: Math.max(8, this.options.terminal.rows - 4),
-      anchor: 'center',
-      margin: 1,
-    })
+  /**
+   * One dock, one visible modal. Pickers sit at the bottom, questions above
+   * them and approvals on top; finishing the top entry reveals the next one.
+   */
+  private openDockModal(
+    component: Component,
+    cancel: () => void,
+    kind: DockModalKind,
+    owner?: object,
+  ): ActiveDockModal {
+    const entry: ActiveDockModal = { component, cancel, kind, ...(owner === undefined ? {} : { owner }) }
+    const priority = DOCK_MODAL_PRIORITY[kind]
+    // Bottom-to-top: lower kinds first, so the last entry is the visible one.
+    const index = this.dockModals.findIndex((candidate) => DOCK_MODAL_PRIORITY[candidate.kind] > priority)
+    if (index === -1) this.dockModals.push(entry)
+    else this.dockModals.splice(index, 0, entry)
+    this.renderDockModal()
+    return entry
   }
 
-  private finishOverlay(): void {
-    const active = this.activeOverlay
-    this.activeOverlay = undefined
-    active?.handle.hide()
-    if (this.activeDockModal === undefined) {
-      this.editor.setDisabled(false)
-      this.focusChat()
+  private finishDockModal(entry: ActiveDockModal): void {
+    const index = this.dockModals.indexOf(entry)
+    if (index === -1) return
+    this.dockModals.splice(index, 1)
+    this.renderDockModal()
+  }
+
+  private renderDockModal(): void {
+    const top = this.activeDockModal
+    if (top === undefined) {
+      this.root.setModal(undefined)
+      this.syncEditor()
+      // While switching or quitting the editor must stay unfocused; the
+      // switch/quit path restores focus once the session is settled.
+      if (!this.quitting && !this.switching) this.focusChat()
     } else {
-      this.tui.setFocus(this.activeDockModal.component)
-    }
-    this.tui.requestRender()
-  }
-
-  private closeOverlay(): void {
-    this.activeOverlay?.cancel()
-  }
-
-  private openDockModal(component: Component, cancel: () => void): void {
-    this.cancelDockModal()
-    this.activeDockModal = { component, cancel }
-    this.editor.setDisabled(true)
-    this.root.setModal(component)
-    this.tui.setFocus(component)
-    this.tui.requestRender(true)
-  }
-
-  private finishDockModal(): void {
-    if (this.activeDockModal === undefined) return
-    this.activeDockModal = undefined
-    this.root.setModal(undefined)
-    if (this.activeOverlay === undefined) {
-      this.editor.setDisabled(false)
-      this.focusChat()
+      this.root.setModal(top.component)
+      this.syncEditor()
+      this.tui.setFocus(top.component)
     }
     this.tui.requestRender(true)
   }
 
-  private cancelDockModal(): void {
-    this.activeDockModal?.cancel()
+  private syncEditor(): void {
+    this.editor.setDisabled(this.quitting || this.switching || this.activeDockModal !== undefined)
+  }
+
+  private closeOwnedDockModals(owner: object): void {
+    for (const entry of [...this.dockModals].reverse()) {
+      if (entry.owner === owner) entry.cancel()
+    }
+  }
+
+  private cancelDockModals(): void {
+    for (const entry of [...this.dockModals].reverse()) entry.cancel()
+    // A modal that already settled must not keep the dock open.
+    if (this.dockModals.length > 0) {
+      this.dockModals = []
+      this.renderDockModal()
+    }
   }
 
   private refreshTranscript(): void {
@@ -583,10 +593,11 @@ export class App {
     const adapter = this.adapter
     if (adapter === undefined) return
     let done = false
+    let entry: ActiveDockModal | undefined
     const finish = (choice: ModelChoice, selection: ModelSelectionChoice): void => {
       if (done) return
       done = true
-      this.finishDockModal()
+      if (entry !== undefined) this.finishDockModal(entry)
       const running = this.isRunning()
       try {
         applyModelSelection(adapter.agent, selection)
@@ -598,7 +609,7 @@ export class App {
     const cancel = (): void => {
       if (done) return
       done = true
-      this.finishDockModal()
+      if (entry !== undefined) this.finishDockModal(entry)
     }
     const current = currentSelection(adapter.agent)
     const modal = new ModelModal({
@@ -611,7 +622,7 @@ export class App {
       onApply: finish,
       onCancel: cancel,
     })
-    this.openDockModal(modal, () => modal.handleInput('\u001b'))
+    entry = this.openDockModal(modal, () => modal.handleInput('\u001b'), 'picker')
     void this.modelCatalog
       .list()
       .then((rows) => {
@@ -663,12 +674,13 @@ export class App {
     }
     browser.setCwd(this.currentCwd)
     let done = false
+    let entry: ActiveDockModal | undefined
     let unsubscribe = (): void => {}
     const finish = (selected: SessionRow | undefined): void => {
       if (done) return
       done = true
       unsubscribe()
-      this.finishDockModal()
+      if (entry !== undefined) this.finishDockModal(entry)
       if (selected !== undefined) void this.requestSessionSwitch(selected)
     }
     const modal = new ResumeModal({
@@ -692,7 +704,7 @@ export class App {
       )
       this.tui.requestRender()
     })
-    this.openDockModal(modal, () => modal.handleInput('\u001b'))
+    entry = this.openDockModal(modal, () => modal.handleInput('\u001b'), 'picker')
     await browser.load()
   }
 

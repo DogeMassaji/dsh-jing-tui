@@ -69,7 +69,7 @@ export class ChoiceModal implements Component, Focusable {
     }
 
     // Render a window around the selection so long session lists never push the
-    // cursor below the overlay's clipped height.
+    // cursor below the modal's clipped height.
     const start = Math.max(
       0,
       Math.min(this.selected - Math.floor(this.maxVisible / 2), this.items.length - this.maxVisible),

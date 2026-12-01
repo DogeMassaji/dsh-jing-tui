@@ -115,11 +115,17 @@ test('app boots, streams, shows cards, resolves approval, cancels and restores t
   } as unknown as ApprovalRequest)
   await tick()
   tui.renderNow(true)
-  assert.match(stripTerminalSequences(tui.getScreenLines().join('\n')), /Confirmation needed/)
+  const approvalScreen = stripTerminalSequences(tui.getScreenLines().join('\n'))
+  assert.match(approvalScreen, /Confirmation needed/)
+  // The approval is a dock modal: it replaces the editor and hint bar instead
+  // of covering the transcript with an overlay.
+  assert.doesNotMatch(approvalScreen, /Ctrl\+J newline/)
   terminal.input('\r')
   assert.equal(await approval, 'allowed-once')
   tui.renderNow(true)
-  assert.doesNotMatch(stripTerminalSequences(tui.getScreenLines().join('\n')), /Confirmation needed/)
+  const afterApproval = stripTerminalSequences(tui.getScreenLines().join('\n'))
+  assert.doesNotMatch(afterApproval, /Confirmation needed/)
+  assert.match(afterApproval, /Ctrl\+J newline/)
 
   agent.emitSession(turnStart(2_000))
   agent.status = 'running'

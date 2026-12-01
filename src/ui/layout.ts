@@ -11,8 +11,8 @@ export interface LayoutParts {
  * Holds the active dock modal. Keeping the modal behind one stable host lets
  * the composer toggle between the editor and the modal without rebuilding the
  * layout tree or losing the transcript's scroll position. Extending Container
- * keeps the modal in pi-tui's mounted tree, so mouse dispatch and overlay
- * focus restoration can find it.
+ * keeps the modal in pi-tui's mounted tree, so mouse dispatch and focus
+ * restoration can find it.
  */
 class DockModalHost extends Container {
   get active(): Component | undefined {

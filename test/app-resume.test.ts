@@ -229,7 +229,7 @@ test('resize keeps every frame bounded and leaves the composer usable', async ()
   await app.quit(0)
 })
 
-test('an approval overlay returns focus to the dock modal that was open', async () => {
+test('an approval dock modal returns focus to the picker that was open', async () => {
   const { app, tui, terminal, registry, screen } = await harness(120, 40)
 
   terminal.input('/model')
@@ -248,6 +248,8 @@ test('an approval overlay returns focus to the dock modal that was open', async 
   await tick(20)
   tui.renderNow(true)
   assert.match(screen(), /Confirmation needed/)
+  assert.doesNotMatch(screen(), /Model and reasoning/)
+  assert.doesNotMatch(screen(), /Ctrl\+J newline/)
 
   terminal.input('\r')
   assert.equal(await approval, 'allowed-once')
@@ -261,6 +263,92 @@ test('an approval overlay returns focus to the dock modal that was open', async 
   tui.renderNow(true)
   assert.doesNotMatch(screen(), /Model and reasoning/)
   assert.match(screen(), /Ctrl\+J newline/)
+  await app.quit(0)
+})
+
+test('approval and question modals stack above the picker and reveal each other in order', async () => {
+  const { app, tui, terminal, registry, screen } = await harness(120, 40)
+
+  terminal.input('/model')
+  terminal.input('\r')
+  await tick(50)
+  tui.renderNow(true)
+  assert.match(screen(), /Model and reasoning/)
+
+  const agent = registry.agent
+  assert.ok(agent !== undefined)
+  const question = agent.emitQuestion({
+    agent: agent.asAgent(),
+    questions: [{ id: 'q1', question: 'Pick a color', options: [{ label: 'Red' }, { label: 'Blue' }] }],
+  } as never)
+  await tick(20)
+  tui.renderNow(true)
+  assert.match(screen(), /Question/)
+  assert.doesNotMatch(screen(), /Model and reasoning/)
+
+  const approval = agent.emitApproval({
+    agent: agent.asAgent(),
+    toolName: 'bash',
+    reason: 'run tests',
+  } as never)
+  await tick(20)
+  tui.renderNow(true)
+  assert.match(screen(), /Confirmation needed/)
+  assert.doesNotMatch(screen(), /Question/)
+
+  terminal.input('\r')
+  assert.equal(await approval, 'allowed-once')
+  await tick(20)
+  tui.renderNow(true)
+  assert.match(screen(), /Question/)
+  assert.doesNotMatch(screen(), /Confirmation needed/)
+
+  terminal.input('\r')
+  assert.deepEqual(await question, { answers: [{ id: 'q1', selected: ['Red'] }] })
+  await tick(20)
+  tui.renderNow(true)
+  assert.match(screen(), /Model and reasoning/)
+  assert.doesNotMatch(screen(), /Question/)
+  await app.quit(0)
+})
+
+test('Ctrl+C cancels only the top modal and reveals the ones below', async () => {
+  const { app, tui, terminal, registry, screen } = await harness(120, 40)
+
+  terminal.input('/model')
+  terminal.input('\r')
+  await tick(50)
+  const agent = registry.agent
+  assert.ok(agent !== undefined)
+  const question = agent.emitQuestion({
+    agent: agent.asAgent(),
+    questions: [{ id: 'q1', question: 'Pick a color', options: [{ label: 'Red' }] }],
+  } as never)
+  await tick(20)
+  const approval = agent.emitApproval({
+    agent: agent.asAgent(),
+    toolName: 'bash',
+  } as never)
+  await tick(20)
+  tui.renderNow(true)
+  assert.match(screen(), /Confirmation needed/)
+
+  terminal.input('\u0003')
+  assert.equal(await approval, 'cancelled')
+  await tick(20)
+  tui.renderNow(true)
+  assert.match(screen(), /Question/)
+  assert.doesNotMatch(screen(), /Confirmation needed/)
+
+  terminal.input('\u0003')
+  await assert.rejects(
+    question as Promise<unknown>,
+    (error: unknown) => error instanceof Error && error.name === 'AbortError',
+  )
+  await tick(20)
+  tui.renderNow(true)
+  assert.match(screen(), /Model and reasoning/)
+  assert.doesNotMatch(screen(), /Question/)
   await app.quit(0)
 })
 
@@ -400,4 +488,28 @@ test('a model switch during a running turn is marked as next-request and empty r
   assert.match(screen(), /A title is required/)
   assert.deepEqual(renamed, [])
   await app.quit(0)
+})
+
+test('quitting settles stacked approval and question modals', async () => {
+  const { app, registry } = await harness(80, 24)
+  const agent = registry.agent
+  assert.ok(agent !== undefined)
+
+  const question = agent.emitQuestion({
+    agent: agent.asAgent(),
+    questions: [{ id: 'q1', question: 'Pick a color', options: [{ label: 'Red' }] }],
+  } as never)
+  await tick(10)
+  const approval = agent.emitApproval({
+    agent: agent.asAgent(),
+    toolName: 'bash',
+  } as never)
+  await tick(10)
+
+  await app.quit(0)
+  assert.equal(await approval, 'cancelled')
+  await assert.rejects(
+    question as Promise<unknown>,
+    (error: unknown) => error instanceof Error && error.name === 'AbortError',
+  )
 })
