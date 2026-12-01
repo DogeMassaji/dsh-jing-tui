@@ -699,14 +699,16 @@ export class App {
   /**
    * Each picker row uses two lines. The modal replaces the editor and hint bar
    * in the dock, so the budget must cover the worst-case frame (2 rows plus
-   * search, scope, two blank lines, pager and hint = 8) and still leave the
-   * status bar plus one transcript row. Re-evaluated on each render so a
-   * resize reflows instead of clipping the modal's bottom border.
+   * search, scope, two blank lines, pager and hint = 8). A transient picker
+   * must not crowd out the transcript, so the whole modal is also capped at
+   * 60% of the terminal (8–24 rows) instead of filling the dock. Re-evaluated
+   * on each render so a resize reflows instead of clipping the bottom border.
    */
   private dockWindowSize(): number {
     const chromeRows = 8
-    const reservedRows = 2
-    return Math.max(1, Math.min(12, Math.floor((this.options.terminal.rows - chromeRows - reservedRows) / 2)))
+    const rows = Math.max(1, this.options.terminal.rows)
+    const modalRows = Math.max(8, Math.min(24, Math.floor(rows * 0.6)))
+    return Math.max(1, Math.min(12, Math.floor((modalRows - chromeRows) / 2)))
   }
 
   private pushNotice(

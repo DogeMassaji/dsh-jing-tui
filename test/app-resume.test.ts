@@ -336,6 +336,28 @@ test('a dock modal reflows after a resize instead of clipping its bottom border'
   await app.quit(0)
 })
 
+test('dock pickers cap their height so the transcript keeps the screen', async () => {
+  for (const [columns, rows, maxFrame] of [
+    [80, 24, 14],
+    [120, 40, 24],
+  ] as const) {
+    const { app, tui, terminal } = await harness(columns, rows, 20)
+    terminal.input('/resume')
+    terminal.input('\r')
+    await tick(80)
+    tui.renderNow(true)
+
+    const lines = tui.getScreenLines().map((line) => stripTerminalSequences(line))
+    const top = lines.findIndex((line) => line.includes('╭─ Resume session'))
+    const bottom = lines.findIndex((line) => line.includes('╰─'))
+    assert.ok(top >= 0 && bottom > top, `${columns}x${rows} should render the picker frame`)
+    assert.ok(bottom - top + 1 <= maxFrame, `${columns}x${rows} frame is ${bottom - top + 1} rows`)
+    assert.ok(top >= 4, `${columns}x${rows} should keep transcript rows above the picker`)
+    assert.match(lines.at(-1) ?? '', /dsh-jing-tui/)
+    await app.quit(0)
+  }
+})
+
 test('running /new starts a session without a confirmation dialog', async () => {
   const { app, tui, terminal, registry, screen } = await harness(80, 24)
   registry.agent.status = 'running'
