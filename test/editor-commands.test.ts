@@ -3,6 +3,7 @@ import test from 'node:test'
 import type { CommandDescriptor, CommandExecution, CommandRuntime } from '@deepseek-ai/dsh-commands'
 import { stripTerminalSequences, type TUI } from '@earendil-works/pi-tui'
 import { CommandController, parseSlashCommand, type CommandHost } from '../src/dsh/commands.js'
+import type { AgentPresetSummary, AgentPresetsLike } from '../src/dsh/services.js'
 import { I18n } from '../src/i18n/index.js'
 import { en } from '../src/i18n/en.js'
 import { SlashCommandProvider } from '../src/ui/autocomplete.js'
@@ -13,9 +14,13 @@ import { FakeAgent } from './fake-dsh.js'
 const i18n = new I18n(en)
 const theme = createTheme('256color')
 
-function createHost(): CommandHost & { calls: string[]; notices: Array<{ key: string; level: string }>; outputs: string[] } {
+function createHost(): CommandHost & {
+  calls: string[]
+  notices: Array<{ key: string; level: string; params?: Readonly<Record<string, string | number>> }>
+  outputs: string[]
+} {
   const calls: string[] = []
-  const notices: Array<{ key: string; level: string }> = []
+  const notices: Array<{ key: string; level: string; params?: Readonly<Record<string, string | number>> }> = []
   const outputs: string[] = []
   return {
     calls,
@@ -26,8 +31,59 @@ function createHost(): CommandHost & { calls: string[]; notices: Array<{ key: st
     chooseModel: async () => { calls.push('model') },
     renameSession: async (title) => { calls.push(`rename:${title}`) },
     quit: () => { calls.push('quit') },
-    notice: (level, messageKey) => { notices.push({ key: messageKey, level }) },
+    notice: (level, messageKey, params) => {
+      notices.push({ key: messageKey, level, ...(params === undefined ? {} : { params }) })
+    },
     output: (text) => { outputs.push(text) },
+  }
+}
+
+class FakePresets implements AgentPresetsLike {
+  available = true
+  reason: string | undefined
+  readonly selects: Array<{ id: string }> = []
+  readonly rows: AgentPresetSummary[]
+  readonly diagnosticsList: Array<{ id: string; reason: string }> = []
+  readonly default: string | undefined
+  selectError: unknown
+
+  constructor(
+    rows: AgentPresetSummary[],
+    options: { default?: string; diagnostics?: Array<{ id: string; reason: string }> } = {},
+  ) {
+    this.rows = rows
+    this.default = options.default ?? rows[0]?.id
+    this.diagnosticsList = options.diagnostics ?? []
+  }
+
+  async ready(): Promise<void> {}
+
+  async list(): Promise<readonly AgentPresetSummary[]> {
+    return this.rows
+  }
+
+  async resolve(id?: string): Promise<AgentPresetSummary> {
+    const found = this.rows.find((row) => row.id === (id ?? this.default))
+    if (found === undefined) throw new Error('unknown preset')
+    return found
+  }
+
+  async select(_agent: unknown, id: string): Promise<string> {
+    if (this.selectError !== undefined) throw this.selectError
+    this.selects.push({ id })
+    return id
+  }
+
+  async mount(): Promise<unknown> {
+    return {}
+  }
+
+  async defaultId(): Promise<string | undefined> {
+    return this.default
+  }
+
+  async diagnostics(): Promise<readonly { id: string; reason: string }[]> {
+    return this.diagnosticsList
   }
 }
 
@@ -55,7 +111,7 @@ test('dispatches local commands and lists remote descriptors', async () => {
   assert.equal(await controller.execute('/quit', new AbortController().signal), true)
   assert.deepEqual(host.calls, ['new', 'resume', 'model', 'rename:New title', 'quit'])
   assert.equal(host.notices.some((notice) => notice.key === 'command.help.body'), true)
-  assert.deepEqual(controller.list().map((item) => item.name), ['new', 'resume', 'model', 'rename', 'compact', 'help', 'quit', 'goal'])
+  assert.deepEqual(controller.list().map((item) => item.name), ['new', 'resume', 'model', 'preset', 'rename', 'compact', 'help', 'quit', 'goal'])
 })
 
 test('delegates remote commands and reports failures/unknown commands', async () => {
@@ -176,4 +232,94 @@ test('an unfocused editor hides the fake cursor without hiding its text', () => 
   const blurred = pane.editor.render(40).join('\n')
   assert.doesNotMatch(blurred, /\x1b_pi:(?:c|fc|\/fc)\x07/)
   assert.match(stripTerminalSequences(blurred), /draft while the editor is blurred/)
+})
+
+function presetController(
+  presets: AgentPresetsLike | undefined,
+  options: { blank?: boolean } = {},
+): { host: ReturnType<typeof createHost>; controller: CommandController } {
+  const host = createHost()
+  const controller = new CommandController({
+    agent: new FakeAgent().asAgent(),
+    ...(presets === undefined ? {} : { presets }),
+    isBlankSession: () => options.blank ?? true,
+    i18n,
+    host,
+  })
+  return { host, controller }
+}
+
+test('/preset lists ids, names, the default marker and diagnostics', async () => {
+  const presets = new FakePresets(
+    [
+      { id: 'standard', name: 'Standard mode' },
+      { id: 'ptc', name: 'PTC mode', broken: 'missing tool' },
+    ],
+    { default: 'standard', diagnostics: [{ id: 'broken', reason: 'bad yaml' }] },
+  )
+  const { host, controller } = presetController(presets)
+  await controller.execute('/preset', new AbortController().signal)
+
+  assert.equal(host.outputs.length, 1)
+  const text = host.outputs[0] ?? ''
+  assert.match(text, /Agent presets:/u)
+  assert.match(text, /standard — Standard mode \(default\)/u)
+  assert.match(text, /ptc — PTC mode — unavailable: missing tool/u)
+  assert.match(text, /broken — skipped: bad yaml/u)
+})
+
+test('/preset <id> selects on a blank session and reports the result', async () => {
+  const presets = new FakePresets([{ id: 'standard' }, { id: 'ptc', name: 'PTC mode' }])
+  const { host, controller } = presetController(presets)
+  await controller.execute('/preset ptc', new AbortController().signal)
+
+  assert.deepEqual(presets.selects, [{ id: 'ptc' }])
+  assert.deepEqual(host.notices.map((notice) => notice.key), ['command.preset.selected'])
+  assert.equal(host.notices[0]?.level, 'info')
+  assert.equal(host.notices[0]?.params?.id, 'ptc')
+})
+
+test('/preset <id> refuses a session that already started', async () => {
+  const presets = new FakePresets([{ id: 'standard' }, { id: 'ptc' }])
+  const { host, controller } = presetController(presets, { blank: false })
+  await controller.execute('/preset ptc', new AbortController().signal)
+
+  assert.deepEqual(presets.selects, [])
+  assert.deepEqual(host.notices.map((notice) => notice.key), ['command.preset.locked'])
+})
+
+test('/preset <id> reports an unknown id with the available values', async () => {
+  const presets = new FakePresets([{ id: 'standard' }, { id: 'ptc' }])
+  const { host, controller } = presetController(presets)
+  await controller.execute('/preset nope', new AbortController().signal)
+
+  assert.deepEqual(presets.selects, [])
+  assert.deepEqual(host.notices.map((notice) => notice.key), ['command.preset.unknown'])
+  assert.equal(host.notices[0]?.params?.id, 'nope')
+  assert.equal(host.notices[0]?.params?.available, 'standard, ptc')
+})
+
+test('/preset reports an unavailable registry with and without a reason', async () => {
+  const missing = presetController(undefined)
+  await missing.controller.execute('/preset', new AbortController().signal)
+  assert.deepEqual(missing.host.notices.map((notice) => notice.key), ['command.preset.unavailable'])
+
+  const unavailable = new FakePresets([{ id: 'standard' }])
+  unavailable.available = false
+  unavailable.reason = 'no installer anchor'
+  const { host, controller } = presetController(unavailable)
+  await controller.execute('/preset standard', new AbortController().signal)
+  assert.deepEqual(host.notices.map((notice) => notice.key), ['command.preset.unavailableReason'])
+  assert.equal(host.notices[0]?.params?.reason, 'no installer anchor')
+})
+
+test('/preset translates a racing agent-preset/locked failure', async () => {
+  const presets = new FakePresets([{ id: 'standard' }, { id: 'ptc' }])
+  presets.selectError = Object.assign(new Error('This session has already started'), {
+    code: 'agent-preset/locked',
+  })
+  const { host, controller } = presetController(presets)
+  await controller.execute('/preset ptc', new AbortController().signal)
+
+  assert.deepEqual(host.notices.map((notice) => notice.key), ['command.preset.locked'])
 })

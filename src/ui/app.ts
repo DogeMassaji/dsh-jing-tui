@@ -305,6 +305,8 @@ export class App {
       this.commands = new CommandController({
         agent: prepared.agent,
         ...(this.options.runtime.commands === undefined ? {} : { commands: this.options.runtime.commands }),
+        ...(this.options.runtime.agentPresets === undefined ? {} : { presets: this.options.runtime.agentPresets }),
+        isBlankSession: () => this.options.runtime.isBlankSession(prepared.agent),
         i18n: this.i18n,
         host: {
           newSession: () => this.requestNewSession(),
