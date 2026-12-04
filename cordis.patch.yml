@@ -1,6 +1,14 @@
 # dsh-jing-tui bundle patch: add the terminal frontend over the base layer.
 # Tool, approval, question, session and model capabilities stay in dsh-base and
-# the profile; this bundle only inserts its own Cordis row.
+# the profile; this bundle only inserts its own Cordis rows.
+#
+# `preset-host` mounts the agent preset registry inside this bundle so the TUI
+# can list and switch presets without installing a second copy of the DSH
+# packages. Relative plugin names are anchored beside this patch file.
 - insert:
+    - id: preset-host
+      name: './dist/presets/host.js'
+      config:
+        default: standard
     - id: dsh-jing-tui
       name: dsh-jing-tui

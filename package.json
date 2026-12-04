@@ -15,7 +15,8 @@
   "files": [
     "dist",
     "cordis.patch.yml",
-    "README.md"
+    "README.md",
+    "presets"
   ],
   "engines": {
     "node": ">=22.19.0"

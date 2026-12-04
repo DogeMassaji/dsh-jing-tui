@@ -8,6 +8,43 @@
  * a build or runtime failure.
  */
 
+import type { Agent } from '@deepseek-ai/dsh-agent'
+
+/** Metadata an agent preset publishes to the TUI. */
+export interface AgentPresetSummary {
+  readonly id: string
+  readonly name?: string
+  readonly description?: string
+  readonly order?: number
+  /** Why the preset cannot compose a session; absent when it can. */
+  readonly broken?: string
+}
+
+/** A preset directory that could not be loaded. */
+export interface AgentPresetDiagnostic {
+  readonly id: string
+  readonly reason: string
+}
+
+/**
+ * Agent preset capability exposed by the `preset-host` row.
+ *
+ * `available` reflects the settled state; call `ready()` first when the
+ * caller can wait for the host registry to finish mounting.
+ */
+export interface AgentPresetsLike {
+  readonly available: boolean
+  readonly reason?: string
+  ready?(): Promise<void>
+  list(): Promise<readonly AgentPresetSummary[]>
+  resolve(id?: string): Promise<AgentPresetSummary>
+  select(agent: Agent, id: string): Promise<string>
+  mount(agentCtx: unknown, id?: string): Promise<unknown>
+  /** Default preset id, or undefined when the default cannot be resolved. */
+  defaultId(): Promise<string | undefined>
+  diagnostics(): Promise<readonly AgentPresetDiagnostic[]>
+}
+
 /** Header-derived resolution context for one workspace file read. */
 export interface WorkspaceFileScope {
   sessionId: string

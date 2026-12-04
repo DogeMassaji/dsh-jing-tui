@@ -15,9 +15,14 @@ test('package exposes a DSH bundle and pi-tui runtime dependency', async () => {
   assert.equal((manifest.dependencies as Record<string, string>)['@earendil-works/pi-tui'], '1.6.1')
 })
 
-test('bundle patch inserts exactly the TUI row', async () => {
+test('bundle patch inserts the preset host then the TUI row', async () => {
   const patch = parse(await readFile(new URL('../cordis.patch.yml', import.meta.url), 'utf8')) as unknown
-  assert.deepEqual(patch, [{ insert: [{ id: 'dsh-jing-tui', name: 'dsh-jing-tui' }] }])
+  assert.deepEqual(patch, [{
+    insert: [
+      { id: 'preset-host', name: './dist/presets/host.js', config: { default: 'standard' } },
+      { id: 'dsh-jing-tui', name: 'dsh-jing-tui' },
+    ],
+  }])
 })
 
 test('built entry exports the plugin surface and no runtime DSH imports', async () => {
