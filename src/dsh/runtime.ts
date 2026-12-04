@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto'
-import type { Agent, AgentHandle, AgentOptions } from '@deepseek-ai/dsh-agent'
+import type { Agent, AgentHandle, AgentOptions, AgentSetup } from '@deepseek-ai/dsh-agent'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import type { CommandRuntime } from '@deepseek-ai/dsh-commands'
 import type { ContextPressureService } from './session-adapter.js'
-import type { LlmLike, SessionTitleLike, WorkspaceFilesLike } from './services.js'
+import { selectedAgentPreset } from './session-adapter.js'
+import type { AgentPresetsLike, LlmLike, SessionTitleLike, WorkspaceFilesLike } from './services.js'
 import type { ToolRegistryLike } from './tool-presenters.js'
 
 export interface AgentRegistryLike {
@@ -12,9 +13,16 @@ export interface AgentRegistryLike {
     sessionId: SessionId
     meta?: { cwd?: string }
     agentOptions?: AgentOptions
+    setup?: AgentSetup
   }): Promise<AgentHandle>
-  resume(options: { resumeSessionId: SessionId; agentOptions?: AgentOptions }): Promise<AgentHandle>
+  resume(options: {
+    resumeSessionId: SessionId
+    agentOptions?: AgentOptions
+    setup?: AgentSetup
+  }): Promise<AgentHandle>
   get(id: SessionId): Agent | undefined
+  /** Available on the live DSH registry; used to decide whether a preset may switch. */
+  turnBoundaryOf?(session: Agent['session']): { openTurnStartSeq: number | null; lastTurn: number }
 }
 
 export interface AgentDefaultModelService {
@@ -35,6 +43,8 @@ export interface RuntimeServices {
   workspaceFiles?: WorkspaceFilesLike
   sessionTitle?: SessionTitleLike
   llm?: LlmLike
+  /** Preset capability from the bundle's `preset-host` row. */
+  agentPresets?: AgentPresetsLike
   cwd?: string
 }
 
@@ -62,6 +72,7 @@ export class DshRuntime {
   readonly workspaceFiles: WorkspaceFilesLike | undefined
   readonly sessionTitle: SessionTitleLike | undefined
   readonly llm: LlmLike | undefined
+  readonly agentPresets: AgentPresetsLike | undefined
   readonly cwd: string
   private handle: AgentHandle | undefined
   private owned = false
@@ -76,6 +87,7 @@ export class DshRuntime {
     this.workspaceFiles = services.workspaceFiles
     this.sessionTitle = services.sessionTitle
     this.llm = services.llm
+    this.agentPresets = services.agentPresets
     this.cwd = services.cwd ?? process.cwd()
   }
 
@@ -98,19 +110,40 @@ export class DshRuntime {
       if (live !== undefined) {
         return { agent: live, owned: false, handle: { agent: live, dispose: async () => {} } }
       }
+      const presetId = await this.presetForResume(sessionId)
+      const setup = this.presetSetup(presetId)
       const handle = await this.agents.resume({
         resumeSessionId: sessionId as SessionId,
         ...(this.agentOptions() === undefined ? {} : { agentOptions: this.agentOptions() }),
+        ...(setup === undefined ? {} : { setup }),
       })
       return { agent: handle.agent, owned: true, handle }
     }
 
+    const presetId = await this.defaultPresetId()
+    const setup = this.presetSetup(presetId)
     const handle = await this.agents.create({
       sessionId: `session-${randomUUID()}` as SessionId,
       meta: { cwd: this.cwd },
       ...(this.agentOptions() === undefined ? {} : { agentOptions: this.agentOptions() }),
+      ...(setup === undefined ? {} : { setup }),
     })
     return { agent: handle.agent, owned: true, handle }
+  }
+
+  /**
+   * Whether the session may still switch composition: no open turn and no
+   * completed turn. Mirrors the registry's own pre-selection check.
+   */
+  isBlankSession(agent: Agent): boolean {
+    const turnBoundaryOf = this.agents.turnBoundaryOf
+    if (turnBoundaryOf === undefined) return false
+    try {
+      const boundary = turnBoundaryOf.call(this.agents, agent.session)
+      return boundary.openTurnStartSeq === null && boundary.lastTurn === 0
+    } catch {
+      return false
+    }
   }
 
   async commit(prepared: PreparedSession): Promise<void> {
@@ -166,6 +199,42 @@ export class DshRuntime {
 
   async dispose(): Promise<void> {
     await this.closeCurrent()
+  }
+
+  /** Resolve the deployment default; a missing or broken catalog means no preset setup. */
+  private async defaultPresetId(): Promise<string | undefined> {
+    const presets = this.agentPresets
+    if (presets === undefined) return undefined
+    try {
+      return (await presets.resolve()).id
+    } catch {
+      return undefined
+    }
+  }
+
+  /** Prefer the id recorded by the session log; fall back to the default. */
+  private async presetForResume(sessionId: string): Promise<string | undefined> {
+    const presets = this.agentPresets
+    if (presets === undefined) return undefined
+    const sessionQuery = this.sessionQuery
+    if (sessionQuery !== undefined) {
+      try {
+        const snapshot = await sessionQuery.readSession(sessionId as SessionId)
+        const recorded = selectedAgentPreset(snapshot.events)
+        if (recorded !== undefined) return recorded
+      } catch {
+        // A log that cannot be read still resumes with the default preset.
+      }
+    }
+    return this.defaultPresetId()
+  }
+
+  private presetSetup(presetId: string | undefined): AgentSetup | undefined {
+    const presets = this.agentPresets
+    if (presets === undefined || presetId === undefined) return undefined
+    return async (agentCtx) => {
+      await presets.mount(agentCtx, presetId)
+    }
   }
 
   private agentOptions(): AgentOptions | undefined {

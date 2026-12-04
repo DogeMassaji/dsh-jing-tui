@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { ProcessTerminal, TuiAltScreen } from '@earendil-works/pi-tui'
 import type { Context } from '@deepseek-ai/cordis'
 import type { AgentDefaultModelService, RuntimeServices } from './dsh/runtime.js'
-import type { LlmLike, SessionTitleLike, WorkspaceFilesLike } from './dsh/services.js'
+import type { LlmLike, SessionTitleLike, WorkspaceFilesLike, AgentPresetsLike } from './dsh/services.js'
 import { DshRuntime } from './dsh/runtime.js'
 import { I18n } from './i18n/index.js'
 import { en } from './i18n/en.js'
@@ -87,6 +87,9 @@ class Lifecycle {
         ? {}
         : { sessionTitle: this.ctx.get('sessionTitle') as SessionTitleLike }),
       ...(this.ctx.get('llm') === undefined ? {} : { llm: this.ctx.get('llm') as LlmLike }),
+      ...(this.ctx.get('jingTuiAgentPresets') === undefined
+        ? {}
+        : { agentPresets: this.ctx.get('jingTuiAgentPresets') as AgentPresetsLike }),
       cwd: this.config?.cwd ?? process.cwd(),
     }
     const runtime = new DshRuntime(services)

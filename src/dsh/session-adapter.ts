@@ -32,6 +32,20 @@ export interface ContextPressureService {
   contextPressure(session: Agent['session']): { pressureTokens?: number; contextWindow?: number }
 }
 
+/**
+ * Preset recorded by a session log, or undefined when it never selected one.
+ * The newest `agent-preset/selected` event wins.
+ */
+export function selectedAgentPreset(events: readonly SessionEvent[]): string | undefined {
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const event = events[index] as { type?: unknown; data?: unknown } | undefined
+    if (event?.type !== 'agent-preset/selected') continue
+    const value = (event.data as { agentPreset?: unknown } | undefined)?.agentPreset
+    if (typeof value === 'string' && value !== '') return value
+  }
+  return undefined
+}
+
 export interface SessionInteractions {
   close(): void
 }
