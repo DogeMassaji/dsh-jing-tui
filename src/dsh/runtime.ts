@@ -57,6 +57,17 @@ export interface PreparedSession extends RuntimeSession {
   handle: AgentHandle
 }
 
+/** One-shot preset degradation the UI should tell the user about. */
+export interface RuntimePresetWarning {
+  /** i18n key of the notice. */
+  key: string
+  params?: Readonly<Record<string, string | number>>
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
 /**
  * Owns the live AgentHandle and the optional DSH services used by the TUI.
  * A handle returned by create/resume is owned; a live agent obtained with
@@ -76,6 +87,7 @@ export class DshRuntime {
   readonly cwd: string
   private handle: AgentHandle | undefined
   private owned = false
+  private presetWarning: RuntimePresetWarning | undefined
 
   constructor(services: RuntimeServices) {
     this.agents = services.agents
@@ -134,15 +146,19 @@ export class DshRuntime {
   /**
    * Whether the session may still switch composition: no open turn and no
    * completed turn. Mirrors the registry's own pre-selection check.
+   *
+   * `undefined` means the deployment cannot answer (no turn-boundary
+   * projection); the caller then defers to the registry instead of claiming
+   * the session already started.
    */
-  isBlankSession(agent: Agent): boolean {
+  isBlankSession(agent: Agent): boolean | undefined {
     const turnBoundaryOf = this.agents.turnBoundaryOf
-    if (turnBoundaryOf === undefined) return false
+    if (turnBoundaryOf === undefined) return undefined
     try {
       const boundary = turnBoundaryOf.call(this.agents, agent.session)
       return boundary.openTurnStartSeq === null && boundary.lastTurn === 0
     } catch {
-      return false
+      return undefined
     }
   }
 
@@ -206,8 +222,14 @@ export class DshRuntime {
     const presets = this.agentPresets
     if (presets === undefined) return undefined
     try {
-      return (await presets.resolve()).id
-    } catch {
+      const row = await presets.resolve()
+      if (row.broken !== undefined) {
+        this.presetWarning ??= { key: 'notice.preset.unavailable', params: { reason: row.broken } }
+        return undefined
+      }
+      return row.id
+    } catch (error) {
+      this.presetWarning ??= { key: 'notice.preset.unavailable', params: { reason: errorMessage(error) } }
       return undefined
     }
   }
@@ -217,16 +239,33 @@ export class DshRuntime {
     const presets = this.agentPresets
     if (presets === undefined) return undefined
     const sessionQuery = this.sessionQuery
+    let recorded: string | undefined
     if (sessionQuery !== undefined) {
       try {
         const snapshot = await sessionQuery.readSession(sessionId as SessionId)
-        const recorded = selectedAgentPreset(snapshot.events)
-        if (recorded !== undefined) return recorded
+        recorded = selectedAgentPreset(snapshot.events)
       } catch {
         // A log that cannot be read still resumes with the default preset.
       }
     }
-    return this.defaultPresetId()
+    if (recorded !== undefined && await this.presetUsable(recorded)) return recorded
+    const fallback = await this.defaultPresetId()
+    if (recorded !== undefined && fallback !== undefined) {
+      this.presetWarning ??= { key: 'notice.preset.fallback', params: { id: recorded, fallback } }
+    }
+    return fallback
+  }
+
+  /** A recorded preset only resumes when it is still defined and composable. */
+  private async presetUsable(id: string): Promise<boolean> {
+    const presets = this.agentPresets
+    if (presets === undefined) return false
+    try {
+      const row = await presets.resolve(id)
+      return row.broken === undefined
+    } catch {
+      return false
+    }
   }
 
   private presetSetup(presetId: string | undefined): AgentSetup | undefined {
@@ -235,6 +274,16 @@ export class DshRuntime {
     return async (agentCtx) => {
       await presets.mount(agentCtx, presetId)
     }
+  }
+
+  /**
+   * One-shot degradation notice produced while opening a session; the UI
+   * surfaces it once and clears it.
+   */
+  takePresetWarning(): RuntimePresetWarning | undefined {
+    const warning = this.presetWarning
+    this.presetWarning = undefined
+    return warning
   }
 
   private agentOptions(): AgentOptions | undefined {

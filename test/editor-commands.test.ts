@@ -288,6 +288,22 @@ test('/preset <id> refuses a session that already started', async () => {
   assert.deepEqual(host.notices.map((notice) => notice.key), ['command.preset.locked'])
 })
 
+test('/preset <id> defers to the registry when the turn boundary is unknown', async () => {
+  const presets = new FakePresets([{ id: 'standard' }, { id: 'ptc' }])
+  const host = createHost()
+  const controller = new CommandController({
+    agent: new FakeAgent().asAgent(),
+    presets,
+    isBlankSession: () => undefined,
+    i18n,
+    host,
+  })
+  await controller.execute('/preset ptc', new AbortController().signal)
+
+  assert.deepEqual(presets.selects, [{ id: 'ptc' }])
+  assert.deepEqual(host.notices.map((notice) => notice.key), ['command.preset.selected'])
+})
+
 test('/preset <id> reports an unknown id with the available values', async () => {
   const presets = new FakePresets([{ id: 'standard' }, { id: 'ptc' }])
   const { host, controller } = presetController(presets)

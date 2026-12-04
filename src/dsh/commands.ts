@@ -23,7 +23,8 @@ export interface CommandControllerOptions {
   commands?: CommandRuntime
   presets?: AgentPresetsLike
   /** True while the session has no open or completed turn. */
-  isBlankSession?: () => boolean
+  /** False when the session already started; undefined when it cannot be determined. */
+  isBlankSession?: () => boolean | undefined
   i18n: I18n
   host: CommandHost
 }
@@ -45,7 +46,7 @@ export class CommandController {
   private readonly agent: Agent
   private readonly commands: CommandRuntime | undefined
   private readonly presets: AgentPresetsLike | undefined
-  private readonly isBlankSession: (() => boolean) | undefined
+  private readonly isBlankSession: (() => boolean | undefined) | undefined
   private readonly i18n: I18n
   private readonly host: CommandHost
 
@@ -150,7 +151,7 @@ export class CommandController {
       return
     }
 
-    if (this.isBlankSession !== undefined && !this.isBlankSession()) {
+    if (this.isBlankSession?.() === false) {
       this.host.notice('warn', 'command.preset.locked')
       return
     }
@@ -207,7 +208,8 @@ export class CommandController {
     this.host.output(lines.join('\n'))
   }
 
-  private async executeRemote(line: string, signal: AbortSignal): Promise<void> {    const parsed = parseSlashCommand(line)
+  private async executeRemote(line: string, signal: AbortSignal): Promise<void> {
+    const parsed = parseSlashCommand(line)
     if (parsed === undefined) return
     if (this.commands === undefined) {
       this.host.notice('warn', 'error.noCommands')

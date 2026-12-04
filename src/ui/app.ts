@@ -302,6 +302,8 @@ export class App {
       this.currentCwd = sessionCwd(prepared.agent, this.options.runtime.cwd)
       this.fileCompletion.setScope({ sessionId: created.sessionId, workspaceRoot: this.currentCwd })
       this.sessionBrowser?.setCwd(this.currentCwd)
+      const presetWarning = this.options.runtime.takePresetWarning()
+      if (presetWarning !== undefined) this.pushNotice('warn', presetWarning.key, presetWarning.params)
       this.commands = new CommandController({
         agent: prepared.agent,
         ...(this.options.runtime.commands === undefined ? {} : { commands: this.options.runtime.commands }),

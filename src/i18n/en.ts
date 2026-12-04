@@ -110,6 +110,9 @@ export const en = {
   'command.preset.unavailableReason': 'Agent presets are unavailable: {reason}',
   'command.preset.failed': 'Could not switch agent preset: {reason}',
 
+  'notice.preset.fallback': 'Agent preset "{id}" is unavailable; using "{fallback}".',
+  'notice.preset.unavailable': 'Agent presets are unavailable: {reason}',
+
   'error.noTty': 'dsh-jing-tui needs an interactive terminal.',
   'error.missingAgents': 'dsh-jing-tui requires the DSH agents service.',
   'error.startup': 'Could not start dsh-jing-tui: {reason}',

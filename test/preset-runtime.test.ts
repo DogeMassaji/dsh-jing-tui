@@ -138,7 +138,7 @@ test('without a preset registry create keeps exactly the previous options', asyn
 
 test('resume mounts the preset recorded by the session log', async () => {
   const agents = new FakeAgents()
-  const presets = new FakePresets([{ id: 'standard' }, { id: 'minimal' }])
+  const presets = new FakePresets([{ id: 'standard' }, { id: 'minimal' }, { id: 'ptc' }])
   const query = fakeQuery([
     event(0, 'user/message', {}),
     event(1, 'agent-preset/selected', { agentPreset: 'minimal' }),
@@ -180,7 +180,7 @@ test('resume with an unreadable log still uses the default preset', async () => 
   assert.deepEqual(presets.mounts.map((mount) => mount.id), ['standard'])
 })
 
-test('a failing default resolution leaves the agent options untouched', async () => {
+test('a failing default resolution leaves the agent options untouched and warns once', async () => {
   const agents = new FakeAgents()
   const presets = new FakePresets([{ id: 'standard' }])
   presets.resolveFails = true
@@ -188,6 +188,11 @@ test('a failing default resolution leaves the agent options untouched', async ()
 
   await runtime.open()
   assert.equal(agents.created[0]?.setup, undefined)
+  assert.deepEqual(runtime.takePresetWarning(), {
+    key: 'notice.preset.unavailable',
+    params: { reason: 'no default preset' },
+  })
+  assert.equal(runtime.takePresetWarning(), undefined)
 
   const resumed = new DshRuntime({
     agents: new FakeAgents(),
@@ -197,6 +202,34 @@ test('a failing default resolution leaves the agent options untouched', async ()
   await resumed.open('saved-session')
   const resumedAgents = resumed.agents as FakeAgents
   assert.equal(resumedAgents.resumed[0]?.setup, undefined)
+})
+
+test('resume falls back to the default when the recorded preset is gone', async () => {
+  const agents = new FakeAgents()
+  const presets = new FakePresets([{ id: 'standard' }, { id: 'broken', broken: 'row failed' }])
+  const query = fakeQuery([event(0, 'agent-preset/selected', { agentPreset: 'deleted-mode' })])
+  const runtime = new DshRuntime({ agents, sessionQuery: query, agentPresets: presets })
+
+  await runtime.open('saved-session')
+  const options = agents.resumed[0]
+  await options?.setup?.({} as never, fakeAgent('saved-session'))
+  assert.deepEqual(presets.mounts.map((mount) => mount.id), ['standard'])
+  assert.deepEqual(runtime.takePresetWarning(), {
+    key: 'notice.preset.fallback',
+    params: { id: 'deleted-mode', fallback: 'standard' },
+  })
+})
+
+test('resume falls back when the recorded preset definition is broken', async () => {
+  const agents = new FakeAgents()
+  const presets = new FakePresets([{ id: 'standard' }, { id: 'broken', broken: 'row failed' }])
+  const query = fakeQuery([event(0, 'agent-preset/selected', { agentPreset: 'broken' })])
+  const runtime = new DshRuntime({ agents, sessionQuery: query, agentPresets: presets })
+
+  await runtime.open('saved-session')
+  await agents.resumed[0]?.setup?.({} as never, fakeAgent('saved-session'))
+  assert.deepEqual(presets.mounts.map((mount) => mount.id), ['standard'])
+  assert.equal(runtime.takePresetWarning()?.key, 'notice.preset.fallback')
 })
 
 test('isBlankSession checks the registry turn boundary and degrades safely', async () => {
@@ -214,7 +247,10 @@ test('isBlankSession checks the registry turn boundary and degrades safely', asy
   agents.turnBoundary = () => {
     throw new Error('bad projection')
   }
-  assert.equal(runtime.isBlankSession(fakeAgent('session')), false)
+  assert.equal(runtime.isBlankSession(fakeAgent('session')), undefined)
+
+  const withoutBoundary = new DshRuntime({ agents: { ...agents, turnBoundaryOf: undefined } as unknown as AgentRegistryLike })
+  assert.equal(withoutBoundary.isBlankSession(fakeAgent('session')), undefined)
 })
 
 test('selectedAgentPreset reads the newest valid selection', () => {
