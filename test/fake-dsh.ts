@@ -3,6 +3,11 @@ import type { AssistantStreamFrame } from '@deepseek-ai/dsh-agent'
 import type { UserMessage } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
+import type {
+  AgentPresetDiagnostic,
+  AgentPresetSummary,
+  AgentPresetsLike,
+} from '../src/dsh/services.js'
 
 type Listener = (...args: never[]) => void
 
@@ -115,5 +120,58 @@ export class FakeSessionQuery {
 
   asQuery(): SessionQueryEngine {
     return this as unknown as SessionQueryEngine
+  }
+}
+
+/** In-memory preset registry for command and runtime integration tests. */
+export class FakePresetRegistry implements AgentPresetsLike {
+  available = true
+  reason: string | undefined
+  readonly rows: AgentPresetSummary[]
+  readonly diagnosticsList: AgentPresetDiagnostic[]
+  readonly mounts: Array<{ ctx: unknown; id: string | undefined }> = []
+  readonly selects: Array<{ agent: Agent; id: string }> = []
+  readonly default: string | undefined
+  selectError: unknown
+
+  constructor(
+    rows: AgentPresetSummary[],
+    options: { default?: string; diagnostics?: AgentPresetDiagnostic[] } = {},
+  ) {
+    this.rows = rows
+    this.default = options.default ?? rows[0]?.id
+    this.diagnosticsList = options.diagnostics ?? []
+  }
+
+  async ready(): Promise<void> {}
+
+  async list(): Promise<readonly AgentPresetSummary[]> {
+    return this.rows
+  }
+
+  async resolve(id?: string): Promise<AgentPresetSummary> {
+    const wanted = id ?? this.default
+    const found = this.rows.find((row) => row.id === wanted)
+    if (found === undefined) throw new Error(`unknown preset: ${String(wanted)}`)
+    return found
+  }
+
+  async select(agent: Agent, id: string): Promise<string> {
+    if (this.selectError !== undefined) throw this.selectError
+    this.selects.push({ agent, id })
+    return id
+  }
+
+  async mount(agentCtx: unknown, id?: string): Promise<unknown> {
+    this.mounts.push({ ctx: agentCtx, id })
+    return { id }
+  }
+
+  async defaultId(): Promise<string | undefined> {
+    return this.default
+  }
+
+  async diagnostics(): Promise<readonly AgentPresetDiagnostic[]> {
+    return this.diagnosticsList
   }
 }

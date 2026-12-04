@@ -6,6 +6,7 @@ DSH 的终端前端：把 DSH Agent 的对话、工具调用、审批与提问�
 - fullscreen 备用屏；退出、`SIGINT`、异常退出恢复终端
 - 工具卡、审批 / 提问模态、会话工作台、`/model` 与推理强度、`@` 文件补全
 - 命令选择器、审批与提问都在底部 dock 区以模态展开，不再使用居中弹框；`Esc` / `Ctrl+C` 取消
+- Agent 预设切换：内置 Standard / PTC / Minimal / Creator，用户预设可同名覆盖
 - 12 种语言语法高亮与 diff 着色
 - 长会话增量渲染：10,000 事件后仍只重排尾部
 - 英文界面；文案从第一天走 i18n 消息目录
@@ -103,7 +104,61 @@ fullscreen 期间宿主写入 stderr 的日志会改道到 `$DSH_HOME/logs/dsh-j
 
 ### 命令
 
-`/new`、`/resume`、`/model`、`/rename <title>`、`/compact`、`/help`、`/quit`。`/compact` 与未知命令交给 DSH 命令服务；本地命令优先。
+`/new`、`/resume`、`/model`、`/preset`、`/rename <title>`、`/compact`、`/help`、`/quit`。`/compact` 与未知命令交给 DSH 命令服务；本地命令优先。
+
+### Agent 预设
+
+内置四套 DSH 官方预设：Standard（`standard`）、PTC（`ptc`）、Minimal（`minimal`）、Creator（`cordis`）。新会话按默认 `standard` 装配；`/preset` 列出当前模式、默认标记与装配失败的诊断，`/preset <id>` 切换。切换只允许在会话首个 turn 开始前进行，已经对话后先 `/new`。
+
+#### 自定义预设
+
+用户预设放在 `$DSH_HOME/.agent-presets/<id>/`（默认 `~/.dsh/.agent-presets/<id>/`），id 只能用小写字母、数字和连字符：
+
+```
+~/.dsh/.agent-presets/my-mode/
+├── preset.yml          # 展示元数据
+└── agent.cordis.yml    # Cordis 入口列表（顶层数组）
+```
+
+`preset.yml` 可省略字段，但至少推荐 `name`：
+
+```yaml
+name: My mode
+description: What this mode is for.
+order: 10
+```
+
+`agent.cordis.yml` 是 Cordis 入口列表，不是 patch；每行是一个插件声明，允许 `!!js` 表达式：
+
+```yaml
+- id: persona
+  name: '@deepseek-ai/dsh-persona'
+  config:
+    prefix: You are a coding agent.
+- id: tool-fs
+  name: '@deepseek-ai/dsh-tool-fs'
+```
+
+与内置预设同 id 时用户目录优先（例如 `~/.dsh/.agent-presets/standard/` 覆盖内置 Standard）。预设行从宿主 DSH 安装目录解析，`name` 直接写 `@deepseek-ai/*` 包名即可；jing-tui 不安装第二份 DSH 包。用户目录里的 `!!js` 表达式会被执行，等同本地配置信任模型，只放自己信任的文件。
+
+#### 与上游预设数据同步
+
+`presets/<id>/agent.cordis.yml` 从本机 DSH 安装的 `dsh-web-app/presets/<id>.patch.yml` 的 `config.plugins` 原样抽取（当前目标 DSH `0.2.2-rc.5`）。升级 DSH 后按下面步骤重新生成并核对 diff：
+
+```sh
+INST="$(npm root -g)/@deepseek-ai/dsh" node --input-type=module -e '
+import { readFileSync } from "node:fs"
+import { createRequire } from "node:module"
+const require = createRequire(process.env.INST + "/package.json")
+const yaml = await import(require.resolve("js-yaml"))
+const { entryListSchema } = await import(require.resolve("@deepseek-ai/cordis-plugin-include"))
+const id = process.argv[1]
+const patch = yaml.load(readFileSync(`${process.env.INST}/node_modules/@deepseek-ai/dsh-web-app/presets/${id}.patch.yml`, "utf8"), { schema: entryListSchema })
+process.stdout.write(yaml.dump(patch[0].insert[0].config.plugins, { schema: entryListSchema, noRefs: true, lineWidth: -1 }))
+' standard
+```
+
+把输出覆盖到 `presets/standard/agent.cordis.yml`（保留文件头的来源注释），再对 `ptc` / `minimal` / `cordis` 重复。`preset.yml` 的英文名与描述取自 `dsh-client-ui-agent-preset/src/client/locales.ts` 的 `presetStandardName` 等条目。核对后跑 `npm run typecheck && npm test`。
 
 ### `@` 文件补全
 
