@@ -305,7 +305,17 @@ function mountRegistry(
   config: HostConfig,
 ): Promise<PresetRegistryLike> {
   return new Promise<PresetRegistryLike>((resolve, reject) => {
+    let fiber: ReturnType<Context['plugin']> | undefined
     const timer = setTimeout(() => {
+      // A registry that never publishes must not leave a half-mounted plugin
+      // tree behind; dropping the fiber also drops its child context.
+      void (async () => {
+        try {
+          await fiber?.dispose()
+        } catch {
+          // Teardown of a stuck mount is best effort.
+        }
+      })()
       reject(new Error('the agent preset registry did not become available'))
     }, REGISTRY_READY_TIMEOUT_MS)
     timer.unref?.()
@@ -313,7 +323,7 @@ function mountRegistry(
       clearTimeout(timer)
     }
     try {
-      child.plugin(AgentPresetRegistry, config)
+      fiber = child.plugin(AgentPresetRegistry, config)
       child.inject(['agentPresets'], (serviceCtx) => {
         settle()
         resolve(serviceCtx.get('agentPresets') as PresetRegistryLike)
