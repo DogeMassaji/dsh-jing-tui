@@ -19,7 +19,7 @@ interface Entry {
   config?: unknown
 }
 
-const ids = ['standard', 'ptc'] as const
+const ids = ['standard', 'ptc', 'minimal', 'cordis'] as const
 
 async function readPreset(id: string): Promise<{ metadata: Record<string, unknown>; rows: Entry[]; text: string }> {
   const base = new URL(`../presets/${id}/`, import.meta.url)
@@ -56,7 +56,7 @@ test('every built-in preset ships metadata and an entry-list composition', async
   }
   assert.deepEqual(
     (await Promise.all(ids.map(async (id) => (await readPreset(id)).metadata.order))),
-    [1, 2],
+    [1, 2, 3, 4],
   )
 })
 
@@ -76,4 +76,22 @@ test('ptc adds the batch tool executor and disables workflow rows', async () => 
   assert.ok(find(rows, 'tool-executor-ptc') !== undefined)
   assert.equal(find(rows, 'skill-filesystem')?.config, undefined)
   assert.equal(find(rows, 'tool-workflow')?.disabled, true)
+})
+
+test('minimal keeps only terminal, image reading and compaction', async () => {
+  const { rows } = await readPreset('minimal')
+  assert.equal(rows.length, 4)
+  assert.ok(find(rows, 'persistent-shell') !== undefined)
+  const fs = find(rows, 'tool-fs')
+  assert.deepEqual(fs?.config, { read: false, readImage: true, write: false, edit: false })
+  assert.equal(find(rows, 'tool-web'), undefined)
+  assert.equal(find(rows, 'tool-bash'), undefined)
+})
+
+test('cordis adds the creator tool surface', async () => {
+  const { rows } = await readPreset('cordis')
+  for (const id of ['tool-cordis', 'tool-ask-user', 'tool-plugin-manager', 'tool-plugin-market']) {
+    assert.ok(find(rows, id) !== undefined, `cordis has ${id}`)
+  }
+  assert.equal(find(rows, 'tool-executor-ptc'), undefined)
 })

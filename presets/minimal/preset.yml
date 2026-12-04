@@ -1,0 +1,5 @@
+# Built-in agent preset metadata: Minimal mode.
+# Source: @deepseek-ai/dsh-web-app/presets/minimal.patch.yml (DSH 0.2.2-rc.5).
+name: "Minimal mode"
+description: "The agent uses a terminal and image reading, with context compaction. Useful for testing and comparing its basic performance."
+order: 3

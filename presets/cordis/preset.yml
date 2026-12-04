@@ -1,0 +1,5 @@
+# Built-in agent preset metadata: Creator mode.
+# Source: @deepseek-ai/dsh-web-app/presets/cordis.patch.yml (DSH 0.2.2-rc.5).
+name: "Creator mode"
+description: "Customize DSH through conversation. Let the agent write plugins that add features or UI, or combine tools and prompts to create your own mode."
+order: 4
