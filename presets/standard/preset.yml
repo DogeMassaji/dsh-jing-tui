@@ -1,0 +1,5 @@
+# Built-in agent preset metadata: Standard mode.
+# Source: @deepseek-ai/dsh-web-app/presets/standard.patch.yml (DSH 0.2.2-rc.5).
+name: "Standard mode"
+description: "Work with code, files, and information. Suitable for most tasks, with search, editing, terminal commands, and other tools available as needed."
+order: 1

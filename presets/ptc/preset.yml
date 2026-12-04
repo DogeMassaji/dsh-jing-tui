@@ -1,0 +1,5 @@
+# Built-in agent preset metadata: PTC mode.
+# Source: @deepseek-ai/dsh-web-app/presets/ptc.patch.yml (DSH 0.2.2-rc.5).
+name: "PTC mode"
+description: "Includes all Standard mode capabilities. Better suited to tasks that call tools in batches and then filter, organize, deduplicate, count, or summarize the results."
+order: 2
