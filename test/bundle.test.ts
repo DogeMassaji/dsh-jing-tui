@@ -15,14 +15,58 @@ test('package exposes a DSH bundle and pi-tui runtime dependency', async () => {
   assert.equal((manifest.dependencies as Record<string, string>)['@earendil-works/pi-tui'], '1.6.1')
 })
 
+const HOST_OWNED_ROWS = [
+  'tool-plugin-manager',
+  'tool-bash',
+  'tool-pwsh',
+  'tool-jobs',
+  'tool-fs',
+  'tool-fs-search',
+  'skill-filesystem',
+  'tool-skill',
+  'command-goal',
+  'tool-goal',
+  'plan-mode',
+  'compaction-basic',
+  'command-compact',
+  'tool-result-pruner',
+  'tool-subagent-control',
+  'tool-subagent',
+  'tool-subagent-fork',
+  'workflow-ptc',
+  'tool-workflow',
+  'agent-instructions',
+  'tool-todo',
+  'tool-web',
+]
+
 test('bundle patch inserts the preset host then the TUI row', async () => {
-  const patch = parse(await readFile(new URL('../cordis.patch.yml', import.meta.url), 'utf8')) as unknown
-  assert.deepEqual(patch, [{
+  const patch = parse(await readFile(new URL('../cordis.patch.yml', import.meta.url), 'utf8')) as Array<Record<string, unknown>>
+  assert.deepEqual(patch[0], {
     insert: [
       { id: 'preset-host', name: './dist/presets/host.js', config: { default: 'standard' } },
       { id: 'dsh-jing-tui', name: 'dsh-jing-tui' },
     ],
-  }])
+  })
+})
+
+test('host-layer tool rows the presets own are disabled', async () => {
+  const patch = parse(await readFile(new URL('../cordis.patch.yml', import.meta.url), 'utf8')) as Array<Record<string, unknown>>
+  const disabled = patch
+    .filter((row) => row.disabled === true)
+    .map((row) => String(row.id))
+  assert.deepEqual(disabled, HOST_OWNED_ROWS)
+  // A disabled row must be composed again by at least the standard preset,
+  // otherwise turning it off would remove the capability for every mode.
+  const standard = parse(await readFile(new URL('../presets/standard/agent.cordis.yml', import.meta.url), 'utf8')) as unknown
+  const declared = new Set<string>()
+  JSON.stringify(standard, (key, value) => {
+    if (value !== null && typeof value === 'object' && typeof (value as { id?: unknown }).id === 'string') {
+      declared.add((value as { id: string }).id)
+    }
+    return value
+  })
+  for (const id of HOST_OWNED_ROWS) assert.ok(declared.has(id), `standard re-declares ${id}`)
 })
 
 test('built entry exports the plugin surface and no runtime DSH imports', async () => {

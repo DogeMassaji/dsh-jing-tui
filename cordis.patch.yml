@@ -1,6 +1,7 @@
 # dsh-jing-tui bundle patch: add the terminal frontend over the base layer.
-# Tool, approval, question, session and model capabilities stay in dsh-base and
-# the profile; this bundle only inserts its own Cordis rows.
+# Approval, question, session, sandbox and model capabilities stay in dsh-base
+# and the profile; this bundle adds its own Cordis rows and turns off the
+# host-layer tool rows that every preset now composes for itself.
 #
 # `preset-host` mounts the agent preset registry inside this bundle so the TUI
 # can list and switch presets without installing a second copy of the DSH
@@ -12,3 +13,54 @@
         default: standard
     - id: dsh-jing-tui
       name: dsh-jing-tui
+
+# A preset composes the model-facing world of its sessions, but an Agent's
+# registry view is agent → preset → global: any of these rows left active on
+# the host layer would merge into every preset, so Minimal would stop being
+# minimal and Standard would register its prompt sections twice. Mirrors the
+# disable list in `dsh-web-app/cordis.patch.yml`; each row below is declared
+# again by the preset definitions under `presets/`.
+- id: tool-plugin-manager
+  disabled: true
+- id: tool-bash
+  disabled: true
+- id: tool-pwsh
+  disabled: true
+- id: tool-jobs
+  disabled: true
+- id: tool-fs
+  disabled: true
+- id: tool-fs-search
+  disabled: true
+- id: skill-filesystem
+  disabled: true
+- id: tool-skill
+  disabled: true
+- id: command-goal
+  disabled: true
+- id: tool-goal
+  disabled: true
+- id: plan-mode
+  disabled: true
+- id: compaction-basic
+  disabled: true
+- id: command-compact
+  disabled: true
+- id: tool-result-pruner
+  disabled: true
+- id: tool-subagent-control
+  disabled: true
+- id: tool-subagent
+  disabled: true
+- id: tool-subagent-fork
+  disabled: true
+- id: workflow-ptc
+  disabled: true
+- id: tool-workflow
+  disabled: true
+- id: agent-instructions
+  disabled: true
+- id: tool-todo
+  disabled: true
+- id: tool-web
+  disabled: true
