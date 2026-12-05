@@ -5,7 +5,13 @@ import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import type { CommandRuntime } from '@deepseek-ai/dsh-commands'
 import type { ContextPressureService } from './session-adapter.js'
 import { selectedAgentPreset } from './session-adapter.js'
-import type { AgentPresetsLike, LlmLike, SessionTitleLike, WorkspaceFilesLike } from './services.js'
+import type {
+  AgentPresetsLike,
+  LlmLike,
+  PermissionPresetsLike,
+  SessionTitleLike,
+  WorkspaceFilesLike,
+} from './services.js'
 import type { ToolRegistryLike } from './tool-presenters.js'
 
 export interface AgentRegistryLike {
@@ -45,6 +51,8 @@ export interface RuntimeServices {
   llm?: LlmLike
   /** Preset capability from the bundle's `preset-host` row. */
   agentPresets?: AgentPresetsLike
+  /** Permission-preset service from the host layer; absent when uncomposed. */
+  permissionPresets?: PermissionPresetsLike
   cwd?: string
 }
 
@@ -84,6 +92,7 @@ export class DshRuntime {
   readonly sessionTitle: SessionTitleLike | undefined
   readonly llm: LlmLike | undefined
   readonly agentPresets: AgentPresetsLike | undefined
+  readonly permissionPresets: PermissionPresetsLike | undefined
   readonly cwd: string
   private handle: AgentHandle | undefined
   private owned = false
@@ -100,6 +109,7 @@ export class DshRuntime {
     this.sessionTitle = services.sessionTitle
     this.llm = services.llm
     this.agentPresets = services.agentPresets
+    this.permissionPresets = services.permissionPresets
     this.cwd = services.cwd ?? process.cwd()
   }
 

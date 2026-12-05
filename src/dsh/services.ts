@@ -42,7 +42,18 @@ export interface AgentPresetsLike {
   mount(agentCtx: unknown, id?: string): Promise<unknown>
   /** Default preset id, or undefined when the default cannot be resolved. */
   defaultId(): Promise<string | undefined>
+  /** Preset id a live agent currently composes under, or undefined when it mounted none. */
+  composedPreset?(agentCtx: unknown): string | undefined
   diagnostics(): Promise<readonly AgentPresetDiagnostic[]>
+}
+
+/** The user-facing permission preset (sandbox mode + approval policy bundle). */
+export interface PermissionPresetsLike {
+  /**
+   * Preset a session currently runs under: a configured name such as
+   * `workspace-write` / `danger-full-access`, or the derived `custom` / `auto`.
+   */
+  current(session: Agent['session']): string
 }
 
 /** Header-derived resolution context for one workspace file read. */
