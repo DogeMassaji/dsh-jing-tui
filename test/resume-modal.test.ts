@@ -36,6 +36,8 @@ test('shows loading, then empty, then searchable rows with cwd scope', () => {
     row('b1', 'Gamma elsewhere', '/w/b', 1),
   ])
   assert.match(plain(modal.render(80)), /Alpha parser/)
+  // One row per session: the title and its metadata are on the same line.
+  assert.match(plain(modal.render(80)), /❯ Alpha parser · 2 turns · just now · \/w\/a/)
   assert.doesNotMatch(plain(modal.render(80)), /Gamma elsewhere/)
 
   for (const char of 'beta') modal.handleInput(char)

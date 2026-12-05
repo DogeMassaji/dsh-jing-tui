@@ -125,8 +125,9 @@ test('model modal filters, cycles reasoning effort and applies the selection', (
   })
   const text = modal.render(80).map((line) => line.replace(/\u001b\[[0-9;]*m/gu, '')).join('\n')
   assert.match(text, /p1\/m1/)
-  assert.match(text, /current/)
-  assert.match(text, /effort Low/)
+  // Each model is one row: identity, description, context and effort together.
+  assert.match(text, /❯ p1\/m1 · current · Model one · ctx 64000 · effort Low/)
+  assert.equal(text.split('\n').filter((line) => line.includes('Model three')).length, 1)
 
   modal.handleInput('\u001b[C')
   modal.handleInput('\r')

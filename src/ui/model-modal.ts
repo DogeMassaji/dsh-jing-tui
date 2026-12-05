@@ -160,9 +160,10 @@ export class ModelModal implements Component, Focusable {
           this.current !== undefined &&
           this.current.provider === row.provider &&
           this.current.model === row.model
-        const label = `${active ? '❯ ' : '  '}${row.provider}/${row.model}${isCurrent ? ` · ${this.options.i18n.t('modal.model.current')}` : ''}`
+        // One row per model: identity, description, context and effort share
+        // the line so the half-screen budget shows more choices.
+        const label = `${active ? '❯ ' : '  '}${row.provider}/${row.model}${isCurrent ? ` · ${this.options.i18n.t('modal.model.current')}` : ''} · ${this.rowMeta(row, active)}`
         body.push(active ? this.options.theme.selected(fit(label, inner)) : fit(label, inner))
-        body.push(this.options.theme.muted(fit(`  ${this.rowMeta(row, active)}`, inner)))
       }
       if (start > 0 || end < this.filtered.length) {
         body.push(this.options.theme.muted(`  (${this.selected + 1}/${this.filtered.length})`))
