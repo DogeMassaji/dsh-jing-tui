@@ -1,4 +1,12 @@
-import { Editor, type AutocompleteProvider, type TUI } from '@earendil-works/pi-tui'
+import {
+  Editor,
+  truncateToWidth,
+  visibleWidth,
+  type AutocompleteProvider,
+  type EditorOptions,
+  type EditorTheme,
+  type TUI,
+} from '@earendil-works/pi-tui'
 import type { I18n } from '../i18n/index.js'
 import type { CommandItem } from '../dsh/commands.js'
 import { SlashCommandProvider } from './autocomplete.js'
@@ -10,14 +18,49 @@ const FAKE_CURSOR_START = '\x1b_pi:fc\x07'
 const FAKE_CURSOR_END = '\x1b_pi:/fc\x07'
 
 /**
+ * Append a dim argument hint to the editor's first content row without changing
+ * the row width: the hint borrows the trailing padding and keeps one column as
+ * the gap after the cursor. Rows that are already full stay untouched.
+ */
+export function applyArgumentHint(lines: readonly string[], hint: string): readonly string[] {
+  if (hint === '' || lines.length < 2) return lines
+  const row = lines[1] ?? ''
+  const trailing = row.length - row.trimEnd().length
+  // One column of gap before the hint plus at least one column of hint.
+  if (trailing < 2) return lines
+  const fitted = truncateToWidth(hint, trailing - 1, '')
+  const fittedWidth = visibleWidth(fitted)
+  if (fittedWidth === 0) return lines
+  const next = [...lines]
+  next[1] = `${row.slice(0, row.length - trailing)} ${fitted}${' '.repeat(trailing - 1 - fittedWidth)}`
+  return next
+}
+
+/**
  * pi-tui keeps the fake cursor visible when an Editor loses focus. When a
  * modal or another component owns the keyboard, a lingering cursor falsely
  * suggests the prompt is still active. Strip the fake-cursor markers while
  * unfocused; the text itself stays intact.
+ *
+ * The editor also has no placeholder API, so the pane draws the active
+ * command's argument hint itself through `argumentHint`.
  */
 class FocusAwareEditor extends Editor {
+  argumentHint: (() => string | undefined) | undefined
+
+  constructor(
+    tui: TUI,
+    theme: EditorTheme,
+    options: EditorOptions,
+    private readonly paintHint: (value: string) => string,
+  ) {
+    super(tui, theme, options)
+  }
+
   override render(width: number): string[] {
-    const lines = super.render(width)
+    const hint = this.argumentHint?.()
+    const rendered = super.render(width)
+    const lines = hint === undefined ? rendered : [...applyArgumentHint(rendered, this.paintHint(hint))]
     if (this.focused) return lines
     return lines.map((line) => line.replaceAll(FAKE_CURSOR_START, '').replaceAll(FAKE_CURSOR_END, ''))
   }
@@ -44,7 +87,14 @@ export class EditorPane {
   private submitting = false
 
   constructor(private readonly options: EditorPaneOptions) {
-    this.editor = new FocusAwareEditor(options.tui, options.theme.editor, { paddingX: 1, autocompleteMaxVisible: 8 })
+    this.editor = new FocusAwareEditor(
+      options.tui,
+      options.theme.editor,
+      { paddingX: 1, autocompleteMaxVisible: 8 },
+      options.theme.muted,
+    )
+    const editor = this.editor as FocusAwareEditor
+    editor.argumentHint = () => this.resolveArgumentHint()
     // pi-tui focuses the Editor directly on a mouse click; mirror that focus so
     // the App's focus state never becomes stale.
     let focused = this.editor.focused
@@ -70,6 +120,20 @@ export class EditorPane {
 
   get component(): Editor {
     return this.editor
+  }
+
+  /**
+   * Hint for the command whose name is complete and whose argument is still
+   * empty (`/rename `). Anything typed after the space clears it, so the hint
+   * never competes with real input or with the completion list.
+   */
+  resolveArgumentHint(): string | undefined {
+    const text = this.editor.getExpandedText()
+    if (text.includes('\n')) return undefined
+    const match = /^\/([a-zA-Z0-9_-]+)[ \t]+$/u.exec(text)
+    const name = match?.[1]?.toLowerCase()
+    if (name === undefined) return undefined
+    return this.options.commands().find((item) => item.name === name)?.inputHint
   }
 
   get text(): string {

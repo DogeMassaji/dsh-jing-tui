@@ -153,6 +153,8 @@ export const en = {
   'modal.model.selected': 'Model: {model}',
 
   'command.rename.description': 'Rename the current session',
+  'command.rename.hint': '<new title>',
+  'command.preset.hint': '<preset id>',
   'command.model.description': 'Choose the model and reasoning effort',
   'command.rename.empty': 'A title is required.',
   'command.rename.tooLong': 'The title is too long.',

@@ -6,6 +6,8 @@ import type { AgentPresetSummary, AgentPresetsLike } from './services.js'
 export interface CommandItem {
   name: string
   description: string
+  /** Placeholder for the command's free-form input, shown while it is empty. */
+  inputHint?: string
 }
 
 export interface CommandHost {
@@ -64,8 +66,16 @@ export class CommandController {
       { name: 'new', description: this.i18n.t('command.new.description') },
       { name: 'resume', description: this.i18n.t('command.resume.description') },
       { name: 'model', description: this.i18n.t('command.model.description') },
-      { name: 'preset', description: this.i18n.t('command.preset.description') },
-      { name: 'rename', description: this.i18n.t('command.rename.description') },
+      {
+        name: 'preset',
+        description: this.i18n.t('command.preset.description'),
+        inputHint: this.i18n.t('command.preset.hint'),
+      },
+      {
+        name: 'rename',
+        description: this.i18n.t('command.rename.description'),
+        inputHint: this.i18n.t('command.rename.hint'),
+      },
       { name: 'compact', description: this.i18n.t('command.compact.description') },
       { name: 'help', description: this.i18n.t('command.help.description') },
       { name: 'quit', description: this.i18n.t('command.quit.description') },
@@ -73,6 +83,7 @@ export class CommandController {
     const remote = this.remoteDescriptors().map((descriptor) => ({
       name: descriptor.name,
       description: descriptor.description,
+      ...(descriptor.input === undefined ? {} : { inputHint: descriptor.input.hint }),
     }))
     const seen = new Set(local.map((item) => item.name))
     return [...local, ...remote.filter((item) => !seen.has(item.name))]
