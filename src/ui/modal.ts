@@ -24,23 +24,26 @@ function wrap(value: string, width: number): string[] {
   return wrapTextWithAnsi(value, Math.max(1, width)).map((line) => line.replace(/\s+$/u, ''))
 }
 
-/** Rows a frameless modal spends outside its body: the title and the blank separator. */
-export const MODAL_CHROME_ROWS = 2
+/** Rows a modal spends outside its body: the rule, the title and the blank separator. */
+export const MODAL_CHROME_ROWS = 3
 
 /**
- * Dock modal layout: a bold title line, a blank separator and the body — no
- * border, no background. The modal already owns the whole dock (the editor is
- * hidden), so a frame would only add two rows of chrome and a second visual
- * language next to the transcript's plain rows.
+ * Dock modal layout: one full-width rule that separates the modal from the
+ * transcript, a bold title, a blank separator and the body. No box, no
+ * background — the rule is the only border the modal draws.
  */
 export function modalRows(title: string, body: readonly string[], width: number, theme: Theme): string[] {
   if (width <= 0) return ['']
-  // Too narrow for a margin on both sides: fall back to the title alone.
-  if (width < 8) return [theme.bold(fit(title, width))]
+  const rule = theme.border('─'.repeat(width))
+  // Too narrow for a margin on both sides: fall back to the rule and the title.
+  if (width < 8) return [rule, theme.bold(fit(title, width))]
   const inner = width - 2
-  return [theme.bold(fit(title, inner)), '', ...body.map((line) => fit(line, inner))].map(
-    (line) => ` ${line}`,
-  )
+  return [
+    rule,
+    ...( [theme.bold(fit(title, inner)), '', ...body.map((line) => fit(line, inner))].map(
+      (line) => ` ${line}`,
+    )),
+  ]
 }
 
 /** Keep at most `max` lines, marking a cut with a trailing ellipsis row. */

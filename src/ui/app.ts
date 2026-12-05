@@ -753,9 +753,9 @@ export class App {
    * instead of clipping.
    */
   private modalMaxRows(): number {
-    // Floor of 9 keeps the picker chrome (title, search, scope, pager, hint)
-    // plus at least one item inside the cap on very short terminals.
-    return Math.max(9, Math.floor(Math.max(1, this.options.terminal.rows) / 2))
+    // Floor of 10 keeps the picker chrome (rule, title, search, scope, pager,
+    // hint) plus one item inside the cap on very short terminals.
+    return Math.max(10, Math.floor(Math.max(1, this.options.terminal.rows) / 2))
   }
 
   /**
@@ -764,7 +764,7 @@ export class App {
    * the worst case, the resume picker).
    */
   private dockWindowSize(): number {
-    const chromeRows = 8
+    const chromeRows = 9
     return Math.max(1, Math.min(12, this.modalMaxRows() - chromeRows))
   }
 

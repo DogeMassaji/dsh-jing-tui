@@ -353,8 +353,9 @@ test('dock modals render without a frame, background or overflow', () => {
     const lines = modal.render(80)
     assert.doesNotMatch(lines.join('\n'), /[╭╮╰╯│]/u, 'no frame characters')
     assert.doesNotMatch(lines.join('\n'), /\u001b\[4[0-9]m/u, 'no background SGR')
-    assert.match(lines[0] ?? '', /^ \u001b\[1m/u, 'bold title with a one-space margin')
-    assert.equal(lines[1], ' ', 'blank separator after the title')
+    assert.equal(lines[0]?.replace(/\u001b\[[0-9;]*m/gu, ''), '─'.repeat(80), 'single rule above the modal')
+    assert.match(lines[1] ?? '', /^ \u001b\[1m/u, 'bold title with a one-space margin')
+    assert.equal(lines[2], ' ', 'blank separator after the title')
     for (const width of [80, 120]) {
       for (const line of modal.render(width)) assert.ok(visibleWidth(line) <= width, 'rows stay inside the dock')
     }
@@ -378,11 +379,13 @@ test('modalRows degrades at narrow widths and keeps the title', async () => {
     }
   }
   const narrow = modalRows('Title', ['body'], 5, theme)
-  assert.equal(narrow.length, 1)
-  assert.doesNotMatch(narrow[0] ?? '', /[╭╮╰╯│]/u)
+  assert.equal(narrow.length, 2)
+  assert.equal(narrow[0]?.replace(/\u001b\[[0-9;]*m/gu, ''), '─────')
+  assert.doesNotMatch(narrow.join('\n'), /[╭╮╰╯│]/u)
   const wide = modalRows('Title', [], 40, theme)
-  assert.equal(wide[0]?.replace(/\u001b\[[0-9;]*m/gu, ''), ' Title')
-  assert.equal(wide[1], ' ')
+  assert.equal(wide[0]?.replace(/\u001b\[[0-9;]*m/gu, ''), '─'.repeat(40))
+  assert.equal(wide[1]?.replace(/\u001b\[[0-9;]*m/gu, ''), ' Title')
+  assert.equal(wide[2], ' ')
 })
 
 test('long question and approval content stay inside the row budget', () => {

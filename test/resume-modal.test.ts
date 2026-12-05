@@ -107,7 +107,7 @@ test('long session lists page inside the single-row window', () => {
   assert.match(plain(modal.render(80)), /❯ Session 1 /)
   // Every row is one line: the window plus picker chrome (search, scope, pager,
   // hint, title and separator; mirrors App.dockWindowSize's `chromeRows`).
-  const PICKER_CHROME_ROWS = 8
+  const PICKER_CHROME_ROWS = 9
   assert.ok(modal.render(80).length <= 4 + PICKER_CHROME_ROWS)
 
   // A wide terminal keeps the title and metadata on the same row.
