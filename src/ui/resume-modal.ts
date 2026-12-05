@@ -10,7 +10,7 @@ import type { I18n } from '../i18n/index.js'
 import type { SessionRow, SessionScope } from '../dsh/session-browser.js'
 import { filterSessionRows, sessionLabel, workspaceLabel } from '../dsh/session-browser.js'
 import { formatRelativeTime } from './format.js'
-import { modalFrame } from './modal.js'
+import { modalRows } from './modal.js'
 import type { Theme } from './theme.js'
 
 export interface ResumeModalOptions {
@@ -123,7 +123,7 @@ export class ResumeModal implements Component, Focusable {
   }
 
   render(width: number): readonly string[] {
-    const inner = Math.max(1, width - 4)
+    const inner = Math.max(1, width - 2)
     const body: string[] = []
     const scopeLabel =
       this.scope === 'current-cwd'
@@ -170,7 +170,7 @@ export class ResumeModal implements Component, Focusable {
     body.push(this.options.theme.muted(fit(this.options.i18n.t('modal.resume.hint'), inner)))
     const title = `${this.options.i18n.t('modal.resume.title')} · ${scopeLabel}`
     const safe = body.map((line) => (visibleWidth(line) > inner ? truncateToWidth(line, inner, '…') : line))
-    return modalFrame(title, safe, width, this.options.theme)
+    return modalRows(title, safe, width, this.options.theme)
   }
 
   private rowMeta(row: SessionRow): string {

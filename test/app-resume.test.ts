@@ -183,7 +183,7 @@ test('/model applies a selection, /rename calls the title service, /resume switc
   const modelLines = tui.getScreenLines().map((line) => stripTerminalSequences(line))
   const modelTitleLine = modelLines.findIndex((line) => line.includes('Model and reasoning'))
   assert.ok(modelTitleLine >= 0 && modelTitleLine < modelLines.length - 1)
-  assert.match(modelLines.at(-1) ?? '', /╰/)
+  assert.match(modelLines.at(-1) ?? '', /Esc cancel/)
   terminal.input('\r')
   await tick(20)
   assert.match(screen(), /^─+$/m)
@@ -412,22 +412,23 @@ test('a dock modal reflows after a resize instead of clipping its bottom border'
   await tick(80)
   tui.renderNow(true)
   assert.match(screen(), /Resume session/)
-  assert.match(screen(), /╰/)
+  assert.match(screen(), /Esc cancel/)
 
   terminal.resize(80, 24)
   tui.renderNow(true)
   const lines = tui.getScreenLines()
-  assert.match(screen(), /╰/)
+  assert.match(screen(), /Resume session/)
   assert.match(screen(), /Esc cancel/)
-  assert.match(stripTerminalSequences(lines.at(-1) ?? ''), /╰/)
+  assert.match(stripTerminalSequences(lines.at(-1) ?? ''), /Esc cancel/)
   for (const line of lines) assert.ok(stripTerminalSequences(line).length <= 80)
   await app.quit(0)
 })
 
 test('dock pickers cap their height so the transcript keeps the screen', async () => {
+  // Half the terminal is the hard cap for a dock modal.
   for (const [columns, rows, maxFrame] of [
-    [80, 24, 14],
-    [120, 40, 24],
+    [80, 24, 12],
+    [120, 40, 20],
   ] as const) {
     const { app, tui, terminal } = await harness(columns, rows, 20)
     terminal.input('/resume')
@@ -436,12 +437,12 @@ test('dock pickers cap their height so the transcript keeps the screen', async (
     tui.renderNow(true)
 
     const lines = tui.getScreenLines().map((line) => stripTerminalSequences(line))
-    const top = lines.findIndex((line) => line.includes('╭─ Resume session'))
-    const bottom = lines.findIndex((line) => line.includes('╰─'))
-    assert.ok(top >= 0 && bottom > top, `${columns}x${rows} should render the picker frame`)
-    assert.ok(bottom - top + 1 <= maxFrame, `${columns}x${rows} frame is ${bottom - top + 1} rows`)
+    const top = lines.findIndex((line) => line.includes('Resume session'))
+    const bottom = lines.findIndex((line) => line.includes('Esc cancel'))
+    assert.ok(top >= 0 && bottom > top, `${columns}x${rows} should render the picker`)
+    assert.ok(bottom - top + 1 <= maxFrame, `${columns}x${rows} modal is ${bottom - top + 1} rows`)
     assert.ok(top >= 4, `${columns}x${rows} should keep transcript rows above the picker`)
-    assert.match(lines.at(-1) ?? '', /╰/)
+    assert.match(lines.at(-1) ?? '', /Esc cancel/)
     await app.quit(0)
   }
 })

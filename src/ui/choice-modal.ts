@@ -1,6 +1,6 @@
 import { matchesKey, truncateToWidth, visibleWidth, type Component, type Focusable } from '@earendil-works/pi-tui'
 import type { I18n } from '../i18n/index.js'
-import { modalFrame } from './modal.js'
+import { modalRows } from './modal.js'
 import type { Theme } from './theme.js'
 
 export interface ChoiceItem {
@@ -63,9 +63,9 @@ export class ChoiceModal implements Component, Focusable {
   }
 
   render(width: number): readonly string[] {
-    const inner = Math.max(1, width - 4)
+    const inner = Math.max(1, width - 2)
     if (this.items.length === 0) {
-      return modalFrame(this.title, [this.theme.muted(this.i18n.t('modal.resume.empty'))], width, this.theme)
+      return modalRows(this.title, [this.theme.muted(this.i18n.t('modal.resume.empty'))], width, this.theme)
     }
 
     // Render a window around the selection so long session lists never push the
@@ -94,6 +94,6 @@ export class ChoiceModal implements Component, Focusable {
     body.push('')
     body.push(this.theme.muted(truncateToWidth(this.hint, inner, '…')))
     const safeBody = body.map((line) => (visibleWidth(line) > inner ? truncateToWidth(line, inner, '…') : line))
-    return modalFrame(this.title, safeBody, width, this.theme)
+    return modalRows(this.title, safeBody, width, this.theme)
   }
 }

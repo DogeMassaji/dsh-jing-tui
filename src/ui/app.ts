@@ -757,8 +757,8 @@ export class App {
 
   /**
    * Items a picker may render at once. Each item is one row; the rest of the
-   * budget goes to the frame, search, scope, pager and hint (8 rows for the
-   * worst case, the resume picker).
+   * budget goes to the title, search, scope, pager and hint rows (8 rows for
+   * the worst case, the resume picker).
    */
   private dockWindowSize(): number {
     const chromeRows = 8

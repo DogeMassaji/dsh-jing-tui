@@ -2,7 +2,6 @@ import {
   Input,
   matchesKey,
   truncateToWidth,
-  visibleWidth,
   wrapTextWithAnsi,
   type Component,
   type Focusable,
@@ -25,16 +24,18 @@ function wrap(value: string, width: number): string[] {
   return wrapTextWithAnsi(value, Math.max(1, width)).map((line) => line.replace(/\s+$/u, ''))
 }
 
-export function modalFrame(title: string, body: readonly string[], width: number, theme: Theme): string[] {
-  if (width < 12) return [fit(title, width)]
-  const inner = width - 4
-  const topLabel = `─ ${fit(title, width - 5)} `
-  const top = `╭${topLabel}${'─'.repeat(Math.max(0, width - 2 - visibleWidth(topLabel)))}╮`
-  const rows = body.map((line) => {
-    const content = fit(line, inner)
-    return `${theme.border('│')} ${content}${' '.repeat(Math.max(0, inner - visibleWidth(content)))} ${theme.border('│')}`
-  })
-  return [theme.border(top), ...rows, theme.border(`╰${'─'.repeat(width - 2)}╯`)]
+/**
+ * Dock modal layout: a bold title line, a blank separator and the body — no
+ * border, no background. The modal already owns the whole dock (the editor is
+ * hidden), so a frame would only add two rows of chrome and a second visual
+ * language next to the transcript's plain rows.
+ */
+export function modalRows(title: string, body: readonly string[], width: number, theme: Theme): string[] {
+  if (width <= 0) return ['']
+  const inner = Math.max(1, width - 2)
+  return [theme.bold(fit(title, inner)), '', ...body.map((line) => fit(line, inner))].map(
+    (line) => ` ${line}`,
+  )
 }
 
 export class ApprovalModal implements Component, Focusable {
@@ -75,12 +76,12 @@ export class ApprovalModal implements Component, Focusable {
       this.theme.muted(this.i18n.t('modal.approval.tool', { tool: this.prompt.toolName })),
       ...(this.prompt.reason === undefined
         ? []
-        : wrap(this.i18n.t('modal.approval.reason', { reason: this.prompt.reason }), Math.max(1, width - 6))),
+        : wrap(this.i18n.t('modal.approval.reason', { reason: this.prompt.reason }), Math.max(1, width - 4))),
       '',
       optionLine,
-      this.theme.muted(fit(this.i18n.t('modal.approval.hint'), Math.max(1, width - 4))),
+      this.theme.muted(fit(this.i18n.t('modal.approval.hint'), Math.max(1, width - 2))),
     ]
-    return modalFrame(this.i18n.t('modal.approval.title'), body, width, this.theme)
+    return modalRows(this.i18n.t('modal.approval.title'), body, width, this.theme)
   }
 
   private decide(outcome: ApprovalOutcome): void {
@@ -194,7 +195,7 @@ export class QuestionModal implements Component, Focusable {
   render(width: number): readonly string[] {
     const question = this.request.questions[this.index]
     if (question === undefined) return ['']
-    const inner = Math.max(1, width - 4)
+    const inner = Math.max(1, width - 2)
     const options = question.options ?? []
     const body: string[] = []
 
@@ -249,7 +250,7 @@ export class QuestionModal implements Component, Focusable {
       current: this.index + 1,
       total: this.request.questions.length,
     })}`
-    return modalFrame(title, body, width, this.theme)
+    return modalRows(title, body, width, this.theme)
   }
 
   private toggle(question: AskUserQuestionItem, optionIndex: number): void {

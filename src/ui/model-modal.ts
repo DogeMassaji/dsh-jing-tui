@@ -9,7 +9,7 @@ import {
 import type { I18n } from '../i18n/index.js'
 import type { ModelChoice, ModelSelectionChoice } from '../dsh/model-catalog.js'
 import { sameSelection } from '../dsh/model-catalog.js'
-import { modalFrame } from './modal.js'
+import { modalRows } from './modal.js'
 import type { Theme } from './theme.js'
 
 export interface ModelModalOptions {
@@ -123,7 +123,7 @@ export class ModelModal implements Component, Focusable {
   }
 
   render(width: number): readonly string[] {
-    const inner = Math.max(1, width - 4)
+    const inner = Math.max(1, width - 2)
     const body: string[] = []
     body.push(
       `${this.options.theme.muted('> ')}${fit(this.input.render(Math.max(1, inner - 2)).join(' '), inner - 2)}`,
@@ -172,7 +172,7 @@ export class ModelModal implements Component, Focusable {
     body.push('')
     body.push(this.options.theme.muted(fit(this.options.i18n.t('modal.model.hint'), inner)))
     const safe = body.map((line) => (visibleWidth(line) > inner ? truncateToWidth(line, inner, '…') : line))
-    return modalFrame(this.options.i18n.t('modal.model.title'), safe, width, this.options.theme)
+    return modalRows(this.options.i18n.t('modal.model.title'), safe, width, this.options.theme)
   }
 
   private rowMeta(row: ModelChoice, active: boolean): string {

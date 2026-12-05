@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { visibleWidth } from '@earendil-works/pi-tui'
 import type { ApprovalOutcome, ApprovalRequest } from '@deepseek-ai/dsh-user-approval'
 import type { AskUserQuestionAnswer, AskUserQuestionRequest } from '@deepseek-ai/dsh-user-questions'
 import { ApprovalBroker } from '../src/dsh/approval-broker.js'
@@ -7,7 +8,10 @@ import { QuestionBroker, abortedQuestion } from '../src/dsh/question-broker.js'
 import { I18n } from '../src/i18n/index.js'
 import { en } from '../src/i18n/en.js'
 import { ApprovalModal, QuestionModal } from '../src/ui/modal.js'
+import type { SessionRow } from '../src/dsh/session-browser.js'
 import { ChoiceModal } from '../src/ui/choice-modal.js'
+import { ModelModal } from '../src/ui/model-modal.js'
+import { ResumeModal } from '../src/ui/resume-modal.js'
 import { createTheme } from '../src/ui/theme.js'
 import { FakeAgent } from './fake-dsh.js'
 
@@ -311,4 +315,38 @@ test('escape leaves custom question mode before cancelling the request', () => {
   assert.equal(answer.length, 0)
   modal.handleInput('\u001b')
   assert.equal(cancelled, 1)
+})
+
+
+test('dock modals render without a frame, background or overflow', () => {
+  const plainTheme = createTheme('256color', false)
+  const modals = [
+    new ApprovalModal({ toolName: 'bash', reason: 'run tests' }, i18n, theme, () => {}),
+    new QuestionModal(questionRequest(new FakeAgent()), i18n, theme, () => {}, () => {}),
+    new ChoiceModal(i18n, theme, 'Choice', [{ id: 'a', label: 'A' }], 'hint', () => {}, () => {}),
+    new ModelModal({
+      rows: [{ provider: 'p', providerName: 'P', model: 'm', name: 'Model', efforts: [] }],
+      i18n,
+      theme,
+      onApply: () => {},
+      onCancel: () => {},
+    }),
+    new ResumeModal({
+      rows: [{ id: 's', cwd: '/w', title: 'Session', createdAt: 1, lastActiveAt: 1, turns: 1, live: false, enriched: true } as SessionRow],
+      cwd: '/w',
+      now: 1,
+      i18n,
+      theme,
+      onSelect: () => {},
+      onCancel: () => {},
+    }),
+  ]
+  for (const modal of modals) {
+    const lines = modal.render(80)
+    assert.doesNotMatch(lines.join('\n'), /[╭╮╰╯│]/u, 'no frame characters')
+    for (const line of lines) assert.ok(visibleWidth(line) <= 80, 'rows stay inside the dock')
+  }
+
+  const plain = new ApprovalModal({ toolName: 'bash' }, i18n, plainTheme, () => {})
+  for (const line of plain.render(80)) assert.equal(line.includes('\u001b'), false, 'no ANSI without colors')
 })
