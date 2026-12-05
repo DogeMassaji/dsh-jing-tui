@@ -430,3 +430,20 @@ test('the startup banner is not part of the transcript entries or render stats',
   empty.setBanner({ version: '9.9.9' })
   assert.equal(plain(empty.render(80))[0]?.trim(), 'dsh-jing-tui v9.9.9 · DSH --')
 })
+
+test('an empty banner view keeps its banner when the first entry arrives', () => {
+  resetFixtureSeq()
+  const view = new TranscriptView(i18n, theme)
+  view.setBanner({ version: '9.9.9' })
+  assert.deepEqual(plain(view.render(80)), [
+    ' dsh-jing-tui v9.9.9 · DSH --',
+    ' A pi-tui frontend for DeepSeek Harness.',
+  ])
+
+  const next = applySessionEvent(emptyTranscriptState(), assistantMessage('first answer'))
+  view.setState(next, undefined)
+  const lines = plain(view.render(80))
+  assert.equal(lines[0]?.trim(), 'dsh-jing-tui v9.9.9 · DSH --')
+  assert.equal(lines.filter((line) => line.includes('dsh-jing-tui v9.9.9')).length, 1)
+  assert.ok(lines.findIndex((line) => line.includes('first answer')) > 1)
+})

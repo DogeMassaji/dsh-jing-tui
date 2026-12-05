@@ -155,7 +155,6 @@ export class TranscriptView implements Component {
     }
 
     const banner = this.bannerLines(width)
-    if (this.flat.length === 0 && banner.length > 0) this.flat.push(...banner)
 
     const entries = this.state?.entries ?? []
     const hasDraft = this.draft !== undefined
@@ -166,6 +165,20 @@ export class TranscriptView implements Component {
     }
     const sources = this.sources
 
+    const now = this.now()
+    const bucket = Math.floor(now / TIME_BUCKET_MS)
+    // An empty transcript is still a complete frame: seed it with the banner
+    // and return. The append path below only runs once an entry exists, so the
+    // banner has exactly one writer per path.
+    if (sources.length === 0) {
+      this.blocks.length = 0
+      this.blockEnds.length = 0
+      this.flat = banner.length === 0 ? [] : [...banner]
+      this.lastBucket = bucket
+      this.stats = { blocks: 0, renderedBlocks: 0, reusedBlocks: 0 }
+      return this.flat
+    }
+
     let first = 0
     const limit = Math.min(this.blocks.length, sources.length)
     while (first < limit) {
@@ -175,8 +188,6 @@ export class TranscriptView implements Component {
       if (source === DRAFT_SOURCE && !this.draftMatches()) break
       first += 1
     }
-    const now = this.now()
-    const bucket = Math.floor(now / TIME_BUCKET_MS)
     if (first === this.blocks.length && sources.length === this.blocks.length) {
       if (bucket === this.lastBucket) {
         this.stats = { blocks: sources.length, renderedBlocks: 0, reusedBlocks: sources.length }
