@@ -368,19 +368,34 @@ test('keeps result summary rows visible when the output is collapsed', () => {
   assert.match(terminal, /ctrl\+o to expand/)
 })
 
-test('shows arguments in the body of a titled generic card', () => {
+test('keeps the arguments on the title line of a collapsed generic card', () => {
   const card = tool({
     name: 'todo_write',
     callView: { card: 'generic', title: 'Update todos' },
     argumentsValue: { todos: [{ content: 'ship P2', status: 'in_progress' }] },
   })
-  const collapsed = plain(renderToolCard(card, 70, i18n, theme)).join('\n')
-  assert.match(collapsed, /Update todos/)
-  assert.match(collapsed, /todos=\[\{"content":"ship P2"/)
+  const lines = plain(renderToolCard(card, 70, i18n, theme))
+  const header = lines[1] ?? ''
+  assert.match(header, /Update todos/)
+  assert.match(header, /todos=\[\{"content":"ship P2"/)
+  // One call line only: the next row is the result/footer, not a second argument row.
+  assert.doesNotMatch(lines[2] ?? '', /todos=/)
 
   const expanded = plain(renderToolCard(card, 70, i18n, theme, 2_000, true)).join('\n')
   assert.match(expanded, /todos: \[/)
   assert.match(expanded, /"ship P2"/)
+})
+
+test('does not repeat arguments the presenter title already spells out', () => {
+  const card = tool({
+    name: 'grep',
+    callView: { card: 'generic', title: 'Grep foo in /tmp (*.ts)' },
+    argumentsValue: { pattern: 'foo', path: '/tmp', include: '*.ts' },
+  })
+  const header = plain(renderToolCard(card, 120, i18n, theme))[1] ?? ''
+  assert.match(header, /Grep foo in \/tmp \(\*\.ts\)/)
+  assert.doesNotMatch(header, /pattern=|path=|include=/)
+  assert.doesNotMatch(plain(renderToolCard(card, 120, i18n, theme)).join('\n'), /pattern=/)
 })
 
 test('never emits terminal control characters that would overflow the band', () => {

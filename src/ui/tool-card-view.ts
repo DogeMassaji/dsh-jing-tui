@@ -258,7 +258,26 @@ function presentedTitle(tool: ToolCardData): string | undefined {
   return title === undefined || title === '' || title === tool.name ? undefined : title
 }
 
-function headerText(tool: ToolCardData, i18n: I18n, theme: Theme, now: number, expanded: boolean): string {
+/**
+ * True when the presenter title already spells out every argument value, as
+ * grep's `Grep /pattern/ in /path (glob)` does. The title then *is* the call
+ * line, so repeating the argument summary would only duplicate it.
+ */
+function argumentsCoveredByTitle(entries: readonly ArgumentEntry[], title: string): boolean {
+  if (entries.length === 0) return true
+  return entries.every(({ value }) => {
+    const text = typeof value === 'string' ? value : (JSON.stringify(value) ?? String(value))
+    return text === '' || title.includes(text)
+  })
+}
+
+function headerText(
+  tool: ToolCardData,
+  i18n: I18n,
+  theme: Theme,
+  now: number,
+  inlineArgs: string,
+): string {
   const presented = presentedTitle(tool)
   const title =
     presented === undefined
@@ -266,7 +285,7 @@ function headerText(tool: ToolCardData, i18n: I18n, theme: Theme, now: number, e
       : tool.callView?.card === 'terminal'
         ? theme.bold(`$ ${presented}`)
         : theme.bold(presented)
-  const args = presented !== undefined || expanded ? '' : collapsedArguments(argumentEntries(tool))
+  const args = inlineArgs
   const durationMs = (tool.endedAt ?? now) - tool.startedAt
   const suffix = [durationMs >= 0 ? formatDuration(durationMs) : '', statusLabel(i18n, tool.status)].filter(
     (part) => part !== '',
@@ -337,16 +356,19 @@ export function renderToolCard(
 ): string[] {
   if (width <= 0) return ['']
   const contentWidth = Math.max(1, width - PADDING_X * 2)
-  const header = headerText(tool, i18n, theme, now, expanded)
-
-  if (width < MIN_BAND_WIDTH) return [fit(header, width)]
-
   const presented = presentedTitle(tool)
   const entries = argumentEntries(tool)
-  // A generic card only shows its arguments in the body when the presenter
-  // already spent the title row on something else; otherwise the header
-  // summary carries them.
-  const argsInBody = presented !== undefined && tool.callView?.card === 'generic' && entries.length > 0
+  const generic = tool.callView?.card === 'generic'
+  const covered = presented !== undefined && argumentsCoveredByTitle(entries, presented)
+  // The call is always one line: the title carries the arguments unless it
+  // already mentions them (grep). Expanded cards show the per-argument rows.
+  const inlineArgs =
+    expanded || entries.length === 0 || (presented !== undefined && !(generic && !covered))
+      ? ''
+      : collapsedArguments(entries)
+  const header = headerText(tool, i18n, theme, now, inlineArgs)
+
+  if (width < MIN_BAND_WIDTH) return [fit(header, width)]
 
   const rows: string[] = [fit(header, contentWidth)]
   if (expanded && presented === undefined && entries.length > 0) {
@@ -354,9 +376,8 @@ export function renderToolCard(
   }
 
   const callInfo: string[] = []
-  if (argsInBody) {
-    if (expanded) callInfo.push(...expandedArguments(theme, entries))
-    else callInfo.push(theme.muted(collapsedArguments(entries)))
+  if (expanded && presented !== undefined && generic && entries.length > 0 && !covered) {
+    callInfo.push(...expandedArguments(theme, entries))
   }
 
   const output: string[] = []
