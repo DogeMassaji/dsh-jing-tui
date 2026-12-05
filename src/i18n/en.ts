@@ -27,6 +27,7 @@ export const en = {
 
   'notice.attempt': 'Assistant attempt ended without a visible message.',
   'notice.compaction': 'Session compacted.',
+  'notice.compactionFailed': 'Compaction failed: {reason}',
   'notice.command': 'Command: /{name}',
   'notice.orphanToolResult': 'Tool result arrived without a matching call.',
   'notice.turnError': 'Turn failed: {reason}',

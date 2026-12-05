@@ -12,6 +12,7 @@ import { ApprovalBroker } from '../dsh/approval-broker.js'
 import type { QuestionHost, QuestionPrompt } from '../dsh/question-broker.js'
 import { QuestionBroker } from '../dsh/question-broker.js'
 import { CommandController } from '../dsh/commands.js'
+import { mergeLocalEntries, type LocalTranscriptEntry } from '../dsh/transcript-fold.js'
 import { DshRuntime } from '../dsh/runtime.js'
 import { SessionAdapter } from '../dsh/session-adapter.js'
 import type { StreamDraft } from '../dsh/stream-draft.js'
@@ -93,7 +94,7 @@ export class App {
   private dockModals: ActiveDockModal[] = []
   private transcriptState: TranscriptState | undefined
   private mergedState: TranscriptState | undefined
-  private localEntries: TranscriptEntry[] = []
+  private localEntries: LocalTranscriptEntry[] = []
   private draft: StreamDraft | undefined
   private statusSnapshot: StatusSnapshot | undefined
   private statusTimer: NodeJS.Timeout | undefined
@@ -539,7 +540,7 @@ export class App {
     if (this.mergedState === undefined) {
       this.mergedState = {
         ...state,
-        entries: [...state.entries, ...this.localEntries],
+        entries: mergeLocalEntries(state.entries, this.localEntries),
       }
     }
     this.transcriptView.setState(this.mergedState, this.draft)
@@ -738,7 +739,7 @@ export class App {
     params?: Readonly<Record<string, string | number>>,
   ): void {
     this.localSeq += 1
-    this.localEntries.push({
+    this.appendLocal({
       kind: 'notice',
       key: `app-notice:${this.localSeq}`,
       seq: -this.localSeq,
@@ -746,19 +747,27 @@ export class App {
       messageKey,
       ...(params === undefined ? {} : { params }),
     })
-    this.mergedState = undefined
-    this.refreshTranscript()
   }
 
   private pushTextNotice(text: string): void {
     this.localSeq += 1
-    this.localEntries.push({
+    this.appendLocal({
       kind: 'notice',
       key: `app-notice:${this.localSeq}`,
       seq: -this.localSeq,
       level: 'info',
       text,
     })
+  }
+
+  /**
+   * Append a UI-owned row at its fold point. Command output can only be
+   * rendered once the remote call resolves, well after the events it
+   * describes; pinning it to the transcript's current `lastSeq` keeps it next
+   * to those events instead of floating at the bottom of the session.
+   */
+  private appendLocal(entry: TranscriptEntry): void {
+    this.localEntries.push({ entry, afterSeq: this.transcriptState?.lastSeq ?? 0 })
     this.mergedState = undefined
     this.refreshTranscript()
   }

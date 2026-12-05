@@ -93,3 +93,43 @@ export function turnEnd(kind: 'completed' | 'aborted' | 'error' = 'completed', t
         : { kind }
   return event('turn/end', { turn: 1, reason }, { time })
 }
+
+export function compactionStart(compactionId = 'compaction-1'): SessionEvent {
+  return event('compaction/start', { compactionId, turn: null })
+}
+
+export function compactionSummary(compactionId = 'compaction-1', shadowedTokenCount = 1_000): SessionEvent {
+  return event('compaction/summary', {
+    compactionId,
+    summary: [{ type: 'text', text: 'condensed history' }],
+    shadowedRange: { start: 1, end: 2 },
+    shadowedSeqs: [1, 2],
+    shadowedTokenCount,
+  })
+}
+
+export function compactionEnd(compactionId = 'compaction-1', error?: string): SessionEvent {
+  return event('compaction/end', {
+    compactionId,
+    turn: null,
+    ...(error === undefined ? {} : { error }),
+  })
+}
+
+export function compactionPrune(): SessionEvent {
+  return event('compaction/prune', {
+    shadowedRange: { start: 1, end: 2 },
+    shadowedSeqs: [1, 2],
+    shadowedTokenCount: 10,
+  })
+}
+
+/** The `user/message` a compaction appends in place of the shadowed history. */
+export function compactCheckpoint(text = 'condensed history', compactionId = 'compaction-1'): SessionEvent {
+  return event('user/message', {
+    id: `user-${nextSeq}`,
+    role: 'user',
+    content: [{ type: 'text', text }],
+    source: { kind: 'compact-checkpoint', compactionId },
+  })
+}

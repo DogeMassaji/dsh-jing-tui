@@ -1,8 +1,14 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { applySessionEvent, emptyTranscriptState } from '../src/dsh/transcript-fold.js'
+import { applySessionEvent, emptyTranscriptState, mergeLocalEntries } from '../src/dsh/transcript-fold.js'
+import type { TranscriptEntry } from '../src/dsh/types.js'
 import {
   assistantMessage,
+  compactionEnd,
+  compactionPrune,
+  compactionStart,
+  compactionSummary,
+  compactCheckpoint,
   event,
   resetFixtureSeq,
   toolCall,
@@ -148,4 +154,93 @@ test('folds todo/write snapshots last-write-wins', () => {
     { content: 'a', status: 'completed' },
     { content: 'b', status: 'in_progress' },
   ])
+})
+
+/** Stable label for one entry, used to assert transcript order. */
+function label(entry: TranscriptEntry): string {
+  switch (entry.kind) {
+    case 'notice':
+      return entry.messageKey ?? `notice:${entry.text ?? ''}`
+    case 'user':
+      return `user:${entry.text}`
+    case 'assistant':
+      return `assistant:${entry.text}`
+    case 'tool':
+      return `tool:${entry.tool.callId}`
+  }
+}
+
+test('reports one notice per compaction attempt and hides the checkpoint replacement', () => {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, userMessage('before'))
+  state = applySessionEvent(state, compactionStart())
+  state = applySessionEvent(state, compactionSummary())
+  state = applySessionEvent(state, compactCheckpoint('condensed history'))
+  state = applySessionEvent(state, compactionEnd())
+  state = applySessionEvent(state, userMessage('after'))
+
+  assert.deepEqual(state.entries.map(label), ['user:before', 'notice.compaction', 'user:after'])
+  const notice = state.entries[1]
+  assert.equal(notice?.kind, 'notice')
+  if (notice?.kind === 'notice') assert.equal(notice.level, 'info')
+})
+
+test('reports a failed compaction with its reason instead of claiming success', () => {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, compactionStart())
+  state = applySessionEvent(state, compactionEnd('compaction-1', 'summary is not smaller than the shadowed content'))
+
+  const notice = state.entries[0]
+  assert.equal(notice?.kind, 'notice')
+  if (notice?.kind === 'notice') {
+    assert.equal(notice.level, 'warn')
+    assert.equal(notice.messageKey, 'notice.compactionFailed')
+    assert.deepEqual(notice.params, { reason: 'summary is not smaller than the shadowed content' })
+  }
+})
+
+test('keeps model-free prune events out of the transcript', () => {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, compactionPrune())
+  assert.equal(state.entries.length, 0)
+})
+
+test('keeps UI-owned rows at their fold point instead of the tail', () => {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, userMessage('first'))
+  const firstOutput = {
+    entry: { kind: 'notice', key: 'app-notice:1', seq: -1, level: 'info', text: 'Compacted 3 items.' } as const,
+    afterSeq: state.lastSeq,
+  }
+  state = applySessionEvent(state, userMessage('second'))
+  const secondOutput = {
+    entry: { kind: 'notice', key: 'app-notice:2', seq: -2, level: 'info', text: 'Compacted 4 items.' } as const,
+    afterSeq: state.lastSeq,
+  }
+  state = applySessionEvent(state, userMessage('third'))
+
+  const merged = mergeLocalEntries(state.entries, [firstOutput, secondOutput])
+  assert.deepEqual(merged.map(label), [
+    'user:first',
+    'notice:Compacted 3 items.',
+    'user:second',
+    'notice:Compacted 4 items.',
+    'user:third',
+  ])
+})
+
+test('appends UI-owned rows pushed after the newest event and keeps their order', () => {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, userMessage('only'))
+  const locals = [
+    { entry: { kind: 'notice', key: 'app-notice:1', seq: -1, level: 'info', text: 'one' } as const, afterSeq: state.lastSeq },
+    { entry: { kind: 'notice', key: 'app-notice:2', seq: -2, level: 'info', text: 'two' } as const, afterSeq: state.lastSeq },
+  ]
+  assert.deepEqual(mergeLocalEntries(state.entries, locals).map(label), ['user:only', 'notice:one', 'notice:two'])
+  assert.deepEqual(mergeLocalEntries(state.entries, []).map(label), ['user:only'])
 })
