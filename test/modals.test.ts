@@ -35,6 +35,47 @@ function questionRequest(agent: FakeAgent, signal?: AbortSignal): AskUserQuestio
   } as unknown as AskUserQuestionRequest
 }
 
+const plainText = (lines: readonly string[]): string => lines.map((line) => line.replace(/\u001b\[[0-9;]*m/gu, '')).join('\n')
+
+test('selected rows use the accent highlight, not reverse video', () => {
+  assert.match(theme.selected('X'), /\u001b\[1m/u)
+  assert.doesNotMatch(theme.selected('X'), /\u001b\[7m/u)
+
+  const modal = new ChoiceModal(
+    i18n,
+    theme,
+    'Resume session',
+    [{ id: 'a', label: 'First' }, { id: 'b', label: 'Second' }],
+    'hint',
+    () => {},
+    () => {},
+  )
+  const lines = modal.render(60)
+  const active = lines.find((line) => plainText([line]).includes('❯ First'))
+  assert.ok(active !== undefined, 'the active row keeps the pointer')
+  assert.match(active, /\u001b\[1m/u)
+  assert.doesNotMatch(active, /\u001b\[7m/u)
+  const inactive = lines.find((line) => plainText([line]).includes('Second'))
+  assert.ok(inactive !== undefined)
+  assert.doesNotMatch(inactive, /\u001b\[1m/u)
+})
+
+test('question options use one pointer glyph and keep multi-select checkboxes', () => {
+  const modal = new QuestionModal(questionRequest(new FakeAgent()), i18n, theme, () => {}, () => {})
+  const first = plainText(modal.render(60))
+  assert.match(first, /❯ Red/u)
+  assert.match(first, /  Blue/u)
+  assert.doesNotMatch(first, /\(•\)|\( \)/u)
+
+  // Move to Blue and answer, which advances to the multi-select question.
+  modal.handleInput('\u001b[B')
+  modal.handleInput('\r')
+  assert.match(plainText(modal.render(60)), /❯ \[ \] A/u)
+  modal.handleInput(' ')
+  assert.match(plainText(modal.render(60)), /❯ \[x\] A/u)
+  assert.match(plainText(modal.render(60)), /  \[ \] B/u)
+})
+
 test('approval modal allows, denies and cancels', () => {
   const decisions: ApprovalOutcome[] = []
   const decisionsOf = () => {

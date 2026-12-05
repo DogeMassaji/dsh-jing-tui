@@ -68,7 +68,7 @@ export class ApprovalModal implements Component, Focusable {
     const options = [this.i18n.t('modal.approval.allowOnce'), this.i18n.t('modal.approval.deny')]
     const optionLine = options
       .map((label, index) =>
-        index === this.selected ? this.theme.inverse(` ${label} `) : this.theme.muted(` ${label} `),
+        index === this.selected ? this.theme.selected(` ${label} `) : this.theme.muted(` ${label} `),
       )
       .join('  ')
     const body = [
@@ -198,15 +198,18 @@ export class QuestionModal implements Component, Focusable {
       const option = options[optionIndex]
       if (option === undefined) continue
       const active = optionIndex === this.selected
-      const mark = question.multiSelect === true ? (chosen.has(option.label) ? '[x]' : '[ ]') : active ? '(•)' : '( )'
-      const line = `${mark} ${option.label}${option.description === undefined ? '' : ` — ${option.description}`}`
-      body.push(active ? this.theme.inverse(fit(line, inner)) : fit(line, inner))
+      // One pointer glyph everywhere; the checkbox is a multi-select state
+      // column, not a second pointer.
+      const pointer = active ? '❯ ' : '  '
+      const checkbox = question.multiSelect === true ? `${chosen.has(option.label) ? '[x]' : '[ ]'} ` : ''
+      const line = `${pointer}${checkbox}${option.label}${option.description === undefined ? '' : ` — ${option.description}`}`
+      body.push(active ? this.theme.selected(fit(line, inner)) : fit(line, inner))
     }
 
     const custom = this.customs.get(this.index) ?? ''
     const customActive = this.selected === options.length
-    const customLine = `${customActive ? '❯' : ' '} ${this.i18n.t('modal.question.customOption')}${custom === '' ? '' : `: ${custom}`}`
-    body.push(customActive ? this.theme.inverse(fit(customLine, inner)) : this.theme.muted(fit(customLine, inner)))
+    const customLine = `${customActive ? '❯ ' : '  '}${this.i18n.t('modal.question.customOption')}${custom === '' ? '' : `: ${custom}`}`
+    body.push(customActive ? this.theme.selected(fit(customLine, inner)) : this.theme.muted(fit(customLine, inner)))
 
     if (this.customMode) {
       body.push('')

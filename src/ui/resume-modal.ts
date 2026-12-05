@@ -158,7 +158,7 @@ export class ResumeModal implements Component, Focusable {
         const active = index === this.selected
         const current = row.id === this.options.currentSessionId
         const label = `${active ? '❯ ' : '  '}${current ? '● ' : ''}${sessionLabel(row)}`
-        body.push(active ? this.options.theme.inverse(fit(label, inner)) : fit(label, inner))
+        body.push(active ? this.options.theme.selected(fit(label, inner)) : fit(label, inner))
         body.push(this.options.theme.muted(fit(`  ${this.rowMeta(row)}`, inner)))
       }
       if (start > 0 || end < this.filtered.length) {

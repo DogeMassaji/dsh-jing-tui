@@ -161,7 +161,7 @@ export class ModelModal implements Component, Focusable {
           this.current.provider === row.provider &&
           this.current.model === row.model
         const label = `${active ? '❯ ' : '  '}${row.provider}/${row.model}${isCurrent ? ` · ${this.options.i18n.t('modal.model.current')}` : ''}`
-        body.push(active ? this.options.theme.inverse(fit(label, inner)) : fit(label, inner))
+        body.push(active ? this.options.theme.selected(fit(label, inner)) : fit(label, inner))
         body.push(this.options.theme.muted(fit(`  ${this.rowMeta(row, active)}`, inner)))
       }
       if (start > 0 || end < this.filtered.length) {

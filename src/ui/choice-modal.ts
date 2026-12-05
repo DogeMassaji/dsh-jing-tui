@@ -83,7 +83,7 @@ export class ChoiceModal implements Component, Focusable {
       const active = index === this.selected
       const prefix = active ? '❯ ' : '  '
       const label = truncateToWidth(`${prefix}${item.label}`, inner, '…')
-      body.push(active ? this.theme.inverse(label) : label)
+      body.push(active ? this.theme.selected(label) : label)
       if (item.description !== undefined) {
         body.push(this.theme.muted(truncateToWidth(`  ${item.description}`, inner, '…')))
       }

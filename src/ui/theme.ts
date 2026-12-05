@@ -28,7 +28,8 @@ export interface Theme {
   bold: (value: string) => string
   dim: (value: string) => string
   italic: (value: string) => string
-  inverse: (value: string) => string
+  /** Selected list row: accent foreground plus bold, never reverse video. */
+  selected: (value: string) => string
   /** Full-width background bands borrowed from pi's dark theme. */
   userBg: (value: string) => string
   toolPendingBg: (value: string) => string
@@ -93,7 +94,7 @@ export function createTheme(mode: TerminalColorMode = getTerminalColorMode(), co
   const bold = (value: string): string => (color ? styleText(value, { bold: true }, mode) : value)
   const dim = (value: string): string => (color ? styleText(value, { dim: true }, mode) : value)
   const italic = (value: string): string => (color ? styleText(value, { italic: true }, mode) : value)
-  const inverse = (value: string): string => (color ? styleText(value, { inverse: true }, mode) : value)
+  const selected = (value: string): string => paint(value, palette.accent, { bold: true })
   const userBg = (value: string): string => paintBg(value, backgrounds.user)
   const toolPendingBg = (value: string): string => paintBg(value, backgrounds.toolPending)
   const toolSuccessBg = (value: string): string => paintBg(value, backgrounds.toolSuccess)
@@ -153,7 +154,7 @@ export function createTheme(mode: TerminalColorMode = getTerminalColorMode(), co
     bold,
     dim,
     italic,
-    inverse,
+    selected,
     userBg,
     toolPendingBg,
     toolSuccessBg,
