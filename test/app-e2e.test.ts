@@ -135,10 +135,15 @@ test('app boots, streams, shows cards, resolves approval, cancels and restores t
 
   agent.emitSession(turnStart(2_000))
   agent.status = 'running'
+  tui.renderNow(true)
+  const running = stripTerminalSequences(tui.getScreenLines().join('\n'))
+  assert.match(running, /Working…/)
   terminal.input('\u0003')
   assert.equal(agent.cancels.length, 1)
   agent.emitSession(turnEnd('aborted', 3_000))
   agent.status = 'idle'
+  tui.renderNow(true)
+  assert.doesNotMatch(stripTerminalSequences(tui.getScreenLines().join('\n')), /Working…/)
   terminal.input('\u0003')
   await tick()
   await tick()

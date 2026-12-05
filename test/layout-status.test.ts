@@ -5,7 +5,7 @@ import { I18n } from '../src/i18n/index.js'
 import { en } from '../src/i18n/en.js'
 import { createLayout } from '../src/ui/layout.js'
 import { HintBar, hintText } from '../src/ui/hint-bar.js'
-import { alignStatusRow, StatusBar } from '../src/ui/status-bar.js'
+import { alignStatusRow, StatusBar, truncateHead } from '../src/ui/status-bar.js'
 import { createTheme } from '../src/ui/theme.js'
 import { WorkingLabel } from '../src/ui/working-label.js'
 
@@ -85,6 +85,33 @@ test('status bar emits no ANSI when colors are off', () => {
     snapshot: { phase: 'idle', elapsedMs: 0, model: 'm', contextPercent: 1, contextTokens: 1, contextWindow: 2 },
   })
   for (const line of bar.render(100)) assert.doesNotMatch(line, /\u001b|\x1b/)
+})
+
+test('truncateHead keeps the leaf directory and never exceeds the budget', () => {
+  assert.equal(truncateHead('~/workspace/dsh-jing-tui', 40), '~/workspace/dsh-jing-tui')
+  assert.equal(truncateHead('~/workspace/dsh-jing-tui', 9), '…jing-tui')
+  assert.equal(visibleWidth(truncateHead('~/workspace/dsh-jing-tui', 15)), 15)
+  assert.equal(truncateHead('x', 1), 'x')
+  assert.equal(truncateHead('long/path/leaf', 1), '…')
+  assert.equal(truncateHead('long/path/leaf', 0), '')
+})
+
+test('a narrow row shortens the workspace before the permission or branch', () => {
+  const bar = new StatusBar(i18n, theme, {
+    workspace: '~/workspace/dsh-jing-tui',
+    permission: 'workspace-write',
+    gitBranch: 'main',
+    effort: 'high',
+    preset: 'standard',
+    sessionName: 'fix the login page',
+    snapshot: { phase: 'running', elapsedMs: 0, model: 'deepseek-flash' },
+  })
+  const first = plain(bar.render(80)[0] ?? '')
+  assert.equal(visibleWidth(first), 80)
+  assert.match(first, /workspace-write/)
+  assert.match(first, /main/)
+  assert.match(first, /deepseek-flash/)
+  assert.match(first, /…/)
 })
 
 test('alignStatusRow right-aligns the right side and truncates the left first', () => {

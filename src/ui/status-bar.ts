@@ -53,17 +53,29 @@ export class StatusBar implements Component {
   render(width: number): readonly string[] {
     if (width <= 0) return ['', '']
     const unknown = this.theme.muted(this.i18n.t('status.unknown'))
+    const right = this.modelLine(unknown)
+    let left = this.environmentLine(unknown)
+    // The workspace path is the only field a user can infer from context, so a
+    // narrow terminal shortens it from the head before anything else loses room.
+    const overflow = visibleWidth(left) + visibleWidth(right) + 1 - width
+    if (overflow > 0) {
+      const workspaceWidth = visibleWidth(this.data.workspace)
+      const budget = Math.max(MIN_WORKSPACE_WIDTH, workspaceWidth - overflow)
+      if (budget < workspaceWidth) left = this.environmentLine(unknown, budget)
+    }
     return [
-      alignStatusRow(this.environmentLine(unknown), this.modelLine(unknown), width),
+      alignStatusRow(left, right, width),
       alignStatusRow('', this.sessionLine(unknown), width),
     ]
   }
 
-  private environmentLine(unknown: string): string {
+  private environmentLine(unknown: string, workspaceWidth?: number): string {
     const permission = this.data.permission
     const branch = this.data.gitBranch
+    const workspace =
+      workspaceWidth === undefined ? this.data.workspace : truncateHead(this.data.workspace, workspaceWidth)
     return [
-      this.theme.text(this.data.workspace),
+      this.theme.text(workspace),
       permission === undefined
         ? unknown
         : permission === FULL_ACCESS
@@ -123,6 +135,28 @@ export class StatusBar implements Component {
 
 /** Preset that grants unrestricted file access; surfaced as a warning. */
 const FULL_ACCESS = 'danger-full-access'
+
+/** Smallest workspace cell worth showing when a narrow row must shrink. */
+const MIN_WORKSPACE_WIDTH = 8
+
+/**
+ * Shorten a path from the head so its leaf directory stays visible:
+ * `~/workspace/dsh-jing-tui` → `…e/dsh-jing-tui`. The visible width is capped
+ * exactly; wide characters count as their terminal cell width.
+ */
+export function truncateHead(text: string, width: number): string {
+  if (width <= 0) return ''
+  if (visibleWidth(text) <= width) return text
+  if (width === 1) return '…'
+  const characters = [...text]
+  let tail = ''
+  for (let index = characters.length - 1; index >= 0; index -= 1) {
+    const next = `${characters[index]}${tail}`
+    if (visibleWidth(next) + 1 > width) break
+    tail = next
+  }
+  return `…${tail}`
+}
 
 /**
  * One left/right-aligned row. The right side is truncated first (to at most 55%

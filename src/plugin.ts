@@ -96,9 +96,15 @@ class Lifecycle {
       ...(this.ctx.get('jingTuiAgentPresets') === undefined
         ? {}
         : { agentPresets: this.ctx.get('jingTuiAgentPresets') as AgentPresetsLike }),
-      ...(this.ctx.get('permissionPresets') === undefined
-        ? {}
-        : { permissionPresets: this.ctx.get('permissionPresets') as PermissionPresetsLike }),
+      // The permission-preset service finishes its own async init after this
+      // row starts, so probe it lazily instead of snapshotting at startup.
+      permissionPresets: {
+        current: (session) => {
+          const service = this.ctx.get('permissionPresets') as PermissionPresetsLike | undefined
+          if (service === undefined) throw new Error('permission presets are not ready')
+          return service.current(session)
+        },
+      },
       cwd: this.config?.cwd ?? process.cwd(),
     }
     const runtime = new DshRuntime(services)

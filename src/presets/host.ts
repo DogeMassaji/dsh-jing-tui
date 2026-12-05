@@ -60,6 +60,8 @@ export interface PresetRegistryLike {
   resolve(id?: string): Promise<AgentPresetSummary>
   select(agent: unknown, id: string): Promise<string>
   mount(agentCtx: unknown, id?: string): Promise<unknown>
+  /** Preset a live agent currently composes under; absent on older registries. */
+  composedPreset?(agentCtx: unknown): string | undefined
   /** Present on the real registry; absent registries cannot receive definitions. */
   register?(definition: {
     id: string
@@ -211,6 +213,15 @@ class HostPresetAdapter implements AgentPresetsLike {
 
   async diagnostics(): Promise<readonly AgentPresetDiagnostic[]> {
     return this.diagnosticsPromise
+  }
+
+  /** Synchronous live read: undefined until the registry has finished mounting. */
+  composedPreset(agentCtx: unknown): string | undefined {
+    try {
+      return this.registry?.composedPreset?.(agentCtx)
+    } catch {
+      return undefined
+    }
   }
 
   private async registryOrThrow(): Promise<PresetRegistryLike> {
