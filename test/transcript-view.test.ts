@@ -318,3 +318,21 @@ test('keeps a blank separator between blocks that are not bands', () => {
   const lines = plain(view.render(80))
   assert.equal(lines.filter((line) => line === '').length, 1)
 })
+
+test('never lets a rendered row emit cursor-moving bytes', () => {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, assistantMessage('answer'))
+  state = applySessionEvent(state, toolCall('call-1', 'bash', '{"command":"run"}'))
+  state = applySessionEvent(
+    state,
+    toolResult('call-1', 'clean\u001b[2Jover\nrow two\twith tab\rrewind'),
+  )
+  const view = new TranscriptView(i18n, theme)
+  view.setState(state, undefined)
+  for (const line of view.render(60)) {
+    assert.doesNotMatch(line, /[\n\r\t]/u, 'a row must stay on one terminal line')
+    assert.doesNotMatch(line.replace(/\u001b\[[0-9;]*m/gu, ''), /\u001b/u, 'only SGR sequences may survive')
+    assert.equal(visibleWidth(line), 60)
+  }
+})

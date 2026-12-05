@@ -325,3 +325,14 @@ test('shows arguments in the body of a titled generic card', () => {
   assert.match(expanded, /todos: \[/)
   assert.match(expanded, /"ship P2"/)
 })
+
+test('never emits terminal control characters that would overflow the band', () => {
+  const output = ['name\tvalue\tmore', ' carriage\rreturn', 'bell\u0007here', `${'x'.repeat(30)}\tend`].join('\n')
+  for (const width of [80, 40]) {
+    const lines = renderToolCard(tool({ resultText: output }), width, i18n, theme)
+    for (const line of lines) {
+      assert.doesNotMatch(line, /[\t\r\u0007]/u, 'rendered rows must not contain tabs or control characters')
+      assert.equal(visibleWidth(line), width)
+    }
+  }
+})

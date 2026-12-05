@@ -1,6 +1,7 @@
 import { Markdown, wrapTextWithAnsi } from '@earendil-works/pi-tui'
 import type { I18n } from '../i18n/index.js'
 import type { TranscriptEntry } from '../dsh/types.js'
+import { sanitizeLine } from './sanitize.js'
 import type { Theme } from './theme.js'
 
 export interface CachedMarkdown {
@@ -10,7 +11,7 @@ export interface CachedMarkdown {
 }
 
 function wrap(value: string, width: number): string[] {
-  return wrapTextWithAnsi(value, Math.max(1, width)).map((line) => line.replace(/\s+$/u, ''))
+  return wrapTextWithAnsi(sanitizeLine(value), Math.max(1, width)).map((line) => line.replace(/\s+$/u, ''))
 }
 
 /**

@@ -10,6 +10,7 @@ import type {
 import type { I18n } from '../i18n/index.js'
 import { formatDuration } from '../dsh/messages.js'
 import type { ToolCardData, ToolStatus } from '../dsh/types.js'
+import { sanitizeLine } from './sanitize.js'
 import type { Theme } from './theme.js'
 
 /** Rows shown before `ctrl+o` expands the card, matching pi's fallback preview. */
@@ -55,12 +56,12 @@ function statusBand(theme: Theme, status: ToolStatus): Band {
 }
 
 function fit(value: string, width: number): string {
-  return truncateToWidth(value, Math.max(1, width), '…')
+  return truncateToWidth(sanitizeLine(value), Math.max(1, width), '…')
 }
 
 function wrap(value: string, width: number): string[] {
   if (width <= 0) return []
-  return wrapTextWithAnsi(value, width).map((line) => line.replace(/\s+$/u, ''))
+  return wrapTextWithAnsi(sanitizeLine(value), width).map((line) => line.replace(/\s+$/u, ''))
 }
 
 function padToWidth(value: string, width: number): string {

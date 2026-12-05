@@ -5,6 +5,7 @@ import { hasVisibleDraft } from '../dsh/stream-draft.js'
 import type { TranscriptEntry, TranscriptState } from '../dsh/types.js'
 import { renderAssistantBlock, renderNoticeEntry, renderUserEntry, type CachedMarkdown } from './message-view.js'
 import { renderToolCard } from './tool-card-view.js'
+import { sanitizeLines } from './sanitize.js'
 import type { Theme } from './theme.js'
 
 interface CachedBlock {
@@ -233,14 +234,17 @@ export class TranscriptView implements Component {
     } else {
       lines = renderNoticeEntry(entry, width, this.i18n, this.theme)
     }
+    // Never let a block emit cursor-moving bytes: a stray newline or escape
+    // writes into the rows below, which the frame diff skips when unchanged.
+    const safe = sanitizeLines(lines)
     this.blockCache.set(entry, {
       width,
       thinking: this.thinkingExpanded,
       tools: this.toolsExpanded,
       bucket,
-      lines,
+      lines: safe,
     })
-    return lines
+    return safe
   }
 
   private renderDraft(width: number, bucket: number): readonly string[] {
@@ -268,8 +272,9 @@ export class TranscriptView implements Component {
       cache: this.markdownCache,
     })
     this.draftCacheKey = `${draft.text}\u0000${draft.thinking}`
-    this.draftBlock = { width, thinking: this.thinkingExpanded, tools: this.toolsExpanded, bucket, lines }
-    return lines
+    const safe = sanitizeLines(lines)
+    this.draftBlock = { width, thinking: this.thinkingExpanded, tools: this.toolsExpanded, bucket, lines: safe }
+    return safe
   }
 
   private draftCacheKey = ''
