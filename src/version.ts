@@ -2,16 +2,6 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 /**
- * Versions shown by the startup banner. Either value may be missing when the
- * surrounding manifest cannot be read; the renderer degrades that field
- * instead of failing the TUI start.
- */
-export interface VersionInfo {
-  version?: string
-  dshVersion?: string
-}
-
-/**
  * Read `version` from a package manifest. A missing, unreadable or malformed
  * manifest degrades to `undefined`: version display must never break startup.
  */
