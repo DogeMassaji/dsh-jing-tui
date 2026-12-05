@@ -3,7 +3,7 @@ import test from 'node:test'
 import { stripTerminalSequences, visibleWidth, type TUI } from '@earendil-works/pi-tui'
 import { I18n } from '../src/i18n/index.js'
 import { en } from '../src/i18n/en.js'
-import { applyArgumentHint, EditorPane } from '../src/ui/editor-pane.js'
+import { applyArgumentHint, EditorPane, swapAutocompletePointer } from '../src/ui/editor-pane.js'
 import { createTheme } from '../src/ui/theme.js'
 
 const i18n = new I18n(en)
@@ -116,4 +116,27 @@ test('hint rendering adds no ANSI when colors are off', () => {
   })
   editor.setText('/rename ')
   for (const line of editor.editor.render(80)) assert.equal(line.includes('\u001b'), false)
+})
+
+
+test('autocomplete rows use the dock pointer glyph', async () => {
+  const selected = '\u001b[38;5;111m→ /model\u001b[39m'
+  assert.equal(swapAutocompletePointer(selected), '\u001b[38;5;111m❯ /model\u001b[39m')
+  assert.equal(swapAutocompletePointer('  /resume'), '  /resume')
+  assert.equal(swapAutocompletePointer('text with → arrow'), 'text with → arrow')
+
+  const editor = new EditorPane({
+    tui: fakeTui(),
+    i18n,
+    theme,
+    commands: () => [{ name: 'model', description: 'Choose the model' }],
+    onSubmit: async () => {},
+  })
+  editor.editor.handleInput('/')
+  await new Promise((resolve) => setTimeout(resolve, 120))
+  const lines = editor.editor.render(80).map((line) => stripTerminalSequences(line))
+  const row = lines.find((line) => line.includes('/model'))
+  assert.ok(row !== undefined, 'the completion list is rendered')
+  assert.match(row, /^ ❯ \/model/)
+  assert.doesNotMatch(lines.join('\n'), /→/u)
 })

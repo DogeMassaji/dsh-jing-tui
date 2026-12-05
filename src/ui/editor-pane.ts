@@ -1,5 +1,6 @@
 import {
   Editor,
+  stripTerminalSequences,
   truncateToWidth,
   visibleWidth,
   type AutocompleteProvider,
@@ -17,6 +18,16 @@ import type { Theme } from './theme.js'
 // markers below are its zero-width APC protocol (pinned with pi-tui 1.6.1).
 const FAKE_CURSOR_START = '\x1b_pi:fc\x07'
 const FAKE_CURSOR_END = '\x1b_pi:/fc\x07'
+
+/**
+ * pi-tui's SelectList hardcodes `→ ` for the selected row while every dock list
+ * uses `❯ `. Swap the glyph in the autocomplete rows only, so both lists read
+ * the same; rows that do not start with the pointer are untouched.
+ */
+export function swapAutocompletePointer(line: string): string {
+  if (!stripTerminalSequences(line).startsWith('→')) return line
+  return line.replace('→', '❯')
+}
 
 /**
  * Append a dim argument hint to the editor's first content row without changing
@@ -97,6 +108,20 @@ export class EditorPane {
     )
     const editor = this.editor as FocusAwareEditor
     editor.argumentHint = () => this.resolveArgumentHint()
+    // The editor builds its completion list internally; wrap the factory so the
+    // rendered rows can use the dock's pointer glyph.
+    const internals = this.editor as unknown as {
+      createAutocompleteList?: (prefix: string, items: readonly unknown[]) => { render: (width: number) => string[] }
+    }
+    const createList = internals.createAutocompleteList
+    if (createList !== undefined) {
+      internals.createAutocompleteList = (prefix, items) => {
+        const list = createList.call(this.editor, prefix, items)
+        const render = list.render.bind(list)
+        list.render = (width: number) => render(width).map(swapAutocompletePointer)
+        return list
+      }
+    }
     // pi-tui focuses the Editor directly on a mouse click; mirror that focus so
     // the App's focus state never becomes stale.
     let focused = this.editor.focused
