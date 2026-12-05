@@ -50,6 +50,10 @@ test('startup banner wraps narrow columns without overflowing', () => {
 })
 
 test('startup intro mirrors the package description', () => {
+  // SPEC pins the intro line to package.json's description. The catalog holds
+  // the same English text so it can be localized later; changing the npm
+  // description requires updating `startup.intro` in the same edit. The path
+  // assumes tests run from `test/` via tsx (npm test), one level below the root.
   const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {
     description?: string
   }
