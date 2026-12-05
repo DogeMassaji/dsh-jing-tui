@@ -375,7 +375,8 @@ export function renderToolCard(
 
   if (width < MIN_BAND_WIDTH) return [fit(header, width)]
 
-  const rows: string[] = [fit(header, contentWidth)]
+  // Expanded cards show the whole call line; only the collapsed preview truncates.
+  const rows: string[] = expanded ? wrap(header, contentWidth) : [fit(header, contentWidth)]
   if (expanded && presented === undefined && entries.length > 0) {
     rows.push(...expandedArguments(theme, entries).flatMap((line) => wrap(line, contentWidth)))
   }

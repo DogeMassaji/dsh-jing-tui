@@ -513,3 +513,20 @@ test('keeps result rows free of bold so only the call line stands out', () => {
     assert.ok(!row.includes('\u001b[1m'), `${entry.label} must not be bold`)
   }
 })
+
+test('shows the whole call line when expanded instead of truncating it', () => {
+  const title = `Grep ${'pattern-'.repeat(20)}in /tmp`
+  const card = tool({
+    name: 'grep',
+    callView: { card: 'generic', title },
+    argumentsValue: { pattern: 'pattern-', path: '/tmp' },
+  })
+  const collapsed = plain(renderToolCard(card, 40, i18n, theme)).join('\n')
+  assert.match(collapsed, /…/)
+
+  const expandedLines = renderToolCard(card, 40, i18n, theme, 2_000, true)
+  for (const row of expandedLines) assert.ok(visibleWidth(row) <= 40)
+  const expanded = plain(expandedLines).join('\n')
+  assert.doesNotMatch(expanded, /…/)
+  assert.ok(expanded.replace(/\s+/gu, '').includes(title.replace(/\s+/gu, '')))
+})
