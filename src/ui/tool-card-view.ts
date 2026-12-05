@@ -8,13 +8,18 @@ import type {
   WebResultView,
 } from '../dsh/types.js'
 import type { I18n } from '../i18n/index.js'
-import { formatDuration, summarizeValue } from '../dsh/messages.js'
+import { formatDuration } from '../dsh/messages.js'
 import type { ToolCardData, ToolStatus } from '../dsh/types.js'
 import type { Theme } from './theme.js'
 
-const MAX_RESULT_LINES = 8
-const MAX_ERROR_LINES = 20
-const MAX_DIFF_LINES = 14
+/** Rows shown before `ctrl+o` expands the card, matching pi's fallback preview. */
+const COLLAPSED_PREVIEW_LINES = 10
+const COLLAPSED_ARGS_CHARS = 100
+const PADDING_X = 1
+/** Below this width the card degrades to a single truncated title line. */
+const MIN_BAND_WIDTH = 8
+
+type Band = (value: string) => string
 
 function statusLabel(i18n: I18n, status: ToolStatus): string {
   switch (status) {
@@ -31,18 +36,21 @@ function statusLabel(i18n: I18n, status: ToolStatus): string {
   }
 }
 
-function statusPaint(theme: Theme, status: ToolStatus, text: string): string {
+/**
+ * A tool card carries its status as a full-width background band, the way pi's
+ * `ToolExecutionComponent` does: pending while running or cancelled, success
+ * once ok, error for failures and rejections.
+ */
+function statusBand(theme: Theme, status: ToolStatus): Band {
   switch (status) {
-    case 'running':
-      return theme.accent(text)
     case 'ok':
-      return theme.success(text)
+      return theme.toolSuccessBg
     case 'failed':
-      return theme.error(text)
     case 'rejected':
-      return theme.warning(text)
+      return theme.toolErrorBg
+    case 'running':
     case 'cancelled':
-      return theme.muted(text)
+      return theme.toolPendingBg
   }
 }
 
@@ -55,18 +63,8 @@ function wrap(value: string, width: number): string[] {
   return wrapTextWithAnsi(value, width).map((line) => line.replace(/\s+$/u, ''))
 }
 
-function frame(title: string, body: readonly string[], width: number, theme: Theme): string[] {
-  if (width < 12) return [fit(title, width)]
-  const inner = width - 4
-  const heading = fit(title, width - 5)
-  const dashes = '─'.repeat(Math.max(0, width - 5 - visibleWidth(heading)))
-  const top = `${theme.border('╭─ ')}${heading}${theme.border(` ${dashes}╮`)}`
-  const rows = body.map((line) => {
-    const content = fit(line, inner)
-    return `${theme.border('│')} ${content}${' '.repeat(Math.max(0, inner - visibleWidth(content)))} ${theme.border('│')}`
-  })
-  const bottom = `╰${'─'.repeat(width - 2)}╯`
-  return [top, ...rows, theme.border(bottom)]
+function padToWidth(value: string, width: number): string {
+  return `${value}${' '.repeat(Math.max(0, width - visibleWidth(value)))}`
 }
 
 function simpleDiff(oldText: string | null, newText: string): Array<{ kind: 'add' | 'del' | 'same'; text: string }> {
@@ -162,57 +160,124 @@ function webLines(theme: Theme, view: WebResultView): string[] {
   return lines
 }
 
-function callBody(theme: Theme, i18n: I18n, view: ToolCallView): string[] {
+function callBody(theme: Theme, view: ToolCallView): string[] {
   switch (view.card) {
     case 'terminal':
-      return [`${theme.muted('$')} ${view.title}`]
+      // The command is the card title, so the body starts with the result.
+      return []
     case 'diff':
       return diffLines(theme, view.diffs)
-    case 'generic': {
-      const raw = summarizeValue(view.rawInput)
-      if (raw === '') return []
-      return [`${i18n.t('tool.arguments')}: ${raw}`]
-    }
+    case 'generic':
+      // Arguments are the card title's muted summary.
+      return []
   }
 }
 
-function resultBody(theme: Theme, i18n: I18n, view: ToolResultView, tool: ToolCardData): string[] {
+interface ResultParts {
+  /** Rows that count against the ten-row preview. */
+  lines: string[]
+  /** Summary rows (exit code, match count) that stay visible even when collapsed. */
+  footer: string[]
+}
+
+function resultParts(theme: Theme, i18n: I18n, view: ToolResultView, tool: ToolCardData): ResultParts {
   switch (view.card) {
     case 'terminal': {
       const body = view.output === undefined || view.output === '' ? [i18n.t('tool.noOutput')] : view.output.split('\n')
-      if (view.exitCode !== undefined) body.push(i18n.t('tool.exitCode', { code: view.exitCode }))
-      else if (view.signal !== undefined) body.push(view.signal)
-      return body
+      const footer: string[] = []
+      if (view.exitCode !== undefined) footer.push(theme.muted(i18n.t('tool.exitCode', { code: view.exitCode })))
+      else if (view.signal !== undefined) footer.push(theme.muted(view.signal))
+      return { lines: body.map((line) => theme.muted(line)), footer }
     }
     case 'diff':
-      return diffLines(theme, view.diffs)
-    case 'search': {
-      const lines = searchLines(theme, view)
-      lines.push(i18n.t('tool.matches', { count: view.total }))
-      return lines
-    }
+      return { lines: diffLines(theme, view.diffs), footer: [] }
+    case 'search':
+      return { lines: searchLines(theme, view), footer: [theme.muted(i18n.t('tool.matches', { count: view.total }))] }
     case 'read':
-      return readLines(theme, i18n, view)
-    case 'web': {
-      const lines = webLines(theme, view)
-      if (view.kind === 'search') lines.push(i18n.t('tool.sources', { count: view.sources.length }))
-      return lines
-    }
+      return { lines: readLines(theme, i18n, view), footer: [] }
+    case 'web':
+      return {
+        lines: webLines(theme, view),
+        footer:
+          view.kind === 'search'
+            ? [theme.muted(i18n.t('tool.sources', { count: view.sources.length }))]
+            : [],
+      }
     case 'generic': {
-      if (tool.resultText !== undefined && tool.resultText !== '') return tool.resultText.split('\n')
-      return []
+      if (tool.resultText === undefined || tool.resultText === '') return { lines: [], footer: [] }
+      return { lines: tool.resultText.split('\n').map((line) => theme.muted(line)), footer: [] }
     }
   }
 }
 
-function collapse(lines: readonly string[], limit: number, i18n: I18n): string[] {
-  if (lines.length <= limit) return [...lines]
-  return [...lines.slice(0, limit), lines.length - limit === 1 ? i18n.t('tool.lineOmitted') : i18n.t('tool.linesOmitted', { count: lines.length - limit })]
+interface ArgumentEntry {
+  key: string
+  value: unknown
+}
+
+function argumentEntries(tool: ToolCardData): ArgumentEntry[] {
+  const value = tool.argumentsValue
+  if (value === undefined || value === null) return []
+  if (typeof value === 'object' && !Array.isArray(value)) {
+    return Object.entries(value as Record<string, unknown>).map(([key, entry]) => ({ key, value: entry }))
+  }
+  return [{ key: 'args', value }]
+}
+
+/** Collapsed arguments follow pi: `key=value` pairs on the title row, cut at 100 chars. */
+function collapsedArguments(entries: readonly ArgumentEntry[]): string {
+  if (entries.length === 0) return ''
+  const pairs = entries.map(({ key, value }) => `${key}=${JSON.stringify(value) ?? String(value)}`).join(' ')
+  return pairs.length > COLLAPSED_ARGS_CHARS ? `${pairs.slice(0, COLLAPSED_ARGS_CHARS - 3)}...` : pairs
+}
+
+/** Expanded arguments follow pi: one `key: value` row per argument, continuations indented. */
+function expandedArguments(theme: Theme, entries: readonly ArgumentEntry[]): string[] {
+  const rows: string[] = []
+  for (const { key, value } of entries) {
+    const text = typeof value === 'string' ? value : (JSON.stringify(value, null, 2) ?? String(value))
+    const [first = '', ...rest] = text.replace(/\t/g, '   ').replace(/\r/g, '').split('\n')
+    rows.push(theme.muted(`  ${key}: ${first}`))
+    for (const line of rest) rows.push(theme.muted(`    ${line}`))
+  }
+  return rows
 }
 
 /**
- * Render one tool call as a bordered card. The result is deterministic and
- * width-bounded; callers can snapshot it without a terminal.
+ * The title a presenter supplied for this call, or `undefined` when the card
+ * has to build its own from the tool name and arguments. The folded default
+ * call view titles itself with the tool name, which carries no information
+ * beyond the header.
+ */
+function presentedTitle(tool: ToolCardData): string | undefined {
+  const title = tool.resultView?.title ?? tool.callView?.title
+  return title === undefined || title === '' || title === tool.name ? undefined : title
+}
+
+function headerText(tool: ToolCardData, i18n: I18n, theme: Theme, now: number, expanded: boolean): string {
+  const presented = presentedTitle(tool)
+  const title =
+    presented === undefined
+      ? theme.bold(tool.name)
+      : tool.callView?.card === 'terminal'
+        ? theme.bold(`$ ${presented}`)
+        : theme.bold(presented)
+  const args = presented !== undefined || expanded ? '' : collapsedArguments(argumentEntries(tool))
+  const durationMs = (tool.endedAt ?? now) - tool.startedAt
+  const suffix = [durationMs >= 0 ? formatDuration(durationMs) : '', statusLabel(i18n, tool.status)].filter(
+    (part) => part !== '',
+  )
+  return `${title}${args === '' ? '' : ` ${theme.muted(args)}`}${theme.muted(` · ${suffix.join(' · ')}`)}`
+}
+
+/**
+ * Render one tool call as a full-width background band, matching pi's tool
+ * rows: bold title (the presenter's title, or the tool name plus a muted
+ * `key=value` argument summary), muted output collapsed to ten rows with a
+ * `ctrl+o` hint, and no border box.
+ *
+ * The result is deterministic and width-bounded; callers can snapshot it
+ * without a terminal. `expanded` shows every row and one argument line each.
  */
 export function renderToolCard(
   tool: ToolCardData,
@@ -220,35 +285,60 @@ export function renderToolCard(
   i18n: I18n,
   theme: Theme,
   now = Date.now(),
+  expanded = false,
 ): string[] {
-  const title = tool.resultView?.title ?? tool.callView?.title ?? tool.name
-  const durationMs = (tool.endedAt ?? now) - tool.startedAt
-  const parts = [theme.muted(i18n.t('tool.header', { name: tool.name }))]
-  if (title !== '' && title !== tool.name) parts.push(theme.text(title))
-  if (durationMs >= 0) parts.push(theme.muted(formatDuration(durationMs)))
-  parts.push(statusPaint(theme, tool.status, statusLabel(i18n, tool.status)))
-  const header = parts.join(theme.muted(' · '))
+  if (width <= 0) return ['']
+  const contentWidth = Math.max(1, width - PADDING_X * 2)
+  const header = headerText(tool, i18n, theme, now, expanded)
 
-  let body: string[] = []
-  if (tool.error !== undefined) {
-    body.push(theme.error(tool.error))
+  if (width < MIN_BAND_WIDTH) return [fit(header, width)]
+
+  const presented = presentedTitle(tool)
+  const entries = argumentEntries(tool)
+  // A generic card only shows its arguments in the body when the presenter
+  // already spent the title row on something else; otherwise the header
+  // summary carries them.
+  const argsInBody = presented !== undefined && tool.callView?.card === 'generic' && entries.length > 0
+
+  const rows: string[] = [fit(header, contentWidth)]
+  if (expanded && presented === undefined && entries.length > 0) {
+    rows.push(...expandedArguments(theme, entries).flatMap((line) => wrap(line, contentWidth)))
   }
+
+  const callInfo: string[] = []
+  if (argsInBody) {
+    if (expanded) callInfo.push(...expandedArguments(theme, entries))
+    else callInfo.push(theme.muted(collapsedArguments(entries)))
+  }
+
+  const output: string[] = []
+  let footer: string[] = []
+  if (tool.error !== undefined) output.push(...tool.error.split('\n').map((line) => theme.error(line)))
   if (tool.resultView !== undefined) {
-    body.push(...resultBody(theme, i18n, tool.resultView, tool))
-  } else if (tool.callView !== undefined) {
-    body.push(...callBody(theme, i18n, tool.callView))
+    const parts = resultParts(theme, i18n, tool.resultView, tool)
+    output.push(...parts.lines)
+    footer = parts.footer
+  } else if (tool.callView !== undefined && tool.callView.card !== 'generic') {
+    output.push(...callBody(theme, tool.callView))
   }
-  if (tool.resultView === undefined && tool.error === undefined && tool.resultText !== undefined) {
-    body.push(...tool.resultText.split('\n'))
-  }
-  if (body.length === 0 && tool.status === 'running') {
-    body.push(theme.muted(i18n.t('tool.running')))
+  // Without a presenter result view the raw result text is all we have.
+  if (tool.resultView === undefined && tool.resultText !== undefined) {
+    output.push(...tool.resultText.split('\n').map((line) => theme.muted(line)))
   }
 
-  const wrapped: string[] = []
-  for (const line of body) {
-    wrapped.push(...wrap(line, Math.max(1, width - 5)))
+  // The preview counts output rows, as pi's fallback does, so a long wrapped
+  // row costs one slot rather than several. Footer rows always stay visible.
+  const body = [...callInfo, ...output]
+  const visible = expanded ? body : body.slice(0, COLLAPSED_PREVIEW_LINES)
+  rows.push(...visible.flatMap((line) => wrap(line, contentWidth)))
+  if (visible.length < body.length) {
+    const remaining = body.length - visible.length
+    const hint = remaining === 1 ? i18n.t('tool.moreLine') : i18n.t('tool.moreLines', { count: remaining })
+    rows.push(fit(theme.muted(hint), contentWidth))
   }
-  const limit = tool.status === 'failed' || tool.status === 'rejected' ? MAX_ERROR_LINES : tool.resultView?.card === 'diff' ? MAX_DIFF_LINES : MAX_RESULT_LINES
-  return frame(header, collapse(wrapped, limit, i18n), width, theme)
+  rows.push(...footer.flatMap((line) => wrap(line, contentWidth)))
+
+  const band = statusBand(theme, tool.status)
+  const paddingRow = band(' '.repeat(width))
+  return [paddingRow, ...rows.map((row) => band(padToWidth(`${' '.repeat(PADDING_X)}${row}`, width))), paddingRow]
 }

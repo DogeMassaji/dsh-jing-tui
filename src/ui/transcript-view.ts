@@ -10,6 +10,7 @@ import type { Theme } from './theme.js'
 interface CachedBlock {
   width: number
   thinking: boolean
+  tools: boolean
   /** Coarse time bucket for running tool cards, whose duration keeps ticking. */
   bucket: number
   lines: readonly string[]
@@ -28,6 +29,11 @@ export interface TranscriptRenderStats {
 }
 
 const DRAFT_SOURCE = 'draft' as const
+
+/** Bands paint their own vertical padding, so they need no blank separator row. */
+function selfPadded(source: TranscriptEntry | typeof DRAFT_SOURCE): boolean {
+  return source !== DRAFT_SOURCE && (source.kind === 'user' || source.kind === 'tool')
+}
 const TIME_BUCKET_MS = 1_000
 const MAX_MARKDOWN_CACHE = 512
 
@@ -44,6 +50,7 @@ export class TranscriptView implements Component {
   private state: TranscriptState | undefined
   private draft: StreamDraft | undefined
   private thinkingExpanded = false
+  private toolsExpanded = false
   private readonly markdownCache = new Map<string, CachedMarkdown>()
   private readonly blockCache = new WeakMap<TranscriptEntry, CachedBlock>()
   private draftBlock: CachedBlock | undefined
@@ -52,6 +59,7 @@ export class TranscriptView implements Component {
   private blockEnds: number[] = []
   private layoutWidth = -1
   private layoutThinking = false
+  private layoutTools = false
   private lastBucket = -1
   private sources: ReadonlyArray<TranscriptEntry | typeof DRAFT_SOURCE> = []
   private sourcesEntries: readonly TranscriptEntry[] | undefined
@@ -80,6 +88,16 @@ export class TranscriptView implements Component {
     return this.thinkingExpanded
   }
 
+  setToolsExpanded(expanded: boolean): void {
+    if (this.toolsExpanded === expanded) return
+    this.toolsExpanded = expanded
+    this.invalidate()
+  }
+
+  get isToolsExpanded(): boolean {
+    return this.toolsExpanded
+  }
+
   get renderStats(): TranscriptRenderStats {
     return this.stats
   }
@@ -98,10 +116,15 @@ export class TranscriptView implements Component {
 
   render(width: number): readonly string[] {
     if (width <= 0) return ['']
-    if (width !== this.layoutWidth || this.thinkingExpanded !== this.layoutThinking) {
+    if (
+      width !== this.layoutWidth ||
+      this.thinkingExpanded !== this.layoutThinking ||
+      this.toolsExpanded !== this.layoutTools
+    ) {
       this.invalidate()
       this.layoutWidth = width
       this.layoutThinking = this.thinkingExpanded
+      this.layoutTools = this.toolsExpanded
     }
 
     const entries = this.state?.entries ?? []
@@ -154,7 +177,11 @@ export class TranscriptView implements Component {
           ? this.renderDraft(width, bucket)
           : this.renderEntry(source, width, bucket)
       renderedBlocks += 1
-      if (lines.length > 0 && this.flat.length > 0) this.flat.push('')
+      // Bands (user messages, tool cards) carry their own vertical padding, so they
+      // provide the gap themselves instead of inheriting a blank separator row.
+      const previous = this.blocks[this.blocks.length - 1]?.source
+      const needsSeparator = !selfPadded(source) && (previous === undefined || !selfPadded(previous))
+      if (lines.length > 0 && this.flat.length > 0 && needsSeparator) this.flat.push('')
       this.flat.push(...lines)
       this.blocks.push({ source, lines })
       this.blockEnds.push(this.flat.length)
@@ -177,7 +204,12 @@ export class TranscriptView implements Component {
   private renderEntry(entry: TranscriptEntry, width: number, bucket: number): readonly string[] {
     const cacheable = entry.kind !== 'tool' || entry.tool.status !== 'running'
     const cached = this.blockCache.get(entry)
-    if (cached !== undefined && cached.width === width && cached.thinking === this.thinkingExpanded) {
+    if (
+      cached !== undefined &&
+      cached.width === width &&
+      cached.thinking === this.thinkingExpanded &&
+      cached.tools === this.toolsExpanded
+    ) {
       if (cacheable || cached.bucket === bucket) return cached.lines
     }
 
@@ -197,13 +229,14 @@ export class TranscriptView implements Component {
         cache: this.markdownCache,
       })
     } else if (entry.kind === 'tool') {
-      lines = renderToolCard(entry.tool, width, this.i18n, this.theme, this.now())
+      lines = renderToolCard(entry.tool, width, this.i18n, this.theme, this.now(), this.toolsExpanded)
     } else {
       lines = renderNoticeEntry(entry, width, this.i18n, this.theme)
     }
     this.blockCache.set(entry, {
       width,
       thinking: this.thinkingExpanded,
+      tools: this.toolsExpanded,
       bucket,
       lines,
     })
@@ -235,7 +268,7 @@ export class TranscriptView implements Component {
       cache: this.markdownCache,
     })
     this.draftCacheKey = `${draft.text}\u0000${draft.thinking}`
-    this.draftBlock = { width, thinking: this.thinkingExpanded, bucket, lines }
+    this.draftBlock = { width, thinking: this.thinkingExpanded, tools: this.toolsExpanded, bucket, lines }
     return lines
   }
 

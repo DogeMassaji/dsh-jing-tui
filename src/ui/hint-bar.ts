@@ -9,6 +9,7 @@ export function hintText(i18n: I18n): string {
     i18n.t('hint.stop'),
     i18n.t('hint.send'),
     i18n.t('hint.thinking'),
+    i18n.t('hint.tools'),
   ].join('  ')
 }
 

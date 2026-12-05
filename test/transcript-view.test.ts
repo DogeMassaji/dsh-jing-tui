@@ -3,12 +3,13 @@ import test from 'node:test'
 import { stripTerminalSequences, visibleWidth } from '@earendil-works/pi-tui'
 import { applySessionEvent, emptyTranscriptState } from '../src/dsh/transcript-fold.js'
 import { createStreamDraft, applyStreamFrame } from '../src/dsh/stream-draft.js'
+import type { SessionEvent } from '../src/dsh/types.js'
 import { I18n } from '../src/i18n/index.js'
 import { en } from '../src/i18n/en.js'
 import { renderAssistantBlock, renderUserEntry, type CachedMarkdown } from '../src/ui/message-view.js'
 import { TranscriptView } from '../src/ui/transcript-view.js'
 import { createTheme } from '../src/ui/theme.js'
-import { assistantMessage, event, resetFixtureSeq, userMessage } from './fixtures/events.js'
+import { assistantMessage, event, resetFixtureSeq, toolCall, toolResult, userMessage } from './fixtures/events.js'
 
 const i18n = new I18n(en)
 const theme = createTheme('256color')
@@ -250,4 +251,70 @@ test('diff blocks keep + and - signs when colors are disabled', () => {
   assert.match(stripTerminalSequences(text), /- old line/)
   assert.match(stripTerminalSequences(text), /\+ new line/)
   assert.doesNotMatch(text, /\u001b\[[0-9;]*m/)
+})
+
+test('expanding tools re-renders tool cards and collapses back', () => {
+  const output = Array.from({ length: 20 }, (_, index) => `line ${index + 1}`).join('\n')
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, toolCall('call-1', 'bash', '{"command":"run"}'))
+  state = applySessionEvent(state, toolResult('call-1', output, { meta: { output, exitCode: 0 } }))
+  const view = new TranscriptView(i18n, theme)
+  view.setState(state, undefined)
+
+  const collapsed = plain(view.render(80)).join('\n')
+  assert.match(collapsed, /line 10/)
+  assert.doesNotMatch(collapsed, /line 11/)
+  assert.match(collapsed, /ctrl\+o to expand/)
+
+  view.setToolsExpanded(true)
+  const expanded = plain(view.render(80)).join('\n')
+  assert.match(expanded, /line 20/)
+  assert.doesNotMatch(expanded, /ctrl\+o to expand/)
+
+  view.setToolsExpanded(false)
+  assert.match(plain(view.render(80)).join('\n'), /ctrl\+o to expand/)
+})
+
+test('reuses a tool card block while the expansion state is unchanged', () => {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, toolCall('call-1', 'bash', '{"command":"run"}'))
+  state = applySessionEvent(state, toolResult('call-1', 'done'))
+  const view = new TranscriptView(i18n, theme)
+  view.setState(state, undefined)
+  view.render(80)
+  view.render(80)
+  assert.equal(view.renderStats.renderedBlocks, 0)
+})
+
+test('bands supply their own vertical gap instead of a blank separator row', () => {
+  const cases: Array<[SessionEvent, SessionEvent]> = [
+    [assistantMessage('answer'), userMessage('next question')],
+    [userMessage('first'), assistantMessage('answer')],
+    [toolCall('call-1', 'bash', '{"command":"run"}'), assistantMessage('answer')],
+  ]
+  for (const [first, second] of cases) {
+    resetFixtureSeq()
+    let state = emptyTranscriptState()
+    state = applySessionEvent(state, first)
+    state = applySessionEvent(state, second)
+    const view = new TranscriptView(i18n, theme)
+    view.setState(state, undefined)
+    const lines = plain(view.render(80))
+    for (let index = 1; index < lines.length; index += 1) {
+      assert.ok(!(lines[index] === '' && lines[index - 1] === ''), `no doubled separator rows: ${JSON.stringify(lines)}`)
+    }
+  }
+})
+
+test('keeps a blank separator between blocks that are not bands', () => {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, assistantMessage('answer'))
+  state = applySessionEvent(state, event('assistant/attempt', { turn: 1, step: 1, stream: [] }))
+  const view = new TranscriptView(i18n, theme)
+  view.setState(state, undefined)
+  const lines = plain(view.render(80))
+  assert.equal(lines.filter((line) => line === '').length, 1)
 })

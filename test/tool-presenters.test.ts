@@ -64,8 +64,7 @@ test('renders a terminal failure with error and exit code, and stays width-bound
     2_000,
   )
   const text = plain(lines).join('\n')
-  assert.match(text, /tool · bash/)
-  assert.match(text, /npm test/)
+  assert.match(text, /\$ npm test/)
   assert.match(text, /failed/)
   assert.match(text, /command failed/)
   assert.match(text, /exit 2/)
@@ -140,9 +139,9 @@ test('renders read, search and web result cards', () => {
   assert.match(web, /https:\/\/example\.com/)
 })
 
-test('collapses long successful output and keeps failed output expanded-ish', () => {
+test('collapses long output to ten rows with a ctrl+o hint', () => {
   const output = Array.from({ length: 20 }, (_, index) => `line ${index + 1}`).join('\n')
-  const ok = plain(
+  const collapsed = plain(
     renderToolCard(
       tool({ resultView: { card: 'terminal', output }, callView: { card: 'terminal', title: 'run' } }),
       60,
@@ -150,9 +149,24 @@ test('collapses long successful output and keeps failed output expanded-ish', ()
       theme,
     ),
   ).join('\n')
-  assert.match(ok, /line 8/)
-  assert.match(ok, /… 12 more lines/)
+  assert.match(collapsed, /line 10/)
+  assert.doesNotMatch(collapsed, /line 11/)
+  assert.match(collapsed, /\(10 more lines, ctrl\+o to expand\)/)
 
+  const expanded = plain(
+    renderToolCard(
+      tool({ resultView: { card: 'terminal', output }, callView: { card: 'terminal', title: 'run' } }),
+      60,
+      i18n,
+      theme,
+      2_000,
+      true,
+    ),
+  ).join('\n')
+  assert.match(expanded, /line 20/)
+  assert.doesNotMatch(expanded, /ctrl\+o to expand/)
+
+  // Failures collapse the same way; the error text and the hint stay visible.
   const failed = plain(
     renderToolCard(
       tool({
@@ -166,17 +180,148 @@ test('collapses long successful output and keeps failed output expanded-ish', ()
       theme,
     ),
   ).join('\n')
-  assert.match(failed, /line 19/)
-  assert.match(failed, /1 more line/)
+  assert.match(failed, /boom/)
+  assert.match(failed, /line 9/)
+  assert.doesNotMatch(failed, /line 12/)
+  assert.match(failed, /ctrl\+o to expand/)
 })
 
-test('truncates a very long header instead of overflowing the card', () => {
-  const lines = renderToolCard(tool({ name: 'x'.repeat(200), status: 'ok' }), 32, i18n, theme)
-  for (const line of lines) assert.ok(visibleWidth(line) <= 32, `${visibleWidth(line)} > 32`)
+test('paints each status as a full-width background band without a border', () => {
+  const cases = [
+    { status: 'ok' as const, band: theme.toolSuccessBg },
+    { status: 'failed' as const, band: theme.toolErrorBg },
+    { status: 'rejected' as const, band: theme.toolErrorBg },
+    { status: 'running' as const, band: theme.toolPendingBg },
+    { status: 'cancelled' as const, band: theme.toolPendingBg },
+  ]
+  for (const { status, band } of cases) {
+    const lines = renderToolCard(tool({ status, callView: { card: 'terminal', title: 'run' } }), 60, i18n, theme)
+    const expected = /^\u001b\[[0-9;]+m/u.exec(band('x'))?.[0]
+    assert.ok(expected !== undefined)
+    for (const line of lines) {
+      assert.equal(visibleWidth(line), 60, `${status} band must span the full width`)
+      assert.ok(line.startsWith(expected), `${status} line must use its status background`)
+    }
+    const text = plain(lines).join('\n')
+    assert.doesNotMatch(text, /[╭╮╰╯│]/, `${status} card must not draw a border`)
+    assert.match(text, new RegExp(`\\b${status === 'ok' ? 'ok' : status === 'running' ? 'running' : status}\\b`))
+  }
 })
 
-test('keeps the top border styled after a coloured status', () => {
-  const truecolor = createTheme('truecolor')
-  const line = renderToolCard(tool({ status: 'ok' }), 60, i18n, truecolor)[0] ?? ''
-  assert.match(line, /ok\u001b\[39m\u001b\[38;2;59;66;97m ─/)
+test('expands to one row per argument when the presenter has no title', () => {
+  const collapsed = plain(renderToolCard(tool(), 60, i18n, theme)).join('\n')
+  assert.match(collapsed, /read path="README\.md"/)
+  const expanded = plain(renderToolCard(tool(), 60, i18n, theme, 2_000, true)).join('\n')
+  assert.match(expanded, /path: README\.md/)
+  assert.doesNotMatch(expanded, /path="README\.md"/)
+})
+
+test('stays width-bounded at 80 and 120 columns with long arguments and output', () => {
+  for (const width of [80, 120]) {
+    const lines = renderToolCard(
+      tool({
+        resultText: `${'x'.repeat(400)}\nshort`,
+        argumentsValue: { command: 'y'.repeat(300) },
+      }),
+      width,
+      i18n,
+      theme,
+      2_000,
+      true,
+    )
+    for (const line of lines) assert.ok(visibleWidth(line) === width, `${visibleWidth(line)} > ${width}`)
+  }
+})
+
+test('deduplicates arguments when the presenter already titles the card', () => {
+  const text = plain(
+    renderToolCard(tool({ callView: { card: 'terminal', title: 'npm test' } }), 60, i18n, theme),
+  ).join('\n')
+  assert.match(text, /\$ npm test/)
+  assert.doesNotMatch(text, /path="README\.md"/)
+})
+
+test('keeps narrow cards within the requested width', () => {
+  for (const width of [5, 32]) {
+    const lines = renderToolCard(tool({ name: 'x'.repeat(200), status: 'ok' }), width, i18n, theme)
+    for (const line of lines) assert.ok(visibleWidth(line) <= width, `${visibleWidth(line)} > ${width}`)
+  }
+  assert.equal(renderToolCard(tool(), 5, i18n, theme).length, 1)
+})
+
+test('renders no ANSI when colours are disabled', () => {
+  const plainTheme = createTheme('256color', false)
+  const lines = renderToolCard(tool({ resultText: 'one\ntwo' }), 40, i18n, plainTheme)
+  const text = lines.join('\n')
+  assert.match(stripTerminalSequences(text), /one/)
+  assert.doesNotMatch(text, /\u001b\[[0-9;]*m/)
+})
+
+test('never exceeds the width when the preview hint wraps a narrow terminal', () => {
+  const output = Array.from({ length: 20 }, (_, index) => `line ${index + 1}`).join('\n')
+  for (const width of [20, 30, 40]) {
+    const lines = renderToolCard(tool({ resultText: output }), width, i18n, theme)
+    for (const line of lines) assert.equal(visibleWidth(line), width, `${visibleWidth(line)} at ${width}`)
+  }
+})
+
+test('counts output rows rather than wrapped rows in the preview', () => {
+  const long = 'x'.repeat(200)
+  const output = [long, ...Array.from({ length: 12 }, (_, index) => `line ${index + 2}`)].join('\n')
+  const collapsed = plain(renderToolCard(tool({ resultText: output }), 40, i18n, theme)).join('\n')
+  assert.match(collapsed, /\(3 more lines, ctrl\+o to expand\)/)
+
+  const expanded = plain(renderToolCard(tool({ resultText: output }), 40, i18n, theme, 2_000, true)).join('\n')
+  assert.match(expanded, /line 13/)
+  assert.doesNotMatch(expanded, /more lines/)
+})
+
+test('keeps result summary rows visible when the output is collapsed', () => {
+  const matches = Array.from({ length: 14 }, (_, index) => ({ lineNumber: index + 1, line: `hit ${index + 1}` }))
+  const search = plain(
+    renderToolCard(
+      tool({
+        name: 'grep',
+        resultView: {
+          card: 'search',
+          shape: 'files',
+          files: [{ path: 'src/a.ts', matches }],
+          truncated: false,
+          total: 42,
+        },
+      }),
+      60,
+      i18n,
+      theme,
+    ),
+  ).join('\n')
+  assert.match(search, /42 matches/)
+  assert.match(search, /ctrl\+o to expand/)
+
+  const output = Array.from({ length: 15 }, (_, index) => `row ${index + 1}`).join('\n')
+  const terminal = plain(
+    renderToolCard(
+      tool({ resultView: { card: 'terminal', output, exitCode: 2 } }),
+      60,
+      i18n,
+      theme,
+    ),
+  ).join('\n')
+  assert.match(terminal, /exit 2/)
+  assert.match(terminal, /ctrl\+o to expand/)
+})
+
+test('shows arguments in the body of a titled generic card', () => {
+  const card = tool({
+    name: 'todo_write',
+    callView: { card: 'generic', title: 'Update todos' },
+    argumentsValue: { todos: [{ content: 'ship P2', status: 'in_progress' }] },
+  })
+  const collapsed = plain(renderToolCard(card, 70, i18n, theme)).join('\n')
+  assert.match(collapsed, /Update todos/)
+  assert.match(collapsed, /todos=\[\{"content":"ship P2"/)
+
+  const expanded = plain(renderToolCard(card, 70, i18n, theme, 2_000, true)).join('\n')
+  assert.match(expanded, /todos: \[/)
+  assert.match(expanded, /"ship P2"/)
 })

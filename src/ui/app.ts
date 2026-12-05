@@ -398,6 +398,11 @@ export class App {
       this.tui.requestRender()
       return { consume: true }
     }
+    if (matchesKey(data, 'ctrl+o')) {
+      this.transcriptView.setToolsExpanded(!this.transcriptView.isToolsExpanded)
+      this.tui.requestRender()
+      return { consume: true }
+    }
     if (matchesKey(data, 'ctrl+c')) {
       if (this.isRunning()) {
         try {

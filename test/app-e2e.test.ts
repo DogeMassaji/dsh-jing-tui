@@ -105,7 +105,8 @@ test('app boots, streams, shows cards, resolves approval, cancels and restores t
   agent.emitSession(toolResult('call-1', 'ok', { meta: { output: 'ok', exitCode: 0 } }))
   tui.renderNow(true)
   const toolScreen = stripTerminalSequences(tui.getScreenLines().join('\n'))
-  assert.match(toolScreen, /tool · bash/)
+  assert.match(toolScreen, /bash command="npm test"/)
+  assert.match(toolScreen, /\bok\b/)
   assert.match(toolScreen, /npm test/)
 
   const approval = agent.emitApproval({
@@ -225,5 +226,46 @@ test('a Kitty Ctrl+T release does not toggle thinking a second time', async () =
   const afterRelease = stripTerminalSequences(tui.getScreenLines().join('\n'))
   assert.doesNotMatch(afterRelease, /Thinking\.\.\./)
   assert.match(afterRelease, /visible reasoning/)
+  await app.quit(0)
+})
+
+test('Ctrl+O expands tool output and collapses it again', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const registry = new Registry()
+  const runtime = new DshRuntime({ agents: registry, sessionQuery: fakeQuery(), cwd: '/tmp/project' })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+  })
+
+  await app.start()
+  await tick()
+  const agent = registry.agent
+  assert.ok(agent !== undefined)
+  const output = Array.from({ length: 15 }, (_, index) => `row ${index + 1}`).join('\n')
+  agent.emitSession(toolCall('call-1', 'bash', '{"command":"seq 15"}'))
+  agent.emitSession(toolResult('call-1', output))
+  tui.renderNow(true)
+  const collapsed = stripTerminalSequences(tui.getScreenLines().join('\n'))
+  assert.match(collapsed, /row 10/)
+  assert.doesNotMatch(collapsed, /row 15/)
+  assert.match(collapsed, /ctrl\+o to expand/)
+
+  terminal.input('\x0f')
+  tui.renderNow(true)
+  const expanded = stripTerminalSequences(tui.getScreenLines().join('\n'))
+  assert.match(expanded, /row 15/)
+  assert.doesNotMatch(expanded, /ctrl\+o to expand/)
+
+  terminal.input('\x0f')
+  tui.renderNow(true)
+  const recollapsed = stripTerminalSequences(tui.getScreenLines().join('\n'))
+  assert.match(recollapsed, /ctrl\+o to expand/)
   await app.quit(0)
 })
