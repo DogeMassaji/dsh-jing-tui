@@ -129,9 +129,9 @@ export class ResumeModal implements Component, Focusable {
       this.scope === 'current-cwd'
         ? this.options.i18n.t('modal.resume.scope.current')
         : this.options.i18n.t('modal.resume.scope.all')
-    body.push(
-      `${this.options.theme.muted('> ')}${fit(this.input.render(Math.max(1, inner - 2)).join(' '), inner - 2)}`,
-    )
+    // Input draws its own `> ` prompt and pads to width; a second prefix would
+    // render `> > Search …`.
+    body.push(fit(this.input.render(inner).join(' '), inner))
     body.push(this.options.theme.muted(fit(scopeLabel, inner)))
     body.push('')
 

@@ -63,6 +63,23 @@ test('shows loading, then empty, then searchable rows with cwd scope', () => {
   assert.deepEqual(all, ['b1'])
 })
 
+test('the session search box draws a single prompt glyph', () => {
+  const modal = new ResumeModal({
+    rows: [row('a1', 'Alpha')],
+    cwd: '/w/a',
+    now: 10_000,
+    i18n,
+    theme,
+    onSelect: () => {},
+    onCancel: () => {},
+  })
+  const text = plain(modal.render(80))
+  const line = text.split('\n').find((entry) => entry.includes('Search title'))
+  assert.ok(line !== undefined)
+  assert.match(line, /^ > Search title/u)
+  assert.equal((line.match(/>/gu) ?? []).length, 1)
+})
+
 test('renders a corpus error instead of the empty-state message', () => {
   const modal = new ResumeModal({
     rows: [],

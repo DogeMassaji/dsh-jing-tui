@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { visibleWidth } from '@earendil-works/pi-tui'
+import { stripTerminalSequences, visibleWidth } from '@earendil-works/pi-tui'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import {
   applyModelSelection,
@@ -153,6 +153,42 @@ test('model modal filters, cycles reasoning effort and applies the selection', (
   for (const char of 'beta') second.handleInput(char)
   second.handleInput('\r')
   assert.deepEqual(filtered[0], { provider: 'p2', model: 'm2' })
+})
+
+test('the effort display follows the row under the cursor instead of flipping to default', () => {
+  const target = agent({ provider: 'p1', model: 'm1', reasoningEffort: 'high' })
+  const modal = new ModelModal({
+    rows: [
+      { provider: 'p1', providerName: 'P1', model: 'm1', name: 'Model one', efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }], defaultEffort: 'low' },
+      { provider: 'p2', providerName: 'P2', model: 'm2', name: 'Model two', efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }], defaultEffort: 'low' },
+    ],
+    current: target.model.current(),
+    i18n,
+    theme,
+    onApply: () => {},
+    onCancel: () => {},
+  })
+  const text = (): string => modal.render(120).map((line) => stripTerminalSequences(line)).join('\n')
+  assert.match(text(), /❯ p1\/m1 · current · Model one · effort High/)
+  modal.handleInput('\u001b[B')
+  assert.match(text(), /❯ p2\/m2 · Model two · effort Low/)
+  modal.handleInput('\u001b[A')
+  assert.match(text(), /❯ p1\/m1 · current · Model one · effort High/)
+  assert.doesNotMatch(text(), /❯ p1\/m1[^\n]*effort default/)
+})
+
+test('the model search box draws a single prompt glyph', () => {
+  const modal = new ModelModal({
+    rows: [{ provider: 'p', providerName: 'P', model: 'm', name: 'Model', efforts: [] }],
+    i18n,
+    theme,
+    onApply: () => {},
+    onCancel: () => {},
+  })
+  const line = modal.render(80).map((entry) => stripTerminalSequences(entry)).find((entry) => entry.includes('Search provider'))
+  assert.ok(line !== undefined)
+  assert.match(line, /^ > Search provider/u)
+  assert.equal((line.match(/>/gu) ?? []).length, 1)
 })
 
 test('model modal cancels without applying the current selection', () => {

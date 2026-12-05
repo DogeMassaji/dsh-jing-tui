@@ -125,9 +125,9 @@ export class ModelModal implements Component, Focusable {
   render(width: number): readonly string[] {
     const inner = Math.max(1, width - 2)
     const body: string[] = []
-    body.push(
-      `${this.options.theme.muted('> ')}${fit(this.input.render(Math.max(1, inner - 2)).join(' '), inner - 2)}`,
-    )
+    // Input draws its own `> ` prompt and pads to width; adding a second one
+    // produced `> > Search …`.
+    body.push(fit(this.input.render(inner).join(' '), inner))
     body.push('')
     if (this.error !== undefined) {
       body.push(this.options.theme.error(fit(this.error, inner)))
@@ -241,13 +241,13 @@ export class ModelModal implements Component, Focusable {
     this.filtered.length = 0
     this.filtered.push(...next)
     if (this.selected >= this.filtered.length) this.selected = Math.max(0, this.filtered.length - 1)
-    this.effortIndex = 0
+    this.syncEffortToRow()
   }
 
   private move(delta: number): void {
     if (this.filtered.length === 0) return
     this.selected = Math.max(0, Math.min(this.filtered.length - 1, this.selected + delta))
-    this.effortIndex = 0
+    this.syncEffortToRow()
   }
 
   private syncSelectionToCurrent(): void {
@@ -257,18 +257,40 @@ export class ModelModal implements Component, Focusable {
       )
       if (index >= 0) this.selected = index
     }
+    this.syncEffortToRow()
+  }
+
+  /**
+   * Point the effort selector at the row under the cursor: the session's
+   * recorded effort for the current model, its declared default otherwise, and
+   * only "default" when the row declares none. Resetting to index 0 instead
+   * made the current model flip from `effort High` to `effort default` as soon
+   * as the cursor moved onto it.
+   */
+  private syncEffortToRow(): void {
     const row = this.filtered[this.selected]
-    if (row === undefined) return
-    const currentEffort = this.current?.reasoningEffort
-    if (currentEffort !== undefined && row.provider === this.current?.provider && row.model === this.current?.model) {
-      const effortIndex = row.efforts.findIndex((effort) => effort.id === currentEffort)
-      if (effortIndex >= 0) this.effortIndex = effortIndex + 1
+    if (row === undefined) {
+      this.effortIndex = 0
       return
     }
-    if (row.defaultEffort !== undefined) {
-      const defaultIndex = row.efforts.findIndex((effort) => effort.id === row.defaultEffort)
-      if (defaultIndex >= 0) this.effortIndex = defaultIndex + 1
+    const isCurrent =
+      this.current !== undefined && row.provider === this.current.provider && row.model === this.current.model
+    const preferred = isCurrent ? this.current?.reasoningEffort : undefined
+    if (preferred !== undefined) {
+      const index = row.efforts.findIndex((effort) => effort.id === preferred)
+      if (index >= 0) {
+        this.effortIndex = index + 1
+        return
+      }
     }
+    if (row.defaultEffort !== undefined) {
+      const index = row.efforts.findIndex((effort) => effort.id === row.defaultEffort)
+      if (index >= 0) {
+        this.effortIndex = index + 1
+        return
+      }
+    }
+    this.effortIndex = 0
   }
 }
 
