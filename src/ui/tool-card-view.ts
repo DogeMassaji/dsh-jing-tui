@@ -271,6 +271,50 @@ function headerText(tool: ToolCardData, i18n: I18n, theme: Theme, now: number, e
   return `${title}${args === '' ? '' : ` ${theme.muted(args)}`}${theme.muted(` · ${suffix.join(' · ')}`)}`
 }
 
+interface Preview {
+  rows: string[]
+  remaining: number
+}
+
+/**
+ * Take whole source rows until the rendered-row budget is used up. A single
+ * source row longer than the budget contributes its head only, so a collapsed
+ * card can never grow past the preview height.
+ */
+function collapsedPreview(body: readonly string[], contentWidth: number): Preview {
+  const rows: string[] = []
+  let shown = 0
+  for (const line of body) {
+    const wrapped = wrap(line, contentWidth)
+    if (rows.length + wrapped.length > COLLAPSED_PREVIEW_LINES) break
+    rows.push(...wrapped)
+    shown += 1
+  }
+  if (shown === 0 && body.length > 0) {
+    rows.push(...wrap(body[0] ?? '', contentWidth).slice(0, COLLAPSED_PREVIEW_LINES))
+  }
+  return { rows, remaining: body.length - shown }
+}
+
+const BAND_CLOSE = '\u001b[49m'
+
+/** The opening sequence of a band, so it can be re-applied after an inner reset. */
+function bandOpen(band: Band): string {
+  const sample = band('')
+  return sample.endsWith(BAND_CLOSE) ? sample.slice(0, -BAND_CLOSE.length) : ''
+}
+
+/**
+ * Pad and paint one row. Truncation inserts a full SGR reset around its `…`, and
+ * hostile tool output can contain one too. Without re-opening the band, the rest
+ * of the row — the ellipsis and the padding included — loses the card colour.
+ */
+function bandRow(row: string, width: number, band: Band, bgOpen: string): string {
+  const padded = padToWidth(`${' '.repeat(PADDING_X)}${row}`, width)
+  const restored = bgOpen === '' ? padded : padded.replace(/\u001b\[0m/gu, `\u001b[0m${bgOpen}`)
+  return band(restored)
+}
+
 /**
  * Render one tool call as a full-width background band, matching pi's tool
  * rows: bold title (the presenter's title, or the tool name plus a muted
@@ -327,19 +371,26 @@ export function renderToolCard(
     output.push(...tool.resultText.split('\n').map((line) => theme.muted(line)))
   }
 
-  // The preview counts output rows, as pi's fallback does, so a long wrapped
-  // row costs one slot rather than several. Footer rows always stay visible.
+  // A collapsed card is bounded by rendered rows, not source rows: one endless
+  // line (minified JSON, a long command) would otherwise wrap into a full screen
+  // even though only a "10 line" preview was requested. The hint counts the
+  // source rows that are not fully shown.
   const body = [...callInfo, ...output]
-  const visible = expanded ? body : body.slice(0, COLLAPSED_PREVIEW_LINES)
-  rows.push(...visible.flatMap((line) => wrap(line, contentWidth)))
-  if (visible.length < body.length) {
-    const remaining = body.length - visible.length
-    const hint = remaining === 1 ? i18n.t('tool.moreLine') : i18n.t('tool.moreLines', { count: remaining })
-    rows.push(fit(theme.muted(hint), contentWidth))
+  if (expanded) {
+    rows.push(...body.flatMap((line) => wrap(line, contentWidth)))
+  } else {
+    const preview = collapsedPreview(body, contentWidth)
+    rows.push(...preview.rows)
+    if (preview.remaining > 0) {
+      const hint =
+        preview.remaining === 1 ? i18n.t('tool.moreLine') : i18n.t('tool.moreLines', { count: preview.remaining })
+      rows.push(fit(theme.muted(hint), contentWidth))
+    }
   }
   rows.push(...footer.flatMap((line) => wrap(line, contentWidth)))
 
   const band = statusBand(theme, tool.status)
+  const bgOpen = bandOpen(band)
   const paddingRow = band(' '.repeat(width))
-  return [paddingRow, ...rows.map((row) => band(padToWidth(`${' '.repeat(PADDING_X)}${row}`, width))), paddingRow]
+  return [paddingRow, ...rows.map((row) => bandRow(row, width, band, bgOpen)), paddingRow]
 }

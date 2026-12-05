@@ -13,6 +13,40 @@ const i18n = new I18n(en)
 const theme = createTheme('256color')
 const plain = (lines: readonly string[]): string[] => lines.map((line) => stripTerminalSequences(line).trimEnd())
 
+/** Background SGR active on each visible cell of one rendered row. */
+function backgrounds(line: string): Array<string | null> {
+  const result: Array<string | null> = []
+  let bg: string | null = null
+  let index = 0
+  while (index < line.length) {
+    const escape = /^\u001b\[([0-9;]*)m/u.exec(line.slice(index))
+    if (escape !== null) {
+      const params = escape[1] === '' ? [0] : escape[1].split(';').map(Number)
+      for (let cursor = 0; cursor < params.length; cursor += 1) {
+        const value = params[cursor]
+        if (value === 0 || value === 49) bg = null
+        else if (value === 48) {
+          const mode = params[cursor + 1]
+          if (mode === 5) {
+            bg = `48;5;${params[cursor + 2]}`
+            cursor += 2
+          } else if (mode === 2) {
+            bg = `48;2;${params[cursor + 2]};${params[cursor + 3]};${params[cursor + 4]}`
+            cursor += 4
+          } else {
+            cursor += 1
+          }
+        }
+      }
+      index += escape[0].length
+      continue
+    }
+    result.push(bg)
+    index += 1
+  }
+  return result
+}
+
 function tool(patch: Partial<ToolCardData> = {}): ToolCardData {
   return {
     callId: 'call-1',
@@ -265,15 +299,38 @@ test('never exceeds the width when the preview hint wraps a narrow terminal', ()
   }
 })
 
-test('counts output rows rather than wrapped rows in the preview', () => {
-  const long = 'x'.repeat(200)
-  const output = [long, ...Array.from({ length: 12 }, (_, index) => `line ${index + 2}`)].join('\n')
-  const collapsed = plain(renderToolCard(tool({ resultText: output }), 40, i18n, theme)).join('\n')
-  assert.match(collapsed, /\(3 more lines, ctrl\+o to expand\)/)
+test('bounds a collapsed preview by rendered rows even for one endless line', () => {
+  const long = 'x'.repeat(4_000)
+  const lines = renderToolCard(tool({ resultText: long }), 60, i18n, theme)
+  const text = plain(lines).join('\n')
+  assert.match(text, /1 more line, ctrl\+o to expand/)
+  // padding + header + at most ten preview rows + hint + padding
+  assert.ok(lines.length <= 14, `collapsed card grew to ${lines.length} rows`)
+  for (const line of lines) assert.equal(visibleWidth(line), 60)
 
-  const expanded = plain(renderToolCard(tool({ resultText: output }), 40, i18n, theme, 2_000, true)).join('\n')
-  assert.match(expanded, /line 13/)
-  assert.doesNotMatch(expanded, /more lines/)
+  const expanded = renderToolCard(tool({ resultText: long }), 60, i18n, theme, 2_000, true)
+  assert.ok(expanded.length > lines.length)
+  assert.equal(expanded.join('').split('x').length - 1, 4_000)
+  assert.doesNotMatch(plain(expanded).join('\n'), /more line/)
+})
+
+test('keeps the band colour on the ellipsis and the padding after it', () => {
+  const expected = /^\u001b\[([0-9;]+)m/u.exec(theme.toolSuccessBg('x'))?.[1]
+  assert.ok(expected !== undefined)
+  const rows = renderToolCard(tool({ name: 'x'.repeat(200), status: 'ok' }), 40, i18n, theme)
+  const header = rows[1] ?? ''
+  assert.match(stripTerminalSequences(header), /…/)
+  for (const background of backgrounds(header)) assert.equal(background, expected)
+})
+
+test('keeps the band colour on a truncated preview hint row', () => {
+  const expected = /^\u001b\[([0-9;]+)m/u.exec(theme.toolSuccessBg('x'))?.[1]
+  const output = Array.from({ length: 20 }, (_, index) => `line ${index + 1}`).join('\n')
+  const rows = renderToolCard(tool({ resultText: output }), 20, i18n, theme)
+  const hint = rows.find((line) => stripTerminalSequences(line).includes('more lines')) ?? ''
+  assert.ok(hint !== '')
+  assert.match(stripTerminalSequences(hint), /…/)
+  for (const background of backgrounds(hint)) assert.equal(background, expected)
 })
 
 test('keeps result summary rows visible when the output is collapsed', () => {
