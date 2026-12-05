@@ -1,9 +1,6 @@
 import { readFileSync, statSync } from 'node:fs'
 import { basename, dirname, isAbsolute, resolve } from 'node:path'
 
-/** How many parent directories `readGitBranch` inspects before giving up. */
-const MAX_DEPTH = 32
-
 /**
  * Branch name from the contents of a `.git/HEAD` file.
  *
@@ -21,7 +18,8 @@ export function parseGitHead(head: string): string | undefined {
     if (ref.startsWith('refs/heads/')) return ref.slice('refs/heads/'.length) || undefined
     return basename(ref)
   }
-  if (/^[0-9a-f]{7,40}$/iu.test(value)) return value.slice(0, 7).toLowerCase()
+  // SHA-1 object ids are 40 hex digits, SHA-256 repositories use 64.
+  if (/^[0-9a-f]{7,64}$/iu.test(value)) return value.slice(0, 7).toLowerCase()
   return undefined
 }
 
@@ -37,14 +35,16 @@ export function parseGitHead(head: string): string | undefined {
  */
 export function readGitBranch(cwd: string): string | undefined {
   let directory = resolve(cwd)
-  for (let depth = 0; depth < MAX_DEPTH; depth += 1) {
+  // Walking up always terminates: each step shortens the path, and the loop
+  // stops at the filesystem root. No arbitrary depth cap — a deeply nested
+  // workspace is still inside its repository.
+  while (true) {
     const branch = branchAt(directory)
     if (branch !== undefined) return branch
     const parent = dirname(directory)
     if (parent === directory) return undefined
     directory = parent
   }
-  return undefined
 }
 
 function branchAt(directory: string): string | undefined {

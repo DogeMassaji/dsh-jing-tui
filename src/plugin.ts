@@ -99,11 +99,8 @@ class Lifecycle {
       // The permission-preset service finishes its own async init after this
       // row starts, so probe it lazily instead of snapshotting at startup.
       permissionPresets: {
-        current: (session) => {
-          const service = this.ctx.get('permissionPresets') as PermissionPresetsLike | undefined
-          if (service === undefined) throw new Error('permission presets are not ready')
-          return service.current(session)
-        },
+        current: (session) =>
+          (this.ctx.get('permissionPresets') as PermissionPresetsLike | undefined)?.current(session),
       },
       cwd: this.config?.cwd ?? process.cwd(),
     }

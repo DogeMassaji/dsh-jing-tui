@@ -10,6 +10,7 @@ import {
 import type { I18n } from '../i18n/index.js'
 import type { CommandItem } from '../dsh/commands.js'
 import { SlashCommandProvider } from './autocomplete.js'
+import { sanitizeLine } from './sanitize.js'
 import type { Theme } from './theme.js'
 
 // pi-tui draws a reverse-video fake cursor even for an unfocused Editor; the
@@ -60,7 +61,8 @@ class FocusAwareEditor extends Editor {
   override render(width: number): string[] {
     const hint = this.argumentHint?.()
     const rendered = super.render(width)
-    const lines = hint === undefined ? rendered : [...applyArgumentHint(rendered, this.paintHint(hint))]
+    const lines =
+      hint === undefined ? rendered : [...applyArgumentHint(rendered, this.paintHint(sanitizeLine(hint)))]
     if (this.focused) return lines
     return lines.map((line) => line.replaceAll(FAKE_CURSOR_START, '').replaceAll(FAKE_CURSOR_END, ''))
   }

@@ -52,8 +52,9 @@ export interface PermissionPresetsLike {
   /**
    * Preset a session currently runs under: a configured name such as
    * `workspace-write` / `danger-full-access`, or the derived `custom` / `auto`.
+   * Undefined while the service has not finished initializing.
    */
-  current(session: Agent['session']): string
+  current(session: Agent['session']): string | undefined
 }
 
 /** Header-derived resolution context for one workspace file read. */

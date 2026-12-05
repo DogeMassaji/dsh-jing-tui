@@ -31,7 +31,8 @@ export class WorkingLabel implements Component {
 
   render(width: number): readonly string[] {
     if (!this.visible || width <= 0) return []
-    const label = truncateToWidth(this.i18n.t('status.working'), Math.max(1, width - 1), '…')
+    if (width === 1) return ['…']
+    const label = truncateToWidth(this.i18n.t('status.working'), width - 1, '…')
     return [` ${this.theme.success(label)}`]
   }
 }

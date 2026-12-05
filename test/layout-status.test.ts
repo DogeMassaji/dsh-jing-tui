@@ -47,6 +47,23 @@ test('status bar renders environment, model, session and context rows', () => {
   assert.ok(second.trimStart().startsWith('fix the login page · ctx 12% (123k/1M)'))
 })
 
+test('a long session title at 80 columns keeps the context detail visible', () => {
+  const bar = new StatusBar(i18n, theme, {
+    workspace: '~/workspace/dsh-jing-tui',
+    permission: 'workspace-write',
+    gitBranch: 'main',
+    effort: 'high',
+    preset: 'standard',
+    sessionName: 'a very long session title that describes the whole task in detail',
+    snapshot: { phase: 'running', elapsedMs: 0, model: 'deepseek-flash', contextPercent: 12, contextTokens: 123_000, contextWindow: 1_000_000 },
+  })
+  const second = plain(bar.render(80)[1] ?? '')
+  assert.equal(visibleWidth(second), 80)
+  assert.match(second, /ctx 12% \(123k\/1M\)/)
+  assert.match(second, /a very long session/)
+  assert.match(second, /…/)
+})
+
 test('status bar stays bounded at 80 and 120 columns while truncating first', () => {
   const bar = new StatusBar(i18n, theme, {
     workspace: '~/workspace/a-rather-long-workspace-name/dsh-jing-tui',
@@ -87,6 +104,33 @@ test('status bar emits no ANSI when colors are off', () => {
   for (const line of bar.render(100)) assert.doesNotMatch(line, /\u001b|\x1b/)
 })
 
+test('status bar sanitizes external fields before rendering', () => {
+  const bar = new StatusBar(i18n, theme, {
+    workspace: '~/w/\u001b[2Jspoof',
+    permission: 'workspace-write\u001b[31m',
+    gitBranch: 'main\nsecond',
+    effort: 'high\twide',
+    preset: 'standard',
+    sessionName: 'title\u001b]52;c;ZWNoZXM=\u0007',
+    snapshot: { phase: 'running', elapsedMs: 0, model: 'model\u001b[2J\nspoof', contextPercent: 12, contextTokens: 1_000, contextWindow: 1_000 },
+  })
+  const lines = bar.render(120)
+  assert.equal(lines.length, 2)
+  for (const line of lines) {
+    assert.equal(visibleWidth(line), 120)
+    assert.doesNotMatch(line, /\n|\r/)  // no row break
+    // Only SGR sequences survive; cursor/erase/OSC must be stripped.
+    for (const escape of line.match(/\u001b[^m]*?m|\u001b[^m]/gu) ?? []) assert.match(escape, /^\u001b\[[0-9;]*m$/)
+  }
+  assert.match(stripTerminalSequences(lines.join('\n')), /main second/)
+})
+
+test('truncateHead keeps graphemes intact', () => {
+  assert.equal(truncateHead('e\u0301e\u0301e\u0301', 2), '…e\u0301')
+  assert.equal(truncateHead('👩‍👩‍👧‍👦x', 2), '…x')
+  assert.equal(visibleWidth(truncateHead('👩‍👩‍👧‍👦x', 2)), 2)
+})
+
 test('truncateHead keeps the leaf directory and never exceeds the budget', () => {
   assert.equal(truncateHead('~/workspace/dsh-jing-tui', 40), '~/workspace/dsh-jing-tui')
   assert.equal(truncateHead('~/workspace/dsh-jing-tui', 9), '…jing-tui')
@@ -114,12 +158,17 @@ test('a narrow row shortens the workspace before the permission or branch', () =
   assert.match(first, /…/)
 })
 
-test('alignStatusRow right-aligns the right side and truncates the left first', () => {
+test('alignStatusRow caps the right at 55% then truncates the left', () => {
   assert.equal(alignStatusRow('left', 'right', 12), 'left   right')
   assert.equal(alignStatusRow('', 'right', 8), '   right')
   const wide = alignStatusRow('L'.repeat(30), 'R'.repeat(30), 40)
   assert.equal(visibleWidth(wide), 40)
+  const [leftPart, rightPart] = plain(wide).split(/ (?=R)/u)
+  assert.equal(visibleWidth(rightPart ?? ''), 22)
   assert.ok(plain(wide).endsWith('…'))
+  for (const width of [1, 2, 3, 4, 5, 6]) {
+    assert.ok(visibleWidth(alignStatusRow('left', 'right', width)) <= width)
+  }
 })
 
 test('hint bar is one localized line', () => {

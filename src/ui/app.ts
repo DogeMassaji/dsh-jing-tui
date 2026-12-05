@@ -812,11 +812,21 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-/** Read an optional service; a broken or missing capability degrades to undefined. */
+let attemptFailureReported = false
+
+/**
+ * Read an optional service; a broken or missing capability degrades to
+ * undefined. The first real failure is reported once so a permanently missing
+ * field can be diagnosed instead of silently showing `--` forever.
+ */
 function attempt<T>(read: () => T | undefined): T | undefined {
   try {
     return read()
-  } catch {
+  } catch (error) {
+    if (!attemptFailureReported) {
+      attemptFailureReported = true
+      process.stderr.write(`dsh-jing-tui: status field unavailable: ${errorMessage(error)}\n`)
+    }
     return undefined
   }
 }

@@ -78,6 +78,33 @@ test('the editor shows a command hint only for a complete name with empty argume
   assert.equal(editor.resolveArgumentHint(), undefined, 'multi-line input never shows a hint')
 })
 
+test('the hint accepts tabs and repeated spaces after a complete command name', () => {
+  const editor = pane([{ name: 'rename', description: 'Rename', inputHint: '<new title>' }])
+  for (const text of ['/rename\t', '/rename  ', '/rename \t ']) {
+    editor.setText(text)
+    assert.equal(editor.resolveArgumentHint(), '<new title>', JSON.stringify(text))
+    assert.match(rendered(editor).join('\n'), /<new title>/)
+  }
+  // The hint is text-based: moving the cursor inside the trailing spaces keeps it.
+  editor.setText('/rename ')
+  editor.editor.handleInput('\u001b[D')
+  assert.equal(editor.resolveArgumentHint(), '<new title>')
+})
+
+test('a hostile hint from a remote command is sanitized before rendering', () => {
+  const editor = pane([
+    { name: 'goal', description: 'Goal', inputHint: '<objective>\u001b[2J\nspoof' },
+  ])
+  editor.setText('/goal ')
+  const lines = editor.editor.render(80)
+  for (const line of lines) {
+    assert.doesNotMatch(line, /\n|\r/)
+    assert.doesNotMatch(line, /\u001b\[2J/)
+    assert.ok(visibleWidth(line) <= 80)
+  }
+  assert.match(stripTerminalSequences(lines.join('\n')), /<objective>/)
+})
+
 test('hint rendering adds no ANSI when colors are off', () => {
   const plainTheme = createTheme('256color', false)
   const editor = new EditorPane({

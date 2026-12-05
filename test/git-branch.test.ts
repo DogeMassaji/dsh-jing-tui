@@ -17,6 +17,11 @@ test('parseGitHead reads branches, tags and detached heads', () => {
     parseGitHead('0F1E2D3C4B5A69788796A5B4C3D2E1F00F1E2D3C\n'),
     '0f1e2d3',
   )
+  assert.equal(
+    parseGitHead('0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0\n'),
+    '0f1e2d3',
+    'SHA-256 repositories use 64 hex digits',
+  )
   assert.equal(parseGitHead(''), undefined)
   assert.equal(parseGitHead('ref: \n'), undefined)
   assert.equal(parseGitHead('not a head'), undefined)
