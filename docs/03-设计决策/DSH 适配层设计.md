@@ -169,6 +169,11 @@ interface AskUserQuestionAnswer {
 
 - 上下文占用优先读 `ctx.tokenMeter.contextPressure(session)`；缺失时从最近 `assistant/message.usage` 与 `request/context.contextWindow` 折叠。
 - 模型显示以 `agent.model.current()` 或会话记录的 `request/header` 为准，不读 TUI 自己的配置。
+- 状态栏（P4）的数据来源固定为四类可选服务，全部同步读取、缺则显 `--`：
+  - 权限模式取 `ctx.permissionPresets.current(session)`，即用户选的**权限预设**（`read-only` / `workspace-write` / `danger-full-access` / `auto` / `custom`）。`approval/policy` 的 `ask`/`never` 只是预设内部的旋钮，状态栏不显示它。
+  - preset 取 `agentPresets.composedPreset(agent.ctx)`；不 fold `agent-preset/selected`（新会话经 `mount` 组合时不一定写该事件）。
+  - effort 取 `agent.model.current().reasoningEffort` 原值，不异步解析显示名。
+  - git 分支在打开会话时读工作区上层的 `.git/HEAD`（支持 `.git` 目录与 `gitdir:` 文件）并缓存，渲染路径不做 IO。
 - 模型访问与认证由 DSH 提供（API key 或 DeepSeek 账号 provider）；TUI 不实现登录、不读取密钥、不做模型路由。
 - DSH 的 `display` 字段是 `{ en, [locale]: string }` 映射；TUI 自己的文案也走消息目录。首版只有 `en`，但所有字符串从一开始就进目录，不硬编码。
 
