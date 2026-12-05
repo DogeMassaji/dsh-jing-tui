@@ -26,13 +26,22 @@ export interface ModelModalOptions {
   onCancel: () => void
 }
 
-/** Searchable model / reasoning-effort picker. */
+/**
+ * Searchable model picker.
+ *
+ * Enter on a model moves to a second, short step that lists its reasoning
+ * efforts — the model list itself stays a plain model list (no per-row context
+ * window or effort), and the effort choice is made explicitly instead of being
+ * cycled with arrow keys while the row label changes under the cursor.
+ */
 export class ModelModal implements Component, Focusable {
   private _focused = true
   private rows: readonly ModelChoice[]
   private readonly filtered: ModelChoice[]
   private selected = 0
   private effortIndex = 0
+  private mode: 'model' | 'effort' = 'model'
+  private pending: ModelChoice | undefined
   private readonly input: Input
   private readonly maxVisible: number | (() => number)
   private loading = true
@@ -85,6 +94,10 @@ export class ModelModal implements Component, Focusable {
   }
 
   handleInput(data: string): void {
+    if (this.mode === 'effort') {
+      this.handleEffortInput(data)
+      return
+    }
     if (matchesKey(data, 'escape')) {
       this.options.onCancel()
       return
@@ -105,16 +118,8 @@ export class ModelModal implements Component, Focusable {
       this.move(this.rowWindow())
       return
     }
-    if (matchesKey(data, 'left')) {
-      this.cycleEffort(-1)
-      return
-    }
-    if (matchesKey(data, 'right')) {
-      this.cycleEffort(1)
-      return
-    }
     if (matchesKey(data, 'enter')) {
-      this.apply()
+      this.choose()
       return
     }
     this.input.handleInput(data)
@@ -123,6 +128,12 @@ export class ModelModal implements Component, Focusable {
   }
 
   render(width: number): readonly string[] {
+    return this.mode === 'effort' && this.pending !== undefined
+      ? this.renderEffort(this.pending, width)
+      : this.renderModels(width)
+  }
+
+  private renderModels(width: number): readonly string[] {
     const inner = Math.max(1, width - 2)
     const body: string[] = []
     // Input draws its own `> ` prompt and pads to width; adding a second one
@@ -160,9 +171,9 @@ export class ModelModal implements Component, Focusable {
           this.current !== undefined &&
           this.current.provider === row.provider &&
           this.current.model === row.model
-        // One row per model: identity, description, context and effort share
-        // the line so the half-screen budget shows more choices.
-        const label = `${active ? '❯ ' : '  '}${row.provider}/${row.model}${isCurrent ? ` · ${this.options.i18n.t('modal.model.current')}` : ''} · ${this.rowMeta(row, active)}`
+        // One row per model: identity and description only. Context window and
+        // effort belong to the second step (or to the status bar).
+        const label = `${active ? '❯ ' : '  '}${row.provider}/${row.model}${isCurrent ? ` · ${this.options.i18n.t('modal.model.current')}` : ''} · ${row.name}`
         body.push(active ? this.options.theme.selected(fit(label, inner)) : fit(label, inner))
       }
       if (start > 0 || end < this.filtered.length) {
@@ -175,46 +186,87 @@ export class ModelModal implements Component, Focusable {
     return modalRows(this.options.i18n.t('modal.model.title'), safe, width, this.options.theme)
   }
 
-  private rowMeta(row: ModelChoice, active: boolean): string {
-    const pieces: string[] = [row.name]
-    if (row.contextWindow !== undefined) {
-      pieces.push(this.options.i18n.t('modal.model.context', { tokens: row.contextWindow }))
+  private renderEffort(row: ModelChoice, width: number): readonly string[] {
+    const inner = Math.max(1, width - 2)
+    const body: string[] = []
+    const options = this.effortOptions(row)
+    for (let index = 0; index < options.length; index += 1) {
+      const option = options[index]
+      if (option === undefined) continue
+      const active = index === this.effortIndex
+      const label = `${active ? '❯ ' : '  '}${option.name}`
+      body.push(active ? this.options.theme.selected(fit(label, inner)) : fit(label, inner))
     }
-    if (row.efforts.length > 0) {
-      const effort = active ? this.effortFor(row) : this.defaultEffortFor(row)
-      pieces.push(
-        effort === undefined
-          ? this.options.i18n.t('modal.model.effortNone')
-          : this.options.i18n.t('modal.model.effort', { effort: effort.name }),
-      )
-    }
-    return pieces.filter((piece) => piece.trim() !== '').join(' · ')
+    body.push('')
+    body.push(this.options.theme.muted(fit(this.options.i18n.t('modal.model.effortHint'), inner)))
+    const title = `${this.options.i18n.t('modal.model.effortTitle')} · ${row.provider}/${row.model}`
+    const safe = body.map((line) => (visibleWidth(line) > inner ? truncateToWidth(line, inner, '…') : line))
+    return modalRows(title, safe, width, this.options.theme)
   }
 
-  private effortFor(row: ModelChoice): { id: string; name: string } | undefined {
-    if (row.efforts.length === 0) return undefined
-    const optionCount = row.efforts.length + 1
-    const index = ((this.effortIndex % optionCount) + optionCount) % optionCount
-    if (index === 0) return undefined
+  /** Enter on a model: apply directly when it has no efforts, otherwise ask. */
+  private choose(): void {
+    const row = this.filtered[this.selected]
+    if (row === undefined) return
+    if (row.efforts.length === 0) {
+      this.apply(row, undefined)
+      return
+    }
+    this.pending = row
+    this.mode = 'effort'
+    this.effortIndex = this.initialEffortIndex(row)
+  }
+
+  private handleEffortInput(data: string): void {
+    if (matchesKey(data, 'escape')) {
+      this.mode = 'model'
+      this.pending = undefined
+      return
+    }
+    const row = this.pending
+    if (row === undefined) return
+    const count = row.efforts.length + 1
+    if (matchesKey(data, 'up')) {
+      this.effortIndex = (this.effortIndex - 1 + count) % count
+      return
+    }
+    if (matchesKey(data, 'down')) {
+      this.effortIndex = (this.effortIndex + 1) % count
+      return
+    }
+    if (matchesKey(data, 'enter')) this.apply(row, this.effortAt(this.effortIndex))
+  }
+
+  private effortOptions(row: ModelChoice): readonly { name: string }[] {
+    return [
+      { name: this.options.i18n.t('modal.model.effortNone') },
+      ...row.efforts.map((effort) => ({ name: effort.name })),
+    ]
+  }
+
+  private effortAt(index: number): { id: string; name: string } | undefined {
+    const row = this.pending
+    if (row === undefined || index === 0) return undefined
     return row.efforts[index - 1]
   }
 
-  private defaultEffortFor(row: ModelChoice): { id: string; name: string } | undefined {
-    if (row.defaultEffort === undefined) return undefined
-    return row.efforts.find((effort) => effort.id === row.defaultEffort)
+  /**
+   * Preselect the effort that would apply without a change: the session's
+   * recorded effort for this model, else the model's declared default, else
+   * "default" itself.
+   */
+  private initialEffortIndex(row: ModelChoice): number {
+    const isCurrent =
+      this.current !== undefined && row.provider === this.current.provider && row.model === this.current.model
+    const preferred = isCurrent ? this.current?.reasoningEffort : row.defaultEffort
+    if (preferred !== undefined) {
+      const index = row.efforts.findIndex((effort) => effort.id === preferred)
+      if (index >= 0) return index + 1
+    }
+    return 0
   }
 
-  private cycleEffort(delta: number): void {
-    const row = this.filtered[this.selected]
-    if (row === undefined || row.efforts.length === 0) return
-    const optionCount = row.efforts.length + 1
-    this.effortIndex = ((this.effortIndex + delta) % optionCount + optionCount) % optionCount
-  }
-
-  private apply(): void {
-    const row = this.filtered[this.selected]
-    if (row === undefined) return
-    const effort = this.effortFor(row)
+  private apply(row: ModelChoice, effort: { id: string } | undefined): void {
     const selection: ModelSelectionChoice = {
       provider: row.provider,
       model: row.model,
@@ -241,13 +293,11 @@ export class ModelModal implements Component, Focusable {
     this.filtered.length = 0
     this.filtered.push(...next)
     if (this.selected >= this.filtered.length) this.selected = Math.max(0, this.filtered.length - 1)
-    this.syncEffortToRow()
   }
 
   private move(delta: number): void {
     if (this.filtered.length === 0) return
     this.selected = Math.max(0, Math.min(this.filtered.length - 1, this.selected + delta))
-    this.syncEffortToRow()
   }
 
   private syncSelectionToCurrent(): void {
@@ -257,40 +307,6 @@ export class ModelModal implements Component, Focusable {
       )
       if (index >= 0) this.selected = index
     }
-    this.syncEffortToRow()
-  }
-
-  /**
-   * Point the effort selector at the row under the cursor: the session's
-   * recorded effort for the current model, its declared default otherwise, and
-   * only "default" when the row declares none. Resetting to index 0 instead
-   * made the current model flip from `effort High` to `effort default` as soon
-   * as the cursor moved onto it.
-   */
-  private syncEffortToRow(): void {
-    const row = this.filtered[this.selected]
-    if (row === undefined) {
-      this.effortIndex = 0
-      return
-    }
-    const isCurrent =
-      this.current !== undefined && row.provider === this.current.provider && row.model === this.current.model
-    const preferred = isCurrent ? this.current?.reasoningEffort : undefined
-    if (preferred !== undefined) {
-      const index = row.efforts.findIndex((effort) => effort.id === preferred)
-      if (index >= 0) {
-        this.effortIndex = index + 1
-        return
-      }
-    }
-    if (row.defaultEffort !== undefined) {
-      const index = row.efforts.findIndex((effort) => effort.id === row.defaultEffort)
-      if (index >= 0) {
-        this.effortIndex = index + 1
-        return
-      }
-    }
-    this.effortIndex = 0
   }
 }
 

@@ -126,15 +126,22 @@ test('model modal filters, cycles reasoning effort and applies the selection', (
   })
   const text = modal.render(80).map((line) => line.replace(/\u001b\[[0-9;]*m/gu, '')).join('\n')
   assert.match(text, /p1\/m1/)
-  // Each model is one row: identity, description, context and effort together.
-  assert.match(text, /❯ p1\/m1 · current · Model one · ctx 64000 · effort Low/)
+  // One row per model: identity, current marker and description; context and
+  // effort moved to the second step.
+  assert.match(text, /❯ p1\/m1 · current · Model one/)
+  assert.doesNotMatch(text, /ctx \d|effort (?:Low|High|default)/)
   assert.equal(text.split('\n').filter((line) => line.includes('Model three')).length, 1)
   const wide = modal.render(120).map((line) => line.replace(/\u001b\[[0-9;]*m/gu, '')).join('\n')
-  assert.match(wide, /❯ p1\/m1 · current · Model one · ctx 64000 · effort Low/)
+  assert.match(wide, /❯ p1\/m1 · current · Model one/)
   assert.match(wide, /   p2\/m3 · Model three/)
   for (const line of modal.render(120)) assert.ok(visibleWidth(line) <= 120)
 
-  modal.handleInput('\u001b[C')
+  // Enter asks for the effort; the recorded effort is preselected.
+  modal.handleInput('\r')
+  const effortStep = modal.render(80).map((line) => line.replace(/\u001b\[[0-9;]*m/gu, '')).join('\n')
+  assert.match(effortStep, /Reasoning effort · p1\/m1/)
+  assert.match(effortStep, /❯ Low/)
+  modal.handleInput('\u001b[B')
   modal.handleInput('\r')
   assert.deepEqual(applied[0], { provider: 'p1', model: 'm1', reasoningEffort: 'high' })
 
@@ -155,7 +162,8 @@ test('model modal filters, cycles reasoning effort and applies the selection', (
   assert.deepEqual(filtered[0], { provider: 'p2', model: 'm2' })
 })
 
-test('the effort display follows the row under the cursor instead of flipping to default', () => {
+test('Enter opens an effort step that preselects the effective effort', () => {
+  const applied: unknown[] = []
   const target = agent({ provider: 'p1', model: 'm1', reasoningEffort: 'high' })
   const modal = new ModelModal({
     rows: [
@@ -165,16 +173,25 @@ test('the effort display follows the row under the cursor instead of flipping to
     current: target.model.current(),
     i18n,
     theme,
-    onApply: () => {},
+    onApply: (_choice, selection) => applied.push(selection),
     onCancel: () => {},
   })
   const text = (): string => modal.render(120).map((line) => stripTerminalSequences(line)).join('\n')
-  assert.match(text(), /❯ p1\/m1 · current · Model one · effort High/)
+  assert.match(text(), /❯ p1\/m1 · current · Model one/)
+  modal.handleInput('\r')
+  // The session's recorded effort wins over the model's declared default.
+  assert.match(text(), /❯ High/)
+
+  // Esc goes back to the model list; the effort step is not a cancel.
+  modal.handleInput('\u001b')
+  assert.match(text(), /Model and reasoning/)
+  assert.doesNotMatch(text(), /Reasoning effort/)
+
+  modal.handleInput('\r')
+  assert.match(text(), /❯ High/)
   modal.handleInput('\u001b[B')
-  assert.match(text(), /❯ p2\/m2 · Model two · effort Low/)
-  modal.handleInput('\u001b[A')
-  assert.match(text(), /❯ p1\/m1 · current · Model one · effort High/)
-  assert.doesNotMatch(text(), /❯ p1\/m1[^\n]*effort default/)
+  modal.handleInput('\r')
+  assert.deepEqual(applied[0], { provider: 'p1', model: 'm1' })
 })
 
 test('the model search box draws a single prompt glyph', () => {
