@@ -6,6 +6,7 @@ import type { Theme } from './theme.js'
 /** Data the startup banner needs; versions are already resolved by the host. */
 export interface StartupBannerData {
   version: string
+  /** Host version without a display prefix; the renderer adds the leading `v`. */
   dshVersion?: string
 }
 
@@ -24,7 +25,8 @@ export function renderStartupBanner(
   // One column of left padding still needs a content column.
   if (width <= 1) return []
   const contentWidth = width - 1
-  const dshVersion = banner.dshVersion === undefined ? '--' : `v${banner.dshVersion}`
+  const dshVersion =
+    banner.dshVersion === undefined ? '--' : `v${banner.dshVersion.replace(/^v/u, '')}`
   const versionText = i18n.t('startup.version', { version: banner.version, dshVersion })
   const introText = i18n.t('startup.intro')
   const lines: string[] = []

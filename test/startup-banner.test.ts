@@ -72,3 +72,13 @@ test('startupBanner resolves this package version and the host manifest', (t) =>
   assert.equal(bare.version, own.version)
   assert.equal(bare.dshVersion, undefined)
 })
+
+test('startup banner normalizes a leading v in the host version', () => {
+  const lines = renderStartupBanner(
+    { version: '1.2.3', dshVersion: 'v0.2.2-rc.5' },
+    80,
+    i18n,
+    createTheme('256color'),
+  )
+  assert.equal(plain(lines)[0], ' dsh-jing-tui v1.2.3 · DSH v0.2.2-rc.5')
+})
