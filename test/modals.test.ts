@@ -136,6 +136,31 @@ test('question modal supports single, multi and custom answers', () => {
   ])
 })
 
+test('question options window inside the row budget and keep the selection visible', () => {
+  const questions = [{
+    id: 'q',
+    question: 'Pick one',
+    options: Array.from({ length: 20 }, (_, index) => ({ label: `Option ${index + 1}` })),
+  }]
+  const modal = new QuestionModal(
+    { questions } as AskUserQuestionRequest,
+    i18n,
+    theme,
+    () => {},
+    () => {},
+  )
+  modal.setMaxRows(() => 12)
+  assert.ok(modal.render(80).length <= 12, 'the modal never exceeds the row budget')
+  assert.match(plainText(modal.render(80)), /❯ Option 1/)
+  assert.doesNotMatch(plainText(modal.render(80)), /Option 20/)
+
+  for (let step = 0; step < 19; step += 1) modal.handleInput('\u001b[B')
+  const tail = modal.render(80)
+  assert.ok(tail.length <= 12)
+  assert.match(plainText(tail), /❯ Option 20/)
+  assert.match(plainText(tail), /Type a custom answer/)
+})
+
 test('question modal cancels on escape', () => {
   let cancelled = 0
   const modal = new QuestionModal(questionRequest(new FakeAgent()), i18n, theme, () => {}, () => { cancelled += 1 })

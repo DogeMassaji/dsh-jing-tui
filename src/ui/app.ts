@@ -475,6 +475,7 @@ export class App {
         reject(error)
       }
       const modal = new QuestionModal(prompt.request, this.i18n, this.theme, finish, cancel)
+      modal.setMaxRows(() => this.modalMaxRows())
       entry = this.openDockModal(modal, cancel, 'question', owner)
     })
   }
@@ -746,18 +747,22 @@ export class App {
   }
 
   /**
-   * Each picker row uses two lines. The modal replaces the editor in the dock,
-   * so the budget must cover the worst-case frame (2 rows plus
-   * search, scope, two blank lines, pager and hint = 8). A transient picker
-   * must not crowd out the transcript, so the whole modal is also capped at
-   * 60% of the terminal (8–24 rows) instead of filling the dock. Re-evaluated
-   * on each render so a resize reflows instead of clipping the bottom border.
+   * Modal height budget: half the terminal, so a transient picker never crowds
+   * out the transcript. Re-evaluated on each render, so a resize reflows
+   * instead of clipping.
+   */
+  private modalMaxRows(): number {
+    return Math.max(6, Math.floor(Math.max(1, this.options.terminal.rows) / 2))
+  }
+
+  /**
+   * Items a picker may render at once. Each item is one row; the rest of the
+   * budget goes to the frame, search, scope, pager and hint (8 rows for the
+   * worst case, the resume picker).
    */
   private dockWindowSize(): number {
     const chromeRows = 8
-    const rows = Math.max(1, this.options.terminal.rows)
-    const modalRows = Math.max(8, Math.min(24, Math.floor(rows * 0.6)))
-    return Math.max(1, Math.min(12, Math.floor((modalRows - chromeRows) / 2)))
+    return Math.max(1, Math.min(12, this.modalMaxRows() - chromeRows))
   }
 
   private pushNotice(

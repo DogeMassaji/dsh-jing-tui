@@ -100,6 +100,7 @@ export class QuestionModal implements Component, Focusable {
   private readonly customs = new Map<number, string>()
   private readonly answers: AskUserQuestionAnswer['answers'] = []
   private readonly input: Input
+  private maxRows: (() => number) | undefined
 
   constructor(
     private readonly request: AskUserQuestionRequest,
@@ -127,6 +128,16 @@ export class QuestionModal implements Component, Focusable {
 
   invalidate(): void {
     this.input.invalidate()
+  }
+
+  /** Total modal rows allowed (title, chrome and body); the options window follows it. */
+  setMaxRows(provider: () => number): void {
+    this.maxRows = provider
+  }
+
+  private rowBudget(): number {
+    const value = this.maxRows?.() ?? Number.POSITIVE_INFINITY
+    return Number.isFinite(value) ? Math.max(1, Math.floor(value)) : Number.POSITIVE_INFINITY
   }
 
   handleInput(data: string): void {
@@ -191,10 +202,30 @@ export class QuestionModal implements Component, Focusable {
     body.push(...wrap(question.question, inner))
     if (question.detail !== undefined) body.push(...wrap(question.detail, inner).map((line) => this.theme.muted(line)))
     if (options.length === 0) body.push(this.theme.muted(this.i18n.t('modal.question.noOptions')))
-    body.push('')
 
+    const hintLines = this.customMode
+      ? [...this.input.render(inner).map((line) => fit(line, inner)), this.theme.muted(fit(this.i18n.t('modal.question.customHint'), inner))]
+      : [
+          this.theme.muted(
+            fit(
+              this.i18n.t(question.multiSelect === true ? 'modal.question.multiHint' : 'modal.question.singleHint'),
+              inner,
+            ),
+          ),
+        ]
+    // Modal rows consumed by everything except the option rows: caller chrome
+    // (title and, while it lasts, the frame), the header block, the spacer, the
+    // custom row, the final spacer and the hint block.
+    const fixedRows = body.length + 1 + 1 + 1 + hintLines.length
+    const budget = Number.isFinite(this.rowBudget())
+      ? Math.max(1, this.rowBudget() - 2 - fixedRows)
+      : options.length
+
+    body.push('')
     const chosen = this.selections.get(this.index) ?? new Set<string>()
-    for (let optionIndex = 0; optionIndex < options.length; optionIndex += 1) {
+    const start = Math.max(0, Math.min(this.selected - Math.floor(budget / 2), options.length - budget))
+    const end = Math.min(start + budget, options.length)
+    for (let optionIndex = start; optionIndex < end; optionIndex += 1) {
       const option = options[optionIndex]
       if (option === undefined) continue
       const active = optionIndex === this.selected
@@ -211,21 +242,8 @@ export class QuestionModal implements Component, Focusable {
     const customLine = `${customActive ? '❯ ' : '  '}${this.i18n.t('modal.question.customOption')}${custom === '' ? '' : `: ${custom}`}`
     body.push(customActive ? this.theme.selected(fit(customLine, inner)) : this.theme.muted(fit(customLine, inner)))
 
-    if (this.customMode) {
-      body.push('')
-      body.push(...this.input.render(inner).map((line) => fit(line, inner)))
-      body.push(this.theme.muted(fit(this.i18n.t('modal.question.customHint'), inner)))
-    } else {
-      body.push('')
-      body.push(
-        this.theme.muted(
-          fit(
-            this.i18n.t(question.multiSelect === true ? 'modal.question.multiHint' : 'modal.question.singleHint'),
-            inner,
-          ),
-        ),
-      )
-    }
+    body.push('')
+    body.push(...hintLines)
 
     const title = `${this.i18n.t('modal.question.title')} ${this.i18n.t('modal.question.progress', {
       current: this.index + 1,
