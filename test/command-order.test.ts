@@ -137,7 +137,7 @@ test('each /compact result stays next to its own compaction notice', async () =>
   await app.app.quit(0)
 })
 
-test('a failed /compact reports the reason where the attempt happened', async () => {
+test('a failed /compact reports only the command failure, where the attempt happened', async () => {
   resetFixtureSeq()
   const app = await harness([{}, { error: 'summary is not smaller than the shadowed content' }])
 
@@ -151,10 +151,13 @@ test('a failed /compact reports the reason where the attempt happened', async ()
   app.tui.renderNow(true)
 
   const screen = app.screen()
+  // Only the successful attempt announces itself; the failed one speaks once,
+  // through the generic command failure, and never claims "Session compacted."
   assert.equal(screen.match(/Session compacted\./g)?.length, 1)
+  assert.equal(screen.includes('Compaction failed:'), false)
   assert.match(
     screen,
-    /Compacted 1 history items\.[\s\S]*Compaction failed: summary is not smaller than the shadowed content[\s\S]*Command failed: Compaction could not produce a useful summary\./,
+    /Compacted 1 history items\.[\s\S]*Command failed: Compaction could not produce a useful summary\./,
   )
   await app.app.quit(0)
 })

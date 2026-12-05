@@ -238,13 +238,11 @@ function foldOne(state: TranscriptState, event: SessionEvent, resolvers: ToolRes
         // `compaction/end` closes exactly one compaction attempt: `start` is
         // only the lock, `summary`/`prune` are the payload. Reporting the end
         // once keeps one notice per compaction instead of one per log event.
+        // A failed attempt carries `error`; its `/compact` result already
+        // reports the failure, so the transcript adds no second voice.
         if (type === 'compaction/end') {
-          const reason = (event.data as unknown as { error?: unknown }).error
-          entries.push(
-            typeof reason === 'string' && reason !== ''
-              ? notice(event.seq, 'warn', 'notice.compactionFailed', { reason })
-              : notice(event.seq, 'info', 'notice.compaction'),
-          )
+          const failed = (event.data as unknown as { error?: unknown }).error !== undefined
+          if (!failed) entries.push(notice(event.seq, 'info', 'notice.compaction'))
         }
         break
       }

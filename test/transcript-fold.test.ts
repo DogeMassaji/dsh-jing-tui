@@ -186,19 +186,15 @@ test('reports one notice per compaction attempt and hides the checkpoint replace
   if (notice?.kind === 'notice') assert.equal(notice.level, 'info')
 })
 
-test('reports a failed compaction with its reason instead of claiming success', () => {
+test('keeps a failed compaction silent so the command result is the only report', () => {
   resetFixtureSeq()
   let state = emptyTranscriptState()
+  state = applySessionEvent(state, userMessage('before'))
   state = applySessionEvent(state, compactionStart())
   state = applySessionEvent(state, compactionEnd('compaction-1', 'summary is not smaller than the shadowed content'))
+  state = applySessionEvent(state, userMessage('after'))
 
-  const notice = state.entries[0]
-  assert.equal(notice?.kind, 'notice')
-  if (notice?.kind === 'notice') {
-    assert.equal(notice.level, 'warn')
-    assert.equal(notice.messageKey, 'notice.compactionFailed')
-    assert.deepEqual(notice.params, { reason: 'summary is not smaller than the shadowed content' })
-  }
+  assert.deepEqual(state.entries.map(label), ['user:before', 'user:after'])
 })
 
 test('keeps model-free prune events out of the transcript', () => {
