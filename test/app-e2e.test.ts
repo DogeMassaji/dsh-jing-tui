@@ -386,3 +386,53 @@ test('startup banner shows once and survives /new', async () => {
   assert.equal((afterNew.match(/dsh-jing-tui v9\.9\.9/gu) ?? []).length, 1)
   await app.quit(0)
 })
+
+test('the startup banner adds no session events and reads the same durable log', async () => {
+  resetFixtureSeq()
+  const events = [userMessage('history'), assistantMessage('old answer')]
+
+  const boot = async (withBanner: boolean) => {
+    const terminal = new FakeTerminal()
+    const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+    const registry = new Registry()
+    const reads: string[][] = []
+    const query = {
+      readSession: async (id: string) => {
+        reads.push(events.map((event) => event.type))
+        return { session: { id }, inheritedEventCount: 0, events }
+      },
+      listSessions: async () => [],
+      readTitleSnapshots: async () => [],
+    } as unknown as SessionQueryEngine
+    const runtime = new DshRuntime({ agents: registry, sessionQuery: query, cwd: '/tmp/project' })
+    const app = new App({
+      tui,
+      terminal,
+      runtime,
+      i18n: new I18n(en),
+      theme: createTheme('256color'),
+      ...(withBanner ? { banner: { version: '9.9.9', dshVersion: '0.2.2-rc.5' } } : {}),
+      onExit: () => {},
+    })
+
+    await app.start()
+    tui.renderNow(true)
+    const screen = stripTerminalSequences(tui.getScreenLines().join('\n'))
+    const followups = registry.agent?.followups.length ?? -1
+    await app.quit(0)
+    return { reads, followups, screen }
+  }
+
+  const withoutBanner = await boot(false)
+  const withBanner = await boot(true)
+
+  // Banners are view-only: both boots read the same durable events exactly once
+  // and never send a message to the agent on their own.
+  assert.deepEqual(withBanner.reads, withoutBanner.reads)
+  assert.equal(withBanner.reads.length, 1)
+  assert.equal(withoutBanner.followups, 0)
+  assert.equal(withBanner.followups, 0)
+  assert.match(withoutBanner.screen, /history/u)
+  assert.match(withBanner.screen, /history/u)
+  assert.match(withBanner.screen, /old answer/u)
+})
