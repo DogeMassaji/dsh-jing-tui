@@ -105,6 +105,15 @@ test('long session lists page inside the single-row window', () => {
 
   modal.handleInput('\u001b[5~') // PageUp
   assert.match(plain(modal.render(80)), /❯ Session 1 /)
-  // Every row is one line: the window plus chrome stays inside the budget.
-  assert.ok(modal.render(80).length <= 4 + 8)
+  // Every row is one line: the window plus picker chrome (search, scope, pager,
+  // hint, title and separator; mirrors App.dockWindowSize's `chromeRows`).
+  const PICKER_CHROME_ROWS = 8
+  assert.ok(modal.render(80).length <= 4 + PICKER_CHROME_ROWS)
+
+  // A wide terminal keeps the title and metadata on the same row.
+  const wide = plain(modal.render(120)).split('\n')
+  const item = wide.find((line) => line.includes('Session 1 '))
+  assert.ok(item !== undefined)
+  assert.match(item, /❯ Session 1 · 2 turns · just now · \/w\/a/u)
+  for (const line of modal.render(120)) assert.ok(stripTerminalSequences(line).length <= 120)
 })

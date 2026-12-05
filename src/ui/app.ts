@@ -452,6 +452,7 @@ export class App {
         resolve(outcome)
       }
       const modal = new ApprovalModal(prompt, this.i18n, this.theme, finish)
+      modal.setMaxRows(() => this.modalMaxRows())
       entry = this.openDockModal(modal, () => modal.handleInput('\u001b'), 'approval', owner)
     })
   }
@@ -752,7 +753,9 @@ export class App {
    * instead of clipping.
    */
   private modalMaxRows(): number {
-    return Math.max(6, Math.floor(Math.max(1, this.options.terminal.rows) / 2))
+    // Floor of 9 keeps the picker chrome (title, search, scope, pager, hint)
+    // plus at least one item inside the cap on very short terminals.
+    return Math.max(9, Math.floor(Math.max(1, this.options.terminal.rows) / 2))
   }
 
   /**

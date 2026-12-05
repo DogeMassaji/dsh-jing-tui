@@ -42,7 +42,8 @@ function questionRequest(agent: FakeAgent, signal?: AbortSignal): AskUserQuestio
 const plainText = (lines: readonly string[]): string => lines.map((line) => line.replace(/\u001b\[[0-9;]*m/gu, '')).join('\n')
 
 test('selected rows use the accent highlight, not reverse video', () => {
-  assert.match(theme.selected('X'), /\u001b\[1m/u)
+  assert.match(theme.selected('X'), /\u001b\[38;5;111m/u, 'accent foreground')
+  assert.match(theme.selected('X'), /\u001b\[1m/u, 'bold')
   assert.doesNotMatch(theme.selected('X'), /\u001b\[7m/u)
 
   const modal = new ChoiceModal(
@@ -163,6 +164,13 @@ test('question options window inside the row budget and keep the selection visib
   assert.ok(tail.length <= 12)
   assert.match(plainText(tail), /❯ Option 20/)
   assert.match(plainText(tail), /Type a custom answer/)
+
+  // The pointer can sit on the custom row; the tail options stay on screen.
+  modal.handleInput('\u001b[B')
+  const custom = modal.render(80)
+  assert.ok(custom.length <= 12)
+  assert.match(plainText(custom), /❯ Type a custom answer/)
+  assert.match(plainText(custom), /Option 20/)
 })
 
 test('question modal cancels on escape', () => {
@@ -344,9 +352,64 @@ test('dock modals render without a frame, background or overflow', () => {
   for (const modal of modals) {
     const lines = modal.render(80)
     assert.doesNotMatch(lines.join('\n'), /[╭╮╰╯│]/u, 'no frame characters')
-    for (const line of lines) assert.ok(visibleWidth(line) <= 80, 'rows stay inside the dock')
+    assert.doesNotMatch(lines.join('\n'), /\u001b\[4[0-9]m/u, 'no background SGR')
+    assert.match(lines[0] ?? '', /^ \u001b\[1m/u, 'bold title with a one-space margin')
+    assert.equal(lines[1], ' ', 'blank separator after the title')
+    for (const width of [80, 120]) {
+      for (const line of modal.render(width)) assert.ok(visibleWidth(line) <= width, 'rows stay inside the dock')
+    }
   }
 
-  const plain = new ApprovalModal({ toolName: 'bash' }, i18n, plainTheme, () => {})
-  for (const line of plain.render(80)) assert.equal(line.includes('\u001b'), false, 'no ANSI without colors')
+  const plainModals = [
+    new ApprovalModal({ toolName: 'bash', reason: 'x'.repeat(200) }, i18n, plainTheme, () => {}),
+    new QuestionModal(questionRequest(new FakeAgent()), i18n, plainTheme, () => {}, () => {}),
+    new ChoiceModal(i18n, plainTheme, 'Choice', [{ id: 'a', label: 'A' }], 'hint', () => {}, () => {}),
+  ]
+  for (const modal of plainModals) {
+    for (const line of modal.render(80)) assert.equal(line.includes('\u001b'), false, 'no ANSI without colors')
+  }
+})
+
+test('modalRows degrades at narrow widths and keeps the title', async () => {
+  const { modalRows } = await import('../src/ui/modal.js')
+  for (const width of [1, 2, 3, 4, 5, 6, 7, 8, 10]) {
+    for (const line of modalRows('A long modal title', ['body text'], width, theme)) {
+      assert.ok(visibleWidth(line) <= width, `width ${width}`)
+    }
+  }
+  const narrow = modalRows('Title', ['body'], 5, theme)
+  assert.equal(narrow.length, 1)
+  assert.doesNotMatch(narrow[0] ?? '', /[╭╮╰╯│]/u)
+  const wide = modalRows('Title', [], 40, theme)
+  assert.equal(wide[0]?.replace(/\u001b\[[0-9;]*m/gu, ''), ' Title')
+  assert.equal(wide[1], ' ')
+})
+
+test('long question and approval content stay inside the row budget', () => {
+  const approval = new ApprovalModal({ toolName: 'bash', reason: 'x'.repeat(500) }, i18n, theme, () => {})
+  approval.setMaxRows(() => 12)
+  const approvalLines = approval.render(80)
+  assert.ok(approvalLines.length <= 12, `approval is ${approvalLines.length} rows`)
+  assert.match(plainText(approvalLines), /Allow once/)
+  assert.match(plainText(approvalLines), /Esc cancel/)
+
+  const modal = new QuestionModal(
+    {
+      questions: [{
+        id: 'q',
+        question: 'q'.repeat(240),
+        detail: 'd'.repeat(200),
+        options: Array.from({ length: 5 }, (_, index) => ({ label: `O${index + 1}` })),
+      }],
+    } as AskUserQuestionRequest,
+    i18n,
+    theme,
+    () => {},
+    () => {},
+  )
+  modal.setMaxRows(() => 12)
+  const lines = modal.render(80)
+  assert.ok(lines.length <= 12, `question is ${lines.length} rows`)
+  assert.match(plainText(lines), /❯ O1/)
+  assert.match(plainText(lines), /Type a custom answer/)
 })

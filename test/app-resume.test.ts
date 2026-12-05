@@ -405,7 +405,7 @@ test('switching sessions while running interrupts the old turn without a confirm
   await app.quit(0)
 })
 
-test('a dock modal reflows after a resize instead of clipping its bottom border', async () => {
+test('a dock modal reflows after a resize instead of dropping its last rows', async () => {
   const { app, tui, terminal, screen } = await harness(120, 40, 10)
   terminal.input('/resume')
   terminal.input('\r')
@@ -425,10 +425,13 @@ test('a dock modal reflows after a resize instead of clipping its bottom border'
 })
 
 test('dock pickers cap their height so the transcript keeps the screen', async () => {
-  // Half the terminal is the hard cap for a dock modal.
+  // Half the terminal is the hard cap for a dock modal (floor 9 on short ones,
+  // and the picker caps its item window at 12 even on very tall terminals).
   for (const [columns, rows, maxFrame] of [
     [80, 24, 12],
     [120, 40, 20],
+    [120, 60, 20],
+    [80, 16, 9],
   ] as const) {
     const { app, tui, terminal } = await harness(columns, rows, 20)
     terminal.input('/resume')
@@ -437,12 +440,30 @@ test('dock pickers cap their height so the transcript keeps the screen', async (
     tui.renderNow(true)
 
     const lines = tui.getScreenLines().map((line) => stripTerminalSequences(line))
-    const top = lines.findIndex((line) => line.includes('Resume session'))
-    const bottom = lines.findIndex((line) => line.includes('Esc cancel'))
+    const top = lines.findIndex((line) => line.startsWith(' Resume session'))
+    const bottom = lines.findLastIndex((line) => line.includes(en['modal.resume.hint']))
     assert.ok(top >= 0 && bottom > top, `${columns}x${rows} should render the picker`)
     assert.ok(bottom - top + 1 <= maxFrame, `${columns}x${rows} modal is ${bottom - top + 1} rows`)
-    assert.ok(top >= 4, `${columns}x${rows} should keep transcript rows above the picker`)
-    assert.match(lines.at(-1) ?? '', /Esc cancel/)
+    assert.ok(top >= 2, `${columns}x${rows} should keep transcript rows above the picker`)
+    assert.match(lines.at(-1) ?? '', new RegExp(en['modal.resume.hint'].replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')))
+    await app.quit(0)
+  }
+
+  // The model picker obeys the same cap.
+  for (const [columns, rows, maxFrame] of [
+    [80, 24, 12],
+    [120, 40, 20],
+  ] as const) {
+    const { app, tui, terminal } = await harness(columns, rows)
+    terminal.input('/model')
+    terminal.input('\r')
+    await tick(80)
+    tui.renderNow(true)
+    const lines = tui.getScreenLines().map((line) => stripTerminalSequences(line))
+    const top = lines.findIndex((line) => line.startsWith(' Model and reasoning'))
+    const bottom = lines.findLastIndex((line) => line.includes(en['modal.model.hint']))
+    assert.ok(top >= 0 && bottom > top, `${columns}x${rows} should render the model picker`)
+    assert.ok(bottom - top + 1 <= maxFrame, `${columns}x${rows} model modal is ${bottom - top + 1} rows`)
     await app.quit(0)
   }
 })

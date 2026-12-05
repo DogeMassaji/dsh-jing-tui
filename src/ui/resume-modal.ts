@@ -187,7 +187,7 @@ export class ResumeModal implements Component, Focusable {
     }
     pieces.push(formatRelativeTime(row.lastActiveAt, this.options.now, this.options.i18n))
     pieces.push(workspaceLabel(row.cwd))
-    return pieces.join(' · ')
+    return pieces.filter((piece) => piece.trim() !== '').join(' · ')
   }
 
   private computeFiltered(): SessionRow[] {

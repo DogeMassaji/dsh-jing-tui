@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { visibleWidth } from '@earendil-works/pi-tui'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import {
   applyModelSelection,
@@ -128,6 +129,10 @@ test('model modal filters, cycles reasoning effort and applies the selection', (
   // Each model is one row: identity, description, context and effort together.
   assert.match(text, /❯ p1\/m1 · current · Model one · ctx 64000 · effort Low/)
   assert.equal(text.split('\n').filter((line) => line.includes('Model three')).length, 1)
+  const wide = modal.render(120).map((line) => line.replace(/\u001b\[[0-9;]*m/gu, '')).join('\n')
+  assert.match(wide, /❯ p1\/m1 · current · Model one · ctx 64000 · effort Low/)
+  assert.match(wide, /   p2\/m3 · Model three/)
+  for (const line of modal.render(120)) assert.ok(visibleWidth(line) <= 120)
 
   modal.handleInput('\u001b[C')
   modal.handleInput('\r')

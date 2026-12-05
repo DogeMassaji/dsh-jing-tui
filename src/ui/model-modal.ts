@@ -188,7 +188,7 @@ export class ModelModal implements Component, Focusable {
           : this.options.i18n.t('modal.model.effort', { effort: effort.name }),
       )
     }
-    return pieces.join(' · ')
+    return pieces.filter((piece) => piece.trim() !== '').join(' · ')
   }
 
   private effortFor(row: ModelChoice): { id: string; name: string } | undefined {

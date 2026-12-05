@@ -24,6 +24,9 @@ function wrap(value: string, width: number): string[] {
   return wrapTextWithAnsi(value, Math.max(1, width)).map((line) => line.replace(/\s+$/u, ''))
 }
 
+/** Rows a frameless modal spends outside its body: the title and the blank separator. */
+export const MODAL_CHROME_ROWS = 2
+
 /**
  * Dock modal layout: a bold title line, a blank separator and the body — no
  * border, no background. The modal already owns the whole dock (the editor is
@@ -32,16 +35,27 @@ function wrap(value: string, width: number): string[] {
  */
 export function modalRows(title: string, body: readonly string[], width: number, theme: Theme): string[] {
   if (width <= 0) return ['']
-  const inner = Math.max(1, width - 2)
+  // Too narrow for a margin on both sides: fall back to the title alone.
+  if (width < 8) return [theme.bold(fit(title, width))]
+  const inner = width - 2
   return [theme.bold(fit(title, inner)), '', ...body.map((line) => fit(line, inner))].map(
     (line) => ` ${line}`,
   )
+}
+
+/** Keep at most `max` lines, marking a cut with a trailing ellipsis row. */
+export function clampLines(lines: readonly string[], max: number): string[] {
+  if (max <= 0) return []
+  if (lines.length <= max) return [...lines]
+  if (max === 1) return ['…']
+  return [...lines.slice(0, max - 1), '…']
 }
 
 export class ApprovalModal implements Component, Focusable {
   focused = false
   private selected = 0
   private done = false
+  private maxRows: (() => number) | undefined
 
   constructor(
     private readonly prompt: ApprovalPrompt,
@@ -51,6 +65,11 @@ export class ApprovalModal implements Component, Focusable {
   ) {}
 
   invalidate(): void {}
+
+  /** Total modal rows allowed; a long reason is clipped instead of pushing past it. */
+  setMaxRows(provider: () => number): void {
+    this.maxRows = provider
+  }
 
   handleInput(data: string): void {
     if (this.done) return
@@ -72,11 +91,15 @@ export class ApprovalModal implements Component, Focusable {
         index === this.selected ? this.theme.selected(` ${label} `) : this.theme.muted(` ${label} `),
       )
       .join('  ')
+    const reasonLines =
+      this.prompt.reason === undefined
+        ? []
+        : wrap(this.i18n.t('modal.approval.reason', { reason: this.prompt.reason }), Math.max(1, width - 4))
+    // tool line + blank + options + hint are fixed; the reason absorbs the rest.
+    const reasonBudget = this.maxRows === undefined ? reasonLines.length : this.maxRows() - MODAL_CHROME_ROWS - 4
     const body = [
       this.theme.muted(this.i18n.t('modal.approval.tool', { tool: this.prompt.toolName })),
-      ...(this.prompt.reason === undefined
-        ? []
-        : wrap(this.i18n.t('modal.approval.reason', { reason: this.prompt.reason }), Math.max(1, width - 4))),
+      ...clampLines(reasonLines, reasonBudget),
       '',
       optionLine,
       this.theme.muted(fit(this.i18n.t('modal.approval.hint'), Math.max(1, width - 2))),
@@ -199,10 +222,11 @@ export class QuestionModal implements Component, Focusable {
     const options = question.options ?? []
     const body: string[] = []
 
-    if (question.header !== undefined) body.push(this.theme.muted(question.header))
-    body.push(...wrap(question.question, inner))
-    if (question.detail !== undefined) body.push(...wrap(question.detail, inner).map((line) => this.theme.muted(line)))
-    if (options.length === 0) body.push(this.theme.muted(this.i18n.t('modal.question.noOptions')))
+    const header: string[] = []
+    if (question.header !== undefined) header.push(this.theme.muted(question.header))
+    header.push(...wrap(question.question, inner))
+    if (question.detail !== undefined) header.push(...wrap(question.detail, inner).map((line) => this.theme.muted(line)))
+    if (options.length === 0) header.push(this.theme.muted(this.i18n.t('modal.question.noOptions')))
 
     const hintLines = this.customMode
       ? [...this.input.render(inner).map((line) => fit(line, inner)), this.theme.muted(fit(this.i18n.t('modal.question.customHint'), inner))]
@@ -214,12 +238,15 @@ export class QuestionModal implements Component, Focusable {
             ),
           ),
         ]
-    // Modal rows consumed by everything except the option rows: caller chrome
-    // (title and, while it lasts, the frame), the header block, the spacer, the
-    // custom row, the final spacer and the hint block.
-    const fixedRows = body.length + 1 + 1 + 1 + hintLines.length
-    const budget = Number.isFinite(this.rowBudget())
-      ? Math.max(1, this.rowBudget() - 2 - fixedRows)
+    const maxRows = this.rowBudget()
+    // Rows outside the option window: title + blank, two spacers, the custom
+    // row and the hint block; one option row is always reserved.
+    const headerBudget = Number.isFinite(maxRows)
+      ? Math.max(1, maxRows - MODAL_CHROME_ROWS - 4 - hintLines.length)
+      : Number.POSITIVE_INFINITY
+    body.push(...clampLines(header, headerBudget))
+    const budget = Number.isFinite(maxRows)
+      ? Math.max(0, maxRows - MODAL_CHROME_ROWS - 3 - hintLines.length - body.length)
       : options.length
 
     body.push('')
