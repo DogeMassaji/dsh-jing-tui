@@ -69,7 +69,8 @@ test('10,000-event transcript reuses rendered blocks and only appends the tail',
   view.setState(withOneMore, undefined)
   const third = view.render(120)
   assert.equal(view.renderStats.renderedBlocks, 1)
-  assert.match(third.at(-1) ?? '', /message 10000/)
+  // A user message is a padded band, so the new text is not necessarily the very last line.
+  assert.match(third.join('\n'), /message 10000/)
 
   // Streaming appends stay far below a full re-render.
   const started = performance.now()

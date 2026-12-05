@@ -5,6 +5,7 @@ import { applySessionEvent, emptyTranscriptState } from '../src/dsh/transcript-f
 import { createStreamDraft, applyStreamFrame } from '../src/dsh/stream-draft.js'
 import { I18n } from '../src/i18n/index.js'
 import { en } from '../src/i18n/en.js'
+import { renderAssistantBlock, renderUserEntry, type CachedMarkdown } from '../src/ui/message-view.js'
 import { TranscriptView } from '../src/ui/transcript-view.js'
 import { createTheme } from '../src/ui/theme.js'
 import { assistantMessage, event, resetFixtureSeq, userMessage } from './fixtures/events.js'
@@ -26,21 +27,162 @@ test('renders user, assistant, thinking and markdown in order', () => {
   view.setState(stateWithMessages(), undefined)
   const lines = plain(view.render(80))
   const text = lines.join('\n')
-  assert.match(text, /You  Read the project structure/)
-  assert.match(text, /Assistant/)
-  assert.match(text, /Thinking · Ctrl\+T to expand/)
+  assert.match(text, /Read the project structure/)
+  assert.match(text, /Thinking\.\.\./)
   assert.match(text, /```ts/)
   assert.match(text, /const x = 1/)
 })
 
-test('expands and collapses thinking without changing messages', () => {
+test('renders no role labels for user and assistant text', () => {
+  const view = new TranscriptView(i18n, theme)
+  view.setState(stateWithMessages(), undefined)
+  const text = plain(view.render(80)).join('\n')
+  assert.doesNotMatch(text, /You/)
+  assert.doesNotMatch(text, /Assistant/)
+})
+
+test('paints the user message as a full-width background band', () => {
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, userMessage('Read the project structure'))
+  const view = new TranscriptView(i18n, theme)
+  view.setState(state, undefined)
+  const lines = view.render(40)
+  assert.equal(lines.length, 3, 'one text line plus paddingY=1 above and below')
+  for (const line of lines) {
+    assert.equal(visibleWidth(line), 40, 'user band must span the full width')
+    assert.match(line, /\u001b\[48;/, 'every user line carries a background colour')
+  }
+  assert.equal(stripTerminalSequences(lines[0]).trim(), '')
+  assert.equal(stripTerminalSequences(lines[2]).trim(), '')
+})
+
+test('keeps a wrapped user band full-width at 80 and 120 columns', () => {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, userMessage('中文 emoji 🚀 '.repeat(20)))
+  for (const width of [80, 120]) {
+    const view = new TranscriptView(i18n, theme)
+    view.setState(state, undefined)
+    const lines = view.render(width)
+    assert.ok(lines.length > 3)
+    for (const line of lines) {
+      assert.equal(visibleWidth(line), width)
+      assert.match(line, /\u001b\[48;/)
+    }
+  }
+})
+
+test('the assistant text has no background band', () => {
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, assistantMessage('plain answer'))
+  const view = new TranscriptView(i18n, theme)
+  view.setState(state, undefined)
+  for (const line of view.render(40)) assert.doesNotMatch(line, /\u001b\[48;/)
+})
+
+test('folds thinking into one italic weak line without a shortcut hint', () => {
+  const view = new TranscriptView(i18n, theme)
+  view.setState(stateWithMessages(), undefined)
+  const lines = view.render(80)
+  const text = plain(lines).join('\n')
+  assert.match(text, /Thinking\.\.\./)
+  assert.doesNotMatch(text, /Ctrl\+T/)
+  assert.doesNotMatch(text, /inspect first/)
+  const thinkingLine = lines.find((line) => line.includes('Thinking'))
+  assert.ok(thinkingLine !== undefined)
+  assert.match(thinkingLine, /\u001b\[3m/, 'folded thinking is italic')
+  assert.match(thinkingLine, /\u001b\[38;/, 'folded thinking uses the weak thinking colour')
+  assert.doesNotMatch(thinkingLine, /\u001b\[48;/, 'folded thinking has no background')
+})
+
+test('expands thinking as italic body without a label', () => {
   const view = new TranscriptView(i18n, theme)
   view.setState(stateWithMessages(), undefined)
   view.setThinkingExpanded(true)
-  const text = plain(view.render(80)).join('\n')
-  assert.match(text, /Thinking · Ctrl\+T to collapse/)
+  const lines = view.render(80)
+  const text = plain(lines).join('\n')
+  assert.doesNotMatch(text, /Thinking\.\.\./)
   assert.match(text, /inspect first/)
+  const reasoningLine = lines.find((line) => line.includes('inspect first'))
+  assert.ok(reasoningLine !== undefined)
+  assert.match(reasoningLine, /\u001b\[3m/, 'expanded thinking is italic')
+  assert.match(reasoningLine, /\u001b\[38;/, 'expanded thinking uses the weak thinking colour')
+  assert.doesNotMatch(reasoningLine, /\u001b\[48;/, 'expanded thinking has no background')
   assert.doesNotMatch(text, /inspect first\ninspect first/)
+})
+
+test('separates thinking from the assistant text with exactly one blank line', () => {
+  for (const expanded of [false, true]) {
+    let state = emptyTranscriptState()
+    state = applySessionEvent(state, assistantMessage('visible text', 'hidden reasoning'))
+    const view = new TranscriptView(i18n, theme)
+    view.setState(state, undefined)
+    view.setThinkingExpanded(expanded)
+    const lines = plain(view.render(60))
+    const thinkingLine = expanded ? ' hidden reasoning' : ' Thinking...'
+    const thinkingIndex = lines.indexOf(thinkingLine)
+    assert.ok(thinkingIndex >= 0, `missing thinking line when expanded=${expanded}`)
+    assert.equal(lines[thinkingIndex + 2], ' visible text')
+    assert.equal(lines.filter((line) => line === '').length, 1, `one blank line when expanded=${expanded}`)
+  }
+})
+
+test('reuses the user Markdown component until the text or width changes', () => {
+  const cache = new Map<string, CachedMarkdown>()
+  const entry = { kind: 'user' as const, key: 'u1', seq: 1, text: 'hello' }
+  renderUserEntry(entry, 40, theme, cache)
+  const first = cache.get('u:u1')?.component
+  renderUserEntry(entry, 40, theme, cache)
+  assert.equal(cache.get('u:u1')?.component, first)
+  renderUserEntry({ ...entry, text: 'changed' }, 40, theme, cache)
+  const afterText = cache.get('u:u1')?.component
+  assert.notEqual(afterText, first)
+  renderUserEntry({ ...entry, text: 'changed' }, 60, theme, cache)
+  assert.notEqual(cache.get('u:u1')?.component, afterText)
+})
+
+test('reuses the assistant text and thinking components across renders', () => {
+  const cache = new Map<string, CachedMarkdown>()
+  const block = {
+    key: 'a1',
+    text: 'answer',
+    thinking: 'reasoning',
+    interrupted: false,
+    width: 60,
+    i18n,
+    theme,
+    thinkingExpanded: true,
+    cache,
+  }
+  renderAssistantBlock(block)
+  const textComponent = cache.get('a:a1')?.component
+  const thinkingComponent = cache.get('t:a1')?.component
+  assert.ok(textComponent !== undefined)
+  assert.ok(thinkingComponent !== undefined)
+  renderAssistantBlock(block)
+  assert.equal(cache.get('a:a1')?.component, textComponent)
+  assert.equal(cache.get('t:a1')?.component, thinkingComponent)
+  assert.equal(cache.size, 2)
+})
+
+test('renders the user band without ANSI when colours are disabled', () => {
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, userMessage('Read the project structure'))
+  const view = new TranscriptView(i18n, createTheme('256color', false))
+  view.setState(state, undefined)
+  const text = view.render(40).join('\n')
+  assert.match(stripTerminalSequences(text), /Read the project structure/)
+  assert.doesNotMatch(text, /\u001b\[[0-9;]*m/)
+})
+
+test('an interrupted assistant turn keeps its localized marker', () => {
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, assistantMessage('partial answer', '', { interrupted: true }))
+  const view = new TranscriptView(i18n, theme)
+  view.setState(state, undefined)
+  const text = plain(view.render(60)).join('\n')
+  assert.match(text, /partial answer/)
+  assert.match(text, /interrupted/)
 })
 
 test('renders the streaming draft at the tail', () => {

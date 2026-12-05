@@ -141,7 +141,6 @@ export class TranscriptView implements Component {
     }
     this.lastBucket = bucket
 
-    const inner = Math.max(1, width - 2)
     const prefixEnd = first === 0 ? 0 : (this.blockEnds[first - 1] ?? 0)
     this.blocks.length = first
     this.blockEnds.length = first
@@ -152,8 +151,8 @@ export class TranscriptView implements Component {
       const source = sources[index]
       const lines =
         source === DRAFT_SOURCE
-          ? this.renderDraft(inner, bucket)
-          : this.renderEntry(source, inner, bucket)
+          ? this.renderDraft(width, bucket)
+          : this.renderEntry(source, width, bucket)
       renderedBlocks += 1
       if (lines.length > 0 && this.flat.length > 0) this.flat.push('')
       this.flat.push(...lines)
@@ -175,35 +174,35 @@ export class TranscriptView implements Component {
     return this.flat
   }
 
-  private renderEntry(entry: TranscriptEntry, inner: number, bucket: number): readonly string[] {
+  private renderEntry(entry: TranscriptEntry, width: number, bucket: number): readonly string[] {
     const cacheable = entry.kind !== 'tool' || entry.tool.status !== 'running'
     const cached = this.blockCache.get(entry)
-    if (cached !== undefined && cached.width === inner && cached.thinking === this.thinkingExpanded) {
+    if (cached !== undefined && cached.width === width && cached.thinking === this.thinkingExpanded) {
       if (cacheable || cached.bucket === bucket) return cached.lines
     }
 
     let lines: readonly string[]
     if (entry.kind === 'user') {
-      lines = renderUserEntry(entry, inner, this.i18n, this.theme)
+      lines = renderUserEntry(entry, width, this.theme, this.markdownCache)
     } else if (entry.kind === 'assistant') {
       lines = renderAssistantBlock({
         key: entry.key,
         text: entry.text,
         thinking: entry.thinking,
         interrupted: entry.interrupted,
-        inner,
+        width,
         i18n: this.i18n,
         theme: this.theme,
         thinkingExpanded: this.thinkingExpanded,
         cache: this.markdownCache,
       })
     } else if (entry.kind === 'tool') {
-      lines = renderToolCard(entry.tool, inner, this.i18n, this.theme, this.now())
+      lines = renderToolCard(entry.tool, width, this.i18n, this.theme, this.now())
     } else {
-      lines = renderNoticeEntry(entry, inner, this.i18n, this.theme)
+      lines = renderNoticeEntry(entry, width, this.i18n, this.theme)
     }
     this.blockCache.set(entry, {
-      width: inner,
+      width,
       thinking: this.thinkingExpanded,
       bucket,
       lines,
@@ -211,13 +210,13 @@ export class TranscriptView implements Component {
     return lines
   }
 
-  private renderDraft(inner: number, bucket: number): readonly string[] {
+  private renderDraft(width: number, bucket: number): readonly string[] {
     const draft = this.draft
     if (draft === undefined) return []
     const cached = this.draftBlock
     if (
       cached !== undefined &&
-      cached.width === inner &&
+      cached.width === width &&
       cached.thinking === this.thinkingExpanded &&
       cached.bucket === bucket &&
       this.draftCacheKey === `${draft.text}\u0000${draft.thinking}`
@@ -229,14 +228,14 @@ export class TranscriptView implements Component {
       text: draft.text,
       thinking: draft.thinking,
       interrupted: false,
-      inner,
+      width,
       i18n: this.i18n,
       theme: this.theme,
       thinkingExpanded: this.thinkingExpanded,
       cache: this.markdownCache,
     })
     this.draftCacheKey = `${draft.text}\u0000${draft.thinking}`
-    this.draftBlock = { width: inner, thinking: this.thinkingExpanded, bucket, lines }
+    this.draftBlock = { width, thinking: this.thinkingExpanded, bucket, lines }
     return lines
   }
 

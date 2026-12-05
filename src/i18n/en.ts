@@ -19,11 +19,7 @@ export const en = {
   'hint.send': 'Enter send',
   'hint.thinking': 'Ctrl+T thinking',
 
-  'transcript.you': 'You',
-  'transcript.assistant': 'Assistant',
-  'transcript.thinking': 'Thinking',
-  'transcript.thinkingCollapsed': 'Thinking · Ctrl+T to expand',
-  'transcript.thinkingExpanded': 'Thinking · Ctrl+T to collapse',
+  'transcript.thinkingCollapsed': 'Thinking...',
   'transcript.interrupted': 'interrupted',
   'transcript.notice': 'Notice',
   'transcript.error': 'Error',

@@ -7,7 +7,7 @@ test('renders English messages and interpolates parameters', () => {
   const i18n = new I18n(en)
   assert.equal(i18n.t('status.running', { time: '00:03' }), '● running 00:03')
   assert.equal(i18n.t('modal.resume.turns', { count: 4 }), '4 turns')
-  assert.equal(i18n.t('transcript.you'), 'You')
+  assert.equal(i18n.t('transcript.thinkingCollapsed'), 'Thinking...')
 })
 
 test('swaps catalogs without changing call sites', () => {

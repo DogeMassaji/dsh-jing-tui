@@ -13,24 +13,45 @@ function wrap(value: string, width: number): string[] {
   return wrapTextWithAnsi(value, Math.max(1, width)).map((line) => line.replace(/\s+$/u, ''))
 }
 
-function prefixLines(lines: readonly string[], prefix: string): string[] {
-  return lines.map((line) => `${prefix}${line}`)
+/**
+ * Reuse one Markdown component per (entry, block) until its text or width
+ * changes. Markdown caches its parsed blocks internally, so keeping the
+ * component alive is what makes streaming and scrolling cheap.
+ */
+function markdown(
+  cache: Map<string, CachedMarkdown>,
+  key: string,
+  text: string,
+  width: number,
+  create: (text: string) => Markdown,
+): Markdown {
+  const cached = cache.get(key)
+  if (cached !== undefined && cached.text === text && cached.width === width) return cached.component
+  const component = create(text)
+  cache.set(key, { text, width, component })
+  return component
 }
 
+/**
+ * A user message is one full-width band, exactly like pi's `UserMessage`:
+ * Markdown renders the text with `paddingX=1`/`paddingY=1` and paints every
+ * padded line with the user background, so the band spans the whole row.
+ */
 export function renderUserEntry(
   entry: Extract<TranscriptEntry, { kind: 'user' }>,
-  inner: number,
-  i18n: I18n,
+  width: number,
   theme: Theme,
+  cache: Map<string, CachedMarkdown>,
 ): string[] {
-  const label = theme.bold(i18n.t('transcript.you'))
-  const body = wrap(entry.text, Math.max(1, inner - 6))
-  return body.map((line, index) => (index === 0 ? ` ${label}  ${line}` : `      ${line}`))
+  const component = markdown(cache, `u:${entry.key}`, entry.text, width, (text) =>
+    new Markdown(text, 1, 1, theme.markdown, { color: theme.text, bgColor: theme.userBg }, { renderLatex: false }),
+  )
+  return [...component.render(width)]
 }
 
 export function renderNoticeEntry(
   entry: Extract<TranscriptEntry, { kind: 'notice' }>,
-  inner: number,
+  width: number,
   i18n: I18n,
   theme: Theme,
 ): string[] {
@@ -38,47 +59,59 @@ export function renderNoticeEntry(
   const marker =
     entry.level === 'error' ? theme.error('!') : entry.level === 'warn' ? theme.warning('!') : theme.muted('·')
   const paint = entry.level === 'error' ? theme.error : entry.level === 'warn' ? theme.warning : theme.muted
-  return wrap(text, Math.max(1, inner - 4)).map((line, index) =>
+  return wrap(text, Math.max(1, width - 4)).map((line, index) =>
     index === 0 ? ` ${marker}  ${paint(line)}` : `    ${paint(line)}`,
   )
 }
 
+/**
+ * An assistant turn: optional thinking, then the visible text. Following pi,
+ * neither carries a role label; the folded thinking run is a single italic
+ * `Thinking...` line, and the expanded run is italic Markdown in the thinking
+ * colour. Blank lines separate the visible blocks.
+ */
 export function renderAssistantBlock(options: {
   key: string
   text: string
   thinking: string
   interrupted: boolean
-  inner: number
+  width: number
   i18n: I18n
   theme: Theme
   thinkingExpanded: boolean
   cache: Map<string, CachedMarkdown>
 }): string[] {
-  const { key, text, thinking, interrupted, inner, i18n, theme, thinkingExpanded, cache } = options
+  const { key, text, thinking, interrupted, width, i18n, theme, thinkingExpanded, cache } = options
   const lines: string[] = []
-  const label = theme.bold(i18n.t('transcript.assistant'))
-  lines.push(` ${label}${interrupted ? ` ${theme.warning(i18n.t('transcript.interrupted'))}` : ''}`)
+  const separate = (): void => {
+    if (lines.length > 0) lines.push('')
+  }
 
-  if (thinking !== '') {
+  const reasoning = thinking.trim()
+  if (reasoning !== '') {
+    separate()
     if (thinkingExpanded) {
-      lines.push(`   ${theme.thinking(i18n.t('transcript.thinkingExpanded'))}`)
-      lines.push(...prefixLines(wrap(thinking, Math.max(1, inner - 4)), '    ').map((line) => theme.dim(line)))
+      const component = markdown(cache, `t:${key}`, reasoning, width, (value) =>
+        new Markdown(value, 1, 0, theme.markdown, { color: theme.thinking, italic: true }, { renderLatex: false }),
+      )
+      lines.push(...component.render(width))
     } else {
-      lines.push(`   ${theme.muted(i18n.t('transcript.thinkingCollapsed'))}`)
+      lines.push(` ${theme.italic(theme.thinking(i18n.t('transcript.thinkingCollapsed')))}`)
     }
   }
 
-  if (text !== '') {
-    let cached = cache.get(key)
-    if (cached === undefined || cached.text !== text || cached.width !== inner) {
-      cached = {
-        text,
-        width: inner,
-        component: new Markdown(text, 0, 0, theme.markdown, undefined, { renderLatex: false }),
-      }
-      cache.set(key, cached)
-    }
-    lines.push(...prefixLines(cached.component.render(inner), ' '))
+  const body = text.trim()
+  if (body !== '') {
+    separate()
+    const component = markdown(cache, `a:${key}`, body, width, (value) =>
+      new Markdown(value, 1, 0, theme.markdown, undefined, { renderLatex: false }),
+    )
+    lines.push(...component.render(width))
+  }
+
+  if (interrupted) {
+    separate()
+    lines.push(` ${theme.warning(i18n.t('transcript.interrupted'))}`)
   }
   return lines
 }

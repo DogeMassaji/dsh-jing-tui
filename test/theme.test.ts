@@ -1,0 +1,43 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { okhslColor, stripTerminalSequences, styleText, type TerminalColorMode } from '@earendil-works/pi-tui'
+import { createTheme } from '../src/ui/theme.js'
+
+const bands = ['userBg', 'toolPendingBg', 'toolSuccessBg', 'toolErrorBg', 'customBg'] as const
+const modes: TerminalColorMode[] = ['truecolor', '256color']
+
+test('background painters wrap the text in a background pair and restore it', () => {
+  for (const mode of modes) {
+    const theme = createTheme(mode)
+    for (const name of bands) {
+      const painted = theme[name]('band')
+      assert.match(painted, /^\u001b\[48;/, `${name} opens a background in ${mode}`)
+      assert.match(painted, /\u001b\[49m$/, `${name} closes the background in ${mode}`)
+      assert.equal(stripTerminalSequences(painted), 'band')
+    }
+  }
+})
+
+test('each background band paints a different colour', () => {
+  const theme = createTheme('truecolor')
+  const prefixes = bands.map((name) => /^\u001b\[[0-9;]+m/u.exec(theme[name]('band'))?.[0])
+  assert.equal(new Set(prefixes).size, bands.length)
+})
+
+test('background and italic painters are no-ops when colours are disabled', () => {
+  for (const mode of modes) {
+    const theme = createTheme(mode, false)
+    for (const name of bands) assert.equal(theme[name]('band'), 'band')
+    assert.equal(theme.italic('Thinking...'), 'Thinking...')
+  }
+})
+
+test('the italic painter adds and restores the italic attribute', () => {
+  const theme = createTheme('truecolor')
+  assert.equal(theme.italic('x'), '\u001b[3mx\u001b[23m')
+})
+
+test('thinking uses pi\'s thinkingText colour', () => {
+  const expected = styleText('reasoning', { fg: okhslColor(226, 0.07, 0.65) }, 'truecolor')
+  assert.equal(createTheme('truecolor').thinking('reasoning'), expected)
+})

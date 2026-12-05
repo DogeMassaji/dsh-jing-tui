@@ -1,5 +1,6 @@
 import {
   getTerminalColorMode,
+  okhslColor,
   parseColor,
   styleText,
   type Color,
@@ -26,7 +27,14 @@ export interface Theme {
   diffDel: (value: string) => string
   bold: (value: string) => string
   dim: (value: string) => string
+  italic: (value: string) => string
   inverse: (value: string) => string
+  /** Full-width background bands borrowed from pi's dark theme. */
+  userBg: (value: string) => string
+  toolPendingBg: (value: string) => string
+  toolSuccessBg: (value: string) => string
+  toolErrorBg: (value: string) => string
+  customBg: (value: string) => string
   markdown: MarkdownTheme
   editor: EditorTheme
   selectList: SelectListTheme
@@ -41,7 +49,7 @@ const palette = {
   warning: parseColor('#e0af68'),
   error: parseColor('#f7768e'),
   border: parseColor('#3b4261'),
-  thinking: parseColor('#7dcfff'),
+  thinking: okhslColor(226, 0.07, 0.65),
   diffAdd: parseColor('#9ece6a'),
   diffDel: parseColor('#f7768e'),
   keyword: parseColor('#bb9af7'),
@@ -53,9 +61,25 @@ const palette = {
   constant: parseColor('#ff9e64'),
 }
 
+/**
+ * Background bands copied from pi's `dark` theme (the `*Bg` tokens), expressed
+ * as OKHSL so they stay perceptually consistent with pi's palette. Rendering
+ * pads the line to the container width before painting, so a band spans the
+ * full row instead of hugging the text.
+ */
+const backgrounds = {
+  user: okhslColor(233, 0.41, 0.24),
+  toolPending: okhslColor(229, 0.05, 0.24),
+  toolSuccess: okhslColor(158, 0.46, 0.25),
+  toolError: okhslColor(19, 0.54, 0.25),
+  custom: okhslColor(295, 0.42, 0.24),
+}
+
 export function createTheme(mode: TerminalColorMode = getTerminalColorMode(), color = true): Theme {
   const paint = (value: string, paintColor: Color, attributes: TextAttributes = {}): string =>
     color ? styleText(value, { ...attributes, fg: paintColor }, mode) : value
+  const paintBg = (value: string, paintColor: Color): string =>
+    color ? styleText(value, { bg: paintColor }, mode) : value
   const text = (value: string): string => paint(value, palette.text)
   const muted = (value: string): string => paint(value, palette.muted)
   const accent = (value: string): string => paint(value, palette.accent)
@@ -68,7 +92,13 @@ export function createTheme(mode: TerminalColorMode = getTerminalColorMode(), co
   const diffDel = (value: string): string => paint(value, palette.diffDel)
   const bold = (value: string): string => (color ? styleText(value, { bold: true }, mode) : value)
   const dim = (value: string): string => (color ? styleText(value, { dim: true }, mode) : value)
+  const italic = (value: string): string => (color ? styleText(value, { italic: true }, mode) : value)
   const inverse = (value: string): string => (color ? styleText(value, { inverse: true }, mode) : value)
+  const userBg = (value: string): string => paintBg(value, backgrounds.user)
+  const toolPendingBg = (value: string): string => paintBg(value, backgrounds.toolPending)
+  const toolSuccessBg = (value: string): string => paintBg(value, backgrounds.toolSuccess)
+  const toolErrorBg = (value: string): string => paintBg(value, backgrounds.toolError)
+  const customBg = (value: string): string => paintBg(value, backgrounds.custom)
 
   const syntax: SyntaxPalette = {
     keyword: (value) => paint(value, palette.keyword),
@@ -101,7 +131,7 @@ export function createTheme(mode: TerminalColorMode = getTerminalColorMode(), co
     hr: border,
     listBullet: accent,
     bold,
-    italic: (value) => (color ? styleText(value, { italic: true }, mode) : value),
+    italic,
     strikethrough: (value) => (color ? styleText(value, { strikethrough: true }, mode) : value),
     underline: (value) => (color ? styleText(value, { underline: true }, mode) : value),
     highlightCode: (code, lang) => highlightCode(code, lang, syntax, { color }) ?? code.split('\n'),
@@ -122,7 +152,13 @@ export function createTheme(mode: TerminalColorMode = getTerminalColorMode(), co
     diffDel,
     bold,
     dim,
+    italic,
     inverse,
+    userBg,
+    toolPendingBg,
+    toolSuccessBg,
+    toolErrorBg,
+    customBg,
     markdown,
     selectList,
     editor: { borderColor: border, selectList },
