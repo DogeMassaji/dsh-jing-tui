@@ -79,3 +79,32 @@ test('renders a corpus error instead of the empty-state message', () => {
   assert.match(text, /Could not load sessions/)
   assert.doesNotMatch(text, /No sessions in this workspace/)
 })
+
+
+test('long session lists page inside the single-row window', () => {
+  const rows = Array.from({ length: 30 }, (_, index) => row(`s${index}`, `Session ${index + 1}`))
+  const modal = new ResumeModal({
+    rows,
+    cwd: '/w/a',
+    now: 10_000,
+    i18n,
+    theme,
+    maxVisible: 4,
+    onSelect: () => {},
+    onCancel: () => {},
+  })
+  const first = plain(modal.render(80))
+  assert.match(first, /❯ Session 1 /)
+  assert.doesNotMatch(first, /Session 5 /)
+  assert.match(first, /\(1\/30\)/)
+
+  modal.handleInput('\u001b[6~') // PageDown
+  const paged = plain(modal.render(80))
+  assert.match(paged, /❯ Session 5 /)
+  assert.doesNotMatch(paged, /Session 1 /)
+
+  modal.handleInput('\u001b[5~') // PageUp
+  assert.match(plain(modal.render(80)), /❯ Session 1 /)
+  // Every row is one line: the window plus chrome stays inside the budget.
+  assert.ok(modal.render(80).length <= 4 + 8)
+})
