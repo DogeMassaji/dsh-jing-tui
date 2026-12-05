@@ -7,6 +7,7 @@ import { createLayout } from '../src/ui/layout.js'
 import { HintBar, hintText } from '../src/ui/hint-bar.js'
 import { alignStatusRow, StatusBar } from '../src/ui/status-bar.js'
 import { createTheme } from '../src/ui/theme.js'
+import { WorkingLabel } from '../src/ui/working-label.js'
 
 const i18n = new I18n(en)
 const theme = createTheme('256color')
@@ -106,27 +107,49 @@ test('hint bar is one localized line', () => {
   i18n.setCatalog(en)
 })
 
-test('layout composes transcript, editor, hint and status', () => {
-  const root = createLayout({
+function createStatusLayout(working: Component = empty()): ReturnType<typeof createLayout> {
+  return createLayout({
     transcript: text('TRANSCRIPT'),
+    working,
     editor: text('EDITOR'),
     hintBar: text('HINT'),
     statusBar: text('STATUS'),
   })
+}
+
+function empty(): Component {
+  return { render: () => [], invalidate: () => {} }
+}
+
+test('layout composes transcript, working label, editor, hint and status', () => {
+  const root = createStatusLayout(text('WORKING'))
   const rendered = root.render(60).map(plain).join('\n')
   assert.match(rendered, /TRANSCRIPT/)
+  assert.match(rendered, /WORKING/)
   assert.match(rendered, /EDITOR/)
   assert.match(rendered, /HINT/)
   assert.match(rendered, /STATUS/)
 })
 
-test('dock modal replaces the editor and hint bar while keeping status', () => {
-  const layout = createLayout({
-    transcript: text('TRANSCRIPT'),
-    editor: text('EDITOR'),
-    hintBar: text('HINT'),
-    statusBar: text('STATUS'),
-  })
+test('working label claims one row above the editor only while a turn is active', () => {
+  const working = new WorkingLabel(i18n, theme)
+  const layout = createStatusLayout(working)
+  const idle = layout.render(80).map(plain)
+  assert.equal(idle.some((line) => line.includes('Working…')), false)
+
+  working.setVisible(true)
+  const running = layout.render(80).map(plain)
+  assert.equal(running.length, idle.length + 1)
+  const workingRow = running.findIndex((line) => line.includes('Working…'))
+  const editorRow = running.findIndex((line) => line.trim() === 'EDITOR')
+  assert.ok(workingRow >= 0)
+  assert.equal(editorRow, workingRow + 1)
+})
+
+test('a dock modal hides the editor, hint, working label and status bar', () => {
+  const working = new WorkingLabel(i18n, theme)
+  working.setVisible(true)
+  const layout = createStatusLayout(working)
   const lines = (): string[] => layout.render(80).map(plain)
   assert.equal(layout.modal, undefined)
 
@@ -139,24 +162,20 @@ test('dock modal replaces the editor and hint bar while keeping status', () => {
   const open = lines()
   const openText = open.join('\n')
   assert.match(openText, /dock modal/)
-  assert.doesNotMatch(openText, /EDITOR|HINT/)
+  assert.doesNotMatch(openText, /EDITOR|HINT|STATUS|Working…/)
   assert.match(openText, /TRANSCRIPT/)
-  assert.equal(open.at(-1), 'STATUS')
 
   layout.setModal(undefined)
   const closed = lines().join('\n')
   assert.match(closed, /EDITOR/)
   assert.match(closed, /HINT/)
+  assert.match(closed, /STATUS/)
+  assert.match(closed, /Working…/)
   assert.doesNotMatch(closed, /dock modal/)
 })
 
 test('dock modal stays width-bounded at 80 and 120 columns', () => {
-  const layout = createLayout({
-    transcript: text('TRANSCRIPT'),
-    editor: text('EDITOR'),
-    hintBar: text('HINT'),
-    statusBar: text('STATUS'),
-  })
+  const layout = createStatusLayout()
   layout.setModal({
     render: (width) => [`MODAL ${width}`, 'x'.repeat(width)],
     invalidate: () => {},

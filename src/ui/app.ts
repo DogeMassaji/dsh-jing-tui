@@ -35,6 +35,7 @@ import { ResumeModal } from './resume-modal.js'
 import { StatusBar, type StatusBarData } from './status-bar.js'
 import type { Theme } from './theme.js'
 import { TranscriptView } from './transcript-view.js'
+import { WorkingLabel } from './working-label.js'
 
 export interface AppOptions {
   tui: TuiAltScreen
@@ -79,6 +80,7 @@ export class App {
   private readonly transcriptView: TranscriptView
   private readonly hintBar: HintBar
   private readonly statusBar: StatusBar
+  private readonly workingLabel: WorkingLabel
   private readonly editor: EditorPane
   private readonly root: ReturnType<typeof createLayout>
   private readonly removeInputListener: () => void
@@ -119,6 +121,7 @@ export class App {
     this.statusBar = new StatusBar(this.i18n, this.theme, {
       workspace: workspaceLabel(this.currentCwd),
     })
+    this.workingLabel = new WorkingLabel(this.i18n, this.theme)
 
     this.fileCompletion = new FileCompletionProvider({
       ...(options.runtime.workspaceFiles === undefined ? {} : { files: options.runtime.workspaceFiles }),
@@ -152,6 +155,7 @@ export class App {
 
     this.root = createLayout({
       transcript: this.transcriptView,
+      working: this.workingLabel,
       editor: this.editor.component,
       hintBar: this.hintBar,
       statusBar: this.statusBar,
@@ -556,6 +560,7 @@ export class App {
 
   private refreshStatus(): void {
     const snapshot = this.statusSnapshot
+    this.workingLabel.setVisible(snapshot?.phase === 'running' || snapshot?.phase === 'cancelling')
     this.statusBar.setData(this.statusData())
     this.tui.requestRender()
     if (snapshot?.phase === 'running') this.startStatusTimer()

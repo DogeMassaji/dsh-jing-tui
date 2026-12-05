@@ -177,13 +177,13 @@ test('/model applies a selection, /rename calls the title service, /resume switc
   tui.renderNow(true)
   assert.match(screen(), /Model and reasoning/)
   assert.match(screen(), /p\/m1/)
-  // The picker lives in the dock: the editor/hint slot is replaced, while the
-  // status bar stays at the bottom of the frame.
+  // The picker lives in the dock: it replaces the whole composer chrome
+  // (editor, hint line and status bar), so the status bar must not compete.
   assert.doesNotMatch(screen(), /Ctrl\+J newline/)
   const modelLines = tui.getScreenLines().map((line) => stripTerminalSequences(line))
   const modelTitleLine = modelLines.findIndex((line) => line.includes('Model and reasoning'))
   assert.ok(modelTitleLine >= 0 && modelTitleLine < modelLines.length - 1)
-  assert.match(modelLines.at(-1) ?? '', /ctx --/)
+  assert.doesNotMatch(modelLines.at(-1) ?? '', /ctx --/)
   terminal.input('\r')
   await tick(20)
   assert.match(screen(), /Ctrl\+J newline/)
@@ -419,7 +419,7 @@ test('a dock modal reflows after a resize instead of clipping its bottom border'
   const lines = tui.getScreenLines()
   assert.match(screen(), /╰/)
   assert.match(screen(), /Esc cancel/)
-  assert.match(stripTerminalSequences(lines.at(-1) ?? ''), /ctx --/)
+  assert.doesNotMatch(stripTerminalSequences(lines.at(-1) ?? ''), /ctx --/)
   for (const line of lines) assert.ok(stripTerminalSequences(line).length <= 80)
   await app.quit(0)
 })
@@ -441,7 +441,7 @@ test('dock pickers cap their height so the transcript keeps the screen', async (
     assert.ok(top >= 0 && bottom > top, `${columns}x${rows} should render the picker frame`)
     assert.ok(bottom - top + 1 <= maxFrame, `${columns}x${rows} frame is ${bottom - top + 1} rows`)
     assert.ok(top >= 4, `${columns}x${rows} should keep transcript rows above the picker`)
-    assert.match(lines.at(-1) ?? '', /ctx --/)
+    assert.doesNotMatch(lines.at(-1) ?? '', /ctx --/)
     await app.quit(0)
   }
 })

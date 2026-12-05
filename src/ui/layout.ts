@@ -2,6 +2,8 @@ import { Container, ScrollView, VStack, type Component } from '@earendil-works/p
 
 export interface LayoutParts {
   transcript: Component
+  /** One-row `Working…` label above the editor; renders nothing while idle. */
+  working: Component
   editor: Component
   hintBar: Component
   statusBar: Component
@@ -28,9 +30,10 @@ class DockModalHost extends Container {
 
 /**
  * Fullscreen layout: the transcript owns the remaining height, while the
- * composer keeps the editor, hint line and one-line status bar at natural
- * height. A dock modal temporarily replaces the editor and hint line, so the
- * keyboard has one visible owner and the modal can use the dock's height.
+ * composer keeps the working label, editor, hint line and two-row status bar at
+ * natural height. A dock modal temporarily replaces the whole composer chrome
+ * (label, editor, hint and status), so the keyboard has one visible owner, the
+ * modal can use the dock's height, and the status bar never competes with it.
  */
 export class AppLayout extends VStack {
   private readonly modalHost: DockModalHost
@@ -53,6 +56,13 @@ export class AppLayout extends VStack {
         visible: () => host.active !== undefined,
       },
       {
+        component: parts.working,
+        basis: 'auto',
+        grow: 0,
+        shrink: 0,
+        visible: () => host.active === undefined,
+      },
+      {
         component: parts.editor,
         basis: 'auto',
         grow: 0,
@@ -67,7 +77,13 @@ export class AppLayout extends VStack {
         shrink: 0,
         visible: () => host.active === undefined,
       },
-      { component: parts.statusBar, basis: 'auto', grow: 0, shrink: 0 },
+      {
+        component: parts.statusBar,
+        basis: 'auto',
+        grow: 0,
+        shrink: 0,
+        visible: () => host.active === undefined,
+      },
     ])
     super([
       { component: transcript, basis: 0, grow: 1, shrink: 1, minSize: 1 },
