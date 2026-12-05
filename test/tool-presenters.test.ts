@@ -469,3 +469,47 @@ test('renders read and web output in the weak output colour', () => {
   assert.ok(snippetLine !== undefined)
   assert.ok(!snippetLine.includes(textPrefix), 'web snippet must be weak')
 })
+
+test('keeps result rows free of bold so only the call line stands out', () => {
+  const cases = [
+    {
+      label: 'search path',
+      card: tool({
+        name: 'grep',
+        callView: { card: 'generic', title: 'Grep x in src' },
+        resultView: {
+          card: 'search',
+          shape: 'matches',
+          truncated: false,
+          total: 1,
+          files: [{ path: 'src/a.ts', matches: [{ lineNumber: 1, line: 'const x = 1' }] }],
+        },
+      }),
+      needle: 'src/a.ts',
+    },
+    {
+      label: 'read path',
+      card: tool({ resultView: { card: 'read', path: 'src/b.ts', offset: 1, lines: [{ number: 1, text: 'const y = 2' }], totalLines: 1 } }),
+      needle: 'src/b.ts',
+    },
+    {
+      label: 'web source title',
+      card: tool({
+        name: 'web_search',
+        resultView: { card: 'web', kind: 'search', sources: [{ title: 'Docs', url: 'https://example.com' }], truncated: false },
+      }),
+      needle: 'Docs',
+    },
+    {
+      label: 'diff path',
+      card: tool({ name: 'edit', callView: { card: 'diff', diffs: [] }, resultView: { card: 'diff', diffs: [{ path: 'src/c.ts', oldText: 'a', newText: 'b' }] } }),
+      needle: 'src/c.ts',
+    },
+  ]
+  for (const entry of cases) {
+    const rows = renderToolCard(entry.card, 80, i18n, theme)
+    const row = rows.find((line) => stripTerminalSequences(line).includes(entry.needle))
+    assert.ok(row !== undefined, `${entry.label} row missing`)
+    assert.ok(!row.includes('\u001b[1m'), `${entry.label} must not be bold`)
+  }
+})

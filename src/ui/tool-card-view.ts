@@ -115,7 +115,7 @@ function simpleDiff(oldText: string | null, newText: string): Array<{ kind: 'add
 function diffLines(theme: Theme, diffs: readonly FileDiff[]): string[] {
   const lines: string[] = []
   for (const diff of diffs) {
-    lines.push(theme.bold(diff.path))
+    lines.push(theme.muted(diff.path))
     for (const line of simpleDiff(diff.oldText, diff.newText)) {
       const marker = line.kind === 'add' ? '+' : line.kind === 'del' ? '-' : ' '
       const text = `${marker} ${line.text}`
@@ -126,7 +126,7 @@ function diffLines(theme: Theme, diffs: readonly FileDiff[]): string[] {
 }
 
 function readLines(theme: Theme, i18n: I18n, view: ReadResultView): string[] {
-  const lines = [theme.bold(view.path)]
+  const lines = [theme.muted(view.path)]
   for (const line of view.lines) {
     lines.push(theme.muted(`${String(line.number).padStart(4, ' ')} ${line.text}`))
   }
@@ -143,7 +143,7 @@ function searchLines(theme: Theme, view: SearchResultView): string[] {
     return lines
   }
   for (const file of view.files) {
-    lines.push(theme.bold(file.path))
+    lines.push(theme.muted(file.path))
     for (const match of file.matches) {
       const number = theme.muted(String(match.lineNumber).padStart(4, ' '))
       lines.push(`${number} ${theme.muted(match.line)}`)
@@ -162,7 +162,7 @@ function webLines(theme: Theme, view: WebResultView): string[] {
     lines.push(...wrap(view.answer, 120).map((line) => theme.muted(line)))
   }
   for (const source of view.sources) {
-    lines.push(theme.bold(source.title ?? source.url))
+    lines.push(theme.muted(source.title ?? source.url))
     if (source.title !== undefined) lines.push(theme.muted(source.url))
     if (source.snippet !== undefined) lines.push(theme.muted(source.snippet))
   }
