@@ -371,3 +371,62 @@ test('never lets a rendered row emit cursor-moving bytes', () => {
     if (line !== '') assert.equal(visibleWidth(line), 60)
   }
 })
+
+test('renders the startup banner once, before every entry', () => {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, userMessage('hello'))
+  state = applySessionEvent(state, assistantMessage('answer'))
+  const view = new TranscriptView(i18n, theme)
+  view.setBanner({ version: '9.9.9', dshVersion: '0.2.2-rc.5' })
+  view.setState(state, undefined)
+
+  const banner = 'dsh-jing-tui v9.9.9 · DSH v0.2.2-rc.5'
+  const intro = 'A pi-tui frontend for DeepSeek Harness.'
+  const count = (lines: readonly string[], text: string): number =>
+    lines.filter((line) => line.includes(text)).length
+
+  const first = plain(view.render(80))
+  assert.equal(first[0]?.trim(), banner)
+  assert.equal(first[1]?.trim(), intro)
+  assert.equal(count(first, banner), 1)
+
+  // Re-render, entry growth and toggles must not duplicate the banner.
+  view.render(80)
+  const next = applySessionEvent(state, assistantMessage('follow-up'))
+  view.setState(next, undefined)
+  view.setThinkingExpanded(true)
+  view.setThinkingExpanded(false)
+  const grown = plain(view.render(80))
+  assert.equal(count(grown, banner), 1)
+  assert.ok(grown.findIndex((line) => line.includes('follow-up')) > 1)
+
+  // Session switches call reset(); the banner belongs to the process, not the session.
+  view.reset()
+  const afterReset = plain(view.render(80))
+  assert.equal(count(afterReset, banner), 1)
+
+  // Wide to narrow rewraps in place instead of stacking a second copy.
+  const narrow = plain(view.render(40))
+  assert.equal(count(narrow, 'dsh-jing-tui'), 1)
+
+  view.setBanner(undefined)
+  assert.equal(count(plain(view.render(80)), 'dsh-jing-tui'), 0)
+})
+
+test('the startup banner is not part of the transcript entries or render stats', () => {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, userMessage('hello'))
+  const view = new TranscriptView(i18n, theme)
+  view.setBanner({ version: '9.9.9' })
+  view.setState(state, undefined)
+  view.render(80)
+  assert.equal(state.entries.length, 1)
+  assert.equal(view.renderStats.blocks, 1, 'banner must not count as a transcript block')
+  assert.equal(state.entries.some((entry) => JSON.stringify(entry).includes('9.9.9')), false)
+
+  const empty = new TranscriptView(i18n, theme)
+  empty.setBanner({ version: '9.9.9' })
+  assert.equal(plain(empty.render(80))[0]?.trim(), 'dsh-jing-tui v9.9.9 · DSH --')
+})

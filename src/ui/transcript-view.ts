@@ -6,6 +6,7 @@ import type { TranscriptEntry, TranscriptState } from '../dsh/types.js'
 import { renderAssistantBlock, renderNoticeEntry, renderUserEntry, type CachedMarkdown } from './message-view.js'
 import { renderToolCard } from './tool-card-view.js'
 import { sanitizeLines } from './sanitize.js'
+import { renderStartupBanner, type StartupBannerData } from './startup-banner.js'
 import type { Theme } from './theme.js'
 
 interface CachedBlock {
@@ -43,6 +44,12 @@ function noSeparatorBefore(source: TranscriptEntry | typeof DRAFT_SOURCE): boole
 const TIME_BUCKET_MS = 1_000
 const MAX_MARKDOWN_CACHE = 512
 
+function sameBanner(a: StartupBannerData | undefined, b: StartupBannerData | undefined): boolean {
+  if (a === b) return true
+  if (a === undefined || b === undefined) return false
+  return a.version === b.version && a.dshVersion === b.dshVersion
+}
+
 /**
  * Transcript renderer with an incremental block cache.
  *
@@ -57,6 +64,8 @@ export class TranscriptView implements Component {
   private draft: StreamDraft | undefined
   private thinkingExpanded = false
   private toolsExpanded = false
+  private startupBanner: StartupBannerData | undefined
+  private bannerCache: { width: number; lines: readonly string[] } | undefined
   private readonly markdownCache = new Map<string, CachedMarkdown>()
   private readonly blockCache = new WeakMap<TranscriptEntry, CachedBlock>()
   private draftBlock: CachedBlock | undefined
@@ -82,6 +91,18 @@ export class TranscriptView implements Component {
     if (draft !== undefined && !hasVisibleDraft(draft)) draft = undefined
     this.state = state
     this.draft = draft
+  }
+
+  /**
+   * Install the one-off startup banner. It is view chrome, not a transcript
+   * entry: it stays out of `TranscriptState.entries`, survives `reset()` and is
+   * rendered once before every entry in this process.
+   */
+  setBanner(banner: StartupBannerData | undefined): void {
+    if (sameBanner(this.startupBanner, banner)) return
+    this.startupBanner = banner
+    this.bannerCache = undefined
+    this.invalidate()
   }
 
   setThinkingExpanded(expanded: boolean): void {
@@ -133,6 +154,9 @@ export class TranscriptView implements Component {
       this.layoutTools = this.toolsExpanded
     }
 
+    const banner = this.bannerLines(width)
+    if (this.flat.length === 0 && banner.length > 0) this.flat.push(...banner)
+
     const entries = this.state?.entries ?? []
     const hasDraft = this.draft !== undefined
     if (this.sourcesEntries !== entries || this.sourcesHasDraft !== hasDraft) {
@@ -174,6 +198,9 @@ export class TranscriptView implements Component {
     this.blocks.length = first
     this.blockEnds.length = first
     this.flat.length = prefixEnd
+    // A full rebuild starts the flat buffer with the banner, so the retained
+    // prefix and the freshly rendered blocks share one coordinate space.
+    if (first === 0 && banner.length > 0) this.flat.push(...banner)
 
     let renderedBlocks = 0
     for (let index = first; index < sources.length; index += 1) {
@@ -201,6 +228,15 @@ export class TranscriptView implements Component {
       reusedBlocks: first,
     }
     return this.flat
+  }
+
+  private bannerLines(width: number): readonly string[] {
+    if (this.startupBanner === undefined) return []
+    const cached = this.bannerCache
+    if (cached !== undefined && cached.width === width) return cached.lines
+    const lines = sanitizeLines(renderStartupBanner(this.startupBanner, width, this.i18n, this.theme))
+    this.bannerCache = { width, lines }
+    return lines
   }
 
   private renderEntry(entry: TranscriptEntry, width: number, bucket: number): readonly string[] {
