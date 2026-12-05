@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import test from 'node:test'
 import { stripTerminalSequences, visibleWidth } from '@earendil-works/pi-tui'
+import type { Context } from '@deepseek-ai/cordis'
 import { I18n } from '../src/i18n/index.js'
 import { en } from '../src/i18n/en.js'
+import { startupBanner } from '../src/plugin.js'
 import { renderStartupBanner } from '../src/ui/startup-banner.js'
 import { createTheme } from '../src/ui/theme.js'
 
@@ -50,4 +54,21 @@ test('startup intro mirrors the package description', () => {
     description?: string
   }
   assert.equal(en['startup.intro'], manifest.description)
+})
+
+test('startupBanner resolves this package version and the host manifest', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'jing-tui-banner-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  writeFileSync(join(dir, 'package.json'), '{"name":"@deepseek-ai/dsh","version":"0.2.2-rc.5"}')
+  const ctx = {
+    get: (name: string) => (name === 'profileContext' ? { installAnchor: join(dir, 'package.json') } : undefined),
+  } as unknown as Context
+  const own = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version?: string }
+  const data = startupBanner(ctx)
+  assert.equal(data.version, own.version)
+  assert.equal(data.dshVersion, '0.2.2-rc.5')
+
+  const bare = startupBanner({ get: () => undefined } as unknown as Context)
+  assert.equal(bare.version, own.version)
+  assert.equal(bare.dshVersion, undefined)
 })

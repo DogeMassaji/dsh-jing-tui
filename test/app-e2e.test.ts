@@ -353,3 +353,36 @@ function fakePermissionCommands(state: { preset: string }): CommandRuntime {
     },
   } as unknown as CommandRuntime
 }
+
+test('startup banner shows once and survives /new', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const runtime = new DshRuntime({ agents: new Registry(), sessionQuery: fakeQuery(), cwd: '/tmp/project' })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    banner: { version: '9.9.9', dshVersion: '0.2.2-rc.5' },
+    onExit: () => {},
+  })
+
+  await app.start()
+  tui.renderNow(true)
+  const boot = stripTerminalSequences(tui.getScreenLines().join('\n'))
+  assert.match(boot, /dsh-jing-tui v9\.9\.9 · DSH v0\.2\.2-rc\.5/)
+  assert.match(boot, /A pi-tui frontend for DeepSeek Harness\./)
+  assert.equal((boot.match(/dsh-jing-tui v9\.9\.9/gu) ?? []).length, 1)
+
+  terminal.input('/new')
+  terminal.input('\r')
+  await tick()
+  await tick()
+  tui.renderNow(true)
+  const afterNew = stripTerminalSequences(tui.getScreenLines().join('\n'))
+  assert.doesNotMatch(afterNew, /Could not/u)
+  assert.equal((afterNew.match(/dsh-jing-tui v9\.9\.9/gu) ?? []).length, 1)
+  await app.quit(0)
+})

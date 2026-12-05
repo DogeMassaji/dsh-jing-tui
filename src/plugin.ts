@@ -15,7 +15,9 @@ import { DshRuntime } from './dsh/runtime.js'
 import { I18n } from './i18n/index.js'
 import { en } from './i18n/en.js'
 import { App } from './ui/app.js'
+import type { StartupBannerData } from './ui/startup-banner.js'
 import { createTheme } from './ui/theme.js'
+import { hostDshVersion, ownPackageVersion } from './version.js'
 
 export const SERVICE_WAIT_MS = 10_000
 const MAX_LOG_BYTES = 5 * 1024 * 1024
@@ -41,6 +43,19 @@ export function sanitizeLog(text: string): string {
 function errorMessage(error: unknown): string {
   if (error instanceof Error) return error.stack ?? error.message
   return String(error)
+}
+
+/**
+ * Version data for the startup banner. The host version is read from the
+ * owning DSH manifest the launcher exposes as `profileContext.installAnchor`;
+ * when it is unavailable the renderer falls back to `DSH --`.
+ */
+export function startupBanner(ctx: Context): StartupBannerData {
+  const dshVersion = hostDshVersion(ctx.get('profileContext'))
+  return {
+    version: ownPackageVersion() ?? '--',
+    ...(dshVersion === undefined ? {} : { dshVersion }),
+  }
 }
 
 
@@ -111,6 +126,7 @@ class Lifecycle {
       runtime,
       i18n: new I18n(en),
       theme: createTheme(),
+      banner: startupBanner(this.ctx),
       onExit: (code) => {
         this.exited = true
         const exit = (this.ctx as AppExitContext).appExit

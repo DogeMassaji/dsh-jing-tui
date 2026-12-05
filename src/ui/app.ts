@@ -32,6 +32,7 @@ import { ApprovalModal, QuestionModal } from './modal.js'
 import { ModelModal } from './model-modal.js'
 import { ResumeModal } from './resume-modal.js'
 import { StatusBar, type StatusBarData } from './status-bar.js'
+import type { StartupBannerData } from './startup-banner.js'
 import type { Theme } from './theme.js'
 import { TranscriptView } from './transcript-view.js'
 import { WorkingLabel } from './working-label.js'
@@ -43,6 +44,8 @@ export interface AppOptions {
   i18n: I18n
   theme: Theme
   onExit: (code: number) => void
+  /** One-off startup banner; omitted in tests and headless compositions. */
+  banner?: StartupBannerData
   clock?: () => number
   /** Test seam: events per hydration chunk before yielding a frame. */
   loadChunkSize?: number
@@ -115,6 +118,7 @@ export class App {
     this.currentCwd = options.runtime.cwd
 
     this.transcriptView = new TranscriptView(this.i18n, this.theme, this.clock)
+    if (options.banner !== undefined) this.transcriptView.setBanner(options.banner)
     this.statusBar = new StatusBar(this.i18n, this.theme, {
       workspace: workspaceLabel(this.currentCwd),
     })
