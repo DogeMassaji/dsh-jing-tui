@@ -408,3 +408,64 @@ test('never emits terminal control characters that would overflow the band', () 
     }
   }
 })
+
+test('renders search result lines in the weak output colour', () => {
+  const rows = renderToolCard(
+    tool({
+      name: 'grep',
+      callView: { card: 'generic', title: 'Grep x in src' },
+      resultView: {
+        card: 'search',
+        shape: 'matches',
+        truncated: false,
+        total: 2,
+        files: [{ path: 'src/a.ts', matches: [{ lineNumber: 12, line: 'const x = 1' }] }],
+      },
+    }),
+    80,
+    i18n,
+    theme,
+  )
+  const line = rows.find((row) => stripTerminalSequences(row).includes('const x = 1'))
+  assert.ok(line !== undefined)
+  const muted = /^\u001b\[[0-9;]+m/u.exec(theme.muted('x'))?.[0]
+  const text = /^\u001b\[[0-9;]+m/u.exec(theme.text('x'))?.[0]
+  assert.ok(muted !== undefined && text !== undefined)
+  const segments = line.split(muted)
+  assert.ok(segments.length >= 3, 'line number and match text are both weak')
+  assert.match(segments[2] ?? '', /^const x = 1/u)
+  assert.ok(!line.includes(text), 'match text must not use the bright text colour')
+})
+
+test('renders read and web output in the weak output colour', () => {
+  const textPrefix = /^\u001b\[[0-9;]+m/u.exec(theme.text('x'))?.[0]
+  assert.ok(textPrefix !== undefined)
+
+  const read = renderToolCard(
+    tool({ resultView: { card: 'read', path: 'src/a.ts', offset: 1, lines: [{ number: 1, text: 'const x = 1' }], totalLines: 1 } }),
+    80,
+    i18n,
+    theme,
+  )
+  const readLine = read.find((row) => stripTerminalSequences(row).includes('const x = 1'))
+  assert.ok(readLine !== undefined)
+  assert.ok(!readLine.includes(textPrefix), 'read content must be weak')
+
+  const web = renderToolCard(
+    tool({
+      name: 'web_search',
+      resultView: {
+        card: 'web',
+        kind: 'search',
+        sources: [{ title: 'Docs', url: 'https://example.com', snippet: 'snippet text' }],
+        truncated: false,
+      },
+    }),
+    80,
+    i18n,
+    theme,
+  )
+  const snippetLine = web.find((row) => stripTerminalSequences(row).includes('snippet text'))
+  assert.ok(snippetLine !== undefined)
+  assert.ok(!snippetLine.includes(textPrefix), 'web snippet must be weak')
+})

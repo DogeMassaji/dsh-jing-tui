@@ -128,7 +128,7 @@ function diffLines(theme: Theme, diffs: readonly FileDiff[]): string[] {
 function readLines(theme: Theme, i18n: I18n, view: ReadResultView): string[] {
   const lines = [theme.bold(view.path)]
   for (const line of view.lines) {
-    lines.push(`${theme.muted(String(line.number).padStart(4, ' '))} ${line.text}`)
+    lines.push(theme.muted(`${String(line.number).padStart(4, ' ')} ${line.text}`))
   }
   if (view.lines.length === 0) lines.push(theme.muted(i18n.t('tool.empty')))
   return lines
@@ -136,14 +136,17 @@ function readLines(theme: Theme, i18n: I18n, view: ReadResultView): string[] {
 
 function searchLines(theme: Theme, view: SearchResultView): string[] {
   const lines: string[] = []
+  // Search output is tool output: weak like the terminal/generic bodies. Only
+  // the file group headers stay bold so files remain distinguishable.
   if (view.shape === 'paths') {
-    for (const path of view.paths) lines.push(path)
+    for (const path of view.paths) lines.push(theme.muted(path))
     return lines
   }
   for (const file of view.files) {
     lines.push(theme.bold(file.path))
     for (const match of file.matches) {
-      lines.push(`${theme.muted(String(match.lineNumber).padStart(4, ' '))} ${match.line}`)
+      const number = theme.muted(String(match.lineNumber).padStart(4, ' '))
+      lines.push(`${number} ${theme.muted(match.line)}`)
     }
   }
   return lines
@@ -152,14 +155,16 @@ function searchLines(theme: Theme, view: SearchResultView): string[] {
 function webLines(theme: Theme, view: WebResultView): string[] {
   const lines: string[] = []
   if (view.kind === 'fetch') {
-    lines.push(`${view.url} ${theme.muted(`(${view.statusCode})`)}`)
+    lines.push(theme.muted(`${view.url} (${view.statusCode})`))
     return lines
   }
-  if (view.answer !== undefined && view.answer !== '') lines.push(...wrap(view.answer, 120))
+  if (view.answer !== undefined && view.answer !== '') {
+    lines.push(...wrap(view.answer, 120).map((line) => theme.muted(line)))
+  }
   for (const source of view.sources) {
     lines.push(theme.bold(source.title ?? source.url))
     if (source.title !== undefined) lines.push(theme.muted(source.url))
-    if (source.snippet !== undefined) lines.push(source.snippet)
+    if (source.snippet !== undefined) lines.push(theme.muted(source.snippet))
   }
   return lines
 }
