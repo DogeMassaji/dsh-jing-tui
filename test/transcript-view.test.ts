@@ -288,24 +288,59 @@ test('reuses a tool card block while the expansion state is unchanged', () => {
   assert.equal(view.renderStats.renderedBlocks, 0)
 })
 
-test('bands supply their own vertical gap instead of a blank separator row', () => {
-  const cases: Array<[SessionEvent, SessionEvent]> = [
-    [assistantMessage('answer'), userMessage('next question')],
-    [userMessage('first'), assistantMessage('answer')],
-    [toolCall('call-1', 'bash', '{"command":"run"}'), assistantMessage('answer')],
-  ]
-  for (const [first, second] of cases) {
-    resetFixtureSeq()
-    let state = emptyTranscriptState()
-    state = applySessionEvent(state, first)
-    state = applySessionEvent(state, second)
-    const view = new TranscriptView(i18n, theme)
-    view.setState(state, undefined)
-    const lines = plain(view.render(80))
-    for (let index = 1; index < lines.length; index += 1) {
-      assert.ok(!(lines[index] === '' && lines[index - 1] === ''), `no doubled separator rows: ${JSON.stringify(lines)}`)
-    }
-  }
+const hasBand = (line: string): boolean => /\u001b\[48;/u.test(line)
+const plainText = (line: string): string => stripTerminalSequences(line).trimEnd()
+
+test('puts no separator row directly above a user band', () => {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, assistantMessage('answer'))
+  state = applySessionEvent(state, userMessage('next question'))
+  const view = new TranscriptView(i18n, theme)
+  view.setState(state, undefined)
+  const lines = view.render(80)
+  const textIndex = lines.findIndex((line) => plainText(line).includes('next question'))
+  assert.ok(textIndex >= 2, 'user block is present')
+  assert.ok(hasBand(lines[textIndex] ?? ''), 'user text row carries the band')
+  assert.ok(hasBand(lines[textIndex - 1] ?? ''), 'band padding sits directly under the previous block')
+  assert.match(plainText(lines[textIndex - 2] ?? ''), /answer/)
+})
+
+test('separates consecutive tool cards with one uncoloured row', () => {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, toolCall('call-1', 'bash', '{"command":"one"}'))
+  state = applySessionEvent(state, toolResult('call-1', 'done one'))
+  state = applySessionEvent(state, toolCall('call-2', 'grep', '{"pattern":"two"}'))
+  state = applySessionEvent(state, toolResult('call-2', 'done two'))
+  const view = new TranscriptView(i18n, theme)
+  view.setState(state, undefined)
+  const lines = view.render(80)
+  const first = lines.findIndex((line) => plainText(line).includes('bash command'))
+  const second = lines.findIndex((line) => plainText(line).includes('grep pattern'))
+  assert.ok(first >= 0 && second > first, 'both cards render')
+  const between = lines.slice(first + 1, second)
+  const uncolouredBlanks = between.filter((line) => plainText(line).trim() === '' && !hasBand(line))
+  assert.equal(uncolouredBlanks.length, 1, `one gap row between the cards: ${JSON.stringify(between.map(plainText))}`)
+  // The coloured padding of both cards stays, so the gap is blank + padding rows.
+  assert.ok(between.filter(hasBand).length >= 2)
+})
+
+test('separates a tool card from the assistant text after it', () => {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, toolCall('call-1', 'bash', '{"command":"run"}'))
+  state = applySessionEvent(state, toolResult('call-1', 'done'))
+  state = applySessionEvent(state, assistantMessage('answer'))
+  const view = new TranscriptView(i18n, theme)
+  view.setState(state, undefined)
+  const lines = view.render(80)
+  const header = lines.findIndex((line) => plainText(line).includes('bash command'))
+  const answer = lines.findIndex((line) => plainText(line).includes('answer'))
+  assert.ok(header >= 0 && answer > header)
+  const between = lines.slice(header + 1, answer)
+  const uncolouredBlanks = between.filter((line) => plainText(line).trim() === '' && !hasBand(line))
+  assert.equal(uncolouredBlanks.length, 1)
 })
 
 test('keeps a blank separator between blocks that are not bands', () => {
@@ -333,6 +368,6 @@ test('never lets a rendered row emit cursor-moving bytes', () => {
   for (const line of view.render(60)) {
     assert.doesNotMatch(line, /[\n\r\t]/u, 'a row must stay on one terminal line')
     assert.doesNotMatch(line.replace(/\u001b\[[0-9;]*m/gu, ''), /\u001b/u, 'only SGR sequences may survive')
-    assert.equal(visibleWidth(line), 60)
+    if (line !== '') assert.equal(visibleWidth(line), 60)
   }
 })

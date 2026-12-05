@@ -31,9 +31,14 @@ export interface TranscriptRenderStats {
 
 const DRAFT_SOURCE = 'draft' as const
 
-/** Bands paint their own vertical padding, so they need no blank separator row. */
-function selfPadded(source: TranscriptEntry | typeof DRAFT_SOURCE): boolean {
-  return source !== DRAFT_SOURCE && (source.kind === 'user' || source.kind === 'tool')
+/**
+ * A user message is the only band that provides its own gap: its padded band
+ * already separates it from the block above, so it gets no blank row of its own.
+ * Tool cards also pad, but two cards would then touch with only their coloured
+ * padding rows between them and read as one block, so they keep the separator.
+ */
+function noSeparatorBefore(source: TranscriptEntry | typeof DRAFT_SOURCE): boolean {
+  return source !== DRAFT_SOURCE && source.kind === 'user'
 }
 const TIME_BUCKET_MS = 1_000
 const MAX_MARKDOWN_CACHE = 512
@@ -178,11 +183,7 @@ export class TranscriptView implements Component {
           ? this.renderDraft(width, bucket)
           : this.renderEntry(source, width, bucket)
       renderedBlocks += 1
-      // Bands (user messages, tool cards) carry their own vertical padding, so they
-      // provide the gap themselves instead of inheriting a blank separator row.
-      const previous = this.blocks[this.blocks.length - 1]?.source
-      const needsSeparator = !selfPadded(source) && (previous === undefined || !selfPadded(previous))
-      if (lines.length > 0 && this.flat.length > 0 && needsSeparator) this.flat.push('')
+      if (lines.length > 0 && this.flat.length > 0 && !noSeparatorBefore(source)) this.flat.push('')
       this.flat.push(...lines)
       this.blocks.push({ source, lines })
       this.blockEnds.push(this.flat.length)
