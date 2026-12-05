@@ -253,7 +253,7 @@ test('Ctrl+O expands tool output and collapses it again', async () => {
   agent.emitSession(toolResult('call-1', output))
   tui.renderNow(true)
   const collapsed = stripTerminalSequences(tui.getScreenLines().join('\n'))
-  assert.match(collapsed, /row 10/)
+  assert.match(collapsed, /row 4/)
   assert.doesNotMatch(collapsed, /row 15/)
   assert.match(collapsed, /ctrl\+o to expand/)
 

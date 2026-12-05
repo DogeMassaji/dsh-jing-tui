@@ -13,8 +13,11 @@ import type { ToolCardData, ToolStatus } from '../dsh/types.js'
 import { sanitizeLine } from './sanitize.js'
 import type { Theme } from './theme.js'
 
-/** Rows shown before `ctrl+o` expands the card, matching pi's fallback preview. */
-const COLLAPSED_PREVIEW_LINES = 10
+/**
+ * Rows shown before `ctrl+o` expands the card. Four rows keep the collapsed card
+ * compact: the card is a preview, not the output viewer.
+ */
+const COLLAPSED_PREVIEW_LINES = 4
 const COLLAPSED_ARGS_CHARS = 100
 const PADDING_X = 1
 /** Below this width the card degrades to a single truncated title line. */
@@ -318,7 +321,7 @@ function bandRow(row: string, width: number, band: Band, bgOpen: string): string
 /**
  * Render one tool call as a full-width background band, matching pi's tool
  * rows: bold title (the presenter's title, or the tool name plus a muted
- * `key=value` argument summary), muted output collapsed to ten rows with a
+ * `key=value` argument summary), muted output collapsed to four rows with a
  * `ctrl+o` hint, and no border box.
  *
  * The result is deterministic and width-bounded; callers can snapshot it

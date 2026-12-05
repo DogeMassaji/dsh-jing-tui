@@ -263,8 +263,8 @@ test('expanding tools re-renders tool cards and collapses back', () => {
   view.setState(state, undefined)
 
   const collapsed = plain(view.render(80)).join('\n')
-  assert.match(collapsed, /line 10/)
-  assert.doesNotMatch(collapsed, /line 11/)
+  assert.match(collapsed, /line 4/)
+  assert.doesNotMatch(collapsed, /line 5/)
   assert.match(collapsed, /ctrl\+o to expand/)
 
   view.setToolsExpanded(true)

@@ -173,7 +173,7 @@ test('renders read, search and web result cards', () => {
   assert.match(web, /https:\/\/example\.com/)
 })
 
-test('collapses long output to ten rows with a ctrl+o hint', () => {
+test('collapses long output to four rows with a ctrl+o hint', () => {
   const output = Array.from({ length: 20 }, (_, index) => `line ${index + 1}`).join('\n')
   const collapsed = plain(
     renderToolCard(
@@ -183,9 +183,9 @@ test('collapses long output to ten rows with a ctrl+o hint', () => {
       theme,
     ),
   ).join('\n')
-  assert.match(collapsed, /line 10/)
-  assert.doesNotMatch(collapsed, /line 11/)
-  assert.match(collapsed, /\(10 more lines, ctrl\+o to expand\)/)
+  assert.match(collapsed, /line 4/)
+  assert.doesNotMatch(collapsed, /line 5/)
+  assert.match(collapsed, /\(16 more lines, ctrl\+o to expand\)/)
 
   const expanded = plain(
     renderToolCard(
@@ -215,8 +215,8 @@ test('collapses long output to ten rows with a ctrl+o hint', () => {
     ),
   ).join('\n')
   assert.match(failed, /boom/)
-  assert.match(failed, /line 9/)
-  assert.doesNotMatch(failed, /line 12/)
+  assert.match(failed, /line 3/)
+  assert.doesNotMatch(failed, /line 9/)
   assert.match(failed, /ctrl\+o to expand/)
 })
 
@@ -305,7 +305,7 @@ test('bounds a collapsed preview by rendered rows even for one endless line', ()
   const text = plain(lines).join('\n')
   assert.match(text, /1 more line, ctrl\+o to expand/)
   // padding + header + at most ten preview rows + hint + padding
-  assert.ok(lines.length <= 14, `collapsed card grew to ${lines.length} rows`)
+  assert.ok(lines.length <= 8, `collapsed card grew to ${lines.length} rows`)
   for (const line of lines) assert.equal(visibleWidth(line), 60)
 
   const expanded = renderToolCard(tool({ resultText: long }), 60, i18n, theme, 2_000, true)

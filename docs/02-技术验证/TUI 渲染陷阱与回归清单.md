@@ -38,13 +38,13 @@
 ### 3.2 背景带要在内层 SGR 重置后重新开启
 
 - 卡片背景不是“设置一次就够”，行内 `\x1b[0m` 之后必须重新发背景开启序列。
-- 现成实现：`src/ui/tool-card-view.ts:312` 的 `bandRow()`；`bandOpen()`（`:302`）从状态画笔推导开启序列，`color=false` 时为空、行为不变。
+- 现成实现：`src/ui/tool-card-view.ts:315` 的 `bandRow()`；`bandOpen()`（`:305`）从状态画笔推导开启序列，`color=false` 时为空、行为不变。
 - 只要行内可能有第三方文本（工具输出、截断省略号），就必须用这个函数刷底，不要直接 `bgFn(line)`。
 
 ### 3.3 折叠的计量单位是“渲染行”
 
 - 用户看到的是终端行，不是数据行。折叠预算按渲染行算，按源行算会在长行上失效。
-- 现成实现：`collapsedPreview()`（`src/ui/tool-card-view.ts:284`），预算常量 `COLLAPSED_PREVIEW_LINES`（`:17`）。
+- 现成实现：`collapsedPreview()`（`src/ui/tool-card-view.ts:287`），预算常量 `COLLAPSED_PREVIEW_LINES`（`:20`）。
 - 展开态可以全量输出；折叠态必须能在任意输入下保持固定高度上限。
 
 ### 3.4 间距规则只给用户消息开例外
