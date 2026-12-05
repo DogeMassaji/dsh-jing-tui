@@ -172,8 +172,9 @@ export class ModelModal implements Component, Focusable {
           this.current.provider === row.provider &&
           this.current.model === row.model
         // One row per model: identity and description only. Context window and
-        // effort belong to the second step (or to the status bar).
-        const label = `${active ? '❯ ' : '  '}${row.provider}/${row.model}${isCurrent ? ` · ${this.options.i18n.t('modal.model.current')}` : ''} · ${row.name}`
+        // effort belong to the second step (or to the status bar); the current
+        // marker trails the entry in parentheses so it reads as a caption.
+        const label = `${active ? '❯ ' : '  '}${[`${row.provider}/${row.model}`, row.name].filter((piece) => piece.trim() !== '').join(' · ')}${isCurrent ? ` (${this.options.i18n.t('modal.model.current')})` : ''}`
         body.push(active ? this.options.theme.selected(fit(label, inner)) : fit(label, inner))
       }
       if (start > 0 || end < this.filtered.length) {

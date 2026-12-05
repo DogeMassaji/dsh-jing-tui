@@ -128,11 +128,11 @@ test('model modal filters, cycles reasoning effort and applies the selection', (
   assert.match(text, /p1\/m1/)
   // One row per model: identity, current marker and description; context and
   // effort moved to the second step.
-  assert.match(text, /❯ p1\/m1 · current · Model one/)
+  assert.match(text, /❯ p1\/m1 · Model one \(current\)/)
   assert.doesNotMatch(text, /ctx \d|effort (?:Low|High|default)/)
   assert.equal(text.split('\n').filter((line) => line.includes('Model three')).length, 1)
   const wide = modal.render(120).map((line) => line.replace(/\u001b\[[0-9;]*m/gu, '')).join('\n')
-  assert.match(wide, /❯ p1\/m1 · current · Model one/)
+  assert.match(wide, /❯ p1\/m1 · Model one \(current\)/)
   assert.match(wide, /   p2\/m3 · Model three/)
   for (const line of modal.render(120)) assert.ok(visibleWidth(line) <= 120)
 
@@ -177,7 +177,7 @@ test('Enter opens an effort step that preselects the effective effort', () => {
     onCancel: () => {},
   })
   const text = (): string => modal.render(120).map((line) => stripTerminalSequences(line)).join('\n')
-  assert.match(text(), /❯ p1\/m1 · current · Model one/)
+  assert.match(text(), /❯ p1\/m1 · Model one \(current\)/)
   modal.handleInput('\r')
   // The session's recorded effort wins over the model's declared default.
   assert.match(text(), /❯ High/)
