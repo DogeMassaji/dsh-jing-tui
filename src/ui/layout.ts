@@ -5,7 +5,6 @@ export interface LayoutParts {
   /** One-row `Working…` label above the editor; renders nothing while idle. */
   working: Component
   editor: Component
-  hintBar: Component
   statusBar: Component
 }
 
@@ -30,10 +29,10 @@ class DockModalHost extends Container {
 
 /**
  * Fullscreen layout: the transcript owns the remaining height, while the
- * composer keeps the working label, editor, hint line and two-row status bar at
- * natural height. A dock modal temporarily replaces the whole composer chrome
- * (label, editor, hint and status), so the keyboard has one visible owner, the
- * modal can use the dock's height, and the status bar never competes with it.
+ * composer keeps the working label, editor and two-row status bar at natural
+ * height. A dock modal temporarily replaces the whole composer chrome (label,
+ * editor and status), so the keyboard has one visible owner, the modal can use
+ * the dock's height, and the status bar never competes with it.
  */
 export class AppLayout extends VStack {
   private readonly modalHost: DockModalHost
@@ -68,13 +67,6 @@ export class AppLayout extends VStack {
         grow: 0,
         shrink: 1,
         minSize: 3,
-        visible: () => host.active === undefined,
-      },
-      {
-        component: parts.hintBar,
-        basis: 'auto',
-        grow: 0,
-        shrink: 0,
         visible: () => host.active === undefined,
       },
       {

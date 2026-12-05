@@ -28,7 +28,7 @@ test('english catalog contains the full v0.1.0-dev.1 UI surface', () => {
     'status.contextDetail',
     'status.unknown',
     'status.modelPending',
-    'hint.send',
+    'status.effort',
     'transcript.thinkingCollapsed',
     'tool.failed',
     'modal.approval.allowOnce',

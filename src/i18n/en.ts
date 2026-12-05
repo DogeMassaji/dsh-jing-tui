@@ -12,13 +12,6 @@ export const en = {
   'status.modelPending': 'next request',
   'status.working': 'Working…',
 
-  'hint.commands': '/ cmds',
-  'hint.newline': 'Ctrl+J newline',
-  'hint.stop': 'Ctrl+C stop',
-  'hint.send': 'Enter send',
-  'hint.thinking': 'Ctrl+T thinking',
-  'hint.tools': 'Ctrl+O tools',
-
   'transcript.thinkingCollapsed': 'Thinking...',
   'transcript.interrupted': 'interrupted',
   'transcript.notice': 'Notice',

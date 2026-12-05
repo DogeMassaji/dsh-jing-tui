@@ -4,7 +4,6 @@ import { stripTerminalSequences, visibleWidth, type Component } from '@earendil-
 import { I18n } from '../src/i18n/index.js'
 import { en } from '../src/i18n/en.js'
 import { createLayout } from '../src/ui/layout.js'
-import { HintBar, hintText } from '../src/ui/hint-bar.js'
 import { alignStatusRow, StatusBar, truncateHead } from '../src/ui/status-bar.js'
 import { createTheme } from '../src/ui/theme.js'
 import { WorkingLabel } from '../src/ui/working-label.js'
@@ -171,24 +170,11 @@ test('alignStatusRow caps the right at 55% then truncates the left', () => {
   }
 })
 
-test('hint bar is one localized line', () => {
-  const bar = new HintBar(i18n, theme)
-  const line = plain(bar.render(120)[0] ?? '')
-  assert.match(line, /\/ cmds/)
-  assert.match(line, /Ctrl\+J newline/)
-  assert.match(line, /Enter send/)
-
-  i18n.setCatalog({ ...en, 'hint.send': '发送' })
-  assert.match(hintText(i18n), /发送/)
-  i18n.setCatalog(en)
-})
-
 function createStatusLayout(working: Component = empty()): ReturnType<typeof createLayout> {
   return createLayout({
     transcript: text('TRANSCRIPT'),
     working,
     editor: text('EDITOR'),
-    hintBar: text('HINT'),
     statusBar: text('STATUS'),
   })
 }
@@ -197,13 +183,12 @@ function empty(): Component {
   return { render: () => [], invalidate: () => {} }
 }
 
-test('layout composes transcript, working label, editor, hint and status', () => {
+test('layout composes transcript, working label, editor and status', () => {
   const root = createStatusLayout(text('WORKING'))
   const rendered = root.render(60).map(plain).join('\n')
   assert.match(rendered, /TRANSCRIPT/)
   assert.match(rendered, /WORKING/)
   assert.match(rendered, /EDITOR/)
-  assert.match(rendered, /HINT/)
   assert.match(rendered, /STATUS/)
 })
 
@@ -222,7 +207,7 @@ test('working label claims one row above the editor only while a turn is active'
   assert.equal(editorRow, workingRow + 1)
 })
 
-test('a dock modal hides the editor, hint, working label and status bar', () => {
+test('a dock modal hides the editor, working label and status bar', () => {
   const working = new WorkingLabel(i18n, theme)
   working.setVisible(true)
   const layout = createStatusLayout(working)
@@ -238,13 +223,12 @@ test('a dock modal hides the editor, hint, working label and status bar', () => 
   const open = lines()
   const openText = open.join('\n')
   assert.match(openText, /dock modal/)
-  assert.doesNotMatch(openText, /EDITOR|HINT|STATUS|Working…/)
+  assert.doesNotMatch(openText, /EDITOR|STATUS|Working…/)
   assert.match(openText, /TRANSCRIPT/)
 
   layout.setModal(undefined)
   const closed = lines().join('\n')
   assert.match(closed, /EDITOR/)
-  assert.match(closed, /HINT/)
   assert.match(closed, /STATUS/)
   assert.match(closed, /Working…/)
   assert.doesNotMatch(closed, /dock modal/)

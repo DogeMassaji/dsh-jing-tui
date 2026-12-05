@@ -27,7 +27,6 @@ import { validateSessionTitle } from '../dsh/session-title.js'
 import type { I18n } from '../i18n/index.js'
 import { SlashCommandProvider, TuiAutocompleteProvider } from './autocomplete.js'
 import { EditorPane } from './editor-pane.js'
-import { HintBar } from './hint-bar.js'
 import { createLayout } from './layout.js'
 import { ApprovalModal, QuestionModal } from './modal.js'
 import { ModelModal } from './model-modal.js'
@@ -78,7 +77,6 @@ export class App {
   private readonly i18n: I18n
   private readonly theme: Theme
   private readonly transcriptView: TranscriptView
-  private readonly hintBar: HintBar
   private readonly statusBar: StatusBar
   private readonly workingLabel: WorkingLabel
   private readonly editor: EditorPane
@@ -117,7 +115,6 @@ export class App {
     this.currentCwd = options.runtime.cwd
 
     this.transcriptView = new TranscriptView(this.i18n, this.theme, this.clock)
-    this.hintBar = new HintBar(this.i18n, this.theme)
     this.statusBar = new StatusBar(this.i18n, this.theme, {
       workspace: workspaceLabel(this.currentCwd),
     })
@@ -157,7 +154,6 @@ export class App {
       transcript: this.transcriptView,
       working: this.workingLabel,
       editor: this.editor.component,
-      hintBar: this.hintBar,
       statusBar: this.statusBar,
     })
     this.removeInputListener = this.tui.addInputListener((data) => this.handleGlobalInput(data))
@@ -750,8 +746,8 @@ export class App {
   }
 
   /**
-   * Each picker row uses two lines. The modal replaces the editor and hint bar
-   * in the dock, so the budget must cover the worst-case frame (2 rows plus
+   * Each picker row uses two lines. The modal replaces the editor in the dock,
+   * so the budget must cover the worst-case frame (2 rows plus
    * search, scope, two blank lines, pager and hint = 8). A transient picker
    * must not crowd out the transcript, so the whole modal is also capped at
    * 60% of the terminal (8–24 rows) instead of filling the dock. Re-evaluated

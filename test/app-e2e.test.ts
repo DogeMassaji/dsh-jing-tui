@@ -74,7 +74,7 @@ test('app boots, streams, shows cards, resolves approval, cancels and restores t
   tui.renderNow(true)
   const boot = stripTerminalSequences(tui.getScreenLines().join('\n'))
   assert.match(boot, /dsh-jing-tui/)
-  assert.match(boot, /Ctrl\+J newline/)
+  assert.match(boot, /^─+$/m)
   assert.match(boot, /ctx --/)
 
   terminal.input('hello')
@@ -123,15 +123,15 @@ test('app boots, streams, shows cards, resolves approval, cancels and restores t
   tui.renderNow(true)
   const approvalScreen = stripTerminalSequences(tui.getScreenLines().join('\n'))
   assert.match(approvalScreen, /Confirmation needed/)
-  // The approval is a dock modal: it replaces the editor and hint bar instead
-  // of covering the transcript with an overlay.
-  assert.doesNotMatch(approvalScreen, /Ctrl\+J newline/)
+  // The approval is a dock modal: it replaces the editor instead of covering
+  // the transcript with an overlay.
+  assert.doesNotMatch(approvalScreen, /^─+$/m)
   terminal.input('\r')
   assert.equal(await approval, 'allowed-once')
   tui.renderNow(true)
   const afterApproval = stripTerminalSequences(tui.getScreenLines().join('\n'))
   assert.doesNotMatch(afterApproval, /Confirmation needed/)
-  assert.match(afterApproval, /Ctrl\+J newline/)
+  assert.match(afterApproval, /^─+$/m)
 
   agent.emitSession(turnStart(2_000))
   agent.status = 'running'
