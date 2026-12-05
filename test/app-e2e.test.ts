@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import test from 'node:test'
 import { stripTerminalSequences, TuiAltScreen } from '@earendil-works/pi-tui'
 import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
+import type { CommandRuntime } from '@deepseek-ai/dsh-commands'
 import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import type { ApprovalRequest } from '@deepseek-ai/dsh-user-approval'
+import type { AgentPresetsLike } from '../src/dsh/services.js'
 import { DshRuntime, type AgentRegistryLike } from '../src/dsh/runtime.js'
 import { I18n } from '../src/i18n/index.js'
 import { en } from '../src/i18n/en.js'
@@ -269,3 +274,77 @@ test('Ctrl+O expands tool output and collapses it again', async () => {
   assert.match(recollapsed, /ctrl\+o to expand/)
   await app.quit(0)
 })
+
+
+test('status bar reports permission, branch and composed preset, and follows /permission', async () => {
+  resetFixtureSeq()
+  const root = mkdtempSync(join(tmpdir(), 'jing-status-'))
+  mkdirSync(join(root, '.git'))
+  writeFileSync(join(root, '.git', 'HEAD'), 'ref: refs/heads/main\n')
+  try {
+    const terminal = new FakeTerminal()
+    terminal.columns = 120
+    const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+    const registry = new Registry()
+    const permission = { preset: 'workspace-write' }
+    const runtime = new DshRuntime({
+      agents: registry,
+      sessionQuery: fakeQuery(),
+      commands: fakePermissionCommands(permission),
+      permissionPresets: { current: () => permission.preset },
+      agentPresets: fakePresets(),
+      cwd: root,
+    })
+    const app = new App({
+      tui,
+      terminal,
+      runtime,
+      i18n: new I18n(en),
+      theme: createTheme('256color'),
+      onExit: () => {},
+    })
+    const screen = (): string => stripTerminalSequences(tui.getScreenLines().join('\n'))
+
+    await app.start()
+    tui.renderNow(true)
+    assert.match(screen(), /workspace-write/)
+    assert.match(screen(), /· main/)
+    assert.match(screen(), /effort -- · preset standard/)
+
+    terminal.input('/permission danger-full-access')
+    terminal.input('\r')
+    await tick()
+    tui.renderNow(true)
+    assert.match(screen(), /danger-full-access/)
+    assert.doesNotMatch(screen(), /workspace-write/)
+    await app.quit(0)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+function fakePresets(): AgentPresetsLike {
+  return {
+    available: true,
+    list: async () => [{ id: 'standard' }],
+    resolve: async () => ({ id: 'standard' }),
+    select: async () => 'standard',
+    mount: async () => undefined,
+    defaultId: async () => 'standard',
+    composedPreset: () => 'standard',
+    diagnostics: async () => [],
+  }
+}
+
+/** Minimal `/permission <preset>` runtime that applies the switch synchronously. */
+function fakePermissionCommands(state: { preset: string }): CommandRuntime {
+  return {
+    list: () => [{ name: 'permission', description: 'Switch the permission preset', input: { hint: '<preset>' } }],
+    execute: async (_agent: unknown, line: string) => {
+      const name = line.trim().split(/\s+/u)[1] ?? ''
+      if (name === '') return { commandId: 'c', result: { kind: 'success', text: `current preset ${state.preset}` } }
+      state.preset = name
+      return { commandId: 'c', result: { kind: 'success', text: `preset ${name}` } }
+    },
+  } as unknown as CommandRuntime
+}

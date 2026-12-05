@@ -13,6 +13,7 @@ import type { QuestionHost, QuestionPrompt } from '../dsh/question-broker.js'
 import { QuestionBroker } from '../dsh/question-broker.js'
 import { CommandController } from '../dsh/commands.js'
 import { mergeLocalEntries, type LocalTranscriptEntry } from '../dsh/transcript-fold.js'
+import { readGitBranch } from '../dsh/git-branch.js'
 import { DshRuntime } from '../dsh/runtime.js'
 import { SessionAdapter } from '../dsh/session-adapter.js'
 import type { StreamDraft } from '../dsh/stream-draft.js'
@@ -86,6 +87,7 @@ export class App {
   private readonly modelCatalog: ModelCatalog
   private readonly clock: () => number
   private currentCwd: string
+  private gitBranch: string | undefined
 
   private adapter: SessionAdapter | undefined
   private approvalBroker: ApprovalBroker | undefined
@@ -300,6 +302,7 @@ export class App {
       this.statusSnapshot = created.currentStatus
       this.lastTitle = created.state.title
       this.currentCwd = sessionCwd(prepared.agent, this.options.runtime.cwd)
+      this.gitBranch = readGitBranch(this.currentCwd)
       this.fileCompletion.setScope({ sessionId: created.sessionId, workspaceRoot: this.currentCwd })
       this.sessionBrowser?.setCwd(this.currentCwd)
       const presetWarning = this.options.runtime.takePresetWarning()
@@ -367,7 +370,12 @@ export class App {
     if (adapter === undefined) throw new Error('No live session')
     if (text.startsWith('/')) {
       const handled = await this.commands?.execute(text, new AbortController().signal)
-      if (handled === true) return
+      if (handled === true) {
+        // /permission, /preset and /model change what the status bar reports;
+        // their domain events may settle after this turn, so refresh once here.
+        this.refreshStatus()
+        return
+      }
     }
     adapter.send(text)
     this.refreshStatus()
@@ -563,10 +571,18 @@ export class App {
     const agent = this.adapter?.agent
     const selection = agent === undefined ? undefined : currentSelection(agent)
     const sessionName = this.transcriptState?.title
+    // Optional services: a deployment without permission presets or a preset
+    // registry still renders, with `--` in the affected field.
+    const permission =
+      agent === undefined ? undefined : attempt(() => this.options.runtime.permissionPresets?.current(agent.session))
+    const preset = agent === undefined ? undefined : attempt(() => this.options.runtime.agentPresets?.composedPreset?.(agent.ctx))
     return {
       workspace: workspaceLabel(this.currentCwd),
       ...(selection?.reasoningEffort === undefined ? {} : { effort: selection.reasoningEffort }),
       ...(sessionName === undefined ? {} : { sessionName }),
+      ...(this.gitBranch === undefined ? {} : { gitBranch: this.gitBranch }),
+      ...(permission === undefined ? {} : { permission }),
+      ...(preset === undefined ? {} : { preset }),
       ...(this.statusSnapshot === undefined ? {} : { snapshot: this.statusSnapshot }),
     }
   }
@@ -620,6 +636,7 @@ export class App {
       try {
         applyModelSelection(adapter.agent, selection)
         adapter.modelChanged(choice.model, running)
+        this.refreshStatus()
       } catch (error) {
         this.pushNotice('error', 'modal.model.applyFailed', { reason: errorMessage(error) })
       }
@@ -673,6 +690,7 @@ export class App {
       const snapshot = service.rename(adapter.session, title)
       const applied = snapshot?.title ?? title
       this.sessionBrowser?.applyTitle(adapter.sessionId, applied)
+      this.refreshStatus()
       this.pushNotice('info', 'notice.rename', { title: applied })
     } catch (error) {
       this.pushNotice('error', 'command.rename.failed', { reason: errorMessage(error) })
@@ -787,6 +805,15 @@ export class App {
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
+}
+
+/** Read an optional service; a broken or missing capability degrades to undefined. */
+function attempt<T>(read: () => T | undefined): T | undefined {
+  try {
+    return read()
+  } catch {
+    return undefined
+  }
 }
 
 /** Durable workspace of the active session, with the process cwd as fallback. */
