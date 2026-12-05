@@ -70,7 +70,7 @@ test('app boots, streams, shows cards, resolves approval, cancels and restores t
   const boot = stripTerminalSequences(tui.getScreenLines().join('\n'))
   assert.match(boot, /dsh-jing-tui/)
   assert.match(boot, /Ctrl\+J newline/)
-  assert.match(boot, /idle/)
+  assert.match(boot, /ctx --/)
 
   terminal.input('hello')
   terminal.input('\r')

@@ -5,7 +5,7 @@ import { I18n } from '../src/i18n/index.js'
 import { en } from '../src/i18n/en.js'
 import { createLayout } from '../src/ui/layout.js'
 import { HintBar, hintText } from '../src/ui/hint-bar.js'
-import { StatusBar } from '../src/ui/status-bar.js'
+import { alignStatusRow, StatusBar } from '../src/ui/status-bar.js'
 import { createTheme } from '../src/ui/theme.js'
 
 const i18n = new I18n(en)
@@ -19,37 +19,79 @@ function text(value: string): Component {
   }
 }
 
-test('status bar renders one left/right aligned line and no second row', () => {
+test('status bar renders environment, model, session and context rows', () => {
   const bar = new StatusBar(i18n, theme, {
-    appName: 'dsh-jing-tui',
     workspace: '~/workspace/dsh-jing-tui',
+    permission: 'danger-full-access',
+    gitBranch: 'main',
+    effort: 'high',
+    preset: 'standard',
+    sessionName: 'fix the login page',
     snapshot: {
       phase: 'running',
       elapsedMs: 3_000,
       model: 'deepseek-v3',
       contextPercent: 12,
+      contextTokens: 123_456,
+      contextWindow: 1_000_000,
     },
   })
-  const lines = bar.render(80)
-  assert.equal(lines.length, 1)
-  const line = plain(lines[0])
-  assert.equal(visibleWidth(lines[0]), 80)
-  assert.ok(line.startsWith('dsh-jing-tui · ~/workspace/dsh-jing-tui'))
-  assert.ok(line.endsWith('deepseek-v3 · ctx 12% · ● running 00:03'))
+  const lines = bar.render(120)
+  assert.equal(lines.length, 2)
+  const [first, second] = lines.map(plain)
+  assert.equal(visibleWidth(lines[0]), 120)
+  assert.equal(visibleWidth(lines[1]), 120)
+  assert.ok(first.startsWith('~/workspace/dsh-jing-tui · danger-full-access · main'))
+  assert.ok(first.endsWith('deepseek-v3 · effort high · preset standard'))
+  assert.ok(second.trimStart().startsWith('fix the login page · ctx 12% (123k/1M)'))
 })
 
-test('status bar degrades unknown context and stays bounded at 40 columns', () => {
+test('status bar stays bounded at 80 and 120 columns while truncating first', () => {
   const bar = new StatusBar(i18n, theme, {
-    appName: 'dsh-jing-tui',
-    workspace: '~/workspace/a-rather-long-workspace-name',
-    snapshot: { phase: 'idle', elapsedMs: 0 },
+    workspace: '~/workspace/a-rather-long-workspace-name/dsh-jing-tui',
+    permission: 'workspace-write',
+    gitBranch: 'feature/a-long-branch-name',
+    effort: 'high',
+    preset: 'standard',
+    sessionName: 'a session with a rather long title',
+    snapshot: { phase: 'idle', elapsedMs: 0, model: 'deepseek-v3', contextPercent: 12, contextTokens: 1_000, contextWindow: 1_000 },
   })
-  const lines = bar.render(60)
-  assert.equal(lines.length, 1)
-  assert.ok(visibleWidth(lines[0]) <= 60)
-  assert.match(plain(lines[0]), /ctx --/)
-  assert.match(plain(lines[0]), /idle/)
-  assert.match(plain(lines[0]), /model unknown/)
+  for (const width of [80, 120]) {
+    const lines = bar.render(width)
+    assert.equal(lines.length, 2)
+    for (const line of lines) assert.ok(visibleWidth(line) <= width)
+  }
+})
+
+test('status bar degrades every unknown field to a placeholder', () => {
+  const bar = new StatusBar(i18n, theme, { workspace: '~/w/x' })
+  const lines = bar.render(60).map(plain)
+  assert.equal(lines.length, 2)
+  assert.ok(lines[0]?.startsWith('~/w/x · -- · --'))
+  assert.ok(lines[0]?.endsWith('-- · effort -- · preset --'))
+  assert.ok(lines[1]?.endsWith('-- · ctx --'))
+})
+
+test('status bar emits no ANSI when colors are off', () => {
+  const plainTheme = createTheme('256color', false)
+  const bar = new StatusBar(i18n, plainTheme, {
+    workspace: '~/w/x',
+    permission: 'read-only',
+    gitBranch: 'main',
+    effort: 'low',
+    preset: 'minimal',
+    sessionName: 'session',
+    snapshot: { phase: 'idle', elapsedMs: 0, model: 'm', contextPercent: 1, contextTokens: 1, contextWindow: 2 },
+  })
+  for (const line of bar.render(100)) assert.doesNotMatch(line, /\u001b|\x1b/)
+})
+
+test('alignStatusRow right-aligns the right side and truncates the left first', () => {
+  assert.equal(alignStatusRow('left', 'right', 12), 'left   right')
+  assert.equal(alignStatusRow('', 'right', 8), '   right')
+  const wide = alignStatusRow('L'.repeat(30), 'R'.repeat(30), 40)
+  assert.equal(visibleWidth(wide), 40)
+  assert.ok(plain(wide).endsWith('…'))
 })
 
 test('hint bar is one localized line', () => {

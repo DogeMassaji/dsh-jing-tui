@@ -15,6 +15,25 @@ export function formatRelativeTime(timestamp: number, now: number, i18n: I18n): 
   return formatDate(timestamp)
 }
 
+/**
+ * Compact token count for the status bar and context detail, mirroring pi's
+ * footer thresholds: `999` → `999`, `1234` → `1.2k`, `49369` → `49k`,
+ * `1_000_000` → `1M`.
+ */
+export function formatTokenCount(count: number): string {
+  if (!Number.isFinite(count) || count < 0) return '0'
+  if (count < 1000) return String(Math.round(count))
+  if (count < 10_000) return `${stripZero(count / 1000)}k`
+  if (count < 1_000_000) return `${Math.round(count / 1000)}k`
+  if (count < 10_000_000) return `${stripZero(count / 1_000_000)}M`
+  return `${Math.round(count / 1_000_000)}M`
+}
+
+/** `1.0` → `1`, `1.5` unchanged: keeps the status bar three characters wide for round values. */
+function stripZero(value: number): string {
+  return value.toFixed(1).replace(/\.0$/u, '')
+}
+
 /** Local `YYYY-MM-DD HH:mm` without locale dependencies. */
 export function formatDate(timestamp: number): string {
   const date = new Date(timestamp)

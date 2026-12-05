@@ -5,16 +5,16 @@ import { en } from '../src/i18n/en.js'
 
 test('renders English messages and interpolates parameters', () => {
   const i18n = new I18n(en)
-  assert.equal(i18n.t('status.running', { time: '00:03' }), '● running 00:03')
+  assert.equal(i18n.t('status.working'), 'Working…')
   assert.equal(i18n.t('modal.resume.turns', { count: 4 }), '4 turns')
   assert.equal(i18n.t('transcript.thinkingCollapsed'), 'Thinking...')
 })
 
 test('swaps catalogs without changing call sites', () => {
   const i18n = new I18n(en)
-  i18n.setCatalog({ ...en, 'status.idle': '○ 待机' })
-  assert.equal(i18n.t('status.idle'), '○ 待机')
-  assert.equal(i18n.t('status.running', { time: '00:01' }), '● running 00:01')
+  i18n.setCatalog({ ...en, 'status.working': '处理中…' })
+  assert.equal(i18n.t('status.working'), '处理中…')
+  assert.equal(i18n.t('status.contextDetail', { percent: 12, tokens: '1.2k', window: '1M' }), 'ctx 12% (1.2k/1M)')
 })
 
 test('unknown keys remain visible instead of throwing', () => {
@@ -24,8 +24,9 @@ test('unknown keys remain visible instead of throwing', () => {
 
 test('english catalog contains the full v0.1.0-dev.1 UI surface', () => {
   const required = [
-    'status.running',
-    'status.context',
+    'status.working',
+    'status.contextDetail',
+    'status.unknown',
     'status.modelPending',
     'hint.send',
     'transcript.thinkingCollapsed',

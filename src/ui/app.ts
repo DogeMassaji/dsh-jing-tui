@@ -31,7 +31,7 @@ import { createLayout } from './layout.js'
 import { ApprovalModal, QuestionModal } from './modal.js'
 import { ModelModal } from './model-modal.js'
 import { ResumeModal } from './resume-modal.js'
-import { StatusBar } from './status-bar.js'
+import { StatusBar, type StatusBarData } from './status-bar.js'
 import type { Theme } from './theme.js'
 import { TranscriptView } from './transcript-view.js'
 
@@ -115,7 +115,6 @@ export class App {
     this.transcriptView = new TranscriptView(this.i18n, this.theme, this.clock)
     this.hintBar = new HintBar(this.i18n, this.theme)
     this.statusBar = new StatusBar(this.i18n, this.theme, {
-      appName: 'dsh-jing-tui',
       workspace: workspaceLabel(this.currentCwd),
     })
 
@@ -549,14 +548,27 @@ export class App {
 
   private refreshStatus(): void {
     const snapshot = this.statusSnapshot
-    this.statusBar.setData({
-      appName: 'dsh-jing-tui',
-      workspace: workspaceLabel(this.currentCwd),
-      ...(snapshot === undefined ? {} : { snapshot }),
-    })
+    this.statusBar.setData(this.statusData())
     this.tui.requestRender()
     if (snapshot?.phase === 'running') this.startStatusTimer()
     else this.stopStatusTimer()
+  }
+
+  /**
+   * Assemble the dock status from the live session. Services are read here, not
+   * in the renderer: the status bar stays a pure component. Missing values are
+   * omitted so it can show its own placeholder instead of inventing one.
+   */
+  private statusData(): StatusBarData {
+    const agent = this.adapter?.agent
+    const selection = agent === undefined ? undefined : currentSelection(agent)
+    const sessionName = this.transcriptState?.title
+    return {
+      workspace: workspaceLabel(this.currentCwd),
+      ...(selection?.reasoningEffort === undefined ? {} : { effort: selection.reasoningEffort }),
+      ...(sessionName === undefined ? {} : { sessionName }),
+      ...(this.statusSnapshot === undefined ? {} : { snapshot: this.statusSnapshot }),
+    }
   }
 
   private startStatusTimer(): void {
@@ -564,11 +576,7 @@ export class App {
     this.statusTimer = setInterval(() => {
       if (this.adapter === undefined) return
       this.statusSnapshot = this.adapter.currentStatus
-      this.statusBar.setData({
-        appName: 'dsh-jing-tui',
-        workspace: workspaceLabel(this.currentCwd),
-        ...(this.statusSnapshot === undefined ? {} : { snapshot: this.statusSnapshot }),
-      })
+      this.statusBar.setData(this.statusData())
       this.tui.requestRender()
     }, 1_000)
     this.statusTimer.unref?.()
