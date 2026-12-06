@@ -4,7 +4,6 @@ import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import type { CommandRuntime } from '@deepseek-ai/dsh-commands'
 import type { ContextPressureService } from './session-adapter.js'
-import { selectedAgentPreset } from './session-adapter.js'
 import type {
   AgentPresetsLike,
   LlmLike,
@@ -254,21 +253,40 @@ export class DshRuntime {
     const presets = this.agentPresets
     if (presets === undefined) return undefined
     const sessionQuery = this.sessionQuery
-    let recorded: string | undefined
-    if (sessionQuery !== undefined) {
-      try {
-        const snapshot = await sessionQuery.readSession(sessionId as SessionId)
-        recorded = selectedAgentPreset(snapshot.events)
-      } catch {
-        // A log that cannot be read still resumes with the default preset.
-      }
-    }
+    const recorded =
+      sessionQuery === undefined ? undefined : await this.recordedPreset(sessionQuery, sessionId)
     if (recorded !== undefined && await this.presetUsable(recorded)) return recorded
     const fallback = await this.defaultPresetId()
     if (recorded !== undefined && fallback !== undefined) {
       this.presetWarning ??= { key: 'notice.preset.fallback', params: { id: recorded, fallback } }
     }
     return fallback
+  }
+
+  /**
+   * Read the composed preset from one exact session cut without replaying the
+   * log into a new Session. The `agentPreset` projection starts at the header
+   * value and advances on every `agent-preset/selected`, so a session that
+   * never switched presets still resumes under the preset it was created with.
+   */
+  private async recordedPreset(
+    sessionQuery: SessionQueryEngine,
+    sessionId: string,
+  ): Promise<string | undefined> {
+    let observation
+    try {
+      observation = await sessionQuery.observeSession(sessionId as SessionId, { projectionMode: 'all' })
+    } catch {
+      // A log that cannot be read still resumes with the default preset.
+      return undefined
+    }
+    try {
+      const values = observation.projections?.values as Record<string, unknown> | undefined
+      const value = values?.['agentPreset']
+      return typeof value === 'string' && value !== '' ? value : undefined
+    } finally {
+      observation[Symbol.dispose]()
+    }
   }
 
   /** A recorded preset only resumes when it is still defined and composable. */

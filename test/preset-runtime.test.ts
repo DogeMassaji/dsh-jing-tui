@@ -92,17 +92,66 @@ class FakePresets implements AgentPresetsLike {
   }
 }
 
-function fakeQuery(events: readonly SessionEvent[]): SessionQueryEngine & { calls: string[] } {
-  const calls: string[] = []
-  return {
-    calls,
-    readSession: async (id: string) => {
-      calls.push(id)
-      return { session: { id }, inheritedEventCount: 0, events: [...events] }
+interface FakeQuery extends SessionQueryEngine {
+  readonly calls: string[]
+  readonly reads: number
+  readonly disposals: number
+}
+
+function fakeQuery(
+  events: readonly SessionEvent[],
+  options: { headerPreset?: string; fails?: boolean } = {},
+): FakeQuery {
+  const state = { calls: [] as string[], reads: 0, disposals: 0 }
+  const recorded = (): string | null => {
+    for (let index = events.length - 1; index >= 0; index -= 1) {
+      const event = events[index]
+      if (event?.type !== 'agent-preset/selected') continue
+      const value = (event.data as { agentPreset?: unknown }).agentPreset
+      if (typeof value === 'string' && value !== '') return value
+    }
+    return options.headerPreset ?? null
+  }
+  const query = {
+    get calls() {
+      return state.calls
     },
-    listSessions: async () => [],
-    readTitleSnapshots: async () => [],
-  } as unknown as SessionQueryEngine & { calls: string[] }
+    get reads() {
+      return state.reads
+    },
+    get disposals() {
+      return state.disposals
+    },
+    async observeSession(id: string) {
+      state.calls.push(id)
+      if (options.fails === true) throw new Error('log unavailable')
+      return {
+        source: 'live',
+        header: { id },
+        inheritedEventCount: 0,
+        events: [...events],
+        cursor: events.at(-1)?.seq ?? -1,
+        projections: { asOfSeq: 0, values: { agentPreset: recorded() } },
+        retain() {
+          return this
+        },
+        [Symbol.dispose]: () => {
+          state.disposals += 1
+        },
+      }
+    },
+    async readSession(): Promise<never> {
+      state.reads += 1
+      throw new Error('the preset path must not read the whole log')
+    },
+    async listSessions() {
+      return []
+    },
+    async readTitleSnapshots() {
+      return []
+    },
+  }
+  return query as unknown as FakeQuery
 }
 
 function event(seq: number, type: string, data: Record<string, unknown>): SessionEvent {
@@ -148,6 +197,8 @@ test('resume mounts the preset recorded by the session log', async () => {
 
   await runtime.open('saved-session')
   assert.deepEqual(query.calls, ['saved-session'])
+  assert.equal(query.reads, 0)
+  assert.equal(query.disposals, 1)
   const options = agents.resumed[0]
   assert.equal(typeof options?.setup, 'function')
   await options?.setup?.({} as never, fakeAgent('saved-session'))
@@ -165,19 +216,30 @@ test('resume falls back to the default when the log records no selection', async
   assert.deepEqual(presets.mounts.map((mount) => mount.id), ['standard'])
 })
 
+test('resume uses the header preset when the log records no selection', async () => {
+  const agents = new FakeAgents()
+  const presets = new FakePresets([{ id: 'standard' }, { id: 'minimal' }])
+  const query = fakeQuery([event(0, 'user/message', {})], { headerPreset: 'minimal' })
+  const runtime = new DshRuntime({ agents, sessionQuery: query, agentPresets: presets })
+
+  await runtime.open('saved-session')
+  await agents.resumed[0]?.setup?.({} as never, fakeAgent('saved-session'))
+  assert.deepEqual(presets.mounts.map((mount) => mount.id), ['minimal'])
+  assert.equal(query.reads, 0)
+  assert.equal(query.disposals, 1)
+})
+
 test('resume with an unreadable log still uses the default preset', async () => {
   const agents = new FakeAgents()
   const presets = new FakePresets([{ id: 'standard' }])
-  const query = {
-    readSession: async () => {
-      throw new Error('log unavailable')
-    },
-  } as unknown as SessionQueryEngine
+  const query = fakeQuery([], { fails: true })
   const runtime = new DshRuntime({ agents, sessionQuery: query, agentPresets: presets })
 
   await runtime.open('saved-session')
   await agents.resumed[0]?.setup?.({} as never, fakeAgent('saved-session'))
   assert.deepEqual(presets.mounts.map((mount) => mount.id), ['standard'])
+  assert.equal(query.reads, 0)
+  assert.equal(query.disposals, 0)
 })
 
 test('a failing default resolution leaves the agent options untouched and warns once', async () => {
