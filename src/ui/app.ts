@@ -753,7 +753,7 @@ export class App {
     const title = validation.title
     const service = this.options.runtime.sessionTitle
     const adapter = this.adapter
-    if (service === undefined || adapter === undefined) {
+    if (service === undefined || service.available?.() === false || adapter === undefined) {
       this.pushNotice('warn', 'error.sessionTitle')
       return
     }

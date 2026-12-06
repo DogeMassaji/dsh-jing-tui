@@ -3,7 +3,11 @@ import test from 'node:test'
 import { stripTerminalSequences, TuiAltScreen } from '@earendil-works/pi-tui'
 import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
 import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
-import type { WorkspaceFilesLike, SessionProjectionCacheLike } from '../src/dsh/services.js'
+import type {
+  SessionProjectionCacheLike,
+  SessionTitleLike,
+  WorkspaceFilesLike,
+} from '../src/dsh/services.js'
 import { DshRuntime, type AgentRegistryLike } from '../src/dsh/runtime.js'
 import { I18n } from '../src/i18n/index.js'
 import { en } from '../src/i18n/en.js'
@@ -155,6 +159,7 @@ async function harness(
   rows: number,
   extraSessions = 0,
   events: Record<string, unknown[]> = {},
+  options: { titleService?: SessionTitleLike | null } = {},
 ): Promise<Harness> {
   const terminal = new FakeTerminal()
   terminal.columns = columns
@@ -172,6 +177,15 @@ async function harness(
   ])
   for (const [id, list] of Object.entries(events)) query.events.set(id, list)
   const renamed: Array<{ session: unknown; title: string }> = []
+  const titleService =
+    options.titleService === null
+      ? undefined
+      : (options.titleService ?? {
+          rename: (session: unknown, title: string) => {
+            renamed.push({ session, title })
+            return { title }
+          },
+        })
   const runtime = new DshRuntime({
     agents: registry,
     sessionQuery: query,
@@ -188,12 +202,7 @@ async function harness(
         reasoning: { efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }], defaultEffort: 'low' },
       }),
     },
-    sessionTitle: {
-      rename: (session: unknown, title: string) => {
-        renamed.push({ session, title })
-        return { title }
-      },
-    },
+    ...(titleService === undefined ? {} : { sessionTitle: titleService }),
     cwd: '/tmp/project',
   })
   const app = new App({
@@ -292,6 +301,25 @@ test('/model applies a selection, /rename calls the title service, /resume switc
   await tick(50)
   assert.deepEqual(registry.resumed, ['older'])
   await app.quit(0)
+})
+
+test('rename degrades to the unavailable notice while the title service is missing or not ready', async () => {
+  const variants: Array<SessionTitleLike | null> = [
+    null,
+    { available: () => false, rename: () => ({ title: 'should not be used' }) },
+  ]
+  for (const titleService of variants) {
+    const { app, terminal, screen } = await harness(120, 40, 0, {}, { titleService })
+
+    terminal.input('/rename New title')
+    terminal.input('\r')
+    await tick(50)
+
+    // The lazy probe keeps the documented degradation: a warn notice instead
+    // of a rename failure with an internal error string.
+    assert.match(screen(), /Session titles are unavailable; rename is disabled\./)
+    await app.quit(0)
+  }
 })
 
 test('switching repaints incrementally and leaves no stale transcript rows', async () => {

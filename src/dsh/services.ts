@@ -141,8 +141,11 @@ export interface ProjectionSnapshotLike {
  * Persisted projection cache capability (`ctx.sessionProjectionCache`).
  *
  * The concrete package is composed by `dsh-base` but is not a dependency of
- * this package, so the TUI only relies on the two zero-I/O listing reads. A
- * missing service degrades to header-only rows instead of a failed picker.
+ * this package, so the TUI only relies on the two zero-I/O listing reads. The
+ * service opens its storage domain asynchronously and can become injectable
+ * after the plugin starts, so callers may hold a probe that re-reads it per
+ * call. A missing service degrades to header-only rows instead of a failed
+ * picker.
  */
 export interface SessionProjectionCacheLike {
   /**
@@ -157,6 +160,13 @@ export interface SessionProjectionCacheLike {
 
 /** Log-backed session title service. */
 export interface SessionTitleLike {
+  /**
+   * Whether the underlying host service is injectable right now. A lazy probe
+   * reports `false` while the real service finishes its async init; the UI
+   * uses it to keep the "titles unavailable" degradation instead of failing a
+   * rename that could never reach the host.
+   */
+  available?(): boolean
   rename(session: unknown, title: string): { title: string } | undefined
 }
 

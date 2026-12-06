@@ -85,6 +85,77 @@ export function permissionPresetsProbe(ctx: Context): PermissionPresetsLike {
   }
 }
 
+/**
+ * Lazily forward the host projection cache to the TUI.
+ *
+ * The cache opens its storage domain asynchronously, so it can become
+ * injectable after this row starts. Re-reading it per call keeps the zero-I/O
+ * listing read exact: before the service arrives the picker only loses a
+ * title, and from then on every row is named.
+ */
+export function projectionCacheProbe(ctx: Context): SessionProjectionCacheLike {
+  const service = (): SessionProjectionCacheLike | undefined =>
+    ctx.get('sessionProjectionCache') as SessionProjectionCacheLike | undefined
+  return {
+    cachedSnapshot: (header) => service()?.cachedSnapshot(header),
+    cachedPredecessorTitle: (header) => service()?.cachedPredecessorTitle(header),
+  }
+}
+
+/**
+ * Lazily forward the host title service so `/rename` still works when the
+ * service finishes its own async init after this row starts.
+ *
+ * `available()` keeps the UI's "titles unavailable" degradation while the
+ * service is missing; `rename` still throws if it disappears between that
+ * check and the call, because a silent success would be a lie.
+ */
+export function sessionTitleProbe(ctx: Context): SessionTitleLike {
+  const service = (): SessionTitleLike | undefined =>
+    ctx.get('sessionTitle') as SessionTitleLike | undefined
+  return {
+    available: () => service() !== undefined,
+    rename: (session, title) => {
+      const live = service()
+      if (live === undefined) throw new Error('session title service is not available yet')
+      return live.rename(session, title)
+    },
+  }
+}
+
+/**
+ * Collect the host services the TUI consumes.
+ *
+ * `agents` is guaranteed by the readiness gate in `src/index.ts` (`apply`
+ * waits for `agents` + `agentLoop` before calling {@link startPlugin}).
+ * Optional capabilities are copied only when present, except the ones that
+ * finish an asynchronous init after this row starts: those go through probes
+ * so a late arrival still reaches the UI instead of being frozen as absent.
+ */
+export function runtimeServices(ctx: Context, cwd: string): RuntimeServices {
+  return {
+    agents: ctx.agents,
+    ...(ctx.get('sessionQuery') === undefined ? {} : { sessionQuery: ctx.get('sessionQuery') }),
+    ...(ctx.get('commands') === undefined ? {} : { commands: ctx.get('commands') }),
+    ...(ctx.get('tools') === undefined ? {} : { tools: ctx.get('tools') }),
+    ...(ctx.get('tokenMeter') === undefined ? {} : { tokenMeter: ctx.get('tokenMeter') }),
+    ...(ctx.get('agentDefaultModel') === undefined
+      ? {}
+      : { agentDefaultModel: ctx.get('agentDefaultModel') as AgentDefaultModelService }),
+    ...(ctx.get('workspaceFiles') === undefined
+      ? {}
+      : { workspaceFiles: ctx.get('workspaceFiles') as WorkspaceFilesLike }),
+    sessionTitle: sessionTitleProbe(ctx),
+    sessionProjectionCache: projectionCacheProbe(ctx),
+    ...(ctx.get('llm') === undefined ? {} : { llm: ctx.get('llm') as LlmLike }),
+    ...(ctx.get('jingTuiAgentPresets') === undefined
+      ? {}
+      : { agentPresets: ctx.get('jingTuiAgentPresets') as AgentPresetsLike }),
+    permissionPresets: permissionPresetsProbe(ctx),
+    cwd,
+  }
+}
+
 class Lifecycle {
   private readonly ctx: Context
   private readonly config: Config | undefined
@@ -110,31 +181,7 @@ class Lifecycle {
     const tui = new TuiAltScreen(terminal)
     this.tui = tui
 
-    const services: RuntimeServices = {
-      agents: this.ctx.agents,
-      ...(this.ctx.get('sessionQuery') === undefined ? {} : { sessionQuery: this.ctx.get('sessionQuery') }),
-      ...(this.ctx.get('commands') === undefined ? {} : { commands: this.ctx.get('commands') }),
-      ...(this.ctx.get('tools') === undefined ? {} : { tools: this.ctx.get('tools') }),
-      ...(this.ctx.get('tokenMeter') === undefined ? {} : { tokenMeter: this.ctx.get('tokenMeter') }),
-      ...(this.ctx.get('agentDefaultModel') === undefined
-        ? {}
-        : { agentDefaultModel: this.ctx.get('agentDefaultModel') as AgentDefaultModelService }),
-      ...(this.ctx.get('workspaceFiles') === undefined
-        ? {}
-        : { workspaceFiles: this.ctx.get('workspaceFiles') as WorkspaceFilesLike }),
-      ...(this.ctx.get('sessionTitle') === undefined
-        ? {}
-        : { sessionTitle: this.ctx.get('sessionTitle') as SessionTitleLike }),
-      ...(this.ctx.get('sessionProjectionCache') === undefined
-        ? {}
-        : { sessionProjectionCache: this.ctx.get('sessionProjectionCache') as SessionProjectionCacheLike }),
-      ...(this.ctx.get('llm') === undefined ? {} : { llm: this.ctx.get('llm') as LlmLike }),
-      ...(this.ctx.get('jingTuiAgentPresets') === undefined
-        ? {}
-        : { agentPresets: this.ctx.get('jingTuiAgentPresets') as AgentPresetsLike }),
-      permissionPresets: permissionPresetsProbe(this.ctx),
-      cwd: this.config?.cwd ?? process.cwd(),
-    }
+    const services = runtimeServices(this.ctx, this.config?.cwd ?? process.cwd())
     const runtime = new DshRuntime(services)
     const app = new App({
       tui,
