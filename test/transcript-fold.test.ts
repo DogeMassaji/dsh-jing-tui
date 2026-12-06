@@ -96,6 +96,27 @@ test('turn start/end records duration and cancels running tools on abort', () =>
   const entry = state.entries.find((item) => item.kind === 'tool')
   assert.ok(entry !== undefined)
   if (entry.kind === 'tool') assert.equal(entry.tool.status, 'cancelled')
+  const turn = state.entries.at(-1)
+  assert.equal(turn?.kind, 'turn')
+  if (turn?.kind === 'turn') {
+    assert.equal(turn.outcome, 'stopped')
+    assert.equal(turn.durationMs, undefined)
+  }
+  assert.ok(!state.entries.some((item) => item.kind === 'notice' && item.messageKey === 'notice.turnInterrupted'))
+})
+
+test('a failed turn keeps its reason notice and ends with a failed footer', () => {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, turnStart(1_000))
+  state = applySessionEvent(state, assistantMessage('partial'))
+  state = applySessionEvent(state, turnEnd('error', 3_000))
+
+  const turn = state.entries.at(-1)
+  assert.equal(turn?.kind, 'turn')
+  if (turn?.kind === 'turn') assert.equal(turn.outcome, 'failed')
+  const notice = state.entries.find((item) => item.kind === 'notice' && item.messageKey === 'notice.turnError')
+  assert.ok(notice !== undefined)
 })
 
 test('uses presenter resolvers and falls back when absent', () => {
@@ -134,6 +155,12 @@ test('settles running tool cards on non-aborted turn ends', () => {
   const entry = state.entries.find((item) => item.kind === 'tool')
   assert.ok(entry !== undefined)
   if (entry.kind === 'tool') assert.equal(entry.tool.status, 'failed')
+  const turn = state.entries.at(-1)
+  assert.equal(turn?.kind, 'turn')
+  if (turn?.kind === 'turn') {
+    assert.equal(turn.outcome, 'completed')
+    assert.equal(turn.durationMs, 1_000)
+  }
 })
 
 test('folds todo/write snapshots last-write-wins', () => {
@@ -167,6 +194,8 @@ function label(entry: TranscriptEntry): string {
       return `assistant:${entry.text}`
     case 'tool':
       return `tool:${entry.tool.callId}`
+    case 'turn':
+      return `turn:${entry.outcome}`
   }
 }
 

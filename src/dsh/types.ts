@@ -16,6 +16,9 @@ import type {} from '@deepseek-ai/dsh-commands'
 
 export type ToolStatus = 'running' | 'ok' | 'failed' | 'rejected' | 'cancelled'
 
+/** How a settled turn is summarized in the transcript footer. */
+export type TurnOutcome = 'completed' | 'stopped' | 'failed'
+
 export type TodoStatus = 'pending' | 'in_progress' | 'completed'
 
 export interface TodoItem {
@@ -48,6 +51,14 @@ export type TranscriptEntry =
       interrupted: boolean
     }
   | { kind: 'tool'; key: string; seq: number; tool: ToolCardData }
+  | {
+      kind: 'turn'
+      key: string
+      seq: number
+      outcome: TurnOutcome
+      /** Present only for completed turns whose start event was folded. */
+      durationMs?: number
+    }
   | {
       kind: 'notice'
       key: string

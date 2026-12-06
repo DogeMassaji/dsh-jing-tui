@@ -9,7 +9,16 @@ import { en } from '../src/i18n/en.js'
 import { renderAssistantBlock, renderUserEntry, type CachedMarkdown } from '../src/ui/message-view.js'
 import { TranscriptView } from '../src/ui/transcript-view.js'
 import { createTheme } from '../src/ui/theme.js'
-import { assistantMessage, event, resetFixtureSeq, toolCall, toolResult, userMessage } from './fixtures/events.js'
+import {
+  assistantMessage,
+  event,
+  resetFixtureSeq,
+  toolCall,
+  toolResult,
+  turnEnd,
+  turnStart,
+  userMessage,
+} from './fixtures/events.js'
 
 const i18n = new I18n(en)
 const theme = createTheme('256color')
@@ -446,4 +455,33 @@ test('an empty banner view keeps its banner when the first entry arrives', () =>
   assert.equal(lines[0]?.trim(), 'dsh-jing-tui v9.9.9 · DSH --')
   assert.equal(lines.filter((line) => line.includes('dsh-jing-tui v9.9.9')).length, 1)
   assert.ok(lines.findIndex((line) => line.includes('first answer')) > 1)
+})
+
+test('renders the turn footer with duration and outcome, width-bounded', () => {
+  resetFixtureSeq()
+  let completed = emptyTranscriptState()
+  completed = applySessionEvent(completed, userMessage('ship it'))
+  completed = applySessionEvent(completed, turnStart(1_000))
+  completed = applySessionEvent(completed, turnEnd('completed', 36_000))
+  const view = new TranscriptView(i18n, theme)
+  view.setState(completed, undefined)
+  const text = plain(view.render(80)).join('\n')
+  assert.match(text, /Completed in 35s/)
+  for (const width of [20, 80, 120]) {
+    for (const line of view.render(width)) assert.ok(visibleWidth(line) <= width)
+  }
+
+  let stopped = emptyTranscriptState()
+  stopped = applySessionEvent(stopped, turnStart(1_000))
+  stopped = applySessionEvent(stopped, turnEnd('aborted', 2_000))
+  view.setState(stopped, undefined)
+  assert.match(plain(view.render(80)).join('\n'), /Stopped/)
+
+  let failed = emptyTranscriptState()
+  failed = applySessionEvent(failed, turnStart(1_000))
+  failed = applySessionEvent(failed, turnEnd('error', 2_000))
+  view.setState(failed, undefined)
+  const failedText = plain(view.render(80)).join('\n')
+  assert.match(failedText, /Failed/)
+  assert.match(failedText, /Turn failed: boom/)
 })

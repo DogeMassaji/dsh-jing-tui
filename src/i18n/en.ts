@@ -19,6 +19,10 @@ export const en = {
   'transcript.interrupted': 'interrupted',
   'transcript.notice': 'Notice',
   'transcript.error': 'Error',
+  'transcript.turnCompleted': 'Completed in {duration}',
+  'transcript.turnCompletedPlain': 'Completed',
+  'transcript.turnStopped': 'Stopped',
+  'transcript.turnFailed': 'Failed',
 
   'notice.attempt': 'Assistant attempt ended without a visible message.',
   'notice.compaction': 'Session compacted.',

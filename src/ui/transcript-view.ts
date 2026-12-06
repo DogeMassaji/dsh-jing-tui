@@ -3,7 +3,7 @@ import type { I18n } from '../i18n/index.js'
 import type { StreamDraft } from '../dsh/stream-draft.js'
 import { hasVisibleDraft } from '../dsh/stream-draft.js'
 import type { TranscriptEntry, TranscriptState } from '../dsh/types.js'
-import { renderAssistantBlock, renderNoticeEntry, renderUserEntry, type CachedMarkdown } from './message-view.js'
+import { renderAssistantBlock, renderNoticeEntry, renderTurnEntry, renderUserEntry, type CachedMarkdown } from './message-view.js'
 import { renderToolCard } from './tool-card-view.js'
 import { sanitizeLines } from './sanitize.js'
 import { renderStartupBanner, type StartupBannerData } from './startup-banner.js'
@@ -279,6 +279,8 @@ export class TranscriptView implements Component {
       })
     } else if (entry.kind === 'tool') {
       lines = renderToolCard(entry.tool, width, this.i18n, this.theme, this.now(), this.toolsExpanded)
+    } else if (entry.kind === 'turn') {
+      lines = renderTurnEntry(entry, width, this.i18n, this.theme)
     } else {
       lines = renderNoticeEntry(entry, width, this.i18n, this.theme)
     }

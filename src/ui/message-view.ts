@@ -1,6 +1,7 @@
-import { Markdown, wrapTextWithAnsi } from '@earendil-works/pi-tui'
+import { Markdown, truncateToWidth, wrapTextWithAnsi } from '@earendil-works/pi-tui'
 import type { I18n } from '../i18n/index.js'
 import type { TranscriptEntry } from '../dsh/types.js'
+import { formatDuration } from '../dsh/messages.js'
 import { sanitizeLine } from './sanitize.js'
 import type { Theme } from './theme.js'
 
@@ -48,6 +49,28 @@ export function renderUserEntry(
     new Markdown(text, 1, 1, theme.markdown, { color: theme.text, bgColor: theme.userBg }, { renderLatex: false }),
   )
   return [...component.render(width)]
+}
+
+/**
+ * The one-line footer that closes a turn: a muted, read-only status row. A
+ * completed turn carries its duration; stopped/failed turns only carry the
+ * outcome so the line stays short.
+ */
+export function renderTurnEntry(
+  entry: Extract<TranscriptEntry, { kind: 'turn' }>,
+  width: number,
+  i18n: I18n,
+  theme: Theme,
+): string[] {
+  const text =
+    entry.outcome === 'stopped'
+      ? i18n.t('transcript.turnStopped')
+      : entry.outcome === 'failed'
+        ? i18n.t('transcript.turnFailed')
+        : entry.durationMs === undefined
+          ? i18n.t('transcript.turnCompletedPlain')
+          : i18n.t('transcript.turnCompleted', { duration: formatDuration(entry.durationMs) })
+  return [truncateToWidth(` ${theme.muted(text)}`, Math.max(1, width), '…')]
 }
 
 export function renderNoticeEntry(

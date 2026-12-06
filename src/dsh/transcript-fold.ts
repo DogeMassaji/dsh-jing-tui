@@ -202,7 +202,9 @@ function foldOne(state: TranscriptState, event: SessionEvent, resolvers: ToolRes
       }
 
       case 'turn/end': {
-        if (turnStartedAt !== undefined) lastTurnDurationMs = Math.max(0, event.time - turnStartedAt)
+        const durationMs =
+          turnStartedAt === undefined ? undefined : Math.max(0, event.time - turnStartedAt)
+        if (durationMs !== undefined) lastTurnDurationMs = durationMs
         turnStartedAt = undefined
         const cancelled =
           event.data.reason.kind === 'aborted' || event.data.reason.kind === 'interrupted'
@@ -215,12 +217,19 @@ function foldOne(state: TranscriptState, event: SessionEvent, resolvers: ToolRes
             }
           }
         }
-        if (event.data.reason.kind === 'aborted') {
-          entries.push(notice(event.seq, 'warn', 'notice.turnInterrupted'))
-        } else if (event.data.reason.kind === 'error') {
+        const outcome =
+          cancelled ? 'stopped' : event.data.reason.kind === 'error' ? 'failed' : 'completed'
+        if (event.data.reason.kind === 'error') {
           const reason = event.data.reason.error.message
           entries.push(notice(event.seq, 'error', 'notice.turnError', { reason }))
         }
+        entries.push({
+          kind: 'turn',
+          key: `turn:${event.seq}`,
+          seq: event.seq,
+          outcome,
+          ...(outcome === 'completed' && durationMs !== undefined ? { durationMs } : {}),
+        })
         break
       }
 
