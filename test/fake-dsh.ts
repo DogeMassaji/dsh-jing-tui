@@ -111,21 +111,29 @@ export class FakeSessionQuery {
   readonly calls: string[] = []
   readonly disposals: string[] = []
   readonly reads: string[] = []
+  readonly projectionModes: Array<string | undefined> = []
   readonly pending = new Map<string, (events: SessionEvent[]) => void>()
   /** When set, `observeSession` rejects instead of resolving a cut. */
   fail: Error | undefined
+  /** When set, reading the cut's events throws (lazy materialization failure). */
+  eventsError: Error | undefined
 
-  observeSession(id: string): Promise<unknown> {
+  observeSession(id: string, options?: { projectionMode?: string }): Promise<unknown> {
     this.calls.push(id)
+    this.projectionModes.push(options?.projectionMode)
     if (this.fail !== undefined) return Promise.reject(this.fail)
     return new Promise((resolve) => {
       this.pending.set(id, (events) => {
+        const owner = this
         const disposals = this.disposals
         const observation = {
           source: 'live',
           header: { id },
           inheritedEventCount: 0,
-          events: [...events],
+          get events(): readonly SessionEvent[] {
+            if (owner.eventsError !== undefined) throw owner.eventsError
+            return [...events]
+          },
           cursor: events.at(-1)?.seq ?? -1,
           retain() {
             return observation

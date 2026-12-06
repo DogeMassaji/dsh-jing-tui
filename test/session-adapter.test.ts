@@ -24,7 +24,7 @@ function createAdapter(agent: FakeAgent, query?: FakeSessionQuery, interactions?
   return { adapter, calls }
 }
 
-test('subscribes before reading the snapshot and replays the gap', async () => {
+test('subscribes before taking the live cut and replays the gap', async () => {
   resetFixtureSeq()
   const agent = new FakeAgent()
   const query = new FakeSessionQuery()
@@ -51,9 +51,28 @@ test('hydrates from the live observation, releases it and never reads the log', 
   await loading
 
   assert.deepEqual(query.calls, ['session-test'])
+  assert.deepEqual(query.projectionModes, ['none'])
   assert.deepEqual(query.disposals, ['session-test'])
   assert.deepEqual(query.reads, [])
   assert.equal(adapter.state.entries[0]?.kind, 'user')
+})
+
+test('surfaces a lazily failing cut as a session error and releases the lease', async () => {
+  const agent = new FakeAgent()
+  const query = new FakeSessionQuery()
+  query.eventsError = new Error('cut unavailable')
+  const { adapter } = createAdapter(agent, query)
+  const loading = adapter.load()
+  query.pending.get('session-test')?.([])
+  await loading
+
+  const notice = adapter.state.entries.find((entry) => entry.kind === 'notice')
+  assert.ok(notice !== undefined)
+  if (notice.kind === 'notice') {
+    assert.equal(notice.messageKey, 'error.session')
+    assert.equal(notice.params?.reason, 'cut unavailable')
+  }
+  assert.deepEqual(query.disposals, ['session-test'])
 })
 
 test('surfaces an observation failure as a session error and stays usable', async () => {

@@ -617,7 +617,7 @@ test('startup banner shows once and survives /new', async () => {
   await app.quit(0)
 })
 
-test('the startup banner adds no session events and reads the same durable log', async () => {
+test('the startup banner adds no session events and observes the same live cut', async () => {
   resetFixtureSeq()
   const events = [userMessage('history'), assistantMessage('old answer')]
 
@@ -625,10 +625,10 @@ test('the startup banner adds no session events and reads the same durable log',
     const terminal = new FakeTerminal()
     const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
     const registry = new Registry()
-    const reads: string[][] = []
+    const observations: string[][] = []
     const query = {
       observeSession: async (id: string) => {
-        reads.push(events.map((event) => event.type))
+        observations.push(events.map((event) => event.type))
         return liveObservation(id, events)
       },
       listSessions: async () => [],
@@ -650,7 +650,7 @@ test('the startup banner adds no session events and reads the same durable log',
     const screen = stripTerminalSequences(tui.getScreenLines().join('\n'))
     const followups = registry.agent?.followups.length ?? -1
     await app.quit(0)
-    return { reads, followups, screen }
+    return { observations, followups, screen }
   }
 
   const withoutBanner = await boot(false)
@@ -658,8 +658,8 @@ test('the startup banner adds no session events and reads the same durable log',
 
   // Banners are view-only: both boots observe the same live cut exactly once
   // and never send a message to the agent on their own.
-  assert.deepEqual(withBanner.reads, withoutBanner.reads)
-  assert.equal(withBanner.reads.length, 1)
+  assert.deepEqual(withBanner.observations, withoutBanner.observations)
+  assert.equal(withBanner.observations.length, 1)
   assert.equal(withoutBanner.followups, 0)
   assert.equal(withBanner.followups, 0)
   assert.match(withoutBanner.screen, /history/u)

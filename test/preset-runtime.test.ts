@@ -96,13 +96,19 @@ interface FakeQuery extends SessionQueryEngine {
   readonly calls: string[]
   readonly reads: number
   readonly disposals: number
+  readonly modes: Array<string | undefined>
 }
 
 function fakeQuery(
   events: readonly SessionEvent[],
-  options: { headerPreset?: string; fails?: boolean } = {},
+  config: { headerPreset?: string; fails?: boolean } = {},
 ): FakeQuery {
-  const state = { calls: [] as string[], reads: 0, disposals: 0 }
+  const state = {
+    calls: [] as string[],
+    reads: 0,
+    disposals: 0,
+    modes: [] as Array<string | undefined>,
+  }
   const recorded = (): string | null => {
     for (let index = events.length - 1; index >= 0; index -= 1) {
       const event = events[index]
@@ -110,7 +116,7 @@ function fakeQuery(
       const value = (event.data as { agentPreset?: unknown }).agentPreset
       if (typeof value === 'string' && value !== '') return value
     }
-    return options.headerPreset ?? null
+    return config.headerPreset ?? null
   }
   const query = {
     get calls() {
@@ -122,9 +128,13 @@ function fakeQuery(
     get disposals() {
       return state.disposals
     },
-    async observeSession(id: string) {
+    get modes() {
+      return state.modes
+    },
+    async observeSession(id: string, options?: { projectionMode?: string }) {
       state.calls.push(id)
-      if (options.fails === true) throw new Error('log unavailable')
+      state.modes.push(options?.projectionMode)
+      if (config.fails === true) throw new Error('log unavailable')
       return {
         source: 'live',
         header: { id },
@@ -197,6 +207,7 @@ test('resume mounts the preset recorded by the session log', async () => {
 
   await runtime.open('saved-session')
   assert.deepEqual(query.calls, ['saved-session'])
+  assert.deepEqual(query.modes, ['all'])
   assert.equal(query.reads, 0)
   assert.equal(query.disposals, 1)
   const options = agents.resumed[0]

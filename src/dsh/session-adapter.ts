@@ -149,17 +149,21 @@ export class SessionAdapter {
     try {
       observation = await sessionQuery.observeSession(this.agent.id, { projectionMode: 'none' })
     } catch (error) {
-      if (this.stopped) return
-      this.hydrated = true
-      this.applyBuffered()
-      this.pushNotice('error', 'error.session', { reason: errorMessage(error) })
-      this.emit()
+      this.failHydration(error)
       return
     }
 
     try {
       if (this.stopped) return
-      const events = observation.events
+      let events: readonly SessionEvent[]
+      try {
+        // The live cut materializes on first read; a throw there is the same
+        // corrupt history a corpus read would have reported.
+        events = observation.events
+      } catch (error) {
+        this.failHydration(error)
+        return
+      }
       for (let index = 0; index < events.length; index += this.loadChunkSize) {
         const chunk = events.slice(index, index + this.loadChunkSize)
         this.acceptMany(chunk)
@@ -178,6 +182,15 @@ export class SessionAdapter {
     this.hydrated = true
     this.applyBuffered()
     this.refreshContext()
+    this.emit()
+  }
+
+  /** Report a hydration failure without leaving the adapter unusable. */
+  private failHydration(error: unknown): void {
+    if (this.stopped) return
+    this.hydrated = true
+    this.applyBuffered()
+    this.pushNotice('error', 'error.session', { reason: errorMessage(error) })
     this.emit()
   }
 

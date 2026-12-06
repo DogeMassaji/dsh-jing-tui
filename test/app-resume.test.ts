@@ -294,18 +294,16 @@ test('switching repaints incrementally and leaves no stale transcript rows', asy
     render(force)
   }) as typeof tui.requestRender
 
-  terminal.input('/resume')
-  terminal.input('\r')
-  await tick(50)
-  tui.renderNow(true)
-  terminal.input('\r')
-  await tick(50)
-  tui.renderNow(true)
+  const writesBefore = terminal.writes.length
+  // Switch without the picker: a dock transition forces its own repaint, so it
+  // cannot prove the switch's normal frames clean up after themselves.
+  await (app as unknown as { switchSession(id?: string): Promise<void> }).switchSession('older')
+  tui.renderNow()
+  const frame = terminal.writes.slice(writesBefore).join('')
 
   assert.doesNotMatch(screen(), /alpha-only line/)
-  // Exactly the two dock transitions force a repaint (open + close); the
-  // session switch itself must not add a third.
-  assert.equal(forced.filter((force) => force === true).length, 2)
+  assert.equal(forced.some((force) => force === true), false)
+  assert.doesNotMatch(frame, /\u001b\[2J/u)
   await app.quit(0)
 })
 

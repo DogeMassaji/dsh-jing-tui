@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Agent, AgentHandle, AgentOptions, AgentSetup } from '@deepseek-ai/dsh-agent'
 import type { SessionId } from '@deepseek-ai/dsh-session'
-import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
+import type { SessionObservation, SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import type { CommandRuntime } from '@deepseek-ai/dsh-commands'
 import type { ContextPressureService } from './session-adapter.js'
 import type {
@@ -273,7 +273,7 @@ export class DshRuntime {
     sessionQuery: SessionQueryEngine,
     sessionId: string,
   ): Promise<string | undefined> {
-    let observation
+    let observation: SessionObservation
     try {
       observation = await sessionQuery.observeSession(sessionId as SessionId, { projectionMode: 'all' })
     } catch {
