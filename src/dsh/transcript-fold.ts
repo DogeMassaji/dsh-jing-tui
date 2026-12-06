@@ -1,7 +1,9 @@
 import type { ToolCallView } from '@deepseek-ai/dsh-tools'
+import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import { contentText, parseToolArguments, reasoningText } from './messages.js'
 import type {
   SessionEvent,
+  SubCallSlot,
   TodoItem,
   ToolCardData,
   ToolResolvers,
@@ -16,6 +18,7 @@ export function emptyTranscriptState(): TranscriptState {
     seenSeq: new Set<number>(),
     lastSeq: 0,
     toolIndex: new Map<string, number>(),
+    subCallIndex: new Map<string, SubCallSlot>(),
   }
 }
 
@@ -46,6 +49,195 @@ function updateTool(entries: TranscriptEntry[], index: number, patch: Partial<To
   const entry = entries[index]
   if (entry === undefined || entry.kind !== 'tool') return
   entries[index] = { ...entry, tool: { ...entry.tool, ...patch } }
+}
+
+/** Web's client projection cap; the fold and the renderer share this depth. */
+export const MAX_SUB_CALL_DEPTH = 256
+
+interface PtcDispatchStartData {
+  rootCallId: string
+  parentCallId: string
+  subCallId: string
+  name: string
+  arguments: unknown
+}
+
+interface PtcDispatchData extends PtcDispatchStartData {
+  isError: boolean
+  content: readonly ContentBlock[]
+  meta?: unknown
+  error?: { name: string; code: string; reason?: string }
+}
+
+function stringifyArguments(value: unknown): string {
+  try {
+    return JSON.stringify(value) ?? 'null'
+  } catch {
+    return 'null'
+  }
+}
+
+function newToolCard(
+  callId: string,
+  name: string,
+  argumentsValue: unknown,
+  status: ToolStatus,
+  time: number,
+  resolvers: ToolResolvers,
+): ToolCardData {
+  const rawArguments = stringifyArguments(argumentsValue)
+  return {
+    callId,
+    name,
+    rawArguments,
+    argumentsValue,
+    status,
+    startedAt: time,
+    callView: resolvers.call?.(name, rawArguments) ?? defaultCallView(name, rawArguments),
+  }
+}
+
+function toolAtPath(tool: ToolCardData, path: readonly number[]): ToolCardData | undefined {
+  let current: ToolCardData | undefined = tool
+  for (const index of path) {
+    current = current?.subCalls?.[index]
+    if (current === undefined) return undefined
+  }
+  return current
+}
+
+/** Rebuild only the `subCalls` arrays on the path to the patched card. */
+function updateAtPath(tool: ToolCardData, path: readonly number[], patch: Partial<ToolCardData>): ToolCardData {
+  if (path.length === 0) return { ...tool, ...patch }
+  const [head, ...rest] = path
+  const children = tool.subCalls ?? []
+  const child = children[head]
+  if (child === undefined) return tool
+  const next = [...children]
+  next[head] = updateAtPath(child, rest, patch)
+  return { ...tool, subCalls: next }
+}
+
+function appendSubCall(entries: TranscriptEntry[], parent: SubCallSlot, child: ToolCardData): number {
+  const entry = entries[parent.root]
+  if (entry?.kind !== 'tool') return -1
+  const parentTool = toolAtPath(entry.tool, parent.path)
+  if (parentTool === undefined) return -1
+  const siblings = parentTool.subCalls ?? []
+  entries[parent.root] = {
+    ...entry,
+    tool: updateAtPath(entry.tool, parent.path, { subCalls: [...siblings, child] }),
+  }
+  return siblings.length
+}
+
+function updateSubCall(entries: TranscriptEntry[], slot: SubCallSlot, patch: Partial<ToolCardData>): void {
+  const entry = entries[slot.root]
+  if (entry?.kind !== 'tool') return
+  entries[slot.root] = { ...entry, tool: updateAtPath(entry.tool, slot.path, patch) }
+}
+
+function parentSlot(state: TranscriptState, parentCallId: string): SubCallSlot | undefined {
+  const root = state.toolIndex.get(parentCallId)
+  if (root !== undefined) return { root, path: [], depth: 1 }
+  return state.subCallIndex.get(parentCallId)
+}
+
+function settledPatch(
+  data: PtcDispatchData,
+  existing: ToolCardData | undefined,
+  time: number,
+  resolvers: ToolResolvers,
+): Partial<ToolCardData> {
+  const isError = data.isError === true
+  const code = data.error?.code
+  const resultView = resolvers.result?.(
+    existing?.name ?? data.name,
+    existing?.rawArguments ?? stringifyArguments(data.arguments),
+    { content: data.content, isError, meta: data.meta },
+  )
+  const errorText =
+    data.error?.reason ?? (code === undefined ? undefined : `${data.error?.name ?? 'ToolError'} (${code})`)
+  return {
+    status: failureStatus(code, isError),
+    endedAt: time,
+    resultText: contentText(data.content),
+    ...(errorText === undefined ? {} : { error: errorText }),
+    ...(resultView === undefined ? {} : { resultView }),
+  }
+}
+
+function foldPtcStart(
+  state: TranscriptState,
+  entries: TranscriptEntry[],
+  data: PtcDispatchStartData,
+  time: number,
+  resolvers: ToolResolvers,
+): void {
+  const parent = parentSlot(state, data.parentCallId)
+  if (parent === undefined) return
+  if (data.subCallId === data.parentCallId) return
+  if (state.subCallIndex.has(data.subCallId)) return
+  const depth = parent.depth + 1
+  if (depth > MAX_SUB_CALL_DEPTH) return
+  const child = newToolCard(data.subCallId, data.name, data.arguments, 'running', time, resolvers)
+  const index = appendSubCall(entries, parent, child)
+  if (index < 0) return
+  ;(state.subCallIndex as Map<string, SubCallSlot>).set(data.subCallId, {
+    root: parent.root,
+    path: [...parent.path, index],
+    depth,
+  })
+}
+
+function foldPtcDispatch(
+  state: TranscriptState,
+  entries: TranscriptEntry[],
+  data: PtcDispatchData,
+  time: number,
+  resolvers: ToolResolvers,
+): void {
+  const slot = state.subCallIndex.get(data.subCallId)
+  if (slot !== undefined) {
+    const entry = entries[slot.root]
+    const existing = entry?.kind === 'tool' ? toolAtPath(entry.tool, slot.path) : undefined
+    updateSubCall(entries, slot, settledPatch(data, existing, time, resolvers))
+    return
+  }
+  // A settled dispatch without its start event still becomes a card, the way
+  // the Web projector accepts a settle-first edge.
+  const parent = parentSlot(state, data.parentCallId)
+  if (parent === undefined) return
+  if (data.subCallId === data.parentCallId) return
+  const depth = parent.depth + 1
+  if (depth > MAX_SUB_CALL_DEPTH) return
+  const child = newToolCard(data.subCallId, data.name, data.arguments, 'ok', time, resolvers)
+  const index = appendSubCall(entries, parent, {
+    ...child,
+    ...settledPatch(data, child, time, resolvers),
+  })
+  if (index < 0) return
+  ;(state.subCallIndex as Map<string, SubCallSlot>).set(data.subCallId, {
+    root: parent.root,
+    path: [...parent.path, index],
+    depth,
+  })
+}
+
+/** Settle a running card and every running descendant when a turn closes. */
+function settleRunningTool(tool: ToolCardData, time: number, cancelled: boolean): ToolCardData {
+  const status = tool.status === 'running' ? (cancelled ? 'cancelled' : 'failed') : tool.status
+  const subCalls = tool.subCalls?.map((child) => settleRunningTool(child, time, cancelled))
+  const statusChanged = status !== tool.status
+  const subCallsChanged =
+    subCalls !== undefined && subCalls.some((child, index) => child !== tool.subCalls?.[index])
+  if (!statusChanged && !subCallsChanged) return tool
+  return {
+    ...tool,
+    status,
+    ...(statusChanged ? { endedAt: time } : {}),
+    ...(subCalls === undefined ? {} : { subCalls }),
+  }
 }
 
 /**
@@ -87,6 +279,7 @@ export function applySessionEvents(
     seenSeq: new Set(state.seenSeq),
     lastSeq: state.lastSeq,
     toolIndex: new Map(state.toolIndex),
+    subCallIndex: new Map(state.subCallIndex),
     ...(state.turnStartedAt === undefined ? {} : { turnStartedAt: state.turnStartedAt }),
     ...(state.lastTurnDurationMs === undefined ? {} : { lastTurnDurationMs: state.lastTurnDurationMs }),
     ...(state.title === undefined ? {} : { title: state.title }),
@@ -210,11 +403,9 @@ function foldOne(state: TranscriptState, event: SessionEvent, resolvers: ToolRes
           event.data.reason.kind === 'aborted' || event.data.reason.kind === 'interrupted'
         for (let index = 0; index < entries.length; index += 1) {
           const entry = entries[index]
-          if (entry?.kind === 'tool' && entry.tool.status === 'running') {
-            entries[index] = {
-              ...entry,
-              tool: { ...entry.tool, status: cancelled ? 'cancelled' : 'failed', endedAt: event.time },
-            }
+          if (entry?.kind === 'tool') {
+            const tool = settleRunningTool(entry.tool, event.time, cancelled)
+            if (tool !== entry.tool) entries[index] = { ...entry, tool }
           }
         }
         const outcome =
@@ -244,12 +435,31 @@ function foldOne(state: TranscriptState, event: SessionEvent, resolvers: ToolRes
       }
 
       default: {
-        // `compaction/end` closes exactly one compaction attempt: `start` is
-        // only the lock, `summary`/`prune` are the payload. Reporting the end
-        // once keeps one notice per compaction instead of one per log event.
-        // A failed attempt carries `error`; its `/compact` result already
-        // reports the failure, so the transcript adds no second voice.
-        if (type === 'compaction/end') {
+        // PTC dispatch events are declared by `dsh-tool-executor-ptc`, which
+        // this package does not depend on; narrow the payload locally instead
+        // of adding the package only for two event shapes.
+        if (type === 'tool/ptc-dispatch-start') {
+          foldPtcStart(
+            state,
+            entries,
+            (event as unknown as { data: PtcDispatchStartData }).data,
+            event.time,
+            resolvers,
+          )
+        } else if (type === 'tool/ptc-dispatch') {
+          foldPtcDispatch(
+            state,
+            entries,
+            (event as unknown as { data: PtcDispatchData }).data,
+            event.time,
+            resolvers,
+          )
+        } else if (type === 'compaction/end') {
+          // `compaction/end` closes exactly one compaction attempt: `start` is
+          // only the lock, `summary`/`prune` are the payload. Reporting the end
+          // once keeps one notice per compaction instead of one per log event.
+          // A failed attempt carries `error`; its `/compact` result already
+          // reports the failure, so the transcript adds no second voice.
           const failed = (event.data as unknown as { error?: unknown }).error !== undefined
           if (!failed) entries.push(notice(event.seq, 'info', 'notice.compaction'))
         }

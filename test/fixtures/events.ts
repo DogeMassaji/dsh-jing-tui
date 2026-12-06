@@ -133,3 +133,34 @@ export function compactCheckpoint(text = 'condensed history', compactionId = 'co
     source: { kind: 'compact-checkpoint', compactionId },
   })
 }
+
+export function ptcStart(parentCallId: string, subCallId: string, name: string, args: unknown): SessionEvent {
+  return event('tool/ptc-dispatch-start', {
+    rootCallId: parentCallId,
+    parentCallId,
+    subCallId,
+    name,
+    arguments: args,
+  })
+}
+
+export function ptcDispatch(
+  parentCallId: string,
+  subCallId: string,
+  name: string,
+  args: unknown,
+  text: string,
+  options: { isError?: boolean; code?: string; meta?: unknown } = {},
+): SessionEvent {
+  return event('tool/ptc-dispatch', {
+    rootCallId: parentCallId,
+    parentCallId,
+    subCallId,
+    name,
+    arguments: args,
+    isError: options.isError === true,
+    content: [{ type: 'text', text }],
+    ...(options.code === undefined ? {} : { error: { name: 'ToolError', code: options.code } }),
+    ...(options.meta === undefined ? {} : { meta: options.meta }),
+  })
+}

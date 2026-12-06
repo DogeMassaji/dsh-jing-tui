@@ -38,6 +38,18 @@ export interface ToolCardData {
   resultView?: ToolResultView
   resultText?: string
   error?: string
+  /** Nested PTC dispatches, in submission order; absent until the first child. */
+  subCalls?: ToolCardData[]
+}
+
+/** Where one PTC sub-call lives in the parent tool's `subCalls` tree. */
+export interface SubCallSlot {
+  /** Index of the root tool entry in `TranscriptState.entries`. */
+  root: number
+  /** Index chain into nested `subCalls` arrays. */
+  path: readonly number[]
+  /** Root cards are depth 1; each PTC level adds one. */
+  depth: number
 }
 
 export type TranscriptEntry =
@@ -74,6 +86,8 @@ export interface TranscriptState {
   seenSeq: ReadonlySet<number>
   lastSeq: number
   toolIndex: ReadonlyMap<string, number>
+  /** PTC sub-calls by id; root calls stay in `toolIndex`. */
+  subCallIndex: ReadonlyMap<string, SubCallSlot>
   turnStartedAt?: number
   lastTurnDurationMs?: number
   title?: string

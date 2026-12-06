@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { applySessionEvent, emptyTranscriptState, mergeLocalEntries } from '../src/dsh/transcript-fold.js'
-import type { TranscriptEntry } from '../src/dsh/types.js'
+import type { ToolCardData, TranscriptEntry } from '../src/dsh/types.js'
 import {
   assistantMessage,
   compactionEnd,
@@ -10,6 +10,8 @@ import {
   compactionSummary,
   compactCheckpoint,
   event,
+  ptcDispatch,
+  ptcStart,
   resetFixtureSeq,
   toolCall,
   toolResult,
@@ -161,6 +163,130 @@ test('settles running tool cards on non-aborted turn ends', () => {
     assert.equal(turn.outcome, 'completed')
     assert.equal(turn.durationMs, 1_000)
   }
+})
+
+test('folds PTC dispatches under the parent tool card', () => {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, toolCall('root', 'run_code', '{}'))
+  state = applySessionEvent(state, ptcStart('root', 'root:ptc:1', 'read', { path: 'a.ts' }))
+  let root = state.entries[0]
+  assert.equal(root?.kind, 'tool')
+  if (root?.kind === 'tool') {
+    assert.equal(root.tool.subCalls?.length, 1)
+    assert.equal(root.tool.subCalls?.[0]?.status, 'running')
+    assert.equal(root.tool.subCalls?.[0]?.name, 'read')
+    assert.deepEqual(root.tool.subCalls?.[0]?.argumentsValue, { path: 'a.ts' })
+  }
+
+  state = applySessionEvent(state, ptcDispatch('root', 'root:ptc:1', 'read', { path: 'a.ts' }, 'hello'))
+  root = state.entries[0]
+  if (root?.kind === 'tool') {
+    const child = root.tool.subCalls?.[0]
+    assert.equal(child?.status, 'ok')
+    assert.equal(child?.resultText, 'hello')
+    assert.ok(child?.endedAt !== undefined)
+  }
+})
+
+test('resolves presenters for PTC children and passes meta through', () => {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, toolCall('root', 'run_code', '{}'))
+  state = applySessionEvent(state, ptcStart('root', 'sub', 'read', { path: 'a.ts' }), {
+    call: () => ({ card: 'generic', title: 'Read a.ts' }),
+  })
+  let seenMeta: unknown
+  state = applySessionEvent(
+    state,
+    ptcDispatch('root', 'sub', 'read', { path: 'a.ts' }, 'x', { meta: { offset: 1 } }),
+    {
+      result: (_name, _args, result) => {
+        seenMeta = result.meta
+        return { card: 'read', path: 'a.ts', offset: 1, lines: [{ number: 1, text: 'x' }], totalLines: 1 }
+      },
+    },
+  )
+  const root = state.entries[0]
+  assert.equal(root?.kind, 'tool')
+  if (root?.kind !== 'tool') return
+  const child = root.tool.subCalls?.[0]
+  assert.equal(child?.callView?.card === 'generic' ? child.callView.title : undefined, 'Read a.ts')
+  assert.equal(child?.resultView?.card, 'read')
+  assert.deepEqual(seenMeta, { offset: 1 })
+})
+
+test('nests PTC children and accepts a settle-first dispatch', () => {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, toolCall('root', 'run_code', '{}'))
+  state = applySessionEvent(state, ptcStart('root', 'a', 'grep', { pattern: 'x' }))
+  state = applySessionEvent(state, ptcStart('a', 'b', 'read', { path: 'b.ts' }))
+  state = applySessionEvent(state, ptcDispatch('a', 'b', 'read', { path: 'b.ts' }, 'nested'))
+  state = applySessionEvent(state, ptcDispatch('root', 'c', 'glob', { pattern: '*.ts' }, 'c.ts'))
+
+  const root = state.entries[0]
+  assert.equal(root?.kind, 'tool')
+  if (root?.kind !== 'tool') return
+  const first = root.tool.subCalls?.[0]
+  assert.equal(first?.callId, 'a')
+  assert.equal(first?.subCalls?.[0]?.status, 'ok')
+  assert.equal(first?.subCalls?.[0]?.resultText, 'nested')
+  const settleFirst = root.tool.subCalls?.[1]
+  assert.equal(settleFirst?.callId, 'c')
+  assert.equal(settleFirst?.status, 'ok')
+  assert.equal(settleFirst?.resultText, 'c.ts')
+})
+
+test('ignores orphan, self-parented and duplicate PTC dispatches', () => {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, ptcDispatch('missing', 'x', 'read', {}, 'nope'))
+  assert.equal(state.entries.length, 0)
+
+  state = applySessionEvent(state, toolCall('root', 'run_code', '{}'))
+  state = applySessionEvent(state, ptcStart('root', 'root', 'read', {}))
+  state = applySessionEvent(state, ptcStart('root', 'dup', 'read', {}))
+  state = applySessionEvent(state, ptcStart('root', 'dup', 'read', {}))
+  const root = state.entries[0]
+  assert.equal(root?.kind, 'tool')
+  if (root?.kind === 'tool') assert.equal(root.tool.subCalls?.length, 1)
+})
+
+test('caps the PTC tree at 256 levels', () => {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, toolCall('root', 'run_code', '{}'))
+  let parent = 'root'
+  for (let index = 1; index <= 257; index += 1) {
+    const id = `c${index}`
+    state = applySessionEvent(state, ptcStart(parent, id, 'read', {}))
+    parent = id
+  }
+  const root = state.entries[0]
+  assert.equal(root?.kind, 'tool')
+  if (root?.kind !== 'tool') return
+  let depth = 0
+  let cursor: ToolCardData = root.tool
+  while (cursor.subCalls?.[0] !== undefined) {
+    depth += 1
+    cursor = cursor.subCalls[0]
+  }
+  assert.equal(depth, 255, 'c256 would sit at depth 257 and is dropped')
+})
+
+test('settles running PTC children when a turn ends', () => {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, turnStart(1_000))
+  state = applySessionEvent(state, toolCall('root', 'run_code', '{}'))
+  state = applySessionEvent(state, ptcStart('root', 'child', 'read', {}))
+  state = applySessionEvent(state, turnEnd('aborted', 2_000))
+  const root = state.entries.find((item) => item.kind === 'tool')
+  assert.equal(root?.kind, 'tool')
+  if (root?.kind !== 'tool') return
+  assert.equal(root.tool.subCalls?.[0]?.status, 'cancelled')
+  assert.equal(root.tool.subCalls?.[0]?.endedAt, 2_000)
 })
 
 test('folds todo/write snapshots last-write-wins', () => {
