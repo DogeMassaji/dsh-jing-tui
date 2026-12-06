@@ -3,7 +3,7 @@ import test from 'node:test'
 import { stripTerminalSequences, TuiAltScreen } from '@earendil-works/pi-tui'
 import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
 import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
-import type { WorkspaceFilesLike } from '../src/dsh/services.js'
+import type { WorkspaceFilesLike, SessionProjectionCacheLike } from '../src/dsh/services.js'
 import { DshRuntime, type AgentRegistryLike } from '../src/dsh/runtime.js'
 import { I18n } from '../src/i18n/index.js'
 import { en } from '../src/i18n/en.js'
@@ -48,12 +48,25 @@ class FakeQuery implements SessionQueryEngine {
     return this.records.map((header) => ({ header, live: false, persisted: true }))
   }
 
-  async readTitleSnapshots(ids: readonly string[]): Promise<unknown[]> {
-    return ids.map((id) => ({ sessionId: id, status: 'fulfilled', value: { title: { title: `title ${id}` } } }))
-  }
-
   async readSession(): Promise<{ events: unknown[] }> {
     return { events: [] }
+  }
+}
+
+/** Every listed session has a cached title; the picker must not read logs. */
+class FakeCache implements SessionProjectionCacheLike {
+  cachedSnapshot(header: { id: string }): { asOfSeq: number; values: Record<string, unknown> } {
+    return {
+      asOfSeq: 1,
+      values: {
+        title: `title ${header.id}`,
+        sessionListMetadata: { blank: false, lastPromptAt: null },
+      },
+    }
+  }
+
+  cachedPredecessorTitle(): undefined {
+    return undefined
   }
 }
 
@@ -110,6 +123,7 @@ async function harness(columns: number, rows: number, extraSessions = 0): Promis
   const runtime = new DshRuntime({
     agents: registry,
     sessionQuery: query,
+    sessionProjectionCache: new FakeCache(),
     workspaceFiles: new FakeFiles(),
     llm: {
       listProviders: () => [{ id: 'p', name: 'Provider' }],

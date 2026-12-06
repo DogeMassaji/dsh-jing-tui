@@ -7,8 +7,8 @@ import {
   type Focusable,
 } from '@earendil-works/pi-tui'
 import type { I18n } from '../i18n/index.js'
-import type { SessionRow, SessionScope } from '../dsh/session-browser.js'
-import { filterSessionRows, sessionLabel, workspaceLabel } from '../dsh/session-browser.js'
+import type { SessionRow } from '../dsh/session-browser.js'
+import { filterSessionRows, sessionLabel } from '../dsh/session-browser.js'
 import { formatRelativeTime } from './format.js'
 import { modalRows } from './modal.js'
 import type { Theme } from './theme.js'
@@ -19,7 +19,6 @@ export interface ResumeModalOptions {
   now: number
   i18n: I18n
   theme: Theme
-  scope?: SessionScope
   currentSessionId?: string
   /** Rows to render at once; a function lets the dock reflow on resize. */
   maxVisible?: number | (() => number)
@@ -28,9 +27,8 @@ export interface ResumeModalOptions {
 }
 
 /**
- * Searchable session workbench. Typing filters the rows locally; `Tab`
- * switches between the current workspace and all workspaces. The parent keeps
- * feeding rows while history enrichment completes.
+ * Searchable list of the current workspace's sessions. Typing filters the rows
+ * locally; rows arrive complete, so there is no background fill to wait for.
  */
 export class ResumeModal implements Component, Focusable {
   private _focused = true
@@ -39,13 +37,11 @@ export class ResumeModal implements Component, Focusable {
   private selected = 0
   private loading = true
   private error: string | undefined
-  private scope: SessionScope
   private readonly input: Input
   private readonly maxVisible: number | (() => number)
 
   constructor(private readonly options: ResumeModalOptions) {
     this.rows = options.rows
-    this.scope = options.scope ?? 'current-cwd'
     this.maxVisible = options.maxVisible ?? 8
     this.input = new Input({
       placeholder: options.i18n.t('modal.resume.search'),
@@ -91,9 +87,7 @@ export class ResumeModal implements Component, Focusable {
       return
     }
     if (matchesKey(data, 'tab')) {
-      this.scope = this.scope === 'current-cwd' ? 'all' : 'current-cwd'
-      this.selected = 0
-      this.recompute()
+      // The picker serves one workspace; a stray Tab must not edit the search.
       return
     }
     if (matchesKey(data, 'up')) {
@@ -125,14 +119,9 @@ export class ResumeModal implements Component, Focusable {
   render(width: number): readonly string[] {
     const inner = Math.max(1, width - 2)
     const body: string[] = []
-    const scopeLabel =
-      this.scope === 'current-cwd'
-        ? this.options.i18n.t('modal.resume.scope.current')
-        : this.options.i18n.t('modal.resume.scope.all')
     // Input draws its own `> ` prompt and pads to width; a second prefix would
     // render `> > Search …`.
     body.push(fit(this.input.render(inner).join(' '), inner))
-    body.push(this.options.theme.muted(fit(scopeLabel, inner)))
     body.push('')
 
     if (this.error !== undefined) {
@@ -159,7 +148,7 @@ export class ResumeModal implements Component, Focusable {
         const current = row.id === this.options.currentSessionId
         // One row per session: title and its metadata share the line so the
         // half-screen budget fits more history.
-        const label = `${active ? '❯ ' : '  '}${current ? '● ' : ''}${sessionLabel(row)} · ${this.rowMeta(row)}`
+        const label = `${active ? '❯ ' : '  '}${current ? '● ' : ''}${this.rowLabel(row)} · ${this.rowMeta(row)}`
         body.push(active ? this.options.theme.selected(fit(label, inner)) : fit(label, inner))
       }
       if (start > 0 || end < this.filtered.length) {
@@ -168,31 +157,22 @@ export class ResumeModal implements Component, Focusable {
     }
     body.push('')
     body.push(this.options.theme.muted(fit(this.options.i18n.t('modal.resume.hint'), inner)))
-    const title = `${this.options.i18n.t('modal.resume.title')} · ${scopeLabel}`
+    const title = this.options.i18n.t('modal.resume.title')
     const safe = body.map((line) => (visibleWidth(line) > inner ? truncateToWidth(line, inner, '…') : line))
     return modalRows(title, safe, width, this.options.theme)
   }
 
+  private rowLabel(row: SessionRow): string {
+    const label = sessionLabel(row)
+    return label === '' ? this.options.i18n.t('modal.resume.untitled') : label
+  }
+
   private rowMeta(row: SessionRow): string {
-    const pieces: string[] = []
-    if (row.enriched) {
-      pieces.push(
-        row.turns === 1
-          ? this.options.i18n.t('modal.resume.turn')
-          : this.options.i18n.t('modal.resume.turns', { count: row.turns }),
-      )
-      if (row.model !== undefined) pieces.push(this.options.i18n.t('modal.resume.model', { model: row.model }))
-    } else {
-      pieces.push(this.options.i18n.t('modal.resume.loadingDetail'))
-    }
-    pieces.push(formatRelativeTime(row.lastActiveAt, this.options.now, this.options.i18n))
-    pieces.push(workspaceLabel(row.cwd))
-    return pieces.filter((piece) => piece.trim() !== '').join(' · ')
+    return formatRelativeTime(row.lastActiveAt, this.options.now, this.options.i18n)
   }
 
   private computeFiltered(): SessionRow[] {
     return filterSessionRows(this.rows, {
-      scope: this.scope,
       cwd: this.options.cwd,
       query: this.input.getValue(),
     })

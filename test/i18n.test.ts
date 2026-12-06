@@ -6,7 +6,7 @@ import { en } from '../src/i18n/en.js'
 test('renders English messages and interpolates parameters', () => {
   const i18n = new I18n(en)
   assert.equal(i18n.t('status.working'), 'Working…')
-  assert.equal(i18n.t('modal.resume.turns', { count: 4 }), '4 turns')
+  assert.equal(i18n.t('time.minutesAgo', { count: 4 }), '4m ago')
   assert.equal(i18n.t('transcript.thinkingCollapsed'), 'Thinking...')
 })
 
@@ -35,7 +35,7 @@ test('english catalog contains the full v0.1.0-dev.1 UI surface', () => {
     'modal.question.customHint',
     'modal.resume.empty',
     'modal.resume.search',
-    'modal.resume.scope.all',
+    'modal.resume.untitled',
     'modal.model.title',
     'modal.model.unavailable',
     'command.model.description',

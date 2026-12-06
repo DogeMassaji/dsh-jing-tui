@@ -1,47 +1,45 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import type { SessionHeader } from '@deepseek-ai/dsh-session'
 import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
+import type { ProjectionSnapshotLike, SessionProjectionCacheLike } from '../src/dsh/services.js'
 import {
   filterSessionRows,
   SessionBrowser,
-  summarizeEvents,
   workspaceLabel,
 } from '../src/dsh/session-browser.js'
 
 interface RecordShape {
-  header: {
-    id: string
-    createdAt: number
-    cwd?: string
-    origin?: 'subagent'
-  }
+  header: SessionHeader
   live: boolean
 }
 
 class FakeQuery {
-  readonly sessions = new Map<string, { type: string; time: number; data: unknown }[]>()
-  readonly titles = new Map<string, string>()
   readonly reads: string[] = []
+  readonly titleReads: string[] = []
+  readonly inspections: string[] = []
   gate: Promise<void> | undefined
 
   constructor(private readonly records: RecordShape[]) {}
 
-  async listSessions(): Promise<unknown[]> {
+  async listSessions(): Promise<RecordShape[]> {
+    if (this.gate !== undefined) await this.gate
     return this.records
   }
 
-  async readTitleSnapshots(ids: readonly string[]): Promise<unknown[]> {
-    return ids.map((id) => ({
-      sessionId: id,
-      status: 'fulfilled',
-      value: this.titles.has(id) ? { title: { title: this.titles.get(id) } } : {},
-    }))
+  async readSession(id: string): Promise<never> {
+    this.reads.push(id)
+    throw new Error('the picker must not read a session log')
   }
 
-  async readSession(id: string): Promise<unknown> {
-    this.reads.push(id)
-    if (this.gate !== undefined) await this.gate
-    return { session: { id }, inheritedEventCount: 0, events: this.sessions.get(id) ?? [] }
+  async readTitleSnapshots(ids: readonly string[]): Promise<never> {
+    this.titleReads.push(...ids)
+    throw new Error('the picker must not fold titles from logs')
+  }
+
+  async inspectSession(id: string): Promise<never> {
+    this.inspections.push(id)
+    throw new Error('the picker must not inspect a session log')
   }
 
   asQuery(): SessionQueryEngine {
@@ -49,135 +47,136 @@ class FakeQuery {
   }
 }
 
-function record(id: string, createdAt: number, cwd = '/w/a', origin?: 'subagent'): RecordShape {
-  return { header: { id, createdAt, cwd, ...(origin === undefined ? {} : { origin }) }, live: false }
+class FakeCache implements SessionProjectionCacheLike {
+  readonly reads: string[] = []
+  readonly snapshots = new Map<string, ProjectionSnapshotLike>()
+  readonly predecessors = new Map<string, ProjectionSnapshotLike>()
+  fail = false
+
+  cachedSnapshot(header: SessionHeader): ProjectionSnapshotLike | undefined {
+    if (this.fail) throw new Error('cache offline')
+    this.reads.push(String(header.id))
+    return this.snapshots.get(String(header.id))
+  }
+
+  cachedPredecessorTitle(header: SessionHeader): ProjectionSnapshotLike | undefined {
+    if (this.fail) throw new Error('cache offline')
+    return this.predecessors.get(String(header.id))
+  }
 }
 
-function events(turns: number, text: string, model = 'deepseek-v3'): { type: string; time: number; data: unknown }[] {
-  const list: { type: string; time: number; data: unknown }[] = []
-  let time = 1_000
-  for (let index = 0; index < turns; index += 1) {
-    time += 10
-    list.push({
-      type: index === 0 ? 'user/message' : 'user/message',
-      time,
-      data: { source: { kind: 'user' }, content: [{ type: 'text', text: index === 0 ? text : `${text} ${index}` }] },
-    })
-    list.push({ type: 'turn/start', time: time + 1, data: { turn: index + 1 } })
-    list.push({ type: 'turn/end', time: time + 2, data: { turn: index + 1, reason: { kind: 'completed' } } })
-    time += 3
-    list.push({ type: 'model/selection', time, data: { provider: 'p', model } })
-  }
-  return list
+function record(
+  id: string,
+  createdAt: number,
+  options: { cwd?: string; origin?: 'subagent'; live?: boolean } = {},
+): RecordShape {
+  const header: SessionHeader = {
+    id,
+    createdAt,
+    cwd: options.cwd ?? '/w/a',
+    ...(options.origin === undefined ? {} : { origin: options.origin }),
+  } as SessionHeader
+  return { header, live: options.live ?? false }
 }
 
-test('emits header rows before enrichment and fills title, first message, turns and model', async () => {
-  const records = [record('s1', 300), record('s2', 200), record('s3', 100, '/w/b')]
-  const query = new FakeQuery(records)
-  query.titles.set('s1', 'Refactor parser')
-  query.sessions.set('s1', events(2, 'Read the README'))
-  const browser = new SessionBrowser({
-    query: query.asQuery(),
-    cwd: '/w/a',
-    concurrency: 2,
-  })
+function block(values: Record<string, unknown>): ProjectionSnapshotLike {
+  return { asOfSeq: 10, values }
+}
 
-  const initial = await browser.load()
-  assert.equal(initial.length, 3)
-  assert.equal(initial[0]?.id, 's1')
-  assert.equal(initial[0]?.enriched, false)
-
-  await browser.settled
-  const rows = browser.currentRows
-  const s1 = rows.find((row) => row.id === 's1')
-  assert.ok(s1 !== undefined)
-  assert.equal(s1?.title, 'Refactor parser')
-  assert.equal(s1?.firstUserText, 'Read the README')
-  assert.equal(s1?.turns, 2)
-  assert.equal(s1?.model, 'deepseek-v3')
-  assert.equal(s1?.enriched, true)
-  assert.ok((s1?.lastActiveAt ?? 0) > 1_000)
-
-  browser.applyTitle('s2', 'Renamed later')
-  assert.equal(browser.currentRows.find((row) => row.id === 's2')?.title, 'Renamed later')
-  browser.dispose()
-})
-
-test('excludes subagent sessions, respects maxSessions and survives unreadable history', async () => {
-  const records = [
-    record('a', 500),
-    record('sub', 400, '/w/a', 'subagent'),
-    record('b', 300),
-    record('c', 200),
-  ]
-  const query = new FakeQuery(records)
-  query.readSession = async (id: string): Promise<unknown> => {
-    query.reads.push(id)
-    if (id === 'b') throw new Error('corrupt')
-    return { events: events(1, `first ${id}`) }
-  }
-  const browser = new SessionBrowser({ query: query.asQuery(), cwd: '/w/a', maxSessions: 2 })
-  await browser.load()
-  await browser.settled
-  assert.deepEqual(browser.currentRows.map((row) => row.id), ['a', 'b'])
-  assert.equal(browser.currentRows.find((row) => row.id === 'b')?.enriched, true)
-  assert.equal(browser.currentRows.find((row) => row.id === 'b')?.turns, 0)
-  browser.dispose()
-})
-
-test('filters by cwd, all workspaces, title and first message', () => {
-  const rows = [
-    { id: '1', cwd: '/w/a', createdAt: 1, lastActiveAt: 1, turns: 1, live: false, enriched: true, title: 'Parser fix', firstUserText: 'Read README' },
-    { id: '2', cwd: '/w/b', createdAt: 2, lastActiveAt: 2, turns: 2, live: false, enriched: true, firstUserText: 'Resume design' },
-  ]
-  assert.deepEqual(filterSessionRows(rows, { scope: 'current-cwd', cwd: '/w/a' }).map((row) => row.id), ['1'])
-  assert.deepEqual(filterSessionRows(rows, { scope: 'all', cwd: '/w/a' }).map((row) => row.id), ['1', '2'])
-  assert.deepEqual(filterSessionRows(rows, { scope: 'all', cwd: '/w/a', query: 'resume' }).map((row) => row.id), ['2'])
-  assert.deepEqual(filterSessionRows(rows, { scope: 'all', cwd: '/w/a', query: 'readme' }).map((row) => row.id), ['1'])
-})
-
-test('shortens home paths for display', () => {
-  assert.equal(workspaceLabel('/home/me/project', '/home/me'), '~/project')
-  assert.equal(workspaceLabel('/tmp/project', '/home/me'), '/tmp/project')
-})
-
-test('summarizes raw events without trusting malformed payloads', () => {
-  const summary = summarizeEvents([
-    { type: 'user/message', time: 10, data: null },
-    { type: 'turn/start', time: 20, data: {} },
-    { type: 'turn/end', time: 30, data: { reason: { kind: 'completed' } } },
-    { type: 'request/header', time: 40, data: { header: { config: { model: 'm1' } } } },
-    { type: 'model/selection', time: 50, data: { model: 'm2' } },
+test('builds complete rows from the projection cache without reading a log', async () => {
+  const query = new FakeQuery([
+    record('s1', 100, { live: true }),
+    record('s2', 200),
+    record('other', 300, { cwd: '/w/b' }),
   ])
-  assert.equal(summary.turns, 1)
-  assert.equal(summary.model, 'm2')
-  assert.equal(summary.lastActiveAt, 50)
+  const cache = new FakeCache()
+  cache.snapshots.set('s1', block({ title: 'Parser fix', sessionListMetadata: { blank: false, lastPromptAt: 500 } }))
+  const browser = new SessionBrowser({ query: query.asQuery(), cwd: '/w/a', cache })
+
+  const emissions: number[] = []
+  browser.subscribe((rows) => emissions.push(rows.length))
+  const rows = await browser.load()
+
+  assert.deepEqual(rows.map((row) => row.id), ['s1', 's2'])
+  assert.equal(rows[0]?.title, 'Parser fix')
+  assert.equal(rows[0]?.lastActiveAt, 500)
+  assert.equal(rows[0]?.live, true)
+  assert.equal(rows[1]?.title, undefined)
+  assert.equal(rows[1]?.lastActiveAt, 200)
+  assert.deepEqual(emissions, [0, 2])
+  assert.deepEqual(query.reads, [])
+  assert.deepEqual(query.titleReads, [])
+  assert.deepEqual(query.inspections, [])
+  browser.dispose()
 })
 
-test('200 sessions produce a usable first batch and search within the workbench budget', async () => {
-  const records = Array.from({ length: 200 }, (_, index) =>
-    record(`s${index}`, 1_000 + index, index % 5 === 0 ? '/w/b' : '/w/a'),
+test('keeps only the current workspace and applies the limit after filtering', async () => {
+  const query = new FakeQuery([
+    record('b1', 900, { cwd: '/w/b' }),
+    record('b2', 800, { cwd: '/w/b' }),
+    record('b3', 700, { cwd: '/w/b' }),
+    record('a1', 300),
+    record('a2', 200),
+  ])
+  const browser = new SessionBrowser({ query: query.asQuery(), cwd: '/w/a', maxSessions: 2 })
+  const rows = await browser.load()
+  assert.deepEqual(rows.map((row) => row.id), ['a1', 'a2'])
+  browser.dispose()
+})
+
+test('orders rows by last activity, then creation time', async () => {
+  const query = new FakeQuery([record('old-created-new-active', 100), record('new-created-idle', 900)])
+  const cache = new FakeCache()
+  cache.snapshots.set(
+    'old-created-new-active',
+    block({ sessionListMetadata: { blank: false, lastPromptAt: 5_000 } }),
   )
-  const query = new FakeQuery(records)
-  for (let index = 0; index < 200; index += 1) {
-    query.titles.set(`s${index}`, index % 2 === 0 ? `Parser task ${index}` : `Resume task ${index}`)
-    query.sessions.set(`s${index}`, events(1, `first message ${index}`, 'm'))
-  }
-  const browser = new SessionBrowser({ query: query.asQuery(), cwd: '/w/a', concurrency: 8 })
-  const started = performance.now()
-  const initial = await browser.load()
-  const firstBatchMs = performance.now() - started
-  assert.equal(initial.length, 200)
-  assert.ok(firstBatchMs < 500, `first batch took ${firstBatchMs.toFixed(0)}ms`)
+  const browser = new SessionBrowser({ query: query.asQuery(), cwd: '/w/a', cache })
+  const rows = await browser.load()
+  assert.deepEqual(rows.map((row) => row.id), ['old-created-new-active', 'new-created-idle'])
+  browser.dispose()
+})
 
-  await browser.settled
-  assert.equal(browser.currentRows.filter((row) => row.enriched).length, 200)
+test('degrades to untitled header rows when the cache is absent, stale or malformed', async () => {
+  const query = new FakeQuery([record('a', 10), record('b', 20)])
+  const without = new SessionBrowser({ query: query.asQuery(), cwd: '/w/a' })
+  const bare = await without.load()
+  assert.deepEqual(bare.map((row) => row.title), [undefined, undefined])
+  assert.equal(bare.find((row) => row.id === 'a')?.lastActiveAt, 10)
+  without.dispose()
 
-  const searchStarted = performance.now()
-  const hits = filterSessionRows(browser.currentRows, { scope: 'all', cwd: '/w/a', query: 'resume task 19' })
-  const searchMs = performance.now() - searchStarted
-  assert.ok(hits.length >= 1)
-  assert.ok(searchMs < 200, `search took ${searchMs.toFixed(0)}ms`)
+  const cache = new FakeCache()
+  cache.snapshots.set('a', block({ title: 42, sessionListMetadata: 'nope' }))
+  const malformed = new SessionBrowser({ query: query.asQuery(), cwd: '/w/a', cache })
+  const rows = await malformed.load()
+  assert.equal(rows.find((row) => row.id === 'a')?.title, undefined)
+  assert.equal(rows.find((row) => row.id === 'a')?.lastActiveAt, 10)
+  malformed.dispose()
+
+  const broken = new FakeCache()
+  broken.fail = true
+  const failing = new SessionBrowser({ query: query.asQuery(), cwd: '/w/a', cache: broken })
+  const fallback = await failing.load()
+  assert.equal(fallback.length, 2)
+  assert.equal(fallback[0]?.title, undefined)
+  failing.dispose()
+})
+
+test('falls back to the predecessor checkpoint title for a migrated log', async () => {
+  const query = new FakeQuery([record('migrated', 100)])
+  const cache = new FakeCache()
+  cache.predecessors.set('migrated', block({ title: 'Before migration' }))
+  const browser = new SessionBrowser({ query: query.asQuery(), cwd: '/w/a', cache })
+  const rows = await browser.load()
+  assert.equal(rows[0]?.title, 'Before migration')
+  browser.dispose()
+})
+
+test('excludes subagent sessions', async () => {
+  const query = new FakeQuery([record('main', 200), record('sub', 300, { origin: 'subagent' })])
+  const browser = new SessionBrowser({ query: query.asQuery(), cwd: '/w/a' })
+  const rows = await browser.load()
+  assert.deepEqual(rows.map((row) => row.id), ['main'])
   browser.dispose()
 })
 
@@ -197,6 +196,18 @@ test('reports a corpus failure instead of pretending the workspace is empty', as
   browser.dispose()
 })
 
+test('a title event applies immediately and outranks the cached title', async () => {
+  const query = new FakeQuery([record('s1', 100)])
+  const cache = new FakeCache()
+  cache.snapshots.set('s1', block({ title: 'Cached title' }))
+  const browser = new SessionBrowser({ query: query.asQuery(), cwd: '/w/a', cache })
+  await browser.load()
+  assert.equal(browser.currentRows[0]?.title, 'Cached title')
+  browser.applyTitle('s1', 'Renamed now')
+  assert.equal(browser.currentRows[0]?.title, 'Renamed now')
+  browser.dispose()
+})
+
 test('subscribe emits the current rows and stops after unsubscribe', async () => {
   const query = new FakeQuery([record('s1', 1)])
   const browser = new SessionBrowser({ query: query.asQuery(), cwd: '/w/a' })
@@ -204,12 +215,53 @@ test('subscribe emits the current rows and stops after unsubscribe', async () =>
   const unsubscribe = browser.subscribe((rows) => seen.push(rows.length))
   assert.deepEqual(seen, [0])
   await browser.load()
-  await browser.settled
-  assert.ok(seen.includes(1))
+  assert.deepEqual(seen, [0, 1])
 
   unsubscribe()
-  const emitted = seen.length
   await browser.load()
-  await browser.settled
-  assert.equal(seen.length, emitted)
+  assert.deepEqual(seen, [0, 1])
+  browser.dispose()
+})
+
+test('two hundred rows build from the cache inside the picker budget', async () => {
+  const records = Array.from({ length: 200 }, (_, index) => record(`s${index}`, 1_000 + index))
+  const query = new FakeQuery(records)
+  const cache = new FakeCache()
+  for (let index = 0; index < 200; index += 1) {
+    cache.snapshots.set(
+      `s${index}`,
+      block({
+        title: index % 2 === 0 ? `Parser task ${index}` : `Resume task ${index}`,
+        sessionListMetadata: { blank: false, lastPromptAt: 2_000 + index },
+      }),
+    )
+  }
+  const browser = new SessionBrowser({ query: query.asQuery(), cwd: '/w/a', cache })
+  const started = performance.now()
+  const rows = await browser.load()
+  const elapsed = performance.now() - started
+  assert.equal(rows.length, 200)
+  assert.ok(elapsed < 150, `first batch took ${elapsed.toFixed(0)}ms`)
+  assert.deepEqual(query.reads, [])
+
+  const hits = filterSessionRows(browser.currentRows, { cwd: '/w/a', query: 'resume task 19' })
+  assert.ok(hits.length >= 1)
+  browser.dispose()
+})
+
+test('filters by workspace, title and path', () => {
+  const rows = [
+    { id: '1', cwd: '/w/a', createdAt: 1, lastActiveAt: 1, live: false, title: 'Parser fix' },
+    { id: '2', cwd: '/w/b', createdAt: 2, lastActiveAt: 2, live: false, title: 'Resume design' },
+    { id: '3', cwd: '/w/a', createdAt: 3, lastActiveAt: 3, live: false, title: 'Untitled work' },
+  ]
+  assert.deepEqual(filterSessionRows(rows, { cwd: '/w/a' }).map((row) => row.id), ['1', '3'])
+  assert.deepEqual(filterSessionRows(rows, { cwd: '/w/a', query: 'untitled' }).map((row) => row.id), ['3'])
+  assert.deepEqual(filterSessionRows(rows, { cwd: '/w/b', query: 'design' }).map((row) => row.id), ['2'])
+  assert.deepEqual(filterSessionRows(rows, { cwd: '/w/a', query: 'w/a' }).map((row) => row.id), ['1', '3'])
+})
+
+test('shortens home paths for display', () => {
+  assert.equal(workspaceLabel('/home/me/project', '/home/me'), '~/project')
+  assert.equal(workspaceLabel('/tmp/project', '/home/me'), '/tmp/project')
 })

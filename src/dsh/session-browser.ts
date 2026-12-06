@@ -1,64 +1,46 @@
+import type { SessionHeader } from '@deepseek-ai/dsh-session'
+import type { SessionProjectionCacheLike } from './services.js'
 import type { SessionQueryEngine } from './types.js'
-import { contentText } from './messages.js'
-
-export type SessionScope = 'current-cwd' | 'all'
 
 export interface SessionRow {
   id: string
   cwd: string
   createdAt: number
   lastActiveAt: number
-  turns: number
   live: boolean
-  enriched: boolean
   title?: string
-  firstUserText?: string
-  model?: string
 }
 
 export interface SessionFilter {
-  scope: SessionScope
   cwd: string
   query?: string
-  currentSessionId?: string
 }
 
 export interface SessionBrowserOptions {
   query: SessionQueryEngine
   cwd: string
-  /** Newest sessions kept in the list. */
+  /** Zero-I/O row metadata; the list degrades to headers when absent. */
+  cache?: SessionProjectionCacheLike
+  /** Newest rows kept for the current workspace. */
   maxSessions?: number
-  /** Concurrent history reads while enriching. */
-  concurrency?: number
-  now?: () => number
-}
-
-interface Enrichment {
-  firstUserText?: string
-  turns: number
-  lastActiveAt: number
-  model?: string
 }
 
 /**
- * Loads the session corpus for `/resume`.
+ * Loads the current workspace's session corpus for `/resume`.
  *
- * The first emission contains headers only, so the list is usable before any
- * history reads finish. Titles are folded in one batch; first message, turns,
- * last activity and model are then enriched concurrently and emitted per row.
- * A failed row keeps its header and is marked enriched rather than failing the
- * whole list.
+ * One `listSessions()` read is the only I/O: every row's title and last
+ * activity come from the persisted projection cache, so the list is complete
+ * on the first emission and no background history read can compete with a
+ * session switch. A missing cache or a stale record only costs a title.
  */
 export class SessionBrowser {
   private readonly options: SessionBrowserOptions
   private rows: SessionRow[] = []
   private readonly titles = new Map<string, string>()
-  private readonly cache = new Map<string, Enrichment>()
   private generation = 0
   private disposed = false
   private failed = false
   private errorText: string | undefined
-  private loading: Promise<void> = Promise.resolve()
   private readonly listeners = new Set<(rows: readonly SessionRow[]) => void>()
 
   constructor(options: SessionBrowserOptions) {
@@ -67,11 +49,6 @@ export class SessionBrowser {
 
   get currentRows(): readonly SessionRow[] {
     return this.rows
-  }
-
-  /** Resolves once the in-flight enrichment pass settles. */
-  get settled(): Promise<void> {
-    return this.loading
   }
 
   get hasError(): boolean {
@@ -89,7 +66,7 @@ export class SessionBrowser {
     return () => this.listeners.delete(listener)
   }
 
-  /** Follow the active session's workspace without discarding cached rows. */
+  /** Follow the active session's workspace without discarding cached titles. */
   setCwd(cwd: string): void {
     this.options.cwd = cwd
   }
@@ -111,14 +88,13 @@ export class SessionBrowser {
     this.errorText = undefined
     if (generation !== this.generation || this.disposed) return this.rows
 
-    const selected = records
+    this.rows = records
       .filter((record) => record.header.origin !== 'subagent')
-      .sort((a, b) => b.header.createdAt - a.header.createdAt)
+      .map((record) => this.rowOf(record))
+      .filter((row) => row.cwd === this.options.cwd)
+      .sort(compareRows)
       .slice(0, this.options.maxSessions ?? 200)
-
-    this.rows = selected.map((record) => this.headerRow(record))
     this.emit()
-    this.loading = this.enrich(generation, selected)
     return this.rows
   }
 
@@ -138,88 +114,45 @@ export class SessionBrowser {
     this.disposed = true
     this.generation += 1
     this.titles.clear()
-    this.cache.clear()
     this.listeners.clear()
   }
 
-  private headerRow(record: {
-    header: { id: string; cwd?: string; createdAt: number }
-    live: boolean
-  }): SessionRow {
-    return this.applyCache({
-      id: String(record.header.id),
-      cwd: record.header.cwd ?? this.options.cwd,
-      createdAt: record.header.createdAt,
-      lastActiveAt: record.header.createdAt,
-      turns: 0,
+  private rowOf(record: { header: SessionHeader; live: boolean }): SessionRow {
+    const header = record.header
+    const values = this.readValues(header)
+    const title = readTitle(values)
+    const lastPromptAt = readLastPromptAt(values)
+    const row: SessionRow = {
+      id: String(header.id),
+      cwd: header.cwd ?? this.options.cwd,
+      createdAt: header.createdAt,
+      lastActiveAt: Math.max(header.createdAt, lastPromptAt ?? 0),
       live: record.live,
-      enriched: false,
-    })
-  }
-
-  private applyCache(row: SessionRow): SessionRow {
-    const title = this.titles.get(row.id)
-    const cached = this.cache.get(row.id)
-    if (title === undefined && cached === undefined) return row
-    return {
-      ...row,
       ...(title === undefined ? {} : { title }),
-      ...(cached ?? {}),
-      enriched: cached !== undefined,
     }
+    return this.applyCachedTitle(row)
   }
 
-  private async enrich(
-    generation: number,
-    records: readonly {
-      header: { id: string; createdAt: number }
-      live: boolean
-    }[],
-  ): Promise<void> {
-    const ids = records.map((record) => record.header.id)
+  /** The rename path wins over the (possibly older) cached title. */
+  private applyCachedTitle(row: SessionRow): SessionRow {
+    const title = this.titles.get(row.id)
+    if (title === undefined || title === row.title) return row
+    return { ...row, title }
+  }
 
+  /**
+   * Read this header's cached projection block. A missing service, an absent
+   * record, or a malformed row all mean "no metadata", never a failed list.
+   */
+  private readValues(header: SessionHeader): Readonly<Record<string, unknown>> | undefined {
+    const cache = this.options.cache
+    if (cache === undefined) return undefined
     try {
-      const titles = await this.options.query.readTitleSnapshots(ids as never)
-      if (generation !== this.generation || this.disposed) return
-      for (const result of titles) {
-        if (result.status !== 'fulfilled' || result.value.title === undefined) continue
-        this.titles.set(String(result.sessionId), result.value.title.title)
-      }
-      this.rows = this.rows.map((row) => this.applyCache(row))
-      this.emit()
+      const block = cache.cachedSnapshot(header, ['title', 'sessionListMetadata'])
+      return (block ?? cache.cachedPredecessorTitle(header))?.values
     } catch {
-      // Titles are optional.
+      return undefined
     }
-
-    const concurrency = Math.max(1, this.options.concurrency ?? 4)
-    let cursor = 0
-    const worker = async (): Promise<void> => {
-      while (true) {
-        if (generation !== this.generation || this.disposed) return
-        const index = cursor
-        cursor += 1
-        const record = records[index]
-        if (record === undefined) return
-        const id = String(record.header.id)
-        if (this.cache.has(id)) continue
-        try {
-          const snapshot = await this.options.query.readSession(record.header.id as never)
-          if (generation !== this.generation || this.disposed) return
-          const summary = summarizeEvents(snapshot.events as never)
-          this.cache.set(id, {
-            ...summary,
-            lastActiveAt: Math.max(record.header.createdAt, summary.lastActiveAt),
-          })
-        } catch {
-          if (generation !== this.generation || this.disposed) return
-          // Keep the header row; an unreadable session must not block others.
-          this.cache.set(id, { turns: 0, lastActiveAt: record.header.createdAt })
-        }
-        this.rows = this.rows.map((row) => (row.id === id ? this.applyCache(row) : row))
-        this.emit()
-      }
-    }
-    await Promise.all(Array.from({ length: Math.min(concurrency, records.length) }, () => worker()))
   }
 
   private emit(): void {
@@ -234,71 +167,34 @@ export class SessionBrowser {
   }
 }
 
-/** Fold the fields the workbench needs from a complete raw event log. */
-export function summarizeEvents(
-  events: readonly { type: string; time?: number; data?: unknown }[],
-): Enrichment {
-  let firstUserText: string | undefined
-  let turns = 0
-  let lastActiveAt = 0
-  let model: string | undefined
-  let fallbackLastActive = 0
-
-  for (const event of events) {
-    if (typeof event.time === 'number' && event.time > fallbackLastActive) fallbackLastActive = event.time
-    switch (event.type) {
-      case 'user/message': {
-        const data = event.data as
-          | {
-              source?: { kind?: string }
-              content?: readonly { type: string; text?: string }[]
-            }
-          | undefined
-        if (data?.source?.kind !== 'user') break
-        const text = contentText(data.content as never)
-        if (text !== '' && firstUserText === undefined) {
-          firstUserText = text
-          lastActiveAt = Math.max(lastActiveAt, event.time ?? 0)
-        }
-        break
-      }
-      case 'turn/start':
-        turns += 1
-        lastActiveAt = Math.max(lastActiveAt, event.time ?? 0)
-        break
-      case 'turn/end':
-        lastActiveAt = Math.max(lastActiveAt, event.time ?? 0)
-        break
-      case 'model/selection': {
-        const data = event.data as { model?: string } | undefined
-        if (data?.model !== undefined) model = data.model
-        break
-      }
-      case 'request/header': {
-        const data = event.data as { header?: { config?: { model?: string } } } | undefined
-        if (data?.header?.config?.model !== undefined) model = data.header.config.model
-        break
-      }
-      default:
-        break
-    }
-  }
-
-  return {
-    ...(firstUserText === undefined ? {} : { firstUserText }),
-    turns,
-    lastActiveAt: Math.max(lastActiveAt, fallbackLastActive),
-    ...(model === undefined ? {} : { model }),
-  }
+/** Newest activity first; creation time and id keep ordering stable. */
+function compareRows(left: SessionRow, right: SessionRow): number {
+  if (left.lastActiveAt !== right.lastActiveAt) return right.lastActiveAt - left.lastActiveAt
+  if (left.createdAt !== right.createdAt) return right.createdAt - left.createdAt
+  return left.id < right.id ? -1 : left.id > right.id ? 1 : 0
 }
 
-/** Filter rows for the resume list. */
+function readTitle(values: Readonly<Record<string, unknown>> | undefined): string | undefined {
+  const value = values?.['title']
+  if (typeof value !== 'string') return undefined
+  const text = value.trim()
+  return text === '' ? undefined : text
+}
+
+function readLastPromptAt(values: Readonly<Record<string, unknown>> | undefined): number | undefined {
+  const metadata = values?.['sessionListMetadata']
+  if (typeof metadata !== 'object' || metadata === null) return undefined
+  const value = (metadata as { lastPromptAt?: unknown }).lastPromptAt
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined
+}
+
+/** Filter rows for the resume list: one workspace, then the search text. */
 export function filterSessionRows(rows: readonly SessionRow[], filter: SessionFilter): SessionRow[] {
   const query = filter.query?.trim().toLocaleLowerCase() ?? ''
   return rows.filter((row) => {
-    if (filter.scope === 'current-cwd' && row.cwd !== filter.cwd) return false
+    if (row.cwd !== filter.cwd) return false
     if (query === '') return true
-    const haystack = `${row.title ?? ''}\n${row.firstUserText ?? ''}\n${row.cwd}`.toLocaleLowerCase()
+    const haystack = `${row.title ?? ''}\n${row.cwd}`.toLocaleLowerCase()
     return haystack.includes(query)
   })
 }
@@ -308,16 +204,14 @@ export function workspaceLabel(cwd: string, home: string | undefined = process.e
   return cwd
 }
 
+/** Display text for a row; empty when the session has no title at all. */
 export function sessionLabel(row: SessionRow): string {
-  for (const candidate of [row.title, row.firstUserText]) {
-    if (candidate === undefined) continue
-    const text = stripAnsi(candidate)
-      .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/gu, '')
-      .replace(/\s+/gu, ' ')
-      .trim()
-    if (text !== '') return text
-  }
-  return row.id
+  const candidate = row.title
+  if (candidate === undefined) return ''
+  return stripAnsi(candidate)
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/gu, '')
+    .replace(/\s+/gu, ' ')
+    .trim()
 }
 
 function stripAnsi(value: string): string {

@@ -141,7 +141,13 @@ export class App {
     this.sessionBrowser =
       options.runtime.sessionQuery === undefined
         ? undefined
-        : new SessionBrowser({ query: options.runtime.sessionQuery, cwd: this.currentCwd, now: this.clock })
+        : new SessionBrowser({
+            query: options.runtime.sessionQuery,
+            ...(options.runtime.sessionProjectionCache === undefined
+              ? {}
+              : { cache: options.runtime.sessionProjectionCache }),
+            cwd: this.currentCwd,
+          })
 
     this.editor = new EditorPane({
       tui: this.tui,

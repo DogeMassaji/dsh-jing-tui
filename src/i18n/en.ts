@@ -69,8 +69,6 @@ export const en = {
   'modal.resume.title': 'Resume session',
   'modal.resume.loading': 'Loading sessions…',
   'modal.resume.empty': 'No sessions in this workspace.',
-  'modal.resume.turns': '{count} turns',
-  'modal.resume.turn': '1 turn',
   'modal.resume.untitled': 'Untitled session',
   'modal.resume.failed': 'Could not load sessions: {reason}',
 
@@ -140,15 +138,11 @@ export const en = {
   'notice.badEvent': 'Skipped malformed event #{seq}: {reason}',
   'notice.rename': 'Session renamed to “{title}”.',
 
-  'modal.resume.search': 'Search title, first message or path',
-  'modal.resume.scope.current': 'This workspace',
-  'modal.resume.scope.all': 'All workspaces',
+  'modal.resume.search': 'Search title or path',
   'modal.resume.noMatch': 'No matching sessions.',
-  'modal.resume.loadingDetail': 'Loading details…',
   'modal.resume.first': 'First: {text}',
-  'modal.resume.model': 'model {model}',
   'modal.resume.cwd': 'cwd {cwd}',
-  'modal.resume.hint': 'type to search · ↑/↓ select · Tab scope · Enter resume · Esc cancel',
+  'modal.resume.hint': 'type to search · ↑/↓ select · Enter resume · Esc cancel',
   'modal.resume.count': '{count} sessions',
 
   'modal.model.title': 'Model and reasoning',
