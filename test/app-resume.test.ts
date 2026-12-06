@@ -660,7 +660,7 @@ function switchTo(app: App, id: string): Promise<void> {
 }
 
 test('a running session is parked on switch and returns without a resume', async () => {
-  const { app, registry } = await harness(120, 40)
+  const { app, tui, registry, query, screen } = await harness(120, 40)
   const first = registry.agent
   assert.ok(first !== undefined)
   first.status = 'running'
@@ -669,7 +669,14 @@ test('a running session is parked on switch and returns without a resume', async
   assert.deepEqual(first.cancels, [])
   assert.deepEqual(registry.disposed, [])
 
+  // The parked turn keeps producing; the fake live cut mirrors the append.
+  const background = userMessage('background line')
+  first.emitSession(background)
+  query.events.set('session-test', [background])
+
   await switchTo(app, 'session-test')
+  tui.renderNow()
+  assert.match(screen(), /background line/)
   assert.deepEqual(registry.resumed, ['older'])
   assert.deepEqual(registry.disposed, ['older'])
 

@@ -54,6 +54,9 @@ test('detach releases the UI without cancelling the agent', async () => {
   adapter.detach()
   assert.equal(agent.cancels.length, 0)
   assert.equal(closed, 1)
+  for (const event of ['session/event', 'agent/assistant-stream', 'agent/status', 'agent/error']) {
+    assert.equal(agent.listeners.get(event)?.size ?? 0, 0, `${event} stays subscribed`)
+  }
   const before = adapter.state
   agent.emitSession({ ...userMessage('after detach'), seq: 2 })
   assert.equal(adapter.state, before)

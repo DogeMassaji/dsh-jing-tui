@@ -178,6 +178,12 @@ test('shouldPark mirrors running turns, open turns and queued input', () => {
 
   assert.equal(runtime.shouldPark(fakeAgent('queued', { inbox: { nextTurn: [{}] } })), true)
   assert.equal(runtime.shouldPark(fakeAgent('steering', { inbox: { nextStep: [{}] } })), true)
+
+  // A broken turn-boundary projection must not keep a dead session alive.
+  agents.turnBoundary = () => {
+    throw new Error('broken')
+  }
+  assert.equal(runtime.shouldPark(idle), false)
 })
 
 test('a failed commit restores the previous live handle', async () => {
@@ -214,4 +220,59 @@ test('a failed commit restores the previous live handle', async () => {
   assert.equal(runtime.agent, first.agent)
   failDispose = false
   await runtime.rollback(prepared)
+})
+
+test('a rollback returns a claimed parked session to the map', async () => {
+  const agents = new FakeRegistry()
+  const runtime = new DshRuntime({ agents })
+  await runtime.open('a')
+  await runtime.commit(await runtime.prepare('b'), { park: true })
+
+  const claimed = await runtime.prepare('a')
+  assert.equal(claimed.parked, true)
+  await runtime.rollback(claimed)
+
+  await runtime.open('a')
+  assert.deepEqual(agents.resumed.map((options) => options.resumeSessionId), ['a', 'b'])
+  assert.equal(agents.disposed, 1)
+})
+
+test('opening the current session again does not dispose it', async () => {
+  const agents = new FakeRegistry()
+  const runtime = new DshRuntime({ agents })
+  await runtime.open('a')
+  await runtime.open('a')
+  assert.deepEqual(agents.resumed.map((options) => options.resumeSessionId), ['a'])
+  assert.equal(agents.disposed, 0)
+})
+
+test('dispose keeps releasing parked sessions after one handle fails', async () => {
+  const disposed: string[] = []
+  const registry: AgentRegistryLike = {
+    create: async (options: { sessionId: string }) => ({
+      agent: fakeAgent(String(options.sessionId)),
+      dispose: async () => {
+        const id = String(options.sessionId)
+        disposed.push(id)
+        throw new Error('dispose failed')
+      },
+    }),
+    resume: async (options: { resumeSessionId: string }) => {
+      const id = String(options.resumeSessionId)
+      return {
+        agent: fakeAgent(id),
+        dispose: async () => {
+          disposed.push(id)
+          if (id === 'a') throw new Error('dispose failed')
+        },
+      }
+    },
+    get: () => undefined,
+  }
+  const runtime = new DshRuntime({ agents: registry })
+  await runtime.open('a')
+  await runtime.commit(await runtime.prepare('b'), { park: true })
+
+  await runtime.dispose()
+  assert.deepEqual(disposed.sort(), ['a', 'b'])
 })

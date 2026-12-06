@@ -294,7 +294,7 @@ export class App {
       const parkPrevious =
         previousAdapter !== undefined
         && previousAdapter.agent.id !== prepared.agent.id
-        && this.options.runtime.shouldPark(previousAdapter.agent)
+        && this.options.runtime.shouldParkCurrent()
       await this.options.runtime.commit(prepared, { park: parkPrevious })
       committed = true
       const previousApproval = this.approvalBroker
@@ -353,7 +353,10 @@ export class App {
       this.guardServiceAvailability()
     } catch (error) {
       if (!committed) {
-        await adapter?.shutdown()
+        // A failed return to a parked session must not cancel its background
+        // turn: detach only. A brand-new session still goes through shutdown.
+        if (prepared.parked === true) adapter?.detach()
+        else await adapter?.shutdown()
         approvalBroker?.close()
         questionBroker?.close()
         await this.options.runtime.rollback(prepared)

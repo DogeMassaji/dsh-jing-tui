@@ -65,12 +65,11 @@ export interface RuntimeSession {
 
 export interface PreparedSession extends RuntimeSession {
   handle: AgentHandle
-}
-
-/** A session kept live while another one owns the UI. */
-interface ParkedHandle {
-  handle: AgentHandle
-  owned: boolean
+  /**
+   * True when the handle came out of the parked map. A rollback must put it
+   * back instead of disposing a session that is still doing background work.
+   */
+  parked?: boolean
 }
 
 /** Commit options: park the previous owned handle instead of disposing it. */
@@ -110,8 +109,8 @@ export class DshRuntime {
   readonly cwd: string
   private handle: AgentHandle | undefined
   private owned = false
-  /** Sessions with unfinished work, keyed by session id; only owned handles. */
-  private readonly parked = new Map<string, ParkedHandle>()
+  /** Sessions with unfinished work, keyed by session id; always owned handles. */
+  private readonly parked = new Map<string, AgentHandle>()
   private presetWarning: RuntimePresetWarning | undefined
 
   constructor(services: RuntimeServices) {
@@ -145,12 +144,18 @@ export class DshRuntime {
    */
   async prepare(sessionId?: string): Promise<PreparedSession> {
     if (sessionId !== undefined) {
-      // A parked session is already live: reuse its owned handle instead of
-      // resuming (and re-reading) the same session.
+      // Switching to the session that already owns the UI is a no-op: returning
+      // a borrowed handle would let commit dispose the live agent underneath it.
+      if (this.handle !== undefined && String(this.handle.agent.id) === sessionId) {
+        return { agent: this.handle.agent, owned: this.owned, handle: this.handle }
+      }
+      // A parked session is already live: reuse its handle instead of resuming
+      // (and re-reading) the same session. The entry is claimed here and either
+      // becomes current on commit or returns to the map on rollback.
       const parked = this.parked.get(sessionId)
       if (parked !== undefined) {
         this.parked.delete(sessionId)
-        return { agent: parked.handle.agent, owned: parked.owned, handle: parked.handle }
+        return { agent: parked.agent, owned: true, handle: parked, parked: true }
       }
       const live = this.agents.get(sessionId as SessionId)
       if (live !== undefined) {
@@ -214,16 +219,27 @@ export class DshRuntime {
     return agent.inbox.nextTurn.length > 0 || agent.inbox.nextStep.length > 0
   }
 
+  /**
+   * Park decision for the currently bound session. Keeps "what is judged" and
+   * "what gets parked" on the same object: callers do not pass an agent in.
+   */
+  shouldParkCurrent(): boolean {
+    return this.handle !== undefined && this.shouldPark(this.handle.agent)
+  }
+
   async commit(prepared: PreparedSession, options: CommitOptions = {}): Promise<void> {
     const previous = this.handle
     const previousOwned = this.owned
     this.handle = prepared.handle
     this.owned = prepared.owned
     if (previous === undefined || !previousOwned) return
+    // Same-handle commit (the no-op switch above) must never dispose the agent
+    // that is still bound to the UI.
+    if (previous === prepared.handle) return
     if (options.park === true) {
       // Keep the old agent live without owning the UI; ownership moves into the
       // parked map so a later prepare or dispose still releases it exactly once.
-      this.parked.set(String(previous.agent.id), { handle: previous, owned: true })
+      this.parked.set(String(previous.agent.id), previous)
       return
     }
     try {
@@ -237,12 +253,26 @@ export class DshRuntime {
   }
 
   async rollback(prepared: PreparedSession): Promise<void> {
+    // The UI never took ownership of a claimed parked session, and a same-id
+    // prepare is still the current binding: return it untouched.
+    if (prepared.handle === this.handle) return
+    if (prepared.parked === true) {
+      this.parked.set(String(prepared.agent.id), prepared.handle)
+      return
+    }
     if (prepared.owned) await prepared.handle.dispose()
   }
 
   async open(sessionId?: string): Promise<RuntimeSession> {
     const prepared = await this.prepare(sessionId)
-    await this.commit(prepared)
+    try {
+      await this.commit(prepared)
+    } catch (error) {
+      // A failed commit already restored the previous binding; the prepared
+      // handle must still be returned to its parked slot or disposed.
+      await this.rollback(prepared)
+      throw error
+    }
     return { agent: prepared.agent, owned: prepared.owned }
   }
 
@@ -271,13 +301,21 @@ export class DshRuntime {
   }
 
   async dispose(): Promise<void> {
-    await this.closeCurrent()
-    if (this.parked.size === 0) return
+    // Teardown is best effort: one handle that fails to dispose must not strand
+    // the rest, and an exit path should not reject because of it.
+    try {
+      await this.closeCurrent()
+    } catch {
+      // Keep releasing the parked sessions.
+    }
     const handles = [...this.parked.values()]
     this.parked.clear()
-    for (const item of handles) {
-      if (!item.owned) continue
-      await item.handle.dispose()
+    for (const handle of handles) {
+      try {
+        await handle.dispose()
+      } catch {
+        // Continue: every other session still has to release its write handle.
+      }
     }
   }
 
