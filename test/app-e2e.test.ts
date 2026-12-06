@@ -280,6 +280,38 @@ test('Ctrl+O expands tool output and collapses it again', async () => {
   await app.quit(0)
 })
 
+test('turn end appends the footer line', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const registry = new Registry()
+  const runtime = new DshRuntime({ agents: registry, sessionQuery: fakeQuery(), cwd: '/tmp/project' })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+  })
+
+  await app.start()
+  await tick()
+  const agent = registry.agent
+  assert.ok(agent !== undefined)
+  agent.emitSession(userMessage('ship it'))
+  agent.emitSession(turnStart(1_000))
+  agent.emitSession(assistantMessage('done'))
+  tui.renderNow(true)
+  assert.doesNotMatch(stripTerminalSequences(tui.getScreenLines().join('\n')), /Completed in/)
+
+  agent.emitSession(turnEnd('completed', 36_000))
+  tui.renderNow(true)
+  const screen = stripTerminalSequences(tui.getScreenLines().join('\n'))
+  assert.match(screen, /Completed in 35s/)
+  await app.quit(0)
+})
+
 
 test('status bar reports permission, branch and composed preset, and follows /permission', async () => {
   resetFixtureSeq()
