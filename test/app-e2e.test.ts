@@ -437,6 +437,57 @@ test('/permission lists the catalog in the dock and applies a confirmed full-acc
   await app.quit(0)
 })
 
+test('switching sessions closes a picker and settles its pending command', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  terminal.columns = 100
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const registry = new Registry()
+  const runtime = new DshRuntime({
+    agents: registry,
+    sessionQuery: fakeQuery(),
+    permissionPresets: {
+      current: () => 'workspace-write',
+      catalog: () => ({ options: [{ value: 'workspace-write', name: 'Workspace Write' }] }),
+      set: () => {},
+    },
+    cwd: '/tmp/project',
+  })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+  })
+  const screen = (): string => stripTerminalSequences(tui.getScreenLines().join('\n'))
+
+  await app.start()
+  tui.renderNow(true)
+  terminal.input('/permission')
+  terminal.input('\r')
+  await tick()
+  tui.renderNow(true)
+  assert.match(screen(), /Permission preset/u)
+
+  // The UI disables the editor while a picker is open, but a session switch
+  // can still start from elsewhere; it must cancel the orphaned picker.
+  const switching = app as unknown as { switchSession(sessionId?: string): Promise<void> }
+  await switching.switchSession()
+  await tick()
+  tui.renderNow(true)
+  assert.doesNotMatch(screen(), /Permission preset/u)
+
+  // The app remains usable: a fresh picker opens on the new session.
+  terminal.input('/permission')
+  terminal.input('\r')
+  await tick()
+  tui.renderNow(true)
+  assert.match(screen(), /Permission preset/u)
+  await app.quit(0)
+})
+
 test('/preset lists presets in the dock and switches on a blank session', async () => {
   resetFixtureSeq()
   const terminal = new FakeTerminal()

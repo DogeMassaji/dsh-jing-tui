@@ -67,6 +67,23 @@ export function diagnoseMissingServices(ctx: Context): void {
   else process.exitCode = 1
 }
 
+/**
+ * Lazily forward the host permission-preset service to the TUI.
+ *
+ * The service finishes its own async init after this row starts, so every call
+ * re-reads it instead of snapshotting at startup. A missing service yields
+ * undefined so `/permission` can fall back to the remote command.
+ */
+export function permissionPresetsProbe(ctx: Context): PermissionPresetsLike {
+  const service = (): PermissionPresetsLike | undefined =>
+    ctx.get('permissionPresets') as PermissionPresetsLike | undefined
+  return {
+    current: (session) => service()?.current(session),
+    catalog: () => service()?.catalog?.(),
+    set: (session, name) => service()?.set?.(session, name),
+  }
+}
+
 class Lifecycle {
   private readonly ctx: Context
   private readonly config: Config | undefined
@@ -92,11 +109,6 @@ class Lifecycle {
     const tui = new TuiAltScreen(terminal)
     this.tui = tui
 
-    // The permission-preset service finishes its own async init after this
-    // row starts, so probe it lazily instead of snapshotting at startup.
-    const permissionPresets = (): PermissionPresetsLike | undefined =>
-      this.ctx.get('permissionPresets') as PermissionPresetsLike | undefined
-
     const services: RuntimeServices = {
       agents: this.ctx.agents,
       ...(this.ctx.get('sessionQuery') === undefined ? {} : { sessionQuery: this.ctx.get('sessionQuery') }),
@@ -116,15 +128,7 @@ class Lifecycle {
       ...(this.ctx.get('jingTuiAgentPresets') === undefined
         ? {}
         : { agentPresets: this.ctx.get('jingTuiAgentPresets') as AgentPresetsLike }),
-      // The permission-preset service finishes its own async init after this
-      // row starts, so probe it lazily instead of snapshotting at startup.
-      permissionPresets: {
-        current: (session) => permissionPresets()?.current(session),
-        catalog: () => permissionPresets()?.catalog?.(),
-        set: (session, name) => {
-          permissionPresets()?.set?.(session, name)
-        },
-      },
+      permissionPresets: permissionPresetsProbe(this.ctx),
       cwd: this.config?.cwd ?? process.cwd(),
     }
     const runtime = new DshRuntime(services)

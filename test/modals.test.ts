@@ -307,6 +307,71 @@ test('choice modal re-evaluates a function window on every render', () => {
   assert.doesNotMatch(plain(), /Item 7\b/u)
 })
 
+test('choice modal caps wrapped hints so a narrow dock keeps the list visible', () => {
+  const hint =
+    'Auto review runs without a sandbox. Before every tool call the same model reviews whether to allow it; denied calls still ask you. It is experimental, can wrongly allow or deny actions, and uses extra tokens.'
+  const modal = new ChoiceModal(
+    i18n,
+    theme,
+    'Enable auto review?',
+    [
+      { id: 'cancel', label: 'Cancel' },
+      { id: 'confirm', label: 'Enable auto review' },
+    ],
+    hint,
+    () => {},
+    () => {},
+    { maxVisible: 3 },
+  )
+  const lines = modal.render(16)
+  assert.ok(lines.length <= 12, `modal used ${lines.length} rows`)
+  const text = lines.map((line) => line.replace(/\u001b\[[0-9;]*m/gu, '')).join('\n')
+  assert.match(text, /Auto review/u)
+  assert.match(text, /…/u)
+  assert.doesNotMatch(text, /extra tokens/u)
+})
+
+test('choice modal omits the pager when every row is disabled', () => {
+  const modal = new ChoiceModal(
+    i18n,
+    theme,
+    'Agent preset',
+    [
+      { id: 'a', label: 'Standard', disabled: true },
+      { id: 'b', label: 'PTC', disabled: true },
+    ],
+    'Session already started · run /new before switching · Esc cancel',
+    () => {},
+    () => {},
+  )
+  const text = modal.render(80).map((line) => line.replace(/\u001b\[[0-9;]*m/gu, '')).join('\n')
+  assert.doesNotMatch(text, /\(1\/2\)/u)
+  assert.match(text, /run \/new/u)
+})
+
+test('choice modal counts description rows against the window budget', () => {
+  const items = Array.from({ length: 8 }, (_, index) => ({
+    id: String(index),
+    label: `Item ${index + 1}`,
+    description: 'detail line',
+  }))
+  const modal = new ChoiceModal(
+    i18n,
+    theme,
+    'Pick',
+    items,
+    'hint',
+    () => {},
+    () => {},
+    { maxVisible: 6 },
+  )
+  const lines = modal.render(60)
+  assert.ok(lines.length <= 12, `modal used ${lines.length} rows`)
+  const text = lines.map((line) => line.replace(/\u001b\[[0-9;]*m/gu, '')).join('\n')
+  assert.match(text, /Item 1\b/u)
+  assert.doesNotMatch(text, /Item 5\b/u)
+})
+
 test('approval broker queues FIFO, aborts and closes', async () => {
   const agent = new FakeAgent()
   const prompts: string[] = []

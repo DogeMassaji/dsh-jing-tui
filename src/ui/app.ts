@@ -352,6 +352,9 @@ export class App {
 
   private async switchSession(sessionId?: string): Promise<void> {
     if (this.switching) return
+    // A picker holds a command's awaited promise; switching sessions must
+    // settle it instead of leaving an orphan modal over the new session.
+    this.cancelDockModals()
     this.switching = true
     this.editor.setDisabled(true)
     try {

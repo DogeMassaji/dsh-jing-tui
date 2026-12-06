@@ -212,12 +212,20 @@ export class CommandController {
     rows: readonly AgentPresetSummary[],
   ): Promise<void> {
     let defaultId: string | undefined
-    let diagnostics: Awaited<ReturnType<AgentPresetsLike['diagnostics']>> = []
     try {
       defaultId = await presets.defaultId()
-      diagnostics = await presets.diagnostics()
     } catch {
       // A list without a default marker is still useful.
+    }
+    let diagnostics: Awaited<ReturnType<AgentPresetsLike['diagnostics']>> = []
+    try {
+      diagnostics = await presets.diagnostics()
+    } catch {
+      // Broken preset directories are advisory; the roster still works.
+    }
+    if (rows.length === 0 && diagnostics.length === 0) {
+      this.host.notice('info', 'command.preset.empty')
+      return
     }
 
     let current: string | undefined

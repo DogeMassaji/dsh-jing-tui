@@ -86,6 +86,7 @@ export const en = {
 
   'command.preset.description': 'Choose or switch the agent preset',
   'command.preset.unknownName': 'unnamed preset',
+  'command.preset.empty': 'No agent presets are available.',
   'command.preset.unknown': 'Unknown preset: {id}. Available: {available}',
   'command.preset.none': 'none',
   'command.preset.unknownReason': 'unknown reason',
