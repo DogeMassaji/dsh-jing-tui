@@ -113,7 +113,6 @@ export class App {
   private mounted = false
   private started = false
   private beginPromise: Promise<void> | undefined
-  private startupHint: 'starting' | 'started' | undefined
   private startupHintTimer: NodeJS.Timeout | undefined
   private lastTitle: string | undefined
 
@@ -185,7 +184,7 @@ export class App {
   async mount(): Promise<void> {
     if (this.mounted) return
     this.mounted = true
-    this.startupHint = 'starting'
+    this.workingLabel.setTransient(this.i18n.t('status.dshStarting'))
     // Enter the alternate screen first so a long session restore can paint the
     // chrome and the partial transcript while history is still folding.
     this.tui.setLayoutRoot(this.root)
@@ -255,12 +254,12 @@ export class App {
   /** Swap the starting hint for the two-second started notice. */
   private markStarted(): void {
     if (this.quitting) return
-    this.startupHint = 'started'
+    this.workingLabel.setTransient(this.i18n.t('status.dshStarted'))
     this.refreshStatus()
     if (this.startupHintTimer !== undefined) clearTimeout(this.startupHintTimer)
     const timer = setTimeout(() => {
       this.startupHintTimer = undefined
-      this.startupHint = undefined
+      this.workingLabel.setTransient(undefined)
       this.refreshStatus()
     }, this.options.startupHintMs ?? 2000)
     timer.unref?.()
@@ -272,7 +271,7 @@ export class App {
       clearTimeout(this.startupHintTimer)
       this.startupHintTimer = undefined
     }
-    this.startupHint = undefined
+    this.workingLabel.setTransient(undefined)
   }
 
   async quit(code = 0): Promise<void> {
@@ -698,15 +697,8 @@ export class App {
     const permission =
       agent === undefined ? undefined : attempt(() => this.options.runtime.permissionPresets?.current(agent.session))
     const preset = agent === undefined ? undefined : attempt(() => this.options.runtime.agentPresets?.composedPreset?.(agent.ctx))
-    const hint =
-      this.startupHint === 'starting'
-        ? this.i18n.t('status.dshStarting')
-        : this.startupHint === 'started'
-          ? this.i18n.t('status.dshStarted')
-          : undefined
     return {
       workspace: workspaceLabel(this.currentCwd),
-      ...(hint === undefined ? {} : { hint }),
       ...(effort === undefined ? {} : { effort }),
       ...(sessionName === undefined ? {} : { sessionName }),
       ...(this.gitBranch === undefined ? {} : { gitBranch: this.gitBranch }),

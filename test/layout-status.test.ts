@@ -63,33 +63,6 @@ test('a long session title at 80 columns keeps the context detail visible', () =
   assert.match(second, /…/)
 })
 
-test('the dock hint renders on the left of the session row and yields first when narrow', () => {
-  const data = {
-    workspace: '~/workspace/dsh-jing-tui',
-    effort: 'high',
-    preset: 'standard',
-    sessionName: 'a session title that takes room',
-    hint: 'DSH started.',
-    snapshot: { phase: 'idle' as const, elapsedMs: 0, model: 'deepseek-v3', contextPercent: 12, contextTokens: 12_000, contextWindow: 32_000 },
-  }
-  const wide = plain(new StatusBar(i18n, theme, data).render(120)[1] ?? '')
-  assert.ok(wide.startsWith('DSH started.'))
-  assert.match(wide, /a session title that takes room/)
-
-  const narrowLines = new StatusBar(i18n, theme, data).render(40)
-  assert.equal(visibleWidth(narrowLines[1] ?? ''), 40)
-
-  // A long hint is the side that gives way: the session title and context
-  // detail stay visible, and the hint keeps its leading text plus an ellipsis.
-  const longHint = `DSH started. ${'hint '.repeat(20)}`
-  const longLines = new StatusBar(i18n, theme, { ...data, hint: longHint }).render(100)
-  const longRow = plain(longLines[1] ?? '')
-  assert.equal(visibleWidth(longLines[1] ?? ''), 100)
-  assert.ok(longRow.startsWith('DSH started.'))
-  assert.match(longRow, /…/)
-  assert.match(longRow, /ctx 12% \(12k\/32k\)/)
-})
-
 test('status bar stays bounded at 80 and 120 columns while truncating first', () => {
   const bar = new StatusBar(i18n, theme, {
     workspace: '~/workspace/a-rather-long-workspace-name/dsh-jing-tui',
@@ -270,4 +243,23 @@ test('dock modal stays width-bounded at 80 and 120 columns', () => {
   for (const width of [80, 120]) {
     for (const line of layout.render(width)) assert.ok(visibleWidth(line) <= width)
   }
+})
+
+test('working label shows a transient startup notice and yields to a running turn', () => {
+  const label = new WorkingLabel(i18n, theme)
+  assert.deepEqual(label.render(40), [])
+
+  label.setTransient('DSH starting…')
+  assert.deepEqual(label.render(40).map(plain), [' DSH starting…'])
+
+  // A running turn owns the row; the transient notice waits behind it.
+  label.setVisible(true)
+  assert.deepEqual(label.render(40).map(plain), [' Working…'])
+
+  label.setVisible(false)
+  label.setTransient('DSH started.')
+  assert.deepEqual(label.render(40).map(plain), [' DSH started.'])
+
+  label.setTransient(undefined)
+  assert.deepEqual(label.render(40), [])
 })

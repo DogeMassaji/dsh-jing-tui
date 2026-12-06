@@ -18,8 +18,6 @@ export interface StatusBarData {
   preset?: string
   /** Session title; absent until the session is named. */
   sessionName?: string
-  /** Transient dock hint on row 2's left side, e.g. the startup notice. */
-  hint?: string
 }
 
 /**
@@ -27,9 +25,8 @@ export interface StatusBarData {
  *
  * Row 1 — environment left, model right:
  *   `~/w/dsh-jing-tui · workspace-write · main        deepseek-v3 · high · standard`
- * Row 2 — transient dock hint left (startup notices; empty while idle),
- * session right:
- *   `DSH started.                              修复登录页样式 · ctx 12% (123k/1m)`
+ * Row 2 — work phase (reserved, currently empty) left, session right:
+ *   `                                         修复登录页样式 · ctx 12% (123k/1m)`
  *
  * Missing values degrade to `--` instead of disappearing or inventing a value.
  * Everything is a pure render: the App resolves services and passes a snapshot,
@@ -104,28 +101,16 @@ export class StatusBar implements Component {
    * terminal, so the title is truncated first and the row is right-aligned.
    */
   private sessionLine(width: number, unknown: string): string {
-    const right = this.sessionContent(width, unknown)
-    const hint = this.data.hint
-    if (hint === undefined || hint === '') return alignStatusRow('', right, width)
-    // The hint yields first: the session title and context detail are the
-    // information the row exists for.
-    const budget = width - visibleWidth(right) - 1
-    const label = budget <= 0 ? '' : truncateToWidth(hint, budget, '…')
-    return alignStatusRow(label === '' ? '' : this.theme.muted(label), right, width)
-  }
-
-  /** Unaligned session content; truncates the title before the context detail. */
-  private sessionContent(width: number, unknown: string): string {
     const name = this.data.sessionName
     const separator = this.theme.muted(' · ')
     const ctx = this.contextText()
     const full = `${name === undefined ? unknown : this.theme.text(name)}${separator}${ctx}`
-    if (visibleWidth(full) + 1 <= width) return full
+    if (visibleWidth(full) + 1 <= width) return alignStatusRow('', full, width)
 
     const nameBudget = width - visibleWidth(separator) - visibleWidth(ctx) - 1
-    if (nameBudget < MIN_SESSION_NAME_WIDTH) return full
+    if (nameBudget < MIN_SESSION_NAME_WIDTH) return alignStatusRow('', full, width)
     const fitted = truncateToWidth(name ?? '', nameBudget, '…')
-    return `${fitted === '' ? unknown : this.theme.text(fitted)}${separator}${ctx}`
+    return alignStatusRow('', `${fitted === '' ? unknown : this.theme.text(fitted)}${separator}${ctx}`, width)
   }
 
   private contextText(): string {
@@ -170,7 +155,6 @@ function normalizeData(data: StatusBarData): StatusBarData {
     ...(data.effort === undefined ? {} : { effort: sanitizeLine(data.effort) }),
     ...(data.preset === undefined ? {} : { preset: sanitizeLine(data.preset) }),
     ...(data.sessionName === undefined ? {} : { sessionName: sanitizeLine(data.sessionName) }),
-    ...(data.hint === undefined ? {} : { hint: sanitizeLine(data.hint) }),
     ...(data.snapshot === undefined
       ? {}
       : {
