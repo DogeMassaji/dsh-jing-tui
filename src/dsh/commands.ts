@@ -301,8 +301,7 @@ export class CommandController {
   private async executePermission(line: string, rawInput: string, signal: AbortSignal): Promise<void> {
     const permissions = this.permissions
     const catalog = readPermissionCatalog(permissions)
-    const set = permissions?.set
-    if (permissions === undefined || catalog === undefined || set === undefined) {
+    if (permissions === undefined || catalog === undefined || permissions.set === undefined) {
       await this.executeRemote(line, signal)
       return
     }
@@ -317,7 +316,7 @@ export class CommandController {
         })
         return
       }
-      this.applyPermission(set, requested)
+      this.applyPermission(permissions, requested)
       return
     }
 
@@ -360,12 +359,15 @@ export class CommandController {
       if (confirmed !== 'confirm') return
     }
 
-    this.applyPermission(set, selected)
+    this.applyPermission(permissions, selected)
   }
 
-  private applyPermission(set: NonNullable<PermissionPresetsLike['set']>, name: string): void {
+  private applyPermission(permissions: PermissionPresetsLike, name: string): void {
+    const set = permissions.set
+    if (set === undefined) return
     try {
-      set(this.agent.session, name)
+      // Call on the service instance: a host service's `set` may rely on `this`.
+      set.call(permissions, this.agent.session, name)
       this.host.notice('info', 'command.permission.selected', { name })
     } catch (error) {
       this.host.notice('error', 'command.permission.failed', { reason: errorMessage(error) })

@@ -496,22 +496,31 @@ test('/permission lists the catalog in the dock and applies full access directly
   terminal.columns = 100
   const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
   const registry = new Registry()
-  const state = { preset: 'workspace-write' }
-  const runtime = new DshRuntime({
-    agents: registry,
-    sessionQuery: fakeQuery(),
-    permissionPresets: {
-      current: () => state.preset,
-      catalog: () => ({
+  class FakePermissionState {
+    preset = 'workspace-write'
+
+    current(): string {
+      return this.preset
+    }
+
+    catalog(): { options: Array<{ value: string; name: string }> } {
+      return {
         options: [
           { value: 'workspace-write', name: 'Workspace Write' },
           { value: 'danger-full-access', name: 'Full access' },
         ],
-      }),
-      set: (_session, name) => {
-        state.preset = name
-      },
-    },
+      }
+    }
+
+    set(_session: unknown, name: string): void {
+      this.preset = name
+    }
+  }
+  const state = new FakePermissionState()
+  const runtime = new DshRuntime({
+    agents: registry,
+    sessionQuery: fakeQuery(),
+    permissionPresets: state,
     cwd: '/tmp/project',
   })
   const app = new App({

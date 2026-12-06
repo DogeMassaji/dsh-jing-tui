@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { CommandRuntime } from '@deepseek-ai/dsh-commands'
 import { CommandController, type CommandChoice, type CommandHost } from '../src/dsh/commands.js'
 import type {
@@ -163,6 +164,38 @@ test('/permission keeps the current preset when the auto-review confirmation is 
 
   assert.equal(service.preset, 'workspace-write')
   assert.deepEqual(service.sets, [])
+})
+
+test('/permission calls set on the service instance so class methods keep this', async () => {
+  class Service implements PermissionPresetsLike {
+    preset = 'workspace-write'
+    readonly options: PermissionOption[] = [
+      { value: 'workspace-write' },
+      { value: 'danger-full-access' },
+    ]
+    readonly sets: string[] = []
+
+    current(): string {
+      return this.preset
+    }
+
+    catalog(): PermissionCatalogLike {
+      return { options: this.options }
+    }
+
+    set(_session: Agent['session'], name: string): void {
+      this.sets.push(name)
+      this.preset = name
+    }
+  }
+
+  const service = new Service()
+  const testHost = host()
+  testHost.answers.push('danger-full-access')
+  await controller(service, testHost).execute('/permission', signal)
+
+  assert.deepEqual(service.sets, ['danger-full-access'])
+  assert.equal(service.current(), 'danger-full-access')
 })
 
 test('/permission words the confirmation for auto review', async () => {
