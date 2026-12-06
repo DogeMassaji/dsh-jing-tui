@@ -184,7 +184,7 @@ export class App {
   async mount(): Promise<void> {
     if (this.mounted) return
     this.mounted = true
-    this.workingLabel.setTransient(this.i18n.t('status.dshStarting'))
+    this.workingLabel.setTransient(this.i18n.t('status.dshStarting'), 'warning')
     // Enter the alternate screen first so a long session restore can paint the
     // chrome and the partial transcript while history is still folding.
     this.tui.setLayoutRoot(this.root)
@@ -254,7 +254,7 @@ export class App {
   /** Swap the starting hint for the two-second started notice. */
   private markStarted(): void {
     if (this.quitting) return
-    this.workingLabel.setTransient(this.i18n.t('status.dshStarted'))
+    this.workingLabel.setTransient(this.i18n.t('status.dshStarted'), 'success')
     this.refreshStatus()
     if (this.startupHintTimer !== undefined) clearTimeout(this.startupHintTimer)
     const timer = setTimeout(() => {

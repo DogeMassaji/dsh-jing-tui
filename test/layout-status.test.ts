@@ -249,16 +249,16 @@ test('working label shows a transient startup notice and yields to a running tur
   const label = new WorkingLabel(i18n, theme)
   assert.deepEqual(label.render(40), [])
 
-  label.setTransient('DSH starting…')
-  assert.deepEqual(label.render(40).map(plain), [' DSH starting…'])
+  label.setTransient('DSH starting…', 'warning')
+  assert.deepEqual(label.render(40), [` ${theme.warning('DSH starting…')}`])
 
   // A running turn owns the row; the transient notice waits behind it.
   label.setVisible(true)
-  assert.deepEqual(label.render(40).map(plain), [' Working…'])
+  assert.deepEqual(label.render(40), [` ${theme.success('Working…')}`])
 
   label.setVisible(false)
-  label.setTransient('DSH started.')
-  assert.deepEqual(label.render(40).map(plain), [' DSH started.'])
+  label.setTransient('DSH started.', 'success')
+  assert.deepEqual(label.render(40), [` ${theme.success('DSH started.')}`])
 
   label.setTransient(undefined)
   assert.deepEqual(label.render(40), [])

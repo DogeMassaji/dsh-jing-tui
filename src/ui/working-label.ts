@@ -11,9 +11,12 @@ import type { Theme } from './theme.js'
  * running turn. The leading space lines the label up with the editor's
  * `paddingX`.
  */
+/** Colour of the transient startup notice; `Working…` is always success. */
+export type WorkingNoticeTone = 'warning' | 'success'
+
 export class WorkingLabel implements Component {
   private visible = false
-  private transient: string | undefined
+  private transient: { text: string; tone: WorkingNoticeTone } | undefined
 
   constructor(
     private readonly i18n: I18n,
@@ -24,9 +27,9 @@ export class WorkingLabel implements Component {
     this.visible = visible
   }
 
-  /** Show one muted notice while the row would otherwise be empty. */
-  setTransient(text: string | undefined): void {
-    this.transient = text
+  /** Show one notice while the row would otherwise be empty. */
+  setTransient(text: string | undefined, tone: WorkingNoticeTone = 'warning'): void {
+    this.transient = text === undefined ? undefined : { text, tone }
   }
 
   get isVisible(): boolean {
@@ -46,7 +49,8 @@ export class WorkingLabel implements Component {
     }
     if (this.transient === undefined) return []
     if (width === 1) return ['…']
-    const notice = truncateToWidth(this.transient, width - 1, '…')
-    return [` ${this.theme.muted(notice)}`]
+    const notice = truncateToWidth(this.transient.text, width - 1, '…')
+    const paint = this.transient.tone === 'success' ? this.theme.success : this.theme.warning
+    return [` ${paint(notice)}`]
   }
 }
