@@ -4,11 +4,18 @@ import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
 import { DshRuntime, type AgentRegistryLike } from '../src/dsh/runtime.js'
 import { FakeTerminal } from './fake-terminal.js'
 
-function fakeAgent(id: string): Agent {
+function fakeAgent(
+  id: string,
+  overrides: { status?: 'idle' | 'running'; inbox?: { nextTurn?: unknown[]; nextStep?: unknown[] } } = {},
+): Agent {
   return {
     id,
-    status: 'idle',
+    status: overrides.status ?? 'idle',
     session: { id, seq: 0 },
+    inbox: {
+      nextTurn: overrides.inbox?.nextTurn ?? [],
+      nextStep: overrides.inbox?.nextStep ?? [],
+    },
     model: { current: () => undefined },
     ctx: { on: () => () => true },
     followup: () => {},
@@ -22,6 +29,11 @@ class FakeRegistry implements AgentRegistryLike {
   readonly resumed: Array<Record<string, unknown>> = []
   readonly live = new Map<string, Agent>()
   disposed = 0
+  turnBoundary: ((session: Agent['session']) => { openTurnStartSeq: number | null; lastTurn: number }) | undefined
+
+  get turnBoundaryOf(): typeof this.turnBoundary {
+    return this.turnBoundary
+  }
 
   async create(options: Parameters<AgentRegistryLike['create']>[0]): Promise<AgentHandle> {
     this.created.push(options as unknown as Record<string, unknown>)
@@ -123,6 +135,49 @@ test('prepare does not disturb the live session until commit', async () => {
   const rolled = await runtime.prepare()
   await runtime.rollback(rolled)
   assert.equal(agents.disposed, 2)
+})
+
+test('commit with park keeps the previous session live for a zero-resume return', async () => {
+  const agents = new FakeRegistry()
+  const runtime = new DshRuntime({ agents })
+  await runtime.open('a')
+  await runtime.commit(await runtime.prepare('b'), { park: true })
+  assert.equal(agents.disposed, 0)
+  assert.deepEqual(agents.resumed.map((options) => options.resumeSessionId), ['a', 'b'])
+
+  await runtime.open('a')
+  // The parked handle came back: no second resume for "a".
+  assert.deepEqual(agents.resumed.map((options) => options.resumeSessionId), ['a', 'b'])
+  assert.equal(agents.disposed, 1)
+})
+
+test('dispose releases the current session and every parked one', async () => {
+  const agents = new FakeRegistry()
+  const runtime = new DshRuntime({ agents })
+  await runtime.open('a')
+  await runtime.commit(await runtime.prepare('b'), { park: true })
+  await runtime.commit(await runtime.prepare('c'), { park: true })
+  await runtime.dispose()
+  assert.equal(agents.disposed, 3)
+  await runtime.dispose()
+  assert.equal(agents.disposed, 3)
+})
+
+test('shouldPark mirrors running turns, open turns and queued input', () => {
+  const agents = new FakeRegistry()
+  const runtime = new DshRuntime({ agents })
+  const idle = fakeAgent('idle')
+  assert.equal(runtime.shouldPark(idle), false)
+
+  assert.equal(runtime.shouldPark(fakeAgent('running', { status: 'running' })), true)
+
+  agents.turnBoundary = () => ({ openTurnStartSeq: 7, lastTurn: 1 })
+  assert.equal(runtime.shouldPark(idle), true)
+  agents.turnBoundary = () => ({ openTurnStartSeq: null, lastTurn: 1 })
+  assert.equal(runtime.shouldPark(idle), false)
+
+  assert.equal(runtime.shouldPark(fakeAgent('queued', { inbox: { nextTurn: [{}] } })), true)
+  assert.equal(runtime.shouldPark(fakeAgent('steering', { inbox: { nextStep: [{}] } })), true)
 })
 
 test('a failed commit restores the previous live handle', async () => {

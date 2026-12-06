@@ -67,6 +67,17 @@ export interface PreparedSession extends RuntimeSession {
   handle: AgentHandle
 }
 
+/** A session kept live while another one owns the UI. */
+interface ParkedHandle {
+  handle: AgentHandle
+  owned: boolean
+}
+
+/** Commit options: park the previous owned handle instead of disposing it. */
+export interface CommitOptions {
+  park?: boolean
+}
+
 /** One-shot preset degradation the UI should tell the user about. */
 export interface RuntimePresetWarning {
   /** i18n key of the notice. */
@@ -99,6 +110,8 @@ export class DshRuntime {
   readonly cwd: string
   private handle: AgentHandle | undefined
   private owned = false
+  /** Sessions with unfinished work, keyed by session id; only owned handles. */
+  private readonly parked = new Map<string, ParkedHandle>()
   private presetWarning: RuntimePresetWarning | undefined
 
   constructor(services: RuntimeServices) {
@@ -132,6 +145,13 @@ export class DshRuntime {
    */
   async prepare(sessionId?: string): Promise<PreparedSession> {
     if (sessionId !== undefined) {
+      // A parked session is already live: reuse its owned handle instead of
+      // resuming (and re-reading) the same session.
+      const parked = this.parked.get(sessionId)
+      if (parked !== undefined) {
+        this.parked.delete(sessionId)
+        return { agent: parked.handle.agent, owned: parked.owned, handle: parked.handle }
+      }
       const live = this.agents.get(sessionId as SessionId)
       if (live !== undefined) {
         return { agent: live, owned: false, handle: { agent: live, dispose: async () => {} } }
@@ -176,20 +196,43 @@ export class DshRuntime {
     }
   }
 
-  async commit(prepared: PreparedSession): Promise<void> {
+  /**
+   * Whether switching away from this session must keep it live: it still has a
+   * running turn, an unclosed turn, or queued input that will wake it again.
+   * Evaluated once per switch; nothing observes later transitions.
+   */
+  shouldPark(agent: Agent): boolean {
+    if (agent.status === 'running') return true
+    const turnBoundaryOf = this.agents.turnBoundaryOf
+    if (turnBoundaryOf !== undefined) {
+      try {
+        if (turnBoundaryOf.call(this.agents, agent.session).openTurnStartSeq !== null) return true
+      } catch {
+        // Fall through: a broken projection must not keep a dead session alive.
+      }
+    }
+    return agent.inbox.nextTurn.length > 0 || agent.inbox.nextStep.length > 0
+  }
+
+  async commit(prepared: PreparedSession, options: CommitOptions = {}): Promise<void> {
     const previous = this.handle
     const previousOwned = this.owned
     this.handle = prepared.handle
     this.owned = prepared.owned
-    if (previous !== undefined && previousOwned) {
-      try {
-        await previous.dispose()
-      } catch (error) {
-        // Keep the old session live when the new handle cannot be committed.
-        this.handle = previous
-        this.owned = previousOwned
-        throw error
-      }
+    if (previous === undefined || !previousOwned) return
+    if (options.park === true) {
+      // Keep the old agent live without owning the UI; ownership moves into the
+      // parked map so a later prepare or dispose still releases it exactly once.
+      this.parked.set(String(previous.agent.id), { handle: previous, owned: true })
+      return
+    }
+    try {
+      await previous.dispose()
+    } catch (error) {
+      // Keep the old session live when the new handle cannot be committed.
+      this.handle = previous
+      this.owned = previousOwned
+      throw error
     }
   }
 
@@ -229,6 +272,13 @@ export class DshRuntime {
 
   async dispose(): Promise<void> {
     await this.closeCurrent()
+    if (this.parked.size === 0) return
+    const handles = [...this.parked.values()]
+    this.parked.clear()
+    for (const item of handles) {
+      if (!item.owned) continue
+      await item.handle.dispose()
+    }
   }
 
   /** Resolve the deployment default; a missing or broken catalog means no preset setup. */
