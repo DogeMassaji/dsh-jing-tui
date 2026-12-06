@@ -489,7 +489,7 @@ test('dock modals render without a frame, background or overflow', () => {
       onCancel: () => {},
     }),
     new ResumeModal({
-      rows: [{ id: 's', cwd: '/w', title: 'Session', createdAt: 1, lastActiveAt: 1, live: false } as SessionRow],
+      rows: [{ id: 's', cwd: '/w', title: 'Session', createdAt: 1, live: false } as SessionRow],
       cwd: '/w',
       now: 1,
       i18n,

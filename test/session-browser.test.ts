@@ -90,19 +90,18 @@ test('builds complete rows from the projection cache without reading a log', asy
     record('other', 300, { cwd: '/w/b' }),
   ])
   const cache = new FakeCache()
-  cache.snapshots.set('s1', block({ title: 'Parser fix', sessionListMetadata: { blank: false, lastPromptAt: 500 } }))
+  cache.snapshots.set('s1', block({ title: 'Parser fix' }))
   const browser = new SessionBrowser({ query: query.asQuery(), cwd: '/w/a', cache })
 
   const emissions: number[] = []
   browser.subscribe((rows) => emissions.push(rows.length))
   const rows = await browser.load()
 
-  assert.deepEqual(rows.map((row) => row.id), ['s1', 's2'])
-  assert.equal(rows[0]?.title, 'Parser fix')
-  assert.equal(rows[0]?.lastActiveAt, 500)
-  assert.equal(rows[0]?.live, true)
-  assert.equal(rows[1]?.title, undefined)
-  assert.equal(rows[1]?.lastActiveAt, 200)
+  assert.deepEqual(rows.map((row) => row.id), ['s2', 's1'])
+  assert.equal(rows.find((row) => row.id === 's1')?.title, 'Parser fix')
+  assert.equal(rows.find((row) => row.id === 's1')?.live, true)
+  assert.equal(rows.find((row) => row.id === 's2')?.title, undefined)
+  assert.equal(rows.find((row) => row.id === 's2')?.createdAt, 200)
   assert.deepEqual(emissions, [0, 2])
   assert.deepEqual(query.reads, [])
   assert.deepEqual(query.titleReads, [])
@@ -124,16 +123,26 @@ test('keeps only the current workspace and applies the limit after filtering', a
   browser.dispose()
 })
 
-test('orders rows by last activity, then creation time', async () => {
-  const query = new FakeQuery([record('old-created-new-active', 100), record('new-created-idle', 900)])
+test('orders rows by creation time even when the cache carries list metadata', async () => {
+  // BUG-009: `sessionListMetadata` is not registered in this profile, so the
+  // cached row is decorative. Ordering must not depend on it.
+  const query = new FakeQuery([record('new-created-idle', 900), record('old-created-used', 100)])
   const cache = new FakeCache()
   cache.snapshots.set(
-    'old-created-new-active',
-    block({ sessionListMetadata: { blank: false, lastPromptAt: 5_000 } }),
+    'old-created-used',
+    block({ title: 'Old but used', sessionListMetadata: { blank: false, lastPromptAt: 5_000 } }),
   )
   const browser = new SessionBrowser({ query: query.asQuery(), cwd: '/w/a', cache })
   const rows = await browser.load()
-  assert.deepEqual(rows.map((row) => row.id), ['old-created-new-active', 'new-created-idle'])
+  assert.deepEqual(rows.map((row) => row.id), ['new-created-idle', 'old-created-used'])
+  browser.dispose()
+})
+
+test('equal creation times keep a stable id order', async () => {
+  const query = new FakeQuery([record('b', 500), record('a', 500), record('c', 500)])
+  const browser = new SessionBrowser({ query: query.asQuery(), cwd: '/w/a' })
+  const rows = await browser.load()
+  assert.deepEqual(rows.map((row) => row.id), ['a', 'b', 'c'])
   browser.dispose()
 })
 
@@ -142,7 +151,7 @@ test('degrades to untitled header rows when the cache is absent, stale or malfor
   const without = new SessionBrowser({ query: query.asQuery(), cwd: '/w/a' })
   const bare = await without.load()
   assert.deepEqual(bare.map((row) => row.title), [undefined, undefined])
-  assert.equal(bare.find((row) => row.id === 'a')?.lastActiveAt, 10)
+  assert.equal(bare.find((row) => row.id === 'a')?.createdAt, 10)
   without.dispose()
 
   const cache = new FakeCache()
@@ -150,7 +159,6 @@ test('degrades to untitled header rows when the cache is absent, stale or malfor
   const malformed = new SessionBrowser({ query: query.asQuery(), cwd: '/w/a', cache })
   const rows = await malformed.load()
   assert.equal(rows.find((row) => row.id === 'a')?.title, undefined)
-  assert.equal(rows.find((row) => row.id === 'a')?.lastActiveAt, 10)
   malformed.dispose()
 
   const broken = new FakeCache()
@@ -230,10 +238,7 @@ test('two hundred rows build from the cache inside the picker budget', async () 
   for (let index = 0; index < 200; index += 1) {
     cache.snapshots.set(
       `s${index}`,
-      block({
-        title: index % 2 === 0 ? `Parser task ${index}` : `Resume task ${index}`,
-        sessionListMetadata: { blank: false, lastPromptAt: 2_000 + index },
-      }),
+      block({ title: index % 2 === 0 ? `Parser task ${index}` : `Resume task ${index}` }),
     )
   }
   const browser = new SessionBrowser({ query: query.asQuery(), cwd: '/w/a', cache })
@@ -251,9 +256,9 @@ test('two hundred rows build from the cache inside the picker budget', async () 
 
 test('filters by workspace, title and path', () => {
   const rows = [
-    { id: '1', cwd: '/w/a', createdAt: 1, lastActiveAt: 1, live: false, title: 'Parser fix' },
-    { id: '2', cwd: '/w/b', createdAt: 2, lastActiveAt: 2, live: false, title: 'Resume design' },
-    { id: '3', cwd: '/w/a', createdAt: 3, lastActiveAt: 3, live: false, title: 'Untitled work' },
+    { id: '1', cwd: '/w/a', createdAt: 1, live: false, title: 'Parser fix' },
+    { id: '2', cwd: '/w/b', createdAt: 2, live: false, title: 'Resume design' },
+    { id: '3', cwd: '/w/a', createdAt: 3, live: false, title: 'Untitled work' },
   ]
   assert.deepEqual(filterSessionRows(rows, { cwd: '/w/a' }).map((row) => row.id), ['1', '3'])
   assert.deepEqual(filterSessionRows(rows, { cwd: '/w/a', query: 'untitled' }).map((row) => row.id), ['3'])

@@ -168,7 +168,7 @@ export class ResumeModal implements Component, Focusable {
   }
 
   private rowMeta(row: SessionRow): string {
-    return formatRelativeTime(row.lastActiveAt, this.options.now, this.options.i18n)
+    return formatRelativeTime(row.createdAt, this.options.now, this.options.i18n)
   }
 
   private computeFiltered(): SessionRow[] {

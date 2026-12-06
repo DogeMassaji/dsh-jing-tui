@@ -145,8 +145,12 @@ export interface ProjectionSnapshotLike {
  * missing service degrades to header-only rows instead of a failed picker.
  */
 export interface SessionProjectionCacheLike {
-  /** Whole values viewed from the stored rows bound to the header's lifecycle. */
-  cachedSnapshot(header: SessionHeader, keys?: readonly string[]): ProjectionSnapshotLike | undefined
+  /**
+   * Whole values viewed from the stored rows bound to the header's lifecycle.
+   * Called without a key selection: the picker only reads `title`, and asking
+   * for every wire key keeps this interface assignable from the real service.
+   */
+  cachedSnapshot(header: SessionHeader): ProjectionSnapshotLike | undefined
   /** Title-only hint from a predecessor checkpoint, for migrated logs. */
   cachedPredecessorTitle(header: SessionHeader): ProjectionSnapshotLike | undefined
 }

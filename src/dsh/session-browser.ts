@@ -6,7 +6,6 @@ export interface SessionRow {
   id: string
   cwd: string
   createdAt: number
-  lastActiveAt: number
   live: boolean
   title?: string
 }
@@ -28,10 +27,14 @@ export interface SessionBrowserOptions {
 /**
  * Loads the current workspace's session corpus for `/resume`.
  *
- * One `listSessions()` read is the only I/O: every row's title and last
- * activity come from the persisted projection cache, so the list is complete
- * on the first emission and no background history read can compete with a
- * session switch. A missing cache or a stale record only costs a title.
+ * One `listSessions()` read is the only I/O: titles come from the persisted
+ * projection cache, so the list is complete on the first emission and no
+ * background history read can compete with a session switch. A missing cache
+ * or a stale record only costs a title.
+ *
+ * Rows are ordered by creation time: `lastPromptAt` would need the
+ * `sessionListMetadata` projection, which only the web session controller
+ * registers (see `docs/04-问题记录/缺陷记录.md` BUG-009).
  */
 export class SessionBrowser {
   private readonly options: SessionBrowserOptions
@@ -90,8 +93,8 @@ export class SessionBrowser {
 
     this.rows = records
       .filter((record) => record.header.origin !== 'subagent')
+      .filter((record) => (record.header.cwd ?? this.options.cwd) === this.options.cwd)
       .map((record) => this.rowOf(record))
-      .filter((row) => row.cwd === this.options.cwd)
       .sort(compareRows)
       .slice(0, this.options.maxSessions ?? 200)
     this.emit()
@@ -119,14 +122,11 @@ export class SessionBrowser {
 
   private rowOf(record: { header: SessionHeader; live: boolean }): SessionRow {
     const header = record.header
-    const values = this.readValues(header)
-    const title = readTitle(values)
-    const lastPromptAt = readLastPromptAt(values)
+    const title = readTitle(this.readValues(header))
     const row: SessionRow = {
       id: String(header.id),
       cwd: header.cwd ?? this.options.cwd,
       createdAt: header.createdAt,
-      lastActiveAt: Math.max(header.createdAt, lastPromptAt ?? 0),
       live: record.live,
       ...(title === undefined ? {} : { title }),
     }
@@ -148,7 +148,7 @@ export class SessionBrowser {
     const cache = this.options.cache
     if (cache === undefined) return undefined
     try {
-      const block = cache.cachedSnapshot(header, ['title', 'sessionListMetadata'])
+      const block = cache.cachedSnapshot(header)
       return (block ?? cache.cachedPredecessorTitle(header))?.values
     } catch {
       return undefined
@@ -167,9 +167,8 @@ export class SessionBrowser {
   }
 }
 
-/** Newest activity first; creation time and id keep ordering stable. */
+/** Newest first; the id keeps equal creation times stable. */
 function compareRows(left: SessionRow, right: SessionRow): number {
-  if (left.lastActiveAt !== right.lastActiveAt) return right.lastActiveAt - left.lastActiveAt
   if (left.createdAt !== right.createdAt) return right.createdAt - left.createdAt
   return left.id < right.id ? -1 : left.id > right.id ? 1 : 0
 }
@@ -179,13 +178,6 @@ function readTitle(values: Readonly<Record<string, unknown>> | undefined): strin
   if (typeof value !== 'string') return undefined
   const text = value.trim()
   return text === '' ? undefined : text
-}
-
-function readLastPromptAt(values: Readonly<Record<string, unknown>> | undefined): number | undefined {
-  const metadata = values?.['sessionListMetadata']
-  if (typeof metadata !== 'object' || metadata === null) return undefined
-  const value = (metadata as { lastPromptAt?: unknown }).lastPromptAt
-  return typeof value === 'number' && Number.isFinite(value) ? value : undefined
 }
 
 /** Filter rows for the resume list: one workspace, then the search text. */

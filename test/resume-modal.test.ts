@@ -16,7 +16,6 @@ function row(id: string, title: string | undefined, cwd = '/w/a', createdAt = 1)
     id,
     cwd,
     createdAt,
-    lastActiveAt: createdAt,
     live: false,
     ...(title === undefined ? {} : { title }),
   }

@@ -140,10 +140,7 @@ export const en = {
 
   'modal.resume.search': 'Search title or path',
   'modal.resume.noMatch': 'No matching sessions.',
-  'modal.resume.first': 'First: {text}',
-  'modal.resume.cwd': 'cwd {cwd}',
   'modal.resume.hint': 'type to search · ↑/↓ select · Enter resume · Esc cancel',
-  'modal.resume.count': '{count} sessions',
 
   'modal.model.title': 'Model and reasoning',
   'modal.model.search': 'Search provider or model',

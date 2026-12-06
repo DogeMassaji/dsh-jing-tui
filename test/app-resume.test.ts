@@ -42,27 +42,40 @@ interface SessionHeaderShape {
 }
 
 class FakeQuery implements SessionQueryEngine {
+  readonly reads: string[] = []
+  readonly titleReads: string[] = []
+  readonly inspections: string[] = []
+
   constructor(private readonly records: SessionHeaderShape[] = []) {}
 
   async listSessions(): Promise<unknown[]> {
     return this.records.map((header) => ({ header, live: false, persisted: true }))
   }
 
-  async readSession(): Promise<{ events: unknown[] }> {
+  async readSession(id: string): Promise<{ events: unknown[] }> {
+    this.reads.push(id)
     return { events: [] }
+  }
+
+  async readTitleSnapshots(ids: readonly string[]): Promise<unknown[]> {
+    this.titleReads.push(...ids)
+    return []
+  }
+
+  async inspectSession(id: string): Promise<undefined> {
+    this.inspections.push(id)
+    return undefined
   }
 }
 
-/** Every listed session has a cached title; the picker must not read logs. */
+/**
+ * Every listed session has a cached title. The cached row carries only keys
+ * the jing profile actually registers, mirroring the real `session_projcache`
+ * records on this machine.
+ */
 class FakeCache implements SessionProjectionCacheLike {
   cachedSnapshot(header: { id: string }): { asOfSeq: number; values: Record<string, unknown> } {
-    return {
-      asOfSeq: 1,
-      values: {
-        title: `title ${header.id}`,
-        sessionListMetadata: { blank: false, lastPromptAt: null },
-      },
-    }
+    return { asOfSeq: 1, values: { title: `title ${header.id}` } }
   }
 
   cachedPredecessorTitle(): undefined {
@@ -100,6 +113,7 @@ interface Harness {
   tui: TuiAltScreen
   terminal: FakeTerminal
   registry: Registry
+  query: FakeQuery
   renamed: Array<{ session: unknown; title: string }>
   screen: () => string
 }
@@ -161,6 +175,7 @@ async function harness(columns: number, rows: number, extraSessions = 0): Promis
     tui,
     terminal,
     registry,
+    query,
     renamed,
     screen: () => stripTerminalSequences(tui.getScreenLines().join('\n')),
   }
@@ -183,7 +198,7 @@ test('@ completion inserts a path and sends it without reading the file', async 
 })
 
 test('/model applies a selection, /rename calls the title service, /resume switches through the failure-safe path', async () => {
-  const { app, tui, terminal, registry, renamed, screen } = await harness(120, 40)
+  const { app, tui, terminal, registry, renamed, query, screen } = await harness(120, 40)
 
   terminal.input('/model')
   terminal.input('\r')
@@ -214,12 +229,20 @@ test('/model applies a selection, /rename calls the title service, /resume switc
   assert.equal(renamed.length, 1)
   assert.equal(renamed[0]?.title, 'New title')
 
+  // Only the picker is under test here: the startup resume may already have
+  // read the attached session's log.
+  const readsBefore = { reads: query.reads.length, titles: query.titleReads.length, inspections: query.inspections.length }
+
   terminal.input('/resume')
   terminal.input('\r')
   await tick(50)
   tui.renderNow(true)
   assert.match(screen(), /Resume session/)
   assert.match(screen(), /title older/)
+  // Opening the picker must not touch any log: rows come from the cache only.
+  assert.equal(query.reads.length, readsBefore.reads)
+  assert.equal(query.titleReads.length, readsBefore.titles)
+  assert.equal(query.inspections.length, readsBefore.inspections)
   terminal.input('\r')
   await tick(50)
   assert.deepEqual(registry.resumed, ['older'])

@@ -809,15 +809,15 @@ export class App {
    * instead of clipping.
    */
   private modalMaxRows(): number {
-    // Floor of 10 keeps the picker chrome (rule, title, search, scope, pager,
-    // hint) plus one item inside the cap on very short terminals.
+    // Floor of 10 keeps the picker chrome (rule, title, search, pager, hint)
+    // plus one item inside the cap on very short terminals.
     return Math.max(10, Math.floor(Math.max(1, this.options.terminal.rows) / 2))
   }
 
   /**
    * Items a picker may render at once. Each item is one row; the rest of the
-   * budget goes to the title, search, scope, pager and hint rows (8 rows for
-   * the worst case, the resume picker).
+   * budget goes to the title, search, pager and hint rows. The resume picker
+   * needs 8; the extra row is headroom for pickers with a richer header.
    */
   private dockWindowSize(): number {
     const chromeRows = 9
