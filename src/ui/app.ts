@@ -288,9 +288,15 @@ export class App {
       })
       await created.load()
 
-      await this.options.runtime.commit(prepared)
-      committed = true
       const previousAdapter = this.adapter
+      // A session that still has work keeps running after the switch; one that
+      // is idle is disposed exactly as before.
+      const parkPrevious =
+        previousAdapter !== undefined
+        && previousAdapter.agent.id !== prepared.agent.id
+        && this.options.runtime.shouldPark(previousAdapter.agent)
+      await this.options.runtime.commit(prepared, { park: parkPrevious })
+      committed = true
       const previousApproval = this.approvalBroker
       const previousQuestion = this.questionBroker
       this.stopStatusTimer()
@@ -300,7 +306,8 @@ export class App {
       // The new session is committed and live. Old-session teardown is best
       // effort: a failure here must not roll back the session the user sees.
       try {
-        await previousAdapter?.shutdown()
+        if (parkPrevious) previousAdapter?.detach()
+        else await previousAdapter?.shutdown()
       } catch {
         // The old agent may already be disposed by runtime.commit.
       }

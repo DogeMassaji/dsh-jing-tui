@@ -15,6 +15,10 @@ export class FakeAgent {
   readonly id: string
   status: 'idle' | 'running' = 'idle'
   readonly session: { id: string; seq: number }
+  readonly inbox = {
+    nextTurn: [] as UserMessage[],
+    nextStep: [] as UserMessage[],
+  }
   readonly followups: UserMessage[] = []
   readonly steers: UserMessage[] = []
   readonly cancels: Array<{ cause: unknown; options: unknown }> = []

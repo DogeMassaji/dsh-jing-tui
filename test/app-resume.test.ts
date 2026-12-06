@@ -18,16 +18,29 @@ const tick = (ms = 10): Promise<void> => new Promise((resolve) => setTimeout(res
 class Registry implements AgentRegistryLike {
   agent = new FakeAgent()
   readonly resumed: string[] = []
+  readonly disposed: string[] = []
 
   async create(): Promise<AgentHandle> {
-    this.agent = new FakeAgent()
-    return { agent: this.agent.asAgent(), dispose: async () => {} }
+    const agent = new FakeAgent()
+    this.agent = agent
+    return {
+      agent: agent.asAgent(),
+      dispose: async () => {
+        this.disposed.push(agent.id)
+      },
+    }
   }
 
   async resume(options: { resumeSessionId: string }): Promise<AgentHandle> {
-    this.agent = new FakeAgent(String(options.resumeSessionId))
+    const agent = new FakeAgent(String(options.resumeSessionId))
+    this.agent = agent
     this.resumed.push(String(options.resumeSessionId))
-    return { agent: this.agent.asAgent(), dispose: async () => {} }
+    return {
+      agent: agent.asAgent(),
+      dispose: async () => {
+        this.disposed.push(agent.id)
+      },
+    }
   }
 
   get(id: string): Agent | undefined {
@@ -132,6 +145,7 @@ interface Harness {
   terminal: FakeTerminal
   registry: Registry
   query: FakeQuery
+  runtime: DshRuntime
   renamed: Array<{ session: unknown; title: string }>
   screen: () => string
 }
@@ -200,6 +214,7 @@ async function harness(
     terminal,
     registry,
     query,
+    runtime,
     renamed,
     screen: () => stripTerminalSequences(tui.getScreenLines().join('\n')),
   }
@@ -488,7 +503,7 @@ test('/model and /resume dock modals close with Esc and Ctrl+C and restore input
   await app.quit(0)
 })
 
-test('switching sessions while running interrupts the old turn without a confirmation dialog', async () => {
+test('switching sessions while running parks the old turn without a confirmation dialog', async () => {
   const { app, tui, terminal, registry, screen } = await harness(80, 24)
   registry.agent.status = 'running'
   const previous = registry.agent
@@ -500,9 +515,11 @@ test('switching sessions while running interrupts the old turn without a confirm
   await tick(100)
   tui.renderNow(true)
   assert.deepEqual(registry.resumed, ['older'])
-  assert.equal(previous.cancels.length, 1)
+  assert.equal(previous.cancels.length, 0)
+  assert.deepEqual(registry.disposed, [])
   assert.doesNotMatch(screen(), /Session is running/)
   await app.quit(0)
+  assert.deepEqual(registry.disposed.sort(), ['older', 'session-test'])
 })
 
 test('a dock modal reflows after a resize instead of dropping its last rows', async () => {
@@ -636,4 +653,33 @@ test('quitting settles stacked approval and question modals', async () => {
     question as Promise<unknown>,
     (error: unknown) => error instanceof Error && error.name === 'AbortError',
   )
+})
+
+function switchTo(app: App, id: string): Promise<void> {
+  return (app as unknown as { switchSession(id?: string): Promise<void> }).switchSession(id)
+}
+
+test('a running session is parked on switch and returns without a resume', async () => {
+  const { app, registry } = await harness(120, 40)
+  const first = registry.agent
+  assert.ok(first !== undefined)
+  first.status = 'running'
+
+  await switchTo(app, 'older')
+  assert.deepEqual(first.cancels, [])
+  assert.deepEqual(registry.disposed, [])
+
+  await switchTo(app, 'session-test')
+  assert.deepEqual(registry.resumed, ['older'])
+  assert.deepEqual(registry.disposed, ['older'])
+
+  await app.quit(0)
+  assert.deepEqual(registry.disposed.sort(), ['older', 'session-test'])
+})
+
+test('an idle session is still disposed on switch', async () => {
+  const { app, registry } = await harness(120, 40)
+  await switchTo(app, 'older')
+  assert.deepEqual(registry.disposed, ['session-test'])
+  await app.quit(0)
 })
