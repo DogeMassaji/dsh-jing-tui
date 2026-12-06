@@ -106,6 +106,9 @@ export class App {
   private localEntries: LocalTranscriptEntry[] = []
   private draft: StreamDraft | undefined
   private statusSnapshot: StatusSnapshot | undefined
+  /** Adapter-default effort for the live model; display-only, never persisted. */
+  private effectiveEffort: string | undefined
+  private effectiveEffortKey: string | undefined
   private statusTimer: NodeJS.Timeout | undefined
   private localSeq = 0
   private quitting = false
@@ -441,6 +444,7 @@ export class App {
           output: (text) => this.pushTextNotice(text),
         },
       })
+      this.resolveEffectiveEffort()
       this.refreshStatus()
       this.refreshTranscript()
       this.guardServiceAvailability()
@@ -697,11 +701,11 @@ export class App {
   private statusData(): StatusBarData {
     const agent = this.adapter?.agent
     const selection = agent === undefined ? undefined : currentSelection(agent)
-    // The session may not have recorded an effort (older sessions, or the
-    // adapter defaulted one per request); the global default is the fallback
-    // the runtime keeps in sync, so it is always the best known value.
+    // A session records an effort only when one was pinned. Otherwise the
+    // adapter applies its own default, resolved for display but never saved.
     const defaults = attempt(() => this.options.runtime.agentDefaultModel?.currentSelection())
-    const effort = selection?.reasoningEffort ?? defaults?.reasoningEffort
+    const effort =
+      selection?.reasoningEffort ?? this.effectiveEffort ?? defaults?.reasoningEffort
     const sessionName = this.transcriptState?.title
     // Optional services: a deployment without permission presets or a preset
     // registry still renders, with `--` in the affected field.
@@ -744,6 +748,43 @@ export class App {
       this.adapter?.currentStatus.phase === 'cancelling' ||
       this.options.runtime.agent?.status === 'running'
     )
+  }
+
+  /**
+   * Resolve the adapter default effort for the live model and keep it for the
+   * status bar. This is display state only: the global default stays unset
+   * until the user picks a model+effort in `/model`.
+   */
+  private resolveEffectiveEffort(): void {
+    const agent = this.adapter?.agent
+    const selection = agent === undefined ? undefined : currentSelection(agent)
+    if (selection?.reasoningEffort !== undefined) {
+      this.effectiveEffort = undefined
+      this.effectiveEffortKey = undefined
+      return
+    }
+    const provider = selection?.provider
+    const model = selection?.model
+    const llm = this.options.runtime.llm
+    if (provider === undefined || model === undefined || llm === undefined) {
+      this.effectiveEffort = undefined
+      this.effectiveEffortKey = undefined
+      return
+    }
+    const key = `${provider}\u0000${model}`
+    if (this.effectiveEffortKey === key) return
+    this.effectiveEffortKey = key
+    this.effectiveEffort = undefined
+    void llm
+      .resolveModelInfo(provider, model)
+      .then((info) => {
+        if (this.effectiveEffortKey !== key) return
+        this.effectiveEffort = info.reasoning?.defaultEffort
+        this.refreshStatus()
+      })
+      .catch(() => {
+        if (this.effectiveEffortKey === key) this.effectiveEffort = undefined
+      })
   }
 
   private focusChat(): void {
@@ -819,9 +860,10 @@ export class App {
       try {
         applyModelSelection(adapter.agent, selection)
         adapter.modelChanged(choice.model, running)
+        this.resolveEffectiveEffort()
         this.refreshStatus()
-        // Keep the global default in step with the session choice, like DSH's
-        // own session controller; the session switch already took effect.
+        // Choosing model+effort is the explicit default-setting action; the
+        // store stays empty until the user does this once.
         const defaults = this.options.runtime.agentDefaultModel
         if (defaults !== undefined) {
           const saved = {
@@ -845,9 +887,26 @@ export class App {
       if (entry !== undefined) this.finishDockModal(entry)
     }
     const current = currentSelection(adapter.agent)
+    // No default until the user has picked model+effort at least once.
+    const defaultSelection = attempt((): ModelSelectionChoice | undefined => {
+      const global = this.options.runtime.agentDefaultModel?.currentSelection()
+      if (
+        global?.provider === undefined ||
+        global.model === undefined ||
+        global.reasoningEffort === undefined
+      ) {
+        return undefined
+      }
+      return {
+        provider: global.provider,
+        model: global.model,
+        reasoningEffort: global.reasoningEffort,
+      }
+    })
     const modal = new ModelModal({
       rows: [],
       ...(current === undefined ? {} : { current }),
+      ...(defaultSelection === undefined ? {} : { defaultSelection }),
       i18n: this.i18n,
       theme: this.theme,
       available: true,

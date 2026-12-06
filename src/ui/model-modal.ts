@@ -16,6 +16,8 @@ export interface ModelModalOptions {
   rows: readonly ModelChoice[]
   /** Selection the live agent currently reports, used for the current marker. */
   current?: ModelSelectionChoice
+  /** User-set global default; absent until one is chosen. */
+  defaultSelection?: ModelSelectionChoice
   i18n: I18n
   theme: Theme
   /** False when the DSH LLM service itself is missing. */
@@ -172,9 +174,14 @@ export class ModelModal implements Component, Focusable {
           this.current.provider === row.provider &&
           this.current.model === row.model
         // One row per model: identity and description only. Context window and
-        // effort belong to the second step (or to the status bar); the current
-        // marker trails the entry in parentheses so it reads as a caption.
-        const label = `${active ? '❯ ' : '  '}${[`${row.provider}/${row.model}`, row.name].filter((piece) => piece.trim() !== '').join(' · ')}${isCurrent ? ` (${this.options.i18n.t('modal.model.current')})` : ''}`
+        // effort belong to the second step (or to the status bar); `·` marks the
+        // session value and `(default)` marks the user-set global default.
+        const isDefault =
+          this.options.defaultSelection !== undefined &&
+          this.options.defaultSelection.provider === row.provider &&
+          this.options.defaultSelection.model === row.model
+        const identity = [`${row.provider}/${row.model}`, row.name].filter((piece) => piece.trim() !== '').join(' · ')
+        const label = `${active ? '❯ ' : '  '}${isCurrent ? '· ' : ''}${identity}${isDefault ? ` (${this.options.i18n.t('modal.model.default')})` : ''}`
         body.push(active ? this.options.theme.selected(fit(label, inner)) : fit(label, inner))
       }
       if (start > 0 || end < this.filtered.length) {
@@ -195,7 +202,12 @@ export class ModelModal implements Component, Focusable {
       const option = options[index]
       if (option === undefined) continue
       const active = index === this.effortIndex
-      const label = `${active ? '❯ ' : '  '}${option.name}`
+      const isDefault =
+        this.options.defaultSelection !== undefined &&
+        this.options.defaultSelection.provider === row.provider &&
+        this.options.defaultSelection.model === row.model &&
+        this.options.defaultSelection.reasoningEffort === row.efforts[index]?.id
+      const label = `${active ? '❯ ' : '  '}${option.name}${isDefault ? ` (${this.options.i18n.t('modal.model.default')})` : ''}`
       body.push(active ? this.options.theme.selected(fit(label, inner)) : fit(label, inner))
     }
     body.push('')

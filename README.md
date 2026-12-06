@@ -106,7 +106,7 @@ fullscreen 期间宿主写入 stderr 的日志会改道到 `$DSH_HOME/logs/dsh-j
 
 `/new`、`/resume`、`/model`、`/permission`、`/preset`、`/rename <title>`、`/compact`、`/help`、`/quit`。`/compact` 与未知命令交给 DSH 命令服务；本地命令优先。`/permission` 与 `/preset` 无参时打开 dock 列表，方向键选择、Enter 应用到当前会话、Esc 取消；带参时直接切换。
 
-`/model` 同时选择模型与推理强度（effort）；有推理等级的模型必须选一个具体 effort，不再提供 `default` 选项，所选 model+effort 会保存为后续会话的全局默认。状态栏右上是 `model · effort · preset`，缺省字段显示 `--`。
+`/model` 同时选择模型与推理强度（effort）；有推理等级的模型必须选一个具体 effort，不再提供 `default` 选项。model 的全局默认**没有初始值**：首次使用时仍按部署默认模型运行，选择一次 model+effort 后才写入全局默认并标记 `(default)`。状态栏右上是 `model · effort · preset`；effort 显示实际生效值（用户未固定时取模型 adapter 的默认值，仅用于显示，不写成默认）。
 
 ### 全局默认
 
@@ -114,7 +114,7 @@ fullscreen 期间宿主写入 stderr 的日志会改道到 `$DSH_HOME/logs/dsh-j
 
 - `/preset` 与 `/permission` 列表里，`·` 表示当前会话值，`(default)` 表示全局默认；Enter 应用到当前会话，Shift+Enter 把它设为全局默认（不改变当前会话）。
 - 初始默认是 preset `standard`、permission `workspace-write`；两者持久化在 `$DSH_HOME/dsh-jing-tui.defaults.json`（默认 `~/.dsh/dsh-jing-tui.defaults.json`）。
-- `model+effort` 走 DSH 的全局默认模型设置；选择模型时强制选 effort，所选即默认。
+- `model+effort` 走 DSH 的全局默认模型设置，但没有初始默认；选择模型时强制选 effort，所选即默认，之后模型列表与 effort 步骤会标 `(default)`。
 
 ### 权限预设
 

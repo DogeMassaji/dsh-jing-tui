@@ -465,8 +465,9 @@ test('the model picker saves the chosen effort as the global default', async () 
   await app.start()
   await settle()
   tui.renderNow(true)
-  // Opening a session filled the missing effort from the model catalog.
-  assert.deepEqual(saved[0], { provider: 'p1', model: 'm1', reasoningEffort: 'high' })
+  // No model default is seeded at startup; the adapter default is display-only.
+  assert.deepEqual(saved, [])
+  assert.match(screen(), /· high · standard/u)
 
   terminal.input('/model')
   terminal.input('\r')
@@ -488,6 +489,20 @@ test('the model picker saves the chosen effort as the global default', async () 
   tui.renderNow(true)
   assert.deepEqual(saved.at(-1), { provider: 'p1', model: 'm1', reasoningEffort: 'low' })
   assert.match(screen(), /· low · standard/u)
+
+  // Reopening marks the chosen pair as the global default.
+  terminal.input('/model')
+  terminal.input('\r')
+  await settle()
+  tui.renderNow(true)
+  assert.match(screen(), /p1\/m1 · Model one \(default\)/u)
+  terminal.input('\r')
+  await settle()
+  tui.renderNow(true)
+  assert.match(screen(), /Low \(default\)/u)
+  terminal.input('\u001b')
+  terminal.input('\u001b')
+  await tick()
   await app.quit(0)
 })
 

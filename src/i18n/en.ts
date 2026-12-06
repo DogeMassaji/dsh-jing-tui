@@ -153,6 +153,7 @@ export const en = {
   'modal.model.empty': 'No models in the catalog.',
   'modal.model.unavailable': 'The model catalog is unavailable.',
   'modal.model.current': 'current',
+  'modal.model.default': 'default',
   'modal.model.effortTitle': 'Reasoning effort',
   'modal.model.effortHint': '↑/↓ effort · Enter apply · Esc back',
   'modal.model.pending': 'next request',
