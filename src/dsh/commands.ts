@@ -20,7 +20,7 @@ export interface CommandChoiceItem {
   id: string
   label: string
   description?: string
-  /** Rendered muted; the cursor skips it and Enter never selects it. */
+  /** Rendered muted; the cursor may rest on it, but Enter never selects it. */
   disabled?: boolean
   /** Marks the value currently in effect. */
   active?: boolean
@@ -65,9 +65,6 @@ export interface ParsedSlashCommand {
 }
 
 const LOCAL = new Set(['new', 'resume', 'compact', 'help', 'quit', 'model', 'rename', 'preset', 'permission'])
-
-/** Permission presets that widen access enough to deserve a second look. */
-const RISKY_PERMISSIONS = new Set(['danger-full-access', 'auto'])
 
 export function parseSlashCommand(line: string): ParsedSlashCommand | undefined {
   const match = /^\/([a-zA-Z0-9_-]+)(?:\s+([\s\S]*))?$/u.exec(line.trim())
@@ -252,10 +249,8 @@ export class CommandController {
     for (const diagnostic of diagnostics) {
       items.push({
         id: `diagnostic:${diagnostic.id}`,
-        label: this.i18n.t('modal.preset.diagnostic', {
-          id: diagnostic.id,
-          reason: diagnostic.reason,
-        }),
+        label: this.i18n.t('modal.preset.diagnostic', { id: diagnostic.id }),
+        description: diagnostic.reason,
         disabled: true,
       })
     }
@@ -351,23 +346,15 @@ export class CommandController {
     })
     if (selected === undefined || selected === current) return
 
-    // A widening switch deserves a deliberate second keystroke; the typed
-    // argument path above stays fast on purpose.
-    if (RISKY_PERMISSIONS.has(selected)) {
-      const auto = selected === 'auto'
+    // Only Auto review is experimental enough to warrant a second keystroke.
+    // Full access is a first-class preset: a modal pick applies it directly.
+    if (selected === 'auto') {
       const confirmed = await this.host.choose({
-        title: this.i18n.t(
-          auto ? 'modal.permission.autoConfirmTitle' : 'modal.permission.confirmTitle',
-        ),
-        hint: this.i18n.t(auto ? 'modal.permission.autoConfirmHint' : 'modal.permission.confirmHint'),
+        title: this.i18n.t('modal.permission.autoConfirmTitle'),
+        hint: this.i18n.t('modal.permission.autoConfirmHint'),
         items: [
           { id: 'cancel', label: this.i18n.t('modal.permission.cancel') },
-          {
-            id: 'confirm',
-            label: this.i18n.t(
-              auto ? 'modal.permission.autoConfirm' : 'modal.permission.confirm',
-            ),
-          },
+          { id: 'confirm', label: this.i18n.t('modal.permission.autoConfirm') },
         ],
       })
       if (confirmed !== 'confirm') return

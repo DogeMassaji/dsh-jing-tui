@@ -289,11 +289,13 @@ test('/preset opens a picker with ids, default marker, broken and diagnostic row
   assert.equal(choice.title, 'Agent preset')
   assert.deepEqual(
     choice.items.map((item) => item.label),
-    ['standard — Standard mode (default)', 'ptc — PTC mode', 'skipped: broken — bad yaml'],
+    ['standard — Standard mode (default)', 'ptc — PTC mode', 'skipped: broken'],
   )
   assert.equal(choice.items[0]?.disabled, undefined)
   assert.equal(choice.items[1]?.disabled, true)
+  assert.equal(choice.items[1]?.description, 'unavailable: missing tool')
   assert.equal(choice.items[2]?.disabled, true)
+  assert.equal(choice.items[2]?.description, 'bad yaml')
   assert.deepEqual(presets.selects, [])
 })
 

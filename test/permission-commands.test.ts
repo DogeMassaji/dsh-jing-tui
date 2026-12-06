@@ -145,19 +145,17 @@ test('/permission applies a normal choice directly', async () => {
   })
 })
 
-test('/permission asks again before widening to full access', async () => {
+test('/permission applies full access directly, without a second confirmation', async () => {
   const service = permissions([{ value: 'workspace-write' }, { value: 'danger-full-access' }])
   const testHost = host()
-  testHost.answers.push('danger-full-access', 'confirm')
+  testHost.answers.push('danger-full-access')
   await controller(service, testHost).execute('/permission', signal)
 
-  assert.equal(testHost.choices.length, 2)
-  assert.equal(testHost.choices[1]?.title, 'Enable full access?')
-  assert.deepEqual(testHost.choices[1]?.items.map((item) => item.id), ['cancel', 'confirm'])
+  assert.equal(testHost.choices.length, 1)
   assert.deepEqual(service.sets, ['danger-full-access'])
 })
 
-test('/permission keeps the current preset when the risk confirmation is cancelled', async () => {
+test('/permission keeps the current preset when the auto-review confirmation is cancelled', async () => {
   const service = permissions([{ value: 'workspace-write' }, { value: 'auto' }])
   const testHost = host()
   testHost.answers.push('auto', 'cancel')

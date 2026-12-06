@@ -108,11 +108,11 @@ fullscreen 期间宿主写入 stderr 的日志会改道到 `$DSH_HOME/logs/dsh-j
 
 ### 权限预设
 
-`/permission` 打开权限列表，当前值标 `(current)`，Enter 应用；`danger-full-access` 与 `auto` 会再弹一次风险确认，取消则保持原权限。`/permission <预设>` 直接切换，不再确认。权限预设由部署配置（sandbox 模式 + approval 策略成组），jing-tui 只读取 DSH 权限服务发布的目录；服务缺席时回退到远程 `/permission` 命令。
+`/permission` 打开权限列表，当前值标 `(current)`，Enter 应用；仅实验性的 `auto` 会再弹一次风险确认，取消则保持原权限，`danger-full-access` 直接生效。`/permission <预设>` 直接切换，不再确认。权限预设由部署配置（sandbox 模式 + approval 策略成组），jing-tui 只读取 DSH 权限服务发布的目录；服务缺席时回退到远程 `/permission` 命令。
 
 ### Agent 预设
 
-内置四套 DSH 官方预设：Standard（`standard`）、PTC（`ptc`）、Minimal（`minimal`）、Creator（`cordis`）。新会话按默认 `standard` 装配；`/preset` 打开列表，标出当前组合预设与默认项，装配失败的预设以不可选说明行出现；`/preset <id>` 直接切换。切换只允许在会话首个 turn 开始前进行，已经对话后列表仍可查看但不可选，先 `/new`。
+内置四套 DSH 官方预设：Standard（`standard`）、PTC（`ptc`）、Minimal（`minimal`）、Creator（`cordis`）。新会话按默认 `standard` 装配；`/preset` 打开列表，标出当前组合预设与默认项，装配失败的预设光标可停留、原因显示在底部提示条，但不能回车切换；`/preset <id>` 直接切换。切换只允许在会话首个 turn 开始前进行，已经对话后列表仍可查看但不可选，先 `/new`。
 
 #### 自定义预设
 

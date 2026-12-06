@@ -13,19 +13,20 @@ import type { Theme } from './theme.js'
 export interface ChoiceItem {
   id: string
   label: string
+  /** Explained in the hint bar while the row is focused; never a second row. */
   description?: string
-  /** Rendered muted and skipped by the cursor; Enter never selects it. */
+  /** Rendered muted and not confirmable; the cursor may still rest on it. */
   disabled?: boolean
   /** Marks the value currently in effect; renders a `(current)` suffix. */
   active?: boolean
 }
 
 export interface ChoiceModalOptions {
-  /** Items rendered at once; a function lets the dock reflow on resize. */
+  /** Items rendered at once (one row each); a function lets the dock reflow. */
   maxVisible?: number | (() => number)
   /** Shown instead of the default empty message when the list has no items. */
   emptyText?: string
-  /** Hint rows kept on screen; longer safety copy is cut with an ellipsis. */
+  /** Hint-bar rows kept on screen; longer copy is cut with an ellipsis. */
   maxHintLines?: number
 }
 
@@ -49,7 +50,6 @@ export class ChoiceModal implements Component, Focusable {
     this.maxVisible = options.maxVisible ?? 8
     this.emptyText = options.emptyText
     this.maxHintLines = Math.max(1, Math.floor(options.maxHintLines ?? 4))
-    this.selected = this.firstEnabled()
   }
 
   invalidate(): void {}
@@ -84,8 +84,8 @@ export class ChoiceModal implements Component, Focusable {
     }
     if (matchesKey(data, 'enter')) {
       const item = this.items[this.selected]
-      // A disabled row keeps the list open: the caller may need to read the
-      // reason (broken preset, locked session) rather than see it vanish.
+      // Disabled rows stay focusable so their hint is readable; Enter still
+      // refuses to confirm them.
       if (item !== undefined && item.disabled !== true) this.onSelect(item)
     }
   }
@@ -97,117 +97,78 @@ export class ChoiceModal implements Component, Focusable {
       return modalRows(this.title, [this.theme.muted(truncateToWidth(empty, inner, '…'))], width, this.theme)
     }
 
-    // Render a window around the selection so long lists never push the cursor
-    // below the modal's clipped height. `maxVisible` bounds rendered rows, so a
-    // description line costs the item a second row.
+    // One row per item: the prototype forbids a second explanation row, so a
+    // focused item's description moves to the hint bar instead.
     const { start, end } = this.window()
 
     const body: string[] = []
     for (let index = start; index < end; index += 1) {
       const item = this.items[index]
       if (item === undefined) continue
-      const disabled = item.disabled === true
-      const cursor = index === this.selected && !disabled
+      const cursor = index === this.selected
       const current = item.active === true ? ` (${this.i18n.t('modal.choice.current')})` : ''
       const prefix = cursor ? '❯ ' : '  '
       const label = truncateToWidth(`${prefix}${item.label}${current}`, inner, '…')
       if (cursor) body.push(this.theme.selected(label))
-      else if (disabled) body.push(this.theme.muted(label))
+      else if (item.disabled === true) body.push(this.theme.muted(label))
       else body.push(label)
-      if (item.description !== undefined) {
-        body.push(this.theme.muted(truncateToWidth(`  ${item.description}`, inner, '…')))
-      }
     }
-    const hasEnabled = this.items.some((item) => item.disabled !== true)
-    if (hasEnabled && (start > 0 || end < this.items.length)) {
+    if (start > 0 || end < this.items.length) {
       body.push(this.theme.muted(`  (${this.selected + 1}/${this.items.length})`))
     }
     body.push('')
-    // Safety hints (the full-access confirmation) must stay readable; wrapping
-    // costs rows, so cap them instead of pushing the list out of the dock.
-    const hintLines = wrapTextWithAnsi(this.hint, inner).map((line) => line.replace(/\s+$/u, ''))
-    const shownHints =
-      hintLines.length <= this.maxHintLines
-        ? hintLines
-        : [
-            ...hintLines.slice(0, this.maxHintLines - 1),
-            truncateToWidth(`${hintLines[this.maxHintLines - 1] ?? ''}…`, inner, '…'),
-          ]
-    for (const line of shownHints) body.push(this.theme.muted(line))
+    for (const line of this.hintRows(inner)) body.push(this.theme.muted(line))
     const safeBody = body.map((line) => (visibleWidth(line) > inner ? truncateToWidth(line, inner, '…') : line))
     return modalRows(this.title, safeBody, width, this.theme)
   }
 
-  private firstEnabled(): number {
-    const index = this.items.findIndex((item) => item.disabled !== true)
-    return index === -1 ? 0 : index
+  /**
+   * Hint bar: the focused row's explanation first, then the static key
+   * guidance. Both share the row cap so a long reason cannot push the modal
+   * past its dock budget; the guidance lines keep priority when space is short.
+   */
+  private hintRows(inner: number): string[] {
+    const guidance = wrapTextWithAnsi(this.hint, inner)
+      .map((line) => line.replace(/\s+$/u, ''))
+      .slice(0, this.maxHintLines)
+    const budget = this.maxHintLines - guidance.length
+    const focused = this.items[this.selected]
+    const description =
+      focused?.description === undefined
+        ? []
+        : wrapTextWithAnsi(focused.description, inner).map((line) => line.replace(/\s+$/u, ''))
+    if (budget <= 0) return guidance
+    return [...this.capLines(description, budget, inner), ...guidance]
   }
 
-  /**
-   * Contiguous rows that fit the window budget. A description costs an extra
-   * row, so the window grows by row cost, not by item count, and stops growing
-   * when neither side has room.
-   */
+  /** Keep at most `max` lines, marking a cut with a trailing ellipsis. */
+  private capLines(lines: readonly string[], max: number, inner: number): string[] {
+    if (lines.length <= max) return [...lines]
+    const kept = lines.slice(0, max)
+    const last = kept[max - 1] ?? ''
+    kept[max - 1] = truncateToWidth(`${last}…`, Math.max(1, inner), '…')
+    return kept
+  }
+
+  /** Window of one-row items around the selection. */
   private window(): { start: number; end: number } {
     const count = this.items.length
     if (count === 0) return { start: 0, end: 0 }
-    const capacity = Math.max(1, this.rowWindow())
-    const costs = this.items.map((item) => (item.description === undefined ? 1 : 2))
-    let start = this.selected
-    let end = this.selected + 1
-    let used = costs[start] ?? 1
-    while (start > 0 || end < count) {
-      const room = capacity - used
-      const previousCost = start > 0 ? (costs[start - 1] ?? 1) : Number.POSITIVE_INFINITY
-      const nextCost = end < count ? (costs[end] ?? 1) : Number.POSITIVE_INFINITY
-      if (previousCost > room && nextCost > room) break
-      // Grow the smaller side first so the cursor stays near the middle.
-      if (nextCost <= room && (end - this.selected <= this.selected - start || previousCost > room)) {
-        used += nextCost
-        end += 1
-      } else if (previousCost <= room) {
-        used += previousCost
-        start -= 1
-      } else {
-        used += nextCost
-        end += 1
-      }
-    }
-    return { start, end }
+    const size = Math.min(this.rowWindow(), count)
+    const start = Math.max(0, Math.min(this.selected - Math.floor(size / 2), count - size))
+    return { start, end: Math.min(start + size, count) }
   }
 
-  /** Move one step in `direction`, skipping disabled rows; wraps at the ends. */
+  /** Move one item in `direction`, wrapping at the ends. */
   private move(direction: number): void {
     const count = this.items.length
     if (count === 0) return
-    for (let step = 1; step <= count; step += 1) {
-      const index = (((this.selected + direction * step) % count) + count) % count
-      if (this.items[index]?.disabled !== true) {
-        this.selected = index
-        return
-      }
-    }
+    this.selected = (((this.selected + direction) % count) + count) % count
   }
 
-  /** Move one enabled step without wrapping; a no-op at the boundary. */
-  private moveBounded(direction: number): void {
-    let cursor = this.selected + direction
-    while (cursor >= 0 && cursor < this.items.length) {
-      if (this.items[cursor]?.disabled !== true) {
-        this.selected = cursor
-        return
-      }
-      cursor += direction
-    }
-  }
-
-  /** Page movement: bounded single steps so the cursor never jumps past an end. */
+  /** Page movement within the list bounds. */
   private movePage(direction: number): void {
-    const steps = Math.min(this.rowWindow(), this.items.length - 1)
-    for (let step = 0; step < steps; step += 1) {
-      const before = this.selected
-      this.moveBounded(direction)
-      if (this.selected === before) return
-    }
+    const target = this.selected + direction * this.rowWindow()
+    this.selected = Math.max(0, Math.min(this.items.length - 1, target))
   }
 }

@@ -360,7 +360,7 @@ test('status bar reports permission, branch and composed preset, and follows /pe
   }
 })
 
-test('/permission lists the catalog in the dock and applies a confirmed full-access switch', async () => {
+test('/permission lists the catalog in the dock and applies full access directly', async () => {
   resetFixtureSeq()
   const terminal = new FakeTerminal()
   terminal.columns = 100
@@ -406,34 +406,26 @@ test('/permission lists the catalog in the dock and applies a confirmed full-acc
   assert.match(screen(), /workspace-write — Workspace Write \(current\)/u)
   assert.match(screen(), /danger-full-access — Full access/u)
 
-  // Move to the risky preset and open the second step.
-  terminal.input('\u001b[B')
-  terminal.input('\r')
-  await tick()
-  tui.renderNow(true)
-  assert.match(screen(), /Enable full access\?/u)
-
-  // The confirmation starts on Cancel; Esc keeps the old preset.
-  terminal.input('\u001b')
-  await tick()
-  tui.renderNow(true)
-  assert.equal(state.preset, 'workspace-write')
-  assert.doesNotMatch(screen(), /Enable full access\?/u)
-
-  // Walk the same path and confirm on purpose.
-  terminal.input('/permission')
-  terminal.input('\r')
-  await tick()
-  terminal.input('\u001b[B')
-  terminal.input('\r')
-  await tick()
+  // Full access is applied on the first Enter: no risk confirmation step.
   terminal.input('\u001b[B')
   terminal.input('\r')
   await tick()
   await tick()
   tui.renderNow(true)
   assert.equal(state.preset, 'danger-full-access')
+  assert.doesNotMatch(screen(), /Enable full access\?/u)
   assert.match(screen(), /danger-full-access/u)
+
+  // Reopening marks the new current value; Esc keeps it.
+  terminal.input('/permission')
+  terminal.input('\r')
+  await tick()
+  tui.renderNow(true)
+  assert.match(screen(), /danger-full-access — Full access \(current\)/u)
+  terminal.input('\u001b')
+  await tick()
+  tui.renderNow(true)
+  assert.equal(state.preset, 'danger-full-access')
   await app.quit(0)
 })
 

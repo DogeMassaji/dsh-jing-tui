@@ -237,14 +237,14 @@ test('choice modal windows long lists and keeps the selection on screen', () => 
   assert.deepEqual(selected, ['12'])
 })
 
-test('choice modal skips disabled rows and marks the active value', () => {
+test('choice modal keeps disabled rows focusable but unconfirmable', () => {
   const selected: string[] = []
   const modal = new ChoiceModal(
     i18n,
     theme,
     'Permission preset',
     [
-      { id: 'read-only', label: 'Read Only', disabled: true },
+      { id: 'read-only', label: 'Read Only', description: 'Sandboxed read access', disabled: true },
       { id: 'workspace-write', label: 'Workspace Write', active: true },
       { id: 'danger-full-access', label: 'Full access', disabled: true },
     ],
@@ -256,15 +256,22 @@ test('choice modal skips disabled rows and marks the active value', () => {
   const plain = (): string => modal.render(60).map((line) => line.replace(/\u001b\[[0-9;]*m/gu, '')).join('\n')
 
   const first = plain()
+  assert.match(first, /❯ Read Only/u)
+  assert.match(first, /Sandboxed read access/u, 'the focused disabled row explains itself in the hint bar')
   assert.match(first, /Workspace Write \(current\)/u)
-  assert.doesNotMatch(first, /❯ Read Only/u)
-  assert.doesNotMatch(first, /❯ Full access/u)
 
-  // Movement wraps around the only enabled row; disabled rows never take the cursor.
+  // Enter on a disabled row is a no-op, not a selection.
+  modal.handleInput('\r')
+  assert.deepEqual(selected, [])
+
   modal.handleInput('\u001b[B')
-  modal.handleInput('\u001b[A')
   assert.match(plain(), /❯ Workspace Write \(current\)/u)
+  assert.doesNotMatch(plain(), /Sandboxed read access/u)
+  modal.handleInput('\r')
+  assert.deepEqual(selected, ['workspace-write'])
 
+  modal.handleInput('\u001b[B')
+  assert.match(plain(), /❯ Full access/u)
   modal.handleInput('\r')
   assert.deepEqual(selected, ['workspace-write'])
 })
@@ -331,45 +338,52 @@ test('choice modal caps wrapped hints so a narrow dock keeps the list visible', 
   assert.doesNotMatch(text, /extra tokens/u)
 })
 
-test('choice modal omits the pager when every row is disabled', () => {
+test('choice modal keeps the pager and cursor when every row is disabled', () => {
+  const selected: string[] = []
   const modal = new ChoiceModal(
     i18n,
     theme,
     'Agent preset',
-    [
-      { id: 'a', label: 'Standard', disabled: true },
-      { id: 'b', label: 'PTC', disabled: true },
-    ],
+    Array.from({ length: 12 }, (_, index) => ({
+      id: String(index),
+      label: `Preset ${index + 1}`,
+      disabled: true,
+    })),
     'Session already started · run /new before switching · Esc cancel',
+    (item) => selected.push(item.id),
     () => {},
-    () => {},
+    { maxVisible: 3 },
   )
-  const text = modal.render(80).map((line) => line.replace(/\u001b\[[0-9;]*m/gu, '')).join('\n')
-  assert.doesNotMatch(text, /\(1\/2\)/u)
-  assert.match(text, /run \/new/u)
+  const plain = (): string => modal.render(80).map((line) => line.replace(/\u001b\[[0-9;]*m/gu, '')).join('\n')
+  assert.match(plain(), /❯ Preset 1/u)
+  assert.match(plain(), /\(1\/12\)/u)
+  modal.handleInput('\u001b[B')
+  assert.match(plain(), /❯ Preset 2/u)
+  modal.handleInput('\r')
+  assert.deepEqual(selected, [])
+  assert.match(plain(), /run \/new/u)
 })
 
-test('choice modal counts description rows against the window budget', () => {
-  const items = Array.from({ length: 8 }, (_, index) => ({
-    id: String(index),
-    label: `Item ${index + 1}`,
-    description: 'detail line',
-  }))
-  const modal = new ChoiceModal(
-    i18n,
-    theme,
-    'Pick',
-    items,
-    'hint',
-    () => {},
-    () => {},
-    { maxVisible: 6 },
-  )
-  const lines = modal.render(60)
-  assert.ok(lines.length <= 12, `modal used ${lines.length} rows`)
-  const text = lines.map((line) => line.replace(/\u001b\[[0-9;]*m/gu, '')).join('\n')
-  assert.match(text, /Item 1\b/u)
-  assert.doesNotMatch(text, /Item 5\b/u)
+test('choice modal renders one row per item and moves the focused description to the hint bar', () => {
+  const items = [
+    { id: 'standard', label: 'Standard', description: 'default mode' },
+    { id: 'cordis', label: 'Creator', description: 'unavailable: waiting for cordisInspect', disabled: true },
+  ]
+  const modal = new ChoiceModal(i18n, theme, 'Agent preset', items, 'hint', () => {}, () => {}, {
+    maxVisible: 6,
+  })
+  const plain = (): string => modal.render(60).map((line) => line.replace(/\u001b\[[0-9;]*m/gu, '')).join('\n')
+
+  const first = plain()
+  assert.match(first, /Standard/u)
+  assert.match(first, /Creator/u)
+  assert.equal(first.match(/default mode/gu)?.length, 1, 'the description appears once, in the hint bar')
+
+  modal.handleInput('\u001b[B')
+  const moved = plain()
+  assert.match(moved, /unavailable: waiting for cordisInspect/u)
+  assert.doesNotMatch(moved, /default mode/u, 'only the focused row explains itself')
+  assert.ok(modal.render(60).length <= 10, 'single-line rows keep the modal short')
 })
 
 test('approval broker queues FIFO, aborts and closes', async () => {
