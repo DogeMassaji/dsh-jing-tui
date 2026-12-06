@@ -17,8 +17,10 @@ export interface ChoiceItem {
   description?: string
   /** Rendered muted and not confirmable; the cursor may still rest on it. */
   disabled?: boolean
-  /** Marks the value currently in effect; renders a `(current)` suffix. */
+  /** Marks the value currently in effect; renders a leading `·`. */
   active?: boolean
+  /** Marks the persisted default for future sessions; renders `(default)`. */
+  default?: boolean
 }
 
 export interface ChoiceModalOptions {
@@ -28,6 +30,8 @@ export interface ChoiceModalOptions {
   emptyText?: string
   /** Hint-bar rows kept on screen; longer copy is cut with an ellipsis. */
   maxHintLines?: number
+  /** Called by Shift+Enter; false leaves the existing marker in place. */
+  onDefault?: (item: ChoiceItem) => boolean
 }
 
 export class ChoiceModal implements Component, Focusable {
@@ -36,6 +40,8 @@ export class ChoiceModal implements Component, Focusable {
   private readonly maxVisible: number | (() => number)
   private readonly emptyText: string | undefined
   private readonly maxHintLines: number
+  private readonly onDefault: ((item: ChoiceItem) => boolean) | undefined
+  private defaultId: string | undefined
 
   constructor(
     private readonly i18n: I18n,
@@ -50,6 +56,8 @@ export class ChoiceModal implements Component, Focusable {
     this.maxVisible = options.maxVisible ?? 8
     this.emptyText = options.emptyText
     this.maxHintLines = Math.max(1, Math.floor(options.maxHintLines ?? 4))
+    this.onDefault = options.onDefault
+    this.defaultId = this.items.find((item) => item.default === true)?.id
   }
 
   invalidate(): void {}
@@ -82,6 +90,15 @@ export class ChoiceModal implements Component, Focusable {
       this.movePage(1)
       return
     }
+    // Kitty reports CSI-u; Ghostty maps shift+enter to a bare newline. Treat
+    // the newline as Shift+Enter only when this modal offers a default action.
+    if (matchesKey(data, 'shift+enter') || (data === '\n' && this.onDefault !== undefined)) {
+      const item = this.items[this.selected]
+      if (item !== undefined && item.disabled !== true && this.onDefault !== undefined) {
+        if (this.onDefault(item) !== false) this.defaultId = item.id
+      }
+      return
+    }
     if (matchesKey(data, 'enter')) {
       const item = this.items[this.selected]
       // Disabled rows stay focusable so their hint is readable; Enter still
@@ -106,9 +123,11 @@ export class ChoiceModal implements Component, Focusable {
       const item = this.items[index]
       if (item === undefined) continue
       const cursor = index === this.selected
-      const current = item.active === true ? ` (${this.i18n.t('modal.choice.current')})` : ''
+      const current = item.active === true ? '· ' : ''
+      const isDefault = item.id === this.defaultId
+      const suffix = isDefault ? ` (${this.i18n.t('modal.choice.default')})` : ''
       const prefix = cursor ? '❯ ' : '  '
-      const label = truncateToWidth(`${prefix}${item.label}${current}`, inner, '…')
+      const label = truncateToWidth(`${prefix}${current}${item.label}${suffix}`, inner, '…')
       if (cursor) body.push(this.theme.selected(label))
       else if (item.disabled === true) body.push(this.theme.muted(label))
       else body.push(label)

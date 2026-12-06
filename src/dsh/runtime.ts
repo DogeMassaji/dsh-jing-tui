@@ -3,6 +3,7 @@ import type { Agent, AgentHandle, AgentOptions, AgentSetup } from '@deepseek-ai/
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionObservation, SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import type { CommandRuntime } from '@deepseek-ai/dsh-commands'
+import type { DefaultsStore } from './defaults.js'
 import type { ContextPressureService } from './session-adapter.js'
 import type {
   AgentPresetsLike,
@@ -61,6 +62,8 @@ export interface RuntimeServices {
   agentPresets?: AgentPresetsLike
   /** Permission-preset service from the host layer; absent when uncomposed. */
   permissionPresets?: PermissionPresetsLike
+  /** Persisted defaults for future sessions (agent preset and permission). */
+  defaults?: DefaultsStore
   cwd?: string
 }
 
@@ -168,6 +171,10 @@ export class DshRuntime {
     return this.services.permissionPresets
   }
 
+  get defaults(): DefaultsStore | undefined {
+    return this.services.defaults
+  }
+
   get agent(): Agent | undefined {
     return this.handle?.agent
   }
@@ -258,7 +265,26 @@ export class DshRuntime {
       ...(this.agentOptions() === undefined ? {} : { agentOptions: this.agentOptions() }),
       ...(setup === undefined ? {} : { setup }),
     })
+    this.applyDefaultPermission(handle.agent)
     return { agent: handle.agent, owned: true, handle }
+  }
+
+  /**
+   * Pin the stored permission preset on a freshly created session. Resumed
+   * sessions keep their recorded permission; failure degrades to the
+   * composition default instead of blocking the new session.
+   */
+  private applyDefaultPermission(agent: Agent): void {
+    const service = this.permissionPresets
+    const set = service?.set
+    const wanted = this.defaults?.permission()
+    if (service === undefined || set === undefined || wanted === undefined) return
+    try {
+      if (service.current(agent.session) === wanted) return
+      set.call(service, agent.session, wanted)
+    } catch {
+      // An unknown or currently unavailable preset leaves the composition default.
+    }
   }
 
   /**
@@ -402,6 +428,10 @@ export class DshRuntime {
   private async defaultPresetId(): Promise<string | undefined> {
     const presets = this.agentPresets
     if (presets === undefined) return undefined
+    // A jing-tui default wins when it still resolves to a usable definition;
+    // otherwise fall back to the deployment default.
+    const preferred = this.defaults?.preset()
+    if (preferred !== undefined && (await this.presetUsable(preferred))) return preferred
     try {
       const row = await presets.resolve()
       if (row.broken !== undefined) {

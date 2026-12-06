@@ -408,6 +408,7 @@ export class App {
       this.sessionBrowser?.setCwd(this.currentCwd)
       const presetWarning = this.options.runtime.takePresetWarning()
       if (presetWarning !== undefined) this.pushNotice('warn', presetWarning.key, presetWarning.params)
+      const defaults = this.options.runtime.defaults
       this.commands = new CommandController({
         agent: prepared.agent,
         ...(this.options.runtime.commands === undefined ? {} : { commands: this.options.runtime.commands }),
@@ -415,6 +416,16 @@ export class App {
         ...(this.options.runtime.permissionPresets === undefined
           ? {}
           : { permissions: this.options.runtime.permissionPresets }),
+        ...(defaults === undefined
+          ? {}
+          : {
+              defaults: {
+                preset: () => defaults.preset(),
+                permission: () => defaults.permission(),
+                setPreset: (id) => defaults.setPreset(id),
+                setPermission: (id) => defaults.setPermission(id),
+              },
+            }),
         isBlankSession: () => this.options.runtime.isBlankSession(prepared.agent),
         i18n: this.i18n,
         host: {
@@ -764,6 +775,7 @@ export class App {
           ...(item.description === undefined ? {} : { description: item.description }),
           ...(item.disabled === undefined ? {} : { disabled: item.disabled }),
           ...(item.active === undefined ? {} : { active: item.active }),
+          ...(item.default === undefined ? {} : { default: item.default }),
         })),
         request.hint,
         (item) => finish(item.id),
@@ -771,6 +783,15 @@ export class App {
         {
           maxVisible: () => this.dockWindowSize(),
           ...(request.emptyText === undefined ? {} : { emptyText: request.emptyText }),
+          ...(request.onDefault === undefined
+            ? {}
+            : {
+                onDefault: (item) => {
+                  const accepted = request.onDefault?.(item.id) ?? false
+                  this.tui.requestRender(true)
+                  return accepted
+                },
+              }),
         },
       )
       entry = this.openDockModal(modal, () => modal.handleInput('\u001b'), 'picker')

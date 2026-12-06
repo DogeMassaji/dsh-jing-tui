@@ -1,6 +1,7 @@
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { CommandDescriptor, CommandRuntime } from '@deepseek-ai/dsh-commands'
 import type { I18n } from '../i18n/index.js'
+import { DEFAULT_AGENT_PRESET, DEFAULT_PERMISSION_PRESET } from './defaults.js'
 import type {
   AgentPresetSummary,
   AgentPresetsLike,
@@ -22,8 +23,10 @@ export interface CommandChoiceItem {
   description?: string
   /** Rendered muted; the cursor may rest on it, but Enter never selects it. */
   disabled?: boolean
-  /** Marks the value currently in effect. */
+  /** Marks the value currently in effect (leading `·`). */
   active?: boolean
+  /** Marks the persisted default for future sessions (`(default)`). */
+  default?: boolean
 }
 
 /** A command's request to render a picker and resolve the chosen id. */
@@ -33,6 +36,16 @@ export interface CommandChoice {
   items: readonly CommandChoiceItem[]
   /** Shown when `items` is empty; defaults to the picker's built-in message. */
   emptyText?: string
+  /** Shift+Enter: persist a default; false rejects it (marker stays put). */
+  onDefault?: (id: string) => boolean
+}
+
+/** Persisted choices for future sessions, owned by the App. */
+export interface CommandDefaults {
+  preset(): string | undefined
+  permission(): string | undefined
+  setPreset(id: string): void
+  setPermission(id: string): void
 }
 
 export interface CommandHost {
@@ -52,6 +65,7 @@ export interface CommandControllerOptions {
   commands?: CommandRuntime
   presets?: AgentPresetsLike
   permissions?: PermissionPresetsLike
+  defaults?: CommandDefaults
   /** True while the session has no open or completed turn. */
   /** False when the session already started; undefined when it cannot be determined. */
   isBlankSession?: () => boolean | undefined
@@ -77,6 +91,7 @@ export class CommandController {
   private readonly commands: CommandRuntime | undefined
   private readonly presets: AgentPresetsLike | undefined
   private readonly permissions: PermissionPresetsLike | undefined
+  private readonly defaults: CommandDefaults | undefined
   private readonly isBlankSession: (() => boolean | undefined) | undefined
   private readonly i18n: I18n
   private readonly host: CommandHost
@@ -86,6 +101,7 @@ export class CommandController {
     this.commands = options.commands
     this.presets = options.presets
     this.permissions = options.permissions
+    this.defaults = options.defaults
     this.isBlankSession = options.isBlankSession
     this.i18n = options.i18n
     this.host = options.host
@@ -235,16 +251,16 @@ export class CommandController {
     // Presets only compose before the first turn; keep the roster visible but
     // let the hint explain why Enter does nothing.
     const locked = this.isBlankSession?.() === false
+    const configuredDefault = this.defaults?.preset() ?? defaultId ?? DEFAULT_AGENT_PRESET
     const items: CommandChoiceItem[] = rows.map((row) => ({
       id: row.id,
-      label: `${row.id} — ${row.name ?? this.i18n.t('command.preset.unknownName')}${
-        row.id === defaultId ? ` (${this.i18n.t('modal.preset.default')})` : ''
-      }`,
+      label: `${row.id} — ${row.name ?? this.i18n.t('command.preset.unknownName')}`,
       ...(row.broken === undefined
         ? {}
         : { description: this.i18n.t('modal.preset.broken', { reason: row.broken }) }),
-      ...(locked || row.broken !== undefined ? { disabled: true } : {}),
+      ...(row.broken !== undefined ? { disabled: true } : {}),
       ...(row.id === current ? { active: true } : {}),
+      ...(row.id === configuredDefault ? { default: true } : {}),
     }))
     for (const diagnostic of diagnostics) {
       items.push({
@@ -260,9 +276,23 @@ export class CommandController {
       hint: this.i18n.t(locked ? 'modal.preset.lockedHint' : 'modal.preset.hint'),
       items,
       emptyText: this.i18n.t('modal.preset.empty'),
+      onDefault: (id) => this.setDefaultPreset(id),
     })
     if (selected === undefined) return
     await this.applyPreset(presets, rows, selected)
+  }
+
+  /** Persist a preset for future sessions; returns false when it was rejected. */
+  private setDefaultPreset(id: string): boolean {
+    if (this.defaults === undefined) return false
+    try {
+      this.defaults.setPreset(id)
+      this.host.notice('info', 'command.preset.defaultSet', { id })
+      return true
+    } catch (error) {
+      this.host.notice('error', 'command.preset.defaultFailed', { reason: errorMessage(error) })
+      return false
+    }
   }
 
   private async applyPreset(
@@ -332,6 +362,7 @@ export class CommandController {
       current = undefined
     }
 
+    const configuredDefault = this.defaults?.permission() ?? DEFAULT_PERMISSION_PRESET
     const selected = await this.host.choose({
       title: this.i18n.t('modal.permission.title'),
       hint: this.i18n.t('modal.permission.hint'),
@@ -341,7 +372,9 @@ export class CommandController {
           option.name === option.value ? option.value : `${option.value} — ${option.name}`,
         ...(option.description === undefined ? {} : { description: option.description }),
         ...(option.value === current ? { active: true } : {}),
+        ...(option.value === configuredDefault ? { default: true } : {}),
       })),
+      onDefault: (id) => this.setDefaultPermission(id),
     })
     if (selected === undefined || selected === current) return
 
@@ -360,6 +393,24 @@ export class CommandController {
     }
 
     this.applyPermission(permissions, selected)
+  }
+
+  /** Persist a permission preset for future sessions; false means rejected. */
+  private setDefaultPermission(id: string): boolean {
+    if (this.defaults === undefined) return false
+    // Auto review is a current-session-only contribution, not a durable default.
+    if (id === 'auto') {
+      this.host.notice('warn', 'command.permission.autoNotDefault')
+      return false
+    }
+    try {
+      this.defaults.setPermission(id)
+      this.host.notice('info', 'command.permission.defaultSet', { id })
+      return true
+    } catch (error) {
+      this.host.notice('error', 'command.permission.defaultFailed', { reason: errorMessage(error) })
+      return false
+    }
   }
 
   private applyPermission(permissions: PermissionPresetsLike, name: string): void {

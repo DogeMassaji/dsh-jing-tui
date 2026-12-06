@@ -2,7 +2,13 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { CommandDescriptor, CommandExecution, CommandRuntime } from '@deepseek-ai/dsh-commands'
 import { stripTerminalSequences, type TUI } from '@earendil-works/pi-tui'
-import { CommandController, parseSlashCommand, type CommandChoice, type CommandHost } from '../src/dsh/commands.js'
+import {
+  CommandController,
+  parseSlashCommand,
+  type CommandChoice,
+  type CommandDefaults,
+  type CommandHost,
+} from '../src/dsh/commands.js'
 import type { AgentPresetSummary, AgentPresetsLike } from '../src/dsh/services.js'
 import { I18n } from '../src/i18n/index.js'
 import { en } from '../src/i18n/en.js'
@@ -257,12 +263,13 @@ test('an unfocused editor hides the fake cursor without hiding its text', () => 
 
 function presetController(
   presets: AgentPresetsLike | undefined,
-  options: { blank?: boolean } = {},
+  options: { blank?: boolean; defaults?: CommandDefaults } = {},
 ): { host: ReturnType<typeof createHost>; controller: CommandController } {
   const host = createHost()
   const controller = new CommandController({
     agent: new FakeAgent().asAgent(),
     ...(presets === undefined ? {} : { presets }),
+    ...(options.defaults === undefined ? {} : { defaults: options.defaults }),
     isBlankSession: () => options.blank ?? true,
     i18n,
     host,
@@ -289,14 +296,41 @@ test('/preset opens a picker with ids, default marker, broken and diagnostic row
   assert.equal(choice.title, 'Agent preset')
   assert.deepEqual(
     choice.items.map((item) => item.label),
-    ['standard — Standard mode (default)', 'ptc — PTC mode', 'skipped: broken'],
+    ['standard — Standard mode', 'ptc — PTC mode', 'skipped: broken'],
   )
+  assert.equal(choice.items[0]?.default, true)
   assert.equal(choice.items[0]?.disabled, undefined)
   assert.equal(choice.items[1]?.disabled, true)
   assert.equal(choice.items[1]?.description, 'unavailable: missing tool')
   assert.equal(choice.items[2]?.disabled, true)
   assert.equal(choice.items[2]?.description, 'bad yaml')
   assert.deepEqual(presets.selects, [])
+})
+
+test('/preset Shift+Enter persists the default without switching', async () => {
+  const presets = new FakePresets([{ id: 'standard' }, { id: 'ptc' }])
+  let defaultPreset = 'standard'
+  const defaults: CommandDefaults = {
+    preset: () => defaultPreset,
+    permission: () => 'workspace-write',
+    setPreset: (id) => {
+      defaultPreset = id
+    },
+    setPermission: () => {},
+  }
+  const { host, controller } = presetController(presets, { defaults })
+  host.answers.push(undefined)
+  await controller.execute('/preset', new AbortController().signal)
+
+  const choice = host.choices[0]
+  choice?.onDefault?.('ptc')
+  assert.equal(defaultPreset, 'ptc')
+  assert.deepEqual(presets.selects, [])
+  assert.deepEqual(host.notices.at(-1), {
+    level: 'info',
+    key: 'command.preset.defaultSet',
+    params: { id: 'ptc' },
+  })
 })
 
 test('/preset applies the picker choice on a blank session', async () => {
@@ -309,17 +343,37 @@ test('/preset applies the picker choice on a blank session', async () => {
   assert.deepEqual(host.notices.map((notice) => notice.key), ['command.preset.selected'])
 })
 
-test('/preset keeps the roster visible but disabled once the session started', async () => {
+test('/preset keeps the roster usable for defaults but refuses Enter once started', async () => {
   const presets = new FakePresets([{ id: 'standard' }, { id: 'ptc' }])
-  const { host, controller } = presetController(presets, { blank: false })
-  host.answers.push(undefined)
+  let defaultPreset = 'standard'
+  const { host, controller } = presetController(presets, {
+    blank: false,
+    defaults: {
+      preset: () => defaultPreset,
+      permission: () => 'workspace-write',
+      setPreset: (id) => {
+        defaultPreset = id
+      },
+      setPermission: () => {},
+    },
+  })
+  host.answers.push('ptc')
   await controller.execute('/preset', new AbortController().signal)
 
   const choice = host.choices[0]
   assert.ok(choice !== undefined)
-  assert.match(choice.hint, /run \/new/u)
-  assert.deepEqual(choice.items.map((item) => item.disabled), [true, true])
+  assert.match(choice.hint, /Already started/u)
+  assert.match(choice.hint, /Shift\+Enter default/u)
+  assert.deepEqual(choice.items.map((item) => item.disabled), [undefined, undefined])
+  assert.equal(choice.onDefault?.('ptc'), true)
+  assert.equal(defaultPreset, 'ptc')
   assert.deepEqual(presets.selects, [])
+  assert.equal(host.notices.some((notice) => notice.key === 'command.preset.locked'), true)
+  assert.deepEqual(host.notices.at(-1), {
+    level: 'info',
+    key: 'command.preset.defaultSet',
+    params: { id: 'ptc' },
+  })
 })
 
 test('/preset <id> selects on a blank session and reports the result', async () => {

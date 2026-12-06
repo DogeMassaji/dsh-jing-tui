@@ -6,6 +6,7 @@ import test from 'node:test'
 import { stripTerminalSequences, TuiAltScreen } from '@earendil-works/pi-tui'
 import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
 import type { CommandRuntime } from '@deepseek-ai/dsh-commands'
+import type { CommandChoice } from '../src/dsh/commands.js'
 import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import type { ApprovalRequest } from '@deepseek-ai/dsh-user-approval'
 import type { AgentPresetsLike } from '../src/dsh/services.js'
@@ -542,7 +543,7 @@ test('/permission lists the catalog in the dock and applies full access directly
   await tick()
   tui.renderNow(true)
   assert.match(screen(), /Permission preset/u)
-  assert.match(screen(), /workspace-write — Workspace Write \(current\)/u)
+  assert.match(screen(), /❯ · workspace-write — Workspace Write \(default\)/u)
   assert.match(screen(), /danger-full-access — Full access/u)
 
   // Full access is applied on the first Enter: no risk confirmation step.
@@ -560,7 +561,7 @@ test('/permission lists the catalog in the dock and applies full access directly
   terminal.input('\r')
   await tick()
   tui.renderNow(true)
-  assert.match(screen(), /danger-full-access — Full access \(current\)/u)
+  assert.match(screen(), /· danger-full-access — Full access/u)
   terminal.input('\u001b')
   await tick()
   tui.renderNow(true)
@@ -666,7 +667,7 @@ test('/preset lists presets in the dock and switches on a blank session', async 
   await tick()
   tui.renderNow(true)
   assert.match(screen(), /Agent preset/u)
-  assert.match(screen(), /standard — Standard mode \(default\) \(current\)/u)
+  assert.match(screen(), /❯ · standard — Standard mode \(default\)/u)
   assert.match(screen(), /ptc — PTC mode/u)
 
   terminal.input('\u001b[B')
@@ -677,6 +678,72 @@ test('/preset lists presets in the dock and switches on a blank session', async 
   assert.equal(composed, 'ptc')
   assert.match(screen(), /· ptc/u)
   assert.match(screen(), /Agent preset: ptc/u)
+  await app.quit(0)
+})
+
+test('the dock picker routes Shift+Enter to the default callback without closing', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const registry = new Registry()
+  const runtime = new DshRuntime({
+    agents: registry,
+    sessionQuery: fakeQuery(),
+    cwd: '/tmp/project',
+  })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+  })
+  await app.start()
+
+  const defaults: string[] = []
+  let settled = false
+  const choose = (
+    app as unknown as { choose(request: CommandChoice): Promise<string | undefined> }
+  ).choose.bind(app)
+  const pending = choose({
+    title: 'Pick',
+    hint: '↑/↓ select · Enter apply · Shift+Enter default · Esc cancel',
+    items: [
+      { id: 'standard', label: 'standard', active: true, default: true },
+      { id: 'ptc', label: 'ptc' },
+    ],
+    onDefault: (id) => {
+      defaults.push(id)
+      return true
+    },
+  })
+  void pending.then(() => {
+    settled = true
+  })
+
+  const dock = (
+    app as unknown as {
+      dockModals: Array<{
+        component: { handleInput(data: string): void; render(width: number): readonly string[] }
+      }>
+    }
+  ).dockModals
+  const modal = dock.at(-1)?.component
+  assert.ok(modal !== undefined)
+  modal.handleInput('\u001b[13;2u')
+  assert.deepEqual(defaults, ['standard'])
+  assert.match(
+    modal.render(60).map((line) => stripTerminalSequences(line)).join('\n'),
+    /standard \(default\)/u,
+  )
+
+  await tick()
+  assert.equal(settled, false, 'Shift+Enter keeps the picker open')
+
+  modal.handleInput('\u001b[B')
+  modal.handleInput('\r')
+  assert.equal(await pending, 'ptc')
   await app.quit(0)
 })
 

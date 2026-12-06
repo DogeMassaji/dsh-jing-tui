@@ -115,11 +115,12 @@ test('fake DSH walks /preset list, switch, lock and unknown id end to end', asyn
   assert.deepEqual(
     choice.items.map((item) => item.label),
     [
-      'standard — Standard mode (default)',
+      'standard — Standard mode',
       'ptc — PTC mode',
       'minimal — Minimal mode',
     ],
   )
+  assert.equal(choice.items[0]?.default, true)
   assert.deepEqual(presets.selects, [])
 
   // 2. Switch on the blank session.

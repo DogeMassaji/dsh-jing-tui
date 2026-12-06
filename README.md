@@ -104,17 +104,25 @@ fullscreen 期间宿主写入 stderr 的日志会改道到 `$DSH_HOME/logs/dsh-j
 
 ### 命令
 
-`/new`、`/resume`、`/model`、`/permission`、`/preset`、`/rename <title>`、`/compact`、`/help`、`/quit`。`/compact` 与未知命令交给 DSH 命令服务；本地命令优先。`/permission` 与 `/preset` 无参时打开 dock 列表，方向键选择、Enter 应用、Esc 取消；带参时直接切换。
+`/new`、`/resume`、`/model`、`/permission`、`/preset`、`/rename <title>`、`/compact`、`/help`、`/quit`。`/compact` 与未知命令交给 DSH 命令服务；本地命令优先。`/permission` 与 `/preset` 无参时打开 dock 列表，方向键选择、Enter 应用到当前会话、Esc 取消；带参时直接切换。
 
-`/model` 同时选择模型与推理强度（effort），所选值会保存为后续会话的全局默认；状态栏右上是 `model · effort · preset`，缺省字段显示 `--`。
+`/model` 同时选择模型与推理强度（effort）；有推理等级的模型必须选一个具体 effort，不再提供 `default` 选项，所选 model+effort 会保存为后续会话的全局默认。状态栏右上是 `model · effort · preset`，缺省字段显示 `--`。
+
+### 全局默认
+
+`preset`、`permission`、`model+effort` 都有全局默认，新会话按默认值创建：
+
+- `/preset` 与 `/permission` 列表里，`·` 表示当前会话值，`(default)` 表示全局默认；Enter 应用到当前会话，Shift+Enter 把它设为全局默认（不改变当前会话）。
+- 初始默认是 preset `standard`、permission `workspace-write`；两者持久化在 `$DSH_HOME/dsh-jing-tui.defaults.json`（默认 `~/.dsh/dsh-jing-tui.defaults.json`）。
+- `model+effort` 走 DSH 的全局默认模型设置；选择模型时强制选 effort，所选即默认。
 
 ### 权限预设
 
-`/permission` 打开权限列表，当前值标 `(current)`，Enter 应用；仅实验性的 `auto` 会再弹一次风险确认，取消则保持原权限，`danger-full-access` 直接生效。`/permission <预设>` 直接切换，不再确认。权限预设由部署配置（sandbox 模式 + approval 策略成组），jing-tui 只读取 DSH 权限服务发布的目录；服务缺席时回退到远程 `/permission` 命令。
+`/permission` 打开权限列表：当前值前带 `·`，全局默认项带 `(default)`；Enter 应用、Shift+Enter 设默认。仅实验性的 `auto` 会再弹一次风险确认，且不能设为默认（它只对当前会话生效）；`danger-full-access` 直接生效。`/permission <预设>` 直接切换，不再确认。权限预设由部署配置（sandbox 模式 + approval 策略成组），jing-tui 只读取 DSH 权限服务发布的目录；服务缺席时回退到远程 `/permission` 命令。
 
 ### Agent 预设
 
-内置四套 DSH 官方预设：Standard（`standard`）、PTC（`ptc`）、Minimal（`minimal`）、Creator（`cordis`）。新会话按默认 `standard` 装配；`/preset` 打开列表，标出当前组合预设与默认项，装配失败的预设光标可停留、原因显示在底部提示条，但不能回车切换；`/preset <id>` 直接切换。切换只允许在会话首个 turn 开始前进行，已经对话后列表仍可查看但不可选，先 `/new`。
+内置四套 DSH 官方预设：Standard（`standard`）、PTC（`ptc`）、Minimal（`minimal`）、Creator（`cordis`）。新会话按全局默认（初始 `standard`）装配；`/preset` 打开列表，当前组合预设前带 `·`、全局默认带 `(default)`；Enter 切换当前会话，Shift+Enter 设默认；装配失败的预设光标可停留、原因显示在底部提示条，但不能回车切换。切换只允许在会话首个 turn 开始前进行，已经对话后列表仍可查看但不可选，仍可用 Shift+Enter 修改默认，先 `/new` 应用到当前会话。
 
 #### 自定义预设
 

@@ -3,6 +3,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { ProcessTerminal, TuiAltScreen } from '@earendil-works/pi-tui'
 import type { Context } from '@deepseek-ai/cordis'
+import { DefaultsStore } from './dsh/defaults.js'
 import type { RuntimeServices } from './dsh/runtime.js'
 import type {
   PermissionPresetsLike,
@@ -139,6 +140,7 @@ export function runtimeServices(ctx: Context, cwd: string): RuntimeServices {
   const sessionTitle = sessionTitleProbe(ctx)
   const sessionProjectionCache = projectionCacheProbe(ctx)
   const permissionPresets = permissionPresetsProbe(ctx)
+  const defaults = new DefaultsStore()
   return {
     get agents() {
       return ctx.agents
@@ -170,6 +172,7 @@ export function runtimeServices(ctx: Context, cwd: string): RuntimeServices {
       return ctx.get('jingTuiAgentPresets') as RuntimeServices['agentPresets']
     },
     permissionPresets,
+    defaults,
     cwd,
   }
 }

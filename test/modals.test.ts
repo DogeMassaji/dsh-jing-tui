@@ -258,14 +258,14 @@ test('choice modal keeps disabled rows focusable but unconfirmable', () => {
   const first = plain()
   assert.match(first, /❯ Read Only/u)
   assert.match(first, /Sandboxed read access/u, 'the focused disabled row explains itself in the hint bar')
-  assert.match(first, /Workspace Write \(current\)/u)
+  assert.match(first, /· Workspace Write/u)
 
   // Enter on a disabled row is a no-op, not a selection.
   modal.handleInput('\r')
   assert.deepEqual(selected, [])
 
   modal.handleInput('\u001b[B')
-  assert.match(plain(), /❯ Workspace Write \(current\)/u)
+  assert.match(plain(), /❯ · Workspace Write/u)
   assert.doesNotMatch(plain(), /Sandboxed read access/u)
   modal.handleInput('\r')
   assert.deepEqual(selected, ['workspace-write'])
@@ -274,6 +274,60 @@ test('choice modal keeps disabled rows focusable but unconfirmable', () => {
   assert.match(plain(), /❯ Full access/u)
   modal.handleInput('\r')
   assert.deepEqual(selected, ['workspace-write'])
+})
+
+test('choice modal marks current with a dot and default with a suffix, and Shift+Enter updates it', () => {
+  const defaults: string[] = []
+  const modal = new ChoiceModal(
+    i18n,
+    theme,
+    'Agent preset',
+    [
+      { id: 'standard', label: 'standard', active: true, default: true },
+      { id: 'ptc', label: 'ptc' },
+    ],
+    '↑/↓ select · Enter switch · Shift+Enter default · Esc cancel',
+    () => {},
+    () => {},
+    {
+      onDefault: (item) => {
+        defaults.push(item.id)
+        return true
+      },
+    },
+  )
+  const plain = (): string => modal.render(60).map((line) => line.replace(/\u001b\[[0-9;]*m/gu, '')).join('\n')
+
+  assert.match(plain(), /❯ · standard \(default\)/u)
+  assert.doesNotMatch(plain(), /· ptc/u)
+
+  modal.handleInput('\u001b[B')
+  assert.match(plain(), /❯ ptc/u)
+  modal.handleInput('\n')
+  assert.deepEqual(defaults, ['ptc'])
+  assert.match(plain(), /❯ ptc \(default\)/u)
+  assert.doesNotMatch(plain(), /standard \(default\)/u)
+})
+
+test('choice modal keeps the marker when a default is rejected', () => {
+  const modal = new ChoiceModal(
+    i18n,
+    theme,
+    'Permission preset',
+    [
+      { id: 'workspace-write', label: 'workspace-write', default: true },
+      { id: 'auto', label: 'auto' },
+    ],
+    'hint',
+    () => {},
+    () => {},
+    { onDefault: () => false },
+  )
+  const plain = (): string => modal.render(60).map((line) => line.replace(/\u001b\[[0-9;]*m/gu, '')).join('\n')
+  modal.handleInput('\u001b[B')
+  modal.handleInput('\n')
+  assert.match(plain(), /workspace-write \(default\)/u)
+  assert.doesNotMatch(plain(), /auto \(default\)/u)
 })
 
 test('choice modal empty text replaces the default session message', () => {

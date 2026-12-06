@@ -2,7 +2,12 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { CommandRuntime } from '@deepseek-ai/dsh-commands'
-import { CommandController, type CommandChoice, type CommandHost } from '../src/dsh/commands.js'
+import {
+  CommandController,
+  type CommandChoice,
+  type CommandDefaults,
+  type CommandHost,
+} from '../src/dsh/commands.js'
 import type {
   PermissionCatalogLike,
   PermissionOption,

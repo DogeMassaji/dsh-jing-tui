@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import test from 'node:test'
 import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
+import { DefaultsStore } from '../src/dsh/defaults.js'
 import { DshRuntime, type AgentRegistryLike, type RuntimeServices } from '../src/dsh/runtime.js'
 import { FakeTerminal } from './fake-terminal.js'
 
@@ -437,4 +441,78 @@ test('every optional capability follows the live source object', () => {
   assert.equal(runtime.agentDefaultModel, agentDefaultModel)
   assert.equal(runtime.workspaceFiles, workspaceFiles)
   assert.equal(runtime.agentPresets, agentPresets)
+})
+
+
+test('new sessions use the stored agent preset and permission defaults', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'jing-runtime-defaults-'))
+  try {
+    const agents = new FakeRegistry()
+    const defaults = new DefaultsStore({ path: join(dir, 'defaults.json') })
+    defaults.setPreset('ptc')
+    defaults.setPermission('read-only')
+    const mounted: string[] = []
+    const permissions: string[] = []
+    const runtime = new DshRuntime({
+      agents,
+      cwd: '/tmp/project',
+      defaults,
+      agentPresets: {
+        available: true,
+        list: async () => [],
+        resolve: async (id) => ({ id: id ?? 'standard' }),
+        select: async () => 'standard',
+        mount: async (_ctx, id) => {
+          mounted.push(id ?? 'standard')
+          return { id }
+        },
+        defaultId: async () => 'standard',
+        diagnostics: async () => [],
+      },
+      permissionPresets: {
+        current: () => 'workspace-write',
+        catalog: () => ({ options: [] }),
+        set: (_session, name) => {
+          permissions.push(name)
+        },
+      },
+    })
+
+    await runtime.open()
+    const setup = agents.created[0]?.setup as ((ctx: unknown) => Promise<void>) | undefined
+    await setup?.({})
+
+    assert.deepEqual(mounted, ['ptc'])
+    assert.deepEqual(permissions, ['read-only'])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('resumed sessions keep their recorded permission instead of the stored default', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'jing-runtime-defaults-'))
+  try {
+    const agents = new FakeRegistry()
+    const defaults = new DefaultsStore({ path: join(dir, 'defaults.json') })
+    defaults.setPermission('read-only')
+    const permissions: string[] = []
+    const runtime = new DshRuntime({
+      agents,
+      defaults,
+      permissionPresets: {
+        current: () => 'workspace-write',
+        catalog: () => ({ options: [] }),
+        set: (_session, name) => {
+          permissions.push(name)
+        },
+      },
+    })
+
+    await runtime.open('saved-session')
+
+    assert.equal(agents.resumed.length, 1)
+    assert.deepEqual(permissions, [])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
