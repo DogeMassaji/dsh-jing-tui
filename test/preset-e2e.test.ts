@@ -155,10 +155,17 @@ test('resuming a session mounts the preset recorded in its log', async () => {
     { id: 'minimal', name: 'Minimal mode' },
   ])
   const sessionQuery = {
-    readSession: async (id: string) => ({
-      session: { id },
+    observeSession: async (id: string) => ({
+      source: 'live',
+      header: { id },
       inheritedEventCount: 0,
       events: [presetEvent(0, 'minimal')],
+      cursor: 0,
+      projections: { asOfSeq: 0, values: { agentPreset: 'minimal' } },
+      retain() {
+        return this
+      },
+      [Symbol.dispose]: () => {},
     }),
   } as unknown as SessionQueryEngine
   const runtime = new DshRuntime({ agents, agentPresets: presets, sessionQuery })

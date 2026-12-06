@@ -109,13 +109,39 @@ export class FakeAgent {
 
 export class FakeSessionQuery {
   readonly calls: string[] = []
+  readonly disposals: string[] = []
+  readonly reads: string[] = []
   readonly pending = new Map<string, (events: SessionEvent[]) => void>()
+  /** When set, `observeSession` rejects instead of resolving a cut. */
+  fail: Error | undefined
 
-  readSession(id: string): Promise<{ session: { id: string }; inheritedEventCount: number; events: SessionEvent[] }> {
+  observeSession(id: string): Promise<unknown> {
     this.calls.push(id)
+    if (this.fail !== undefined) return Promise.reject(this.fail)
     return new Promise((resolve) => {
-      this.pending.set(id, (events) => resolve({ session: { id }, inheritedEventCount: 0, events }))
+      this.pending.set(id, (events) => {
+        const disposals = this.disposals
+        const observation = {
+          source: 'live',
+          header: { id },
+          inheritedEventCount: 0,
+          events: [...events],
+          cursor: events.at(-1)?.seq ?? -1,
+          retain() {
+            return observation
+          },
+          [Symbol.dispose]: () => {
+            disposals.push(id)
+          },
+        }
+        resolve(observation)
+      })
     })
+  }
+
+  readSession(id: string): Promise<never> {
+    this.reads.push(id)
+    throw new Error('the adapter must hydrate from the live cut, not the log')
   }
 
   asQuery(): SessionQueryEngine {

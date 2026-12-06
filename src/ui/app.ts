@@ -371,7 +371,9 @@ export class App {
       this.switching = false
       this.editor.setDisabled(false)
       this.focusChat()
-      this.tui.requestRender(true)
+      // The committed session already requested a normal frame; a forced
+      // repaint here would flash the whole screen on every switch.
+      this.tui.requestRender()
     }
   }
 

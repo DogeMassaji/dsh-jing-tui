@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { MessageId, UserMessage } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
-import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
+import type { SessionQueryEngine, SessionObservation } from '@deepseek-ai/dsh-session-query'
 import { applySessionEvent, applySessionEvents, emptyTranscriptState } from './transcript-fold.js'
 import { createToolResolvers, type ToolRegistryLike } from './tool-presenters.js'
 import {
@@ -127,7 +127,13 @@ export class SessionAdapter {
     this.interactions = interactions
   }
 
-  /** Subscribe first, then read the durable log, then replay buffered events. */
+  /**
+   * Subscribe first, then take the live cut, then replay buffered events.
+   *
+   * The cut comes from `observeSession`, not a corpus read: the agent is
+   * already live, so this never touches the durable log and never replays it
+   * into a second Session.
+   */
   async load(): Promise<void> {
     const sessionQuery = this.options.sessionQuery
     this.subscribe()
@@ -139,9 +145,9 @@ export class SessionAdapter {
       return
     }
 
-    let snapshot
+    let observation: SessionObservation
     try {
-      snapshot = await sessionQuery.readSession(this.agent.id)
+      observation = await sessionQuery.observeSession(this.agent.id, { projectionMode: 'none' })
     } catch (error) {
       if (this.stopped) return
       this.hydrated = true
@@ -150,19 +156,25 @@ export class SessionAdapter {
       this.emit()
       return
     }
-    if (this.stopped) return
 
-    for (let index = 0; index < snapshot.events.length; index += this.loadChunkSize) {
-      const chunk = snapshot.events.slice(index, index + this.loadChunkSize)
-      this.acceptMany(chunk)
-      if (index + this.loadChunkSize < snapshot.events.length) {
-        // Show the partially hydrated transcript before folding the rest, so a
-        // long history never blocks the first usable frame.
-        this.emit()
-        await this.yieldToLoop()
-        if (this.stopped) return
+    try {
+      if (this.stopped) return
+      const events = observation.events
+      for (let index = 0; index < events.length; index += this.loadChunkSize) {
+        const chunk = events.slice(index, index + this.loadChunkSize)
+        this.acceptMany(chunk)
+        if (index + this.loadChunkSize < events.length) {
+          // Show the partially hydrated transcript before folding the rest, so a
+          // long history never blocks the first usable frame.
+          this.emit()
+          await this.yieldToLoop()
+          if (this.stopped) return
+        }
       }
+    } finally {
+      observation[Symbol.dispose]()
     }
+    if (this.stopped) return
     this.hydrated = true
     this.applyBuffered()
     this.refreshContext()

@@ -46,9 +46,26 @@ class Registry implements AgentRegistryLike {
   }
 }
 
+function liveObservation(id: string, events: readonly unknown[] = []): unknown {
+  return {
+    source: 'live',
+    header: { id },
+    inheritedEventCount: 0,
+    events: [...events],
+    cursor: -1,
+    retain() {
+      return this
+    },
+    [Symbol.dispose]: () => {},
+  }
+}
+
 function fakeQuery(): SessionQueryEngine {
   return {
-    readSession: async () => ({ events: [] }),
+    observeSession: async (id: string) => liveObservation(id),
+    readSession: async () => {
+      throw new Error('the adapter must not read the log')
+    },
     listSessions: async () => [],
     readTitleSnapshots: async () => [],
   } as unknown as SessionQueryEngine
@@ -610,9 +627,9 @@ test('the startup banner adds no session events and reads the same durable log',
     const registry = new Registry()
     const reads: string[][] = []
     const query = {
-      readSession: async (id: string) => {
+      observeSession: async (id: string) => {
         reads.push(events.map((event) => event.type))
-        return { session: { id }, inheritedEventCount: 0, events }
+        return liveObservation(id, events)
       },
       listSessions: async () => [],
       readTitleSnapshots: async () => [],
@@ -639,7 +656,7 @@ test('the startup banner adds no session events and reads the same durable log',
   const withoutBanner = await boot(false)
   const withBanner = await boot(true)
 
-  // Banners are view-only: both boots read the same durable events exactly once
+  // Banners are view-only: both boots observe the same live cut exactly once
   // and never send a message to the agent on their own.
   assert.deepEqual(withBanner.reads, withoutBanner.reads)
   assert.equal(withBanner.reads.length, 1)

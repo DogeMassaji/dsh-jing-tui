@@ -40,7 +40,17 @@ class Registry implements AgentRegistryLike {
 
 function fakeQuery(): SessionQueryEngine {
   return {
-    readSession: async () => ({ events: [] }),
+    observeSession: async (id: string) => ({
+      source: 'live',
+      header: { id },
+      inheritedEventCount: 0,
+      events: [],
+      cursor: -1,
+      retain() {
+        return this
+      },
+      [Symbol.dispose]: () => {},
+    }),
     listSessions: async () => [],
     readTitleSnapshots: async () => [],
   } as unknown as SessionQueryEngine

@@ -10,6 +10,7 @@ import { en } from '../src/i18n/en.js'
 import { App } from '../src/ui/app.js'
 import { createTheme } from '../src/ui/theme.js'
 import { FakeAgent } from './fake-dsh.js'
+import { userMessage } from './fixtures/events.js'
 import { FakeTerminal } from './fake-terminal.js'
 
 const tick = (ms = 10): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
@@ -45,6 +46,8 @@ class FakeQuery implements SessionQueryEngine {
   readonly reads: string[] = []
   readonly titleReads: string[] = []
   readonly inspections: string[] = []
+  readonly observations: string[] = []
+  readonly events = new Map<string, unknown[]>()
 
   constructor(private readonly records: SessionHeaderShape[] = []) {}
 
@@ -52,9 +55,24 @@ class FakeQuery implements SessionQueryEngine {
     return this.records.map((header) => ({ header, live: false, persisted: true }))
   }
 
-  async readSession(id: string): Promise<{ events: unknown[] }> {
+  async observeSession(id: string): Promise<unknown> {
+    this.observations.push(id)
+    return {
+      source: 'live',
+      header: { id },
+      inheritedEventCount: 0,
+      events: this.events.get(id) ?? [],
+      cursor: -1,
+      retain() {
+        return this
+      },
+      [Symbol.dispose]: () => {},
+    }
+  }
+
+  async readSession(id: string): Promise<never> {
     this.reads.push(id)
-    return { events: [] }
+    throw new Error('the adapter must not read the log')
   }
 
   async readTitleSnapshots(ids: readonly string[]): Promise<unknown[]> {
@@ -118,7 +136,12 @@ interface Harness {
   screen: () => string
 }
 
-async function harness(columns: number, rows: number, extraSessions = 0): Promise<Harness> {
+async function harness(
+  columns: number,
+  rows: number,
+  extraSessions = 0,
+  events: Record<string, unknown[]> = {},
+): Promise<Harness> {
   const terminal = new FakeTerminal()
   terminal.columns = columns
   terminal.rows = rows
@@ -133,6 +156,7 @@ async function harness(columns: number, rows: number, extraSessions = 0): Promis
       cwd: '/tmp/project',
     })),
   ])
+  for (const [id, list] of Object.entries(events)) query.events.set(id, list)
   const renamed: Array<{ session: unknown; title: string }> = []
   const runtime = new DshRuntime({
     agents: registry,
@@ -229,9 +253,14 @@ test('/model applies a selection, /rename calls the title service, /resume switc
   assert.equal(renamed.length, 1)
   assert.equal(renamed[0]?.title, 'New title')
 
-  // Only the picker is under test here: the startup resume may already have
-  // read the attached session's log.
-  const readsBefore = { reads: query.reads.length, titles: query.titleReads.length, inspections: query.inspections.length }
+  // Only the picker is under test here: the startup hydration may already have
+  // observed the attached session.
+  const readsBefore = {
+    reads: query.reads.length,
+    titles: query.titleReads.length,
+    inspections: query.inspections.length,
+    observations: query.observations.length,
+  }
 
   terminal.input('/resume')
   terminal.input('\r')
@@ -243,9 +272,40 @@ test('/model applies a selection, /rename calls the title service, /resume switc
   assert.equal(query.reads.length, readsBefore.reads)
   assert.equal(query.titleReads.length, readsBefore.titles)
   assert.equal(query.inspections.length, readsBefore.inspections)
+  assert.equal(query.observations.length, readsBefore.observations)
   terminal.input('\r')
   await tick(50)
   assert.deepEqual(registry.resumed, ['older'])
+  await app.quit(0)
+})
+
+test('switching repaints incrementally and leaves no stale transcript rows', async () => {
+  const { app, tui, terminal, query, screen } = await harness(120, 40, 0, {
+    'session-test': [userMessage('alpha-only line')],
+  })
+  tui.renderNow(true)
+  assert.match(screen(), /alpha-only line/)
+  assert.deepEqual(query.observations, ['session-test'])
+
+  const forced: Array<boolean | undefined> = []
+  const render = tui.requestRender.bind(tui)
+  tui.requestRender = ((force?: boolean) => {
+    forced.push(force)
+    render(force)
+  }) as typeof tui.requestRender
+
+  terminal.input('/resume')
+  terminal.input('\r')
+  await tick(50)
+  tui.renderNow(true)
+  terminal.input('\r')
+  await tick(50)
+  tui.renderNow(true)
+
+  assert.doesNotMatch(screen(), /alpha-only line/)
+  // Exactly the two dock transitions force a repaint (open + close); the
+  // session switch itself must not add a third.
+  assert.equal(forced.filter((force) => force === true).length, 2)
   await app.quit(0)
 })
 

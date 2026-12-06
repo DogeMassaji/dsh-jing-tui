@@ -41,6 +41,37 @@ test('subscribes before reading the snapshot and replays the gap', async () => {
   )
 })
 
+test('hydrates from the live observation, releases it and never reads the log', async () => {
+  resetFixtureSeq()
+  const agent = new FakeAgent()
+  const query = new FakeSessionQuery()
+  const { adapter } = createAdapter(agent, query)
+  const loading = adapter.load()
+  query.pending.get('session-test')?.([{ ...userMessage('from the live cut'), seq: 1 }])
+  await loading
+
+  assert.deepEqual(query.calls, ['session-test'])
+  assert.deepEqual(query.disposals, ['session-test'])
+  assert.deepEqual(query.reads, [])
+  assert.equal(adapter.state.entries[0]?.kind, 'user')
+})
+
+test('surfaces an observation failure as a session error and stays usable', async () => {
+  const agent = new FakeAgent()
+  const query = new FakeSessionQuery()
+  query.fail = new Error('log unavailable')
+  const { adapter } = createAdapter(agent, query)
+  await adapter.load()
+
+  const notice = adapter.state.entries.find((entry) => entry.kind === 'notice')
+  assert.ok(notice !== undefined)
+  if (notice.kind === 'notice') {
+    assert.equal(notice.messageKey, 'error.session')
+    assert.equal(notice.params?.reason, 'log unavailable')
+  }
+  assert.deepEqual(query.disposals, [])
+})
+
 test('deduplicates repeated sequence numbers', async () => {
   resetFixtureSeq()
   const agent = new FakeAgent()

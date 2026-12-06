@@ -40,7 +40,17 @@ test('the first hydrated chunk is painted before the whole history finishes', as
   const query = {
     listSessions: async () => [],
     readTitleSnapshots: async () => [],
-    readSession: async () => ({ events }),
+    observeSession: async (id: string) => ({
+      source: 'live',
+      header: { id },
+      inheritedEventCount: 0,
+      events,
+      cursor: events.at(-1)?.seq ?? -1,
+      retain() {
+        return this
+      },
+      [Symbol.dispose]: () => {},
+    }),
   } as unknown as SessionQueryEngine
 
   let release!: () => void
