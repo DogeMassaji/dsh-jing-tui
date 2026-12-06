@@ -305,3 +305,58 @@ test('services that arrive after construction stay visible through the runtime',
   assert.equal(runtime.sessionQuery, query)
   assert.equal(runtime.llm, model)
 })
+
+test('every optional capability follows the live source object', () => {
+  const agents = new FakeRegistry()
+  let commands: RuntimeServices['commands']
+  let tools: RuntimeServices['tools']
+  let tokenMeter: RuntimeServices['tokenMeter']
+  let agentDefaultModel: RuntimeServices['agentDefaultModel']
+  let workspaceFiles: RuntimeServices['workspaceFiles']
+  let agentPresets: RuntimeServices['agentPresets']
+  const runtime = new DshRuntime({
+    get agents() {
+      return agents
+    },
+    get commands() {
+      return commands
+    },
+    get tools() {
+      return tools
+    },
+    get tokenMeter() {
+      return tokenMeter
+    },
+    get agentDefaultModel() {
+      return agentDefaultModel
+    },
+    get workspaceFiles() {
+      return workspaceFiles
+    },
+    get agentPresets() {
+      return agentPresets
+    },
+    cwd: '/tmp/project',
+  })
+
+  assert.equal(runtime.commands, undefined)
+  assert.equal(runtime.tools, undefined)
+  assert.equal(runtime.tokenMeter, undefined)
+  assert.equal(runtime.agentDefaultModel, undefined)
+  assert.equal(runtime.workspaceFiles, undefined)
+  assert.equal(runtime.agentPresets, undefined)
+
+  commands = {} as NonNullable<RuntimeServices['commands']>
+  tools = {} as NonNullable<RuntimeServices['tools']>
+  tokenMeter = {} as NonNullable<RuntimeServices['tokenMeter']>
+  agentDefaultModel = {} as NonNullable<RuntimeServices['agentDefaultModel']>
+  workspaceFiles = {} as NonNullable<RuntimeServices['workspaceFiles']>
+  agentPresets = {} as NonNullable<RuntimeServices['agentPresets']>
+
+  assert.equal(runtime.commands, commands)
+  assert.equal(runtime.tools, tools)
+  assert.equal(runtime.tokenMeter, tokenMeter)
+  assert.equal(runtime.agentDefaultModel, agentDefaultModel)
+  assert.equal(runtime.workspaceFiles, workspaceFiles)
+  assert.equal(runtime.agentPresets, agentPresets)
+})

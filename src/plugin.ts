@@ -10,7 +10,11 @@ import type {
   SessionTitleLike,
 } from './dsh/services.js'
 import { DshRuntime } from './dsh/runtime.js'
-import { gateStartup, missingServicesMessage, type ServiceSource } from './dsh/service-health.js'
+import {
+  gateStartup,
+  SERVICE_WAIT_MS,
+  type ServiceSource,
+} from './dsh/service-health.js'
 import { I18n } from './i18n/index.js'
 import { en } from './i18n/en.js'
 import { App } from './ui/app.js'
@@ -18,7 +22,7 @@ import type { StartupBannerData } from './ui/startup-banner.js'
 import { createTheme } from './ui/theme.js'
 import { hostDshVersion, ownPackageVersion } from './version.js'
 
-export const SERVICE_WAIT_MS = 10_000
+export { SERVICE_WAIT_MS } from './dsh/service-health.js'
 const MAX_LOG_BYTES = 5 * 1024 * 1024
 
 export interface Config {
@@ -190,19 +194,27 @@ export async function startAppWithGate(options: {
   sessionId?: string
   fail: (error: Error) => void
   timeoutMs?: number
+  signal?: AbortSignal
 }): Promise<void> {
   await gateStartup({
     mount: () => options.app.mount(),
     begin: () => options.app.begin(options.sessionId),
-    fail: (missing) => options.fail(new Error(missingServicesMessage(missing))),
+    fail: (missing) => options.fail(new Error(startupMissingMessage(missing))),
     source: options.ctx as unknown as ServiceSource,
     ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
+    ...(options.signal === undefined ? {} : { signal: options.signal }),
   })
+}
+
+/** Localized diagnostic for a failed startup health check. */
+export function startupMissingMessage(missing: readonly string[]): string {
+  return en['error.missingServices'].replace('{services}', missing.join(', '))
 }
 
 class Lifecycle {
   private readonly ctx: Context
   private readonly config: Config | undefined
+  private readonly startupAbort = new AbortController()
   private app: App | undefined
   private tui: TuiAltScreen | undefined
   private disposed = false
@@ -246,14 +258,16 @@ class Lifecycle {
       app,
       ctx: this.ctx,
       ...(this.config?.sessionId === undefined ? {} : { sessionId: this.config.sessionId }),
-      fail: (error) => this.fail(error),
+      fail: (error) => this.fail(error, false),
       timeoutMs: SERVICE_WAIT_MS,
+      signal: this.startupAbort.signal,
     })
   }
 
   async dispose(): Promise<void> {
     if (this.disposed) return
     this.disposed = true
+    this.startupAbort.abort()
     try {
       await this.app?.dispose()
     } catch {
@@ -302,8 +316,8 @@ class Lifecycle {
     }
   }
 
-  private fail(error: unknown): void {
-    if (this.exited) return
+  private fail(error: unknown, withStack = true): void {
+    if (this.exited || this.disposed) return
     this.exited = true
     this.restoreStderr?.()
     this.restoreStderr = undefined
@@ -312,7 +326,10 @@ class Lifecycle {
     } catch {
       // Best effort.
     }
-    process.stderr.write(`dsh-jing-tui: ${errorMessage(error)}\n`)
+    // A failed health check is an expected startup outcome: print one line,
+    // not the stack that produced the error object.
+    const text = withStack || !(error instanceof Error) ? errorMessage(error) : error.message
+    process.stderr.write(`dsh-jing-tui: ${text}\n`)
     const exit = (this.ctx as AppExitContext).appExit
     if (exit !== undefined) exit(1)
     else process.exitCode = 1

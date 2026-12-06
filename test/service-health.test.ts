@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { Context } from '@deepseek-ai/cordis'
 import {
   gateStartup,
   HARD_SERVICES,
   missingServices,
-  missingServicesMessage,
+  SERVICE_WAIT_MS,
   SOFT_SERVICES,
   waitForServices,
   type ServiceSource,
+  type StartupReadiness,
 } from '../src/dsh/service-health.js'
 
 /** A context slice whose services appear only when the test says so. */
@@ -40,7 +42,11 @@ class FakeSource implements ServiceSource {
   }
 }
 
-test('hard services cover every input-path dependency and never the soft ones', () => {
+function ready(): StartupReadiness {
+  return { kind: 'ready' }
+}
+
+test('hard services cover every input-path dependency and soft ones stay out', () => {
   assert.deepEqual(HARD_SERVICES, [
     'agents',
     'agentLoop',
@@ -53,7 +59,9 @@ test('hard services cover every input-path dependency and never the soft ones', 
     'tools',
     'tokenMeter',
   ])
+  assert.deepEqual(SOFT_SERVICES, ['workspaceFiles', 'permissionPresets', 'jingTuiAgentPresets'])
   for (const name of SOFT_SERVICES) assert.equal(HARD_SERVICES.includes(name as never), false)
+  assert.equal(SERVICE_WAIT_MS, 10_000)
 })
 
 test('a warm service set resolves without installing an injection callback', async () => {
@@ -61,7 +69,7 @@ test('a warm service set resolves without installing an injection callback', asy
   source.provide(...HARD_SERVICES)
 
   assert.deepEqual(missingServices(source), [])
-  assert.deepEqual(await waitForServices(source, { timeoutMs: 50 }), [])
+  assert.deepEqual(await waitForServices(source, { timeoutMs: 50 }), ready())
   assert.deepEqual(source.injected, [])
   assert.equal(source.disposals, 0)
 })
@@ -76,7 +84,7 @@ test('a late service resolves through the injection callback', async () => {
   source.provide(...HARD_SERVICES)
   source.fire()
 
-  assert.deepEqual(await pending, [])
+  assert.deepEqual(await pending, ready())
   assert.equal(source.disposals, 1)
 })
 
@@ -84,10 +92,34 @@ test('a timeout reports the still-missing names and disposes the fiber', async (
   const source = new FakeSource()
   source.provide('agents', 'agentLoop')
 
-  const missing = await waitForServices(source, { timeoutMs: 10 })
+  const outcome = await waitForServices(source, { timeoutMs: 10 })
 
-  assert.deepEqual(missing, HARD_SERVICES.filter((name) => name !== 'agents' && name !== 'agentLoop'))
+  assert.deepEqual(outcome, {
+    kind: 'missing',
+    missing: HARD_SERVICES.filter((name) => name !== 'agents' && name !== 'agentLoop'),
+  })
   assert.equal(source.disposals, 1)
+})
+
+test('an aborted wait resolves as cancelled and releases the fiber', async () => {
+  const source = new FakeSource()
+  const controller = new AbortController()
+  const pending = waitForServices(source, { timeoutMs: 1_000, signal: controller.signal })
+  assert.deepEqual(source.injected, [[...HARD_SERVICES]])
+
+  controller.abort()
+
+  assert.deepEqual(await pending, { kind: 'cancelled' })
+  assert.equal(source.disposals, 1)
+})
+
+test('an already-aborted wait never installs an injection callback', async () => {
+  const source = new FakeSource()
+  const controller = new AbortController()
+  controller.abort()
+
+  assert.deepEqual(await waitForServices(source, { signal: controller.signal }), { kind: 'cancelled' })
+  assert.deepEqual(source.injected, [])
 })
 
 test('an unusable injection surface still reports missing names', async () => {
@@ -96,7 +128,10 @@ test('an unusable injection surface still reports missing names', async () => {
     throw new Error('no registry')
   }
 
-  assert.deepEqual(await waitForServices(source, { timeoutMs: 50 }), [...HARD_SERVICES])
+  assert.deepEqual(await waitForServices(source, { timeoutMs: 50 }), {
+    kind: 'missing',
+    missing: [...HARD_SERVICES],
+  })
 })
 
 test('gateStartup mounts, then begins only when every service is ready', async () => {
@@ -135,9 +170,39 @@ test('gateStartup never begins when the timeout expires and reports the missing 
   assert.deepEqual(failures, [[...HARD_SERVICES]])
 })
 
-test('the missing-services message lists every missing name', () => {
-  assert.equal(
-    missingServicesMessage(['commands', 'tools']),
-    'missing DSH services: commands, tools',
-  )
+test('a cancelled gate neither fails nor begins', async () => {
+  const source = new FakeSource()
+  const controller = new AbortController()
+  const calls: string[] = []
+
+  const pending = gateStartup({
+    source,
+    mount: () => calls.push('mount'),
+    begin: () => calls.push('begin'),
+    fail: () => calls.push('fail'),
+    timeoutMs: 1_000,
+    signal: controller.signal,
+  })
+  controller.abort()
+  await pending
+
+  assert.deepEqual(calls, ['mount'])
+})
+
+test('real Cordis resolves a service provided after the wait starts', async () => {
+  const ctx = new Context()
+  for (const name of HARD_SERVICES.slice(0, -1)) ctx.provide(name, { name })
+  const pending = waitForServices(ctx as unknown as ServiceSource, { timeoutMs: 2_000 })
+  setTimeout(() => ctx.provide(HARD_SERVICES.at(-1)!, {}), 10)
+
+  assert.deepEqual(await pending, ready())
+})
+
+test('real Cordis reports a timeout without leaving a rejection', async () => {
+  const ctx = new Context()
+
+  assert.deepEqual(await waitForServices(ctx as unknown as ServiceSource, { timeoutMs: 10 }), {
+    kind: 'missing',
+    missing: [...HARD_SERVICES],
+  })
 })

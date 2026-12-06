@@ -123,6 +123,7 @@ export const en = {
 
   'error.noTty': 'dsh-jing-tui needs an interactive terminal.',
   'error.missingAgents': 'dsh-jing-tui requires the DSH agents service.',
+  'error.missingServices': 'requires these DSH services: {services}',
   'error.startup': 'Could not start dsh-jing-tui: {reason}',
   'error.noSessionQuery': 'Session history is unavailable; only live events are shown.',
   'error.noCommands': 'DSH commands are unavailable; only local commands work.',

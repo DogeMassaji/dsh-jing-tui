@@ -123,3 +123,65 @@ test('runtimeServices forwards a service that appears after startup', () => {
   assert.equal(services.sessionQuery, query)
   assert.equal(services.llm, llm)
 })
+
+test('runtimeServices forwards every optional capability from the live context', () => {
+  const host: Host = {}
+  const services = runtimeServices(fakeContext(host), '/w/a')
+  const values = {
+    sessionQuery: { listSessions: async () => [] },
+    commands: { list: () => [] },
+    tools: { list: () => [] },
+    tokenMeter: { measure: () => undefined },
+    agentDefaultModel: { currentSelection: () => ({}) },
+    workspaceFiles: { search: async () => ({ matches: [], truncated: false, incomplete: true }) },
+    llm: { listProviders: () => [], listModels: async () => [], resolveModelInfo: async () => ({}) },
+    jingTuiAgentPresets: { list: () => [] },
+  }
+  for (const [name, value] of Object.entries(values)) host[name] = value
+
+  assert.equal(services.sessionQuery, values.sessionQuery as never)
+  assert.equal(services.commands, values.commands as never)
+  assert.equal(services.tools, values.tools as never)
+  assert.equal(services.tokenMeter, values.tokenMeter as never)
+  assert.equal(services.agentDefaultModel, values.agentDefaultModel as never)
+  assert.equal(services.workspaceFiles, values.workspaceFiles as never)
+  assert.equal(services.llm, values.llm as never)
+  assert.equal(services.agentPresets, values.jingTuiAgentPresets as never)
+  // The late-arrival probes are stable wrappers, not the raw services.
+  assert.equal(typeof services.sessionTitle?.rename, 'function')
+  assert.equal(typeof services.sessionProjectionCache?.cachedSnapshot, 'function')
+  assert.equal(typeof services.permissionPresets.current, 'function')
+})
+
+test('runtimeServices reads the documented injection names', () => {
+  const requested: string[] = []
+  const ctx = {
+    agents: {},
+    get: (name: string) => {
+      requested.push(name)
+      return undefined
+    },
+  } as unknown as Context
+  const services = runtimeServices(ctx, '/w/a')
+
+  void services.agents
+  void services.sessionQuery
+  void services.commands
+  void services.tools
+  void services.tokenMeter
+  void services.agentDefaultModel
+  void services.workspaceFiles
+  void services.llm
+  void services.agentPresets
+
+  assert.deepEqual(new Set(requested), new Set([
+    'sessionQuery',
+    'commands',
+    'tools',
+    'tokenMeter',
+    'agentDefaultModel',
+    'workspaceFiles',
+    'llm',
+    'jingTuiAgentPresets',
+  ]))
+})

@@ -21,12 +21,14 @@ const tick = (ms = 10): Promise<void> => new Promise((resolve) => setTimeout(res
 
 class Registry implements AgentRegistryLike {
   agent = new FakeAgent()
+  readonly created: string[] = []
   readonly resumed: string[] = []
   readonly disposed: string[] = []
 
   async create(): Promise<AgentHandle> {
     const agent = new FakeAgent()
     this.agent = agent
+    this.created.push(agent.id)
     return {
       agent: agent.asAgent(),
       dispose: async () => {
@@ -336,6 +338,52 @@ test('startup keeps input closed and hints starting until begin opens the dock',
   await tick(60)
   tui.renderNow(true)
   assert.doesNotMatch(screen(), /DSH started\./)
+  await app.quit(0)
+})
+
+test('quit during startup prevents begin from opening a session', async () => {
+  const { app, registry } = await harness(120, 40, 0, {}, { mountOnly: true })
+
+  await app.quit(0)
+  await app.begin()
+
+  assert.deepEqual(registry.created, [])
+})
+
+test('a failed begin clears the starting hint and stays retryable', async () => {
+  const { app, tui, registry, screen } = await harness(120, 40, 0, {}, {
+    mountOnly: true,
+    startupHintMs: 30,
+  })
+  const appWithSession = app as unknown as { openSession(id?: string): Promise<void> }
+  const original = appWithSession.openSession.bind(app)
+  let failOnce = true
+  appWithSession.openSession = async (id?: string) => {
+    if (failOnce) {
+      failOnce = false
+      throw new Error('boom')
+    }
+    return original(id)
+  }
+
+  await assert.rejects(app.begin(), /boom/u)
+  tui.renderNow(true)
+  assert.doesNotMatch(screen(), /DSH starting…/u)
+  assert.deepEqual(registry.created, [])
+
+  await app.begin()
+  tui.renderNow(true)
+  assert.match(screen(), /DSH started\./u)
+  assert.equal(registry.created.length, 1)
+  await app.quit(0)
+})
+
+test('concurrent begin calls open a single session', async () => {
+  const { app, registry } = await harness(120, 40, 0, {}, { mountOnly: true })
+
+  await Promise.all([app.begin(), app.begin()])
+
+  assert.equal(registry.created.length, 1)
   await app.quit(0)
 })
 

@@ -1,5 +1,14 @@
-/** Default startup health-check budget, shared with the plugin readiness gate. */
-export const DEFAULT_SERVICE_WAIT_MS = 10_000
+/**
+ * Startup health check: wait for the hard DSH services before opening input.
+ * @module dsh/service-health
+ */
+
+/**
+ * Startup budget shared by the plugin readiness gate and this health check.
+ *
+ * Kept here so `apply`, `Lifecycle` and tests cannot drift apart.
+ */
+export const SERVICE_WAIT_MS = 10_000
 
 /**
  * Services the input path cannot work without (SPEC §3).
@@ -25,18 +34,24 @@ export const HARD_SERVICES = [
  * Services that only degrade one feature when missing.
  *
  * They never block input: `workspaceFiles` softens `@` completion,
- * `agentPresets` softens preset labels, `permissionPresets` softens
- * `/permission`.
+ * `jingTuiAgentPresets` softens preset labels, `permissionPresets` softens
+ * `/permission`. The preset service is registered under its real injection
+ * name, not the UI's logical `agentPresets` label.
  */
-export const SOFT_SERVICES = ['workspaceFiles', 'agentPresets', 'permissionPresets'] as const
+export const SOFT_SERVICES = ['workspaceFiles', 'permissionPresets', 'jingTuiAgentPresets'] as const
 
-export type HardService = (typeof HARD_SERVICES)[number]
+/** Outcome of one readiness wait. */
+export type StartupReadiness =
+  | { readonly kind: 'ready' }
+  | { readonly kind: 'missing'; readonly missing: string[] }
+  | { readonly kind: 'cancelled' }
 
 /**
  * The slice of a Cordis context the health check needs.
  *
- * A narrow interface keeps the timeout/callback paths testable without a real
- * service tree; `Context` satisfies it structurally.
+ * A real `Context` satisfies the members but not the narrowed `inject`
+ * parameter, so callers adapt it with one cast in `plugin.ts`; keeping the
+ * interface narrow is what makes the wait testable without a service tree.
  */
 export interface ServiceSource {
   get(name: string): unknown
@@ -51,6 +66,8 @@ export interface WaitForServicesOptions {
   names?: readonly string[]
   /** Budget before reporting the still-missing services. */
   timeoutMs?: number
+  /** Cancels the wait when the plugin unloads; resolves as `cancelled`. */
+  signal?: AbortSignal
 }
 
 /** Names from `names` whose service is not injectable right now. */
@@ -62,51 +79,79 @@ export function missingServices(
 }
 
 /**
- * Resolve once every requested service is injectable, or with the names still
- * missing when the budget expires.
+ * Resolve once every requested service is injectable, with the names still
+ * missing on timeout, or as cancelled when the startup is torn down.
  *
  * An already-satisfied set resolves synchronously from a plain recheck and
  * never installs an injection callback, so a warm boot adds no timer or
  * microtask. Otherwise one `ctx.inject` callback races the timeout; whichever
- * settles first disposes the dependency fiber.
+ * settles first clears the timer and releases the dependency fiber.
  *
  * @param source - context slice used for reads and the injection callback.
- * @param options - service names and timeout budget.
- * @returns the still-missing names; empty means all are ready.
+ * @param options - service names, timeout budget and cancellation signal.
+ * @returns a readiness outcome; only `ready` may open input.
  */
 export function waitForServices(
   source: ServiceSource,
   options: WaitForServicesOptions = {},
-): Promise<string[]> {
+): Promise<StartupReadiness> {
   const names = options.names ?? HARD_SERVICES
-  const immediate = missingServices(source, names)
-  if (immediate.length === 0) return Promise.resolve([])
+  const signal = options.signal
+  if (signal?.aborted === true) return Promise.resolve({ kind: 'cancelled' })
 
-  const timeoutMs = options.timeoutMs ?? DEFAULT_SERVICE_WAIT_MS
-  return new Promise<string[]>((resolve) => {
+  const immediate = missingServices(source, names)
+  if (immediate.length === 0) return Promise.resolve({ kind: 'ready' })
+
+  const timeoutMs = options.timeoutMs ?? SERVICE_WAIT_MS
+  return new Promise<StartupReadiness>((resolve) => {
     let settled = false
     let timer: ReturnType<typeof setTimeout> | undefined
     let fiber: { dispose(): unknown } | undefined
 
-    const finish = (missing: string[]): void => {
+    const release = (): void => {
+      try {
+        // Disposal is best effort: a fiber already unloaded by the host must
+        // not turn a settled startup into an unhandled rejection.
+        void Promise.resolve(fiber?.dispose()).catch(() => {})
+      } catch {
+        // Ignore a fiber that refuses disposal during host teardown.
+      }
+    }
+
+    const finish = (result: StartupReadiness): void => {
       if (settled) return
       settled = true
       if (timer !== undefined) clearTimeout(timer)
-      // The fiber is an idle injection plugin once settled; release it.
-      void fiber?.dispose()
-      resolve(missing)
+      if (signal !== undefined) signal.removeEventListener('abort', onAbort)
+      release()
+      resolve(result)
+    }
+
+    const onAbort = (): void => finish({ kind: 'cancelled' })
+
+    // The timer exists before injection: a synchronous callback (fake sources,
+    // future Cordis implementations) must still be able to clear it.
+    timer = setTimeout(() => {
+      finish({ kind: 'missing', missing: missingServices(source, names) })
+    }, timeoutMs)
+    timer.unref?.()
+    signal?.addEventListener('abort', onAbort, { once: true })
+    if (signal?.aborted === true) {
+      onAbort()
+      return
     }
 
     try {
-      fiber = source.inject(names, () => finish(missingServices(source, names)))
-      // A synchronous callback settles before the fiber is assigned.
-      if (settled) void fiber?.dispose()
+      fiber = source.inject(names, () => {
+        const missing = missingServices(source, names)
+        finish(missing.length === 0 ? { kind: 'ready' } : { kind: 'missing', missing })
+      })
+      // A synchronous callback settled before the fiber was assigned.
+      if (settled) release()
     } catch {
       // An unusable injection surface still reports the exact names.
-      finish(missingServices(source, names))
-      return
+      finish({ kind: 'missing', missing: missingServices(source, names) })
     }
-    timer = setTimeout(() => finish(missingServices(source, names)), timeoutMs)
   })
 }
 
@@ -119,27 +164,30 @@ export interface StartupGate {
   fail(missing: readonly string[]): Promise<void> | void
   source: ServiceSource
   timeoutMs?: number
+  /** Cancels the gate when the plugin unloads or the UI quits. */
+  signal?: AbortSignal
 }
 
 /**
  * Run the startup gate: mount first, then wait for hard services, then begin.
  *
  * The orchestration is separate from the terminal so the "never begin on a
- * timeout" invariant can be tested without a TTY.
+ * timeout" invariant can be tested without a TTY. A cancelled wait returns
+ * without calling either `begin` or `fail`.
  *
  * @param gate - mounted app hooks plus the service source.
  */
 export async function gateStartup(gate: StartupGate): Promise<void> {
   await gate.mount()
-  const missing = await waitForServices(gate.source, { timeoutMs: gate.timeoutMs })
-  if (missing.length > 0) {
-    await gate.fail(missing)
+  if (gate.signal?.aborted === true) return
+  const readiness = await waitForServices(gate.source, {
+    ...(gate.timeoutMs === undefined ? {} : { timeoutMs: gate.timeoutMs }),
+    ...(gate.signal === undefined ? {} : { signal: gate.signal }),
+  })
+  if (readiness.kind === 'cancelled') return
+  if (readiness.kind === 'missing') {
+    await gate.fail(readiness.missing)
     return
   }
   await gate.begin()
-}
-
-/** Build the diagnostic text for a failed health check. */
-export function missingServicesMessage(missing: readonly string[]): string {
-  return `missing DSH services: ${missing.join(', ')}`
 }

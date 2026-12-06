@@ -112,6 +112,7 @@ export class App {
   private switching = false
   private mounted = false
   private started = false
+  private beginPromise: Promise<void> | undefined
   private startupHint: 'starting' | 'started' | undefined
   private startupHintTimer: NodeJS.Timeout | undefined
   private lastTitle: string | undefined
@@ -202,21 +203,58 @@ export class App {
    * this method never probes services itself.
    */
   async begin(sessionId?: string): Promise<void> {
-    if (this.started) return
+    // A quit during the health check must not reopen a session afterwards.
+    if (this.quitting || this.started) return
+    this.beginPromise ??= this.runBegin(sessionId)
+    try {
+      await this.beginPromise
+    } finally {
+      this.beginPromise = undefined
+    }
+  }
+
+  private async runBegin(sessionId?: string): Promise<void> {
     if (!this.mounted) await this.mount()
-    this.started = true
+    if (this.quitting || this.started) return
+    // Create the picker before the session opens so live title events and
+    // `/rename` during the first turn still reach its in-memory title map.
+    this.ensureSessionBrowser()
     try {
       await this.openSession(sessionId)
+    } catch (error) {
+      // `started` stays false so a caller can retry; a lingering "starting"
+      // hint would otherwise contradict the enabled editor.
+      this.clearStartupHint()
+      this.refreshStatus()
+      throw error
     } finally {
-      this.editor.setDisabled(false)
+      if (!this.quitting) this.editor.setDisabled(false)
     }
+    if (this.quitting) return
+    this.started = true
     this.tui.setFocus(this.editor.editor)
     this.markStarted()
     this.tui.requestRender(true)
   }
 
+  /** Build the picker once the query service is injectable; returns it. */
+  private ensureSessionBrowser(): SessionBrowser | undefined {
+    const query = this.options.runtime.sessionQuery
+    if (query === undefined) return undefined
+    this.sessionBrowser ??= new SessionBrowser({
+      query,
+      ...(this.options.runtime.sessionProjectionCache === undefined
+        ? {}
+        : { cache: this.options.runtime.sessionProjectionCache }),
+      cwd: this.currentCwd,
+    })
+    this.sessionBrowser.setCwd(this.currentCwd)
+    return this.sessionBrowser
+  }
+
   /** Swap the starting hint for the two-second started notice. */
   private markStarted(): void {
+    if (this.quitting) return
     this.startupHint = 'started'
     this.refreshStatus()
     if (this.startupHintTimer !== undefined) clearTimeout(this.startupHintTimer)
@@ -825,21 +863,11 @@ export class App {
   }
 
   private async showResume(): Promise<void> {
-    const query = this.options.runtime.sessionQuery
-    if (query === undefined) {
+    const browser = this.ensureSessionBrowser()
+    if (browser === undefined) {
       this.pushNotice('warn', 'error.noSessionQuery')
       return
     }
-    // Built on first use: the query and cache services may finish their async
-    // init after the App constructor ran.
-    this.sessionBrowser ??= new SessionBrowser({
-      query,
-      ...(this.options.runtime.sessionProjectionCache === undefined
-        ? {}
-        : { cache: this.options.runtime.sessionProjectionCache }),
-      cwd: this.currentCwd,
-    })
-    const browser = this.sessionBrowser
     browser.setCwd(this.currentCwd)
     let done = false
     let entry: ActiveDockModal | undefined

@@ -27,8 +27,9 @@ export interface StatusBarData {
  *
  * Row 1 — environment left, model right:
  *   `~/w/dsh-jing-tui · workspace-write · main        deepseek-v3 · effort high · preset standard`
- * Row 2 — work phase (reserved, currently empty) left, session right:
- *   `                                         修复登录页样式 · ctx 12% (123k/1m)`
+ * Row 2 — transient dock hint left (startup notices; empty while idle),
+ * session right:
+ *   `DSH started.                              修复登录页样式 · ctx 12% (123k/1m)`
  *
  * Missing values degrade to `--` instead of disappearing or inventing a value.
  * Everything is a pure render: the App resolves services and passes a snapshot,

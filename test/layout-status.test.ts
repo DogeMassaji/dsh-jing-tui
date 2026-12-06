@@ -78,6 +78,16 @@ test('the dock hint renders on the left of the session row and yields first when
 
   const narrowLines = new StatusBar(i18n, theme, data).render(40)
   assert.equal(visibleWidth(narrowLines[1] ?? ''), 40)
+
+  // A long hint is the side that gives way: the session title and context
+  // detail stay visible, and the hint keeps its leading text plus an ellipsis.
+  const longHint = `DSH started. ${'hint '.repeat(20)}`
+  const longLines = new StatusBar(i18n, theme, { ...data, hint: longHint }).render(100)
+  const longRow = plain(longLines[1] ?? '')
+  assert.equal(visibleWidth(longLines[1] ?? ''), 100)
+  assert.ok(longRow.startsWith('DSH started.'))
+  assert.match(longRow, /…/)
+  assert.match(longRow, /ctx 12% \(12k\/32k\)/)
 })
 
 test('status bar stays bounded at 80 and 120 columns while truncating first', () => {
