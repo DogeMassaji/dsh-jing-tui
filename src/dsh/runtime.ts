@@ -9,6 +9,7 @@ import type {
   AgentPresetsLike,
   LlmLike,
   PermissionPresetsLike,
+  SessionProjectionCacheLike,
   SessionTitleLike,
   WorkspaceFilesLike,
 } from './services.js'
@@ -48,6 +49,8 @@ export interface RuntimeServices {
   agentDefaultModel?: AgentDefaultModelService
   workspaceFiles?: WorkspaceFilesLike
   sessionTitle?: SessionTitleLike
+  /** Persisted projection cache; gives the picker zero-I/O row metadata. */
+  sessionProjectionCache?: SessionProjectionCacheLike
   llm?: LlmLike
   /** Preset capability from the bundle's `preset-host` row. */
   agentPresets?: AgentPresetsLike
@@ -90,6 +93,7 @@ export class DshRuntime {
   readonly agentDefaultModel: AgentDefaultModelService | undefined
   readonly workspaceFiles: WorkspaceFilesLike | undefined
   readonly sessionTitle: SessionTitleLike | undefined
+  readonly sessionProjectionCache: SessionProjectionCacheLike | undefined
   readonly llm: LlmLike | undefined
   readonly agentPresets: AgentPresetsLike | undefined
   readonly permissionPresets: PermissionPresetsLike | undefined
@@ -107,6 +111,7 @@ export class DshRuntime {
     this.agentDefaultModel = services.agentDefaultModel
     this.workspaceFiles = services.workspaceFiles
     this.sessionTitle = services.sessionTitle
+    this.sessionProjectionCache = services.sessionProjectionCache
     this.llm = services.llm
     this.agentPresets = services.agentPresets
     this.permissionPresets = services.permissionPresets

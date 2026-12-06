@@ -9,6 +9,7 @@
  */
 
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import type { SessionHeader } from '@deepseek-ai/dsh-session'
 
 /** Metadata an agent preset publishes to the TUI. */
 export interface AgentPresetSummary {
@@ -126,6 +127,28 @@ export interface WorkspaceFilesLike {
     signal: AbortSignal,
   ): Promise<WorkspaceFileSearchResult>
   list(scope: WorkspaceFileScope, path: string, signal: AbortSignal): Promise<WorkspaceDirectoryListing>
+}
+
+/** One consistent block of projection values read from the persisted cache. */
+export interface ProjectionSnapshotLike {
+  /** Lowest log position every served value has folded through. */
+  readonly asOfSeq: number
+  /** Served values keyed by projection key; values may be stale, never wrong. */
+  readonly values: Readonly<Record<string, unknown>>
+}
+
+/**
+ * Persisted projection cache capability (`ctx.sessionProjectionCache`).
+ *
+ * The concrete package is composed by `dsh-base` but is not a dependency of
+ * this package, so the TUI only relies on the two zero-I/O listing reads. A
+ * missing service degrades to header-only rows instead of a failed picker.
+ */
+export interface SessionProjectionCacheLike {
+  /** Whole values viewed from the stored rows bound to the header's lifecycle. */
+  cachedSnapshot(header: SessionHeader, keys?: readonly string[]): ProjectionSnapshotLike | undefined
+  /** Title-only hint from a predecessor checkpoint, for migrated logs. */
+  cachedPredecessorTitle(header: SessionHeader): ProjectionSnapshotLike | undefined
 }
 
 /** Log-backed session title service. */

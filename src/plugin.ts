@@ -8,6 +8,7 @@ import type {
   AgentPresetsLike,
   LlmLike,
   PermissionPresetsLike,
+  SessionProjectionCacheLike,
   SessionTitleLike,
   WorkspaceFilesLike,
 } from './dsh/services.js'
@@ -124,6 +125,9 @@ class Lifecycle {
       ...(this.ctx.get('sessionTitle') === undefined
         ? {}
         : { sessionTitle: this.ctx.get('sessionTitle') as SessionTitleLike }),
+      ...(this.ctx.get('sessionProjectionCache') === undefined
+        ? {}
+        : { sessionProjectionCache: this.ctx.get('sessionProjectionCache') as SessionProjectionCacheLike }),
       ...(this.ctx.get('llm') === undefined ? {} : { llm: this.ctx.get('llm') as LlmLike }),
       ...(this.ctx.get('jingTuiAgentPresets') === undefined
         ? {}
