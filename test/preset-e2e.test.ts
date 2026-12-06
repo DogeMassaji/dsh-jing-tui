@@ -3,7 +3,7 @@ import test from 'node:test'
 import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
-import { CommandController, type CommandHost } from '../src/dsh/commands.js'
+import { CommandController, type CommandChoice, type CommandHost } from '../src/dsh/commands.js'
 import { DshRuntime, type AgentRegistryLike } from '../src/dsh/runtime.js'
 import { I18n } from '../src/i18n/index.js'
 import { en } from '../src/i18n/en.js'
@@ -46,15 +46,25 @@ class FakeAgents implements AgentRegistryLike {
 function commandHost(): CommandHost & {
   notices: Array<{ key: string; level: string; params?: Readonly<Record<string, string | number>> }>
   outputs: string[]
+  choices: CommandChoice[]
+  answers: Array<string | undefined>
 } {
   const notices: Array<{ key: string; level: string; params?: Readonly<Record<string, string | number>> }> = []
   const outputs: string[] = []
+  const choices: CommandChoice[] = []
+  const answers: Array<string | undefined> = []
   return {
     notices,
     outputs,
+    choices,
+    answers,
     newSession: async () => {},
     resumeSession: async () => {},
     chooseModel: async () => {},
+    choose: async (choice) => {
+      choices.push(choice)
+      return answers.shift()
+    },
     renameSession: async () => {},
     quit: () => {},
     notice: (level, key, params) => {
@@ -97,12 +107,20 @@ test('fake DSH walks /preset list, switch, lock and unknown id end to end', asyn
     host,
   })
 
-  // 1. List.
+  // 1. Bare invocation opens the picker instead of printing a listing.
+  host.answers.push(undefined)
   await controller.execute('/preset', new AbortController().signal)
-  const listing = host.outputs.join('\n')
-  assert.match(listing, /Agent presets:/u)
-  assert.match(listing, /standard — Standard mode \(default\)/u)
-  assert.match(listing, /ptc — PTC mode/u)
+  const choice = host.choices[0]
+  assert.ok(choice !== undefined)
+  assert.deepEqual(
+    choice.items.map((item) => item.label),
+    [
+      'standard — Standard mode (default)',
+      'ptc — PTC mode',
+      'minimal — Minimal mode',
+    ],
+  )
+  assert.deepEqual(presets.selects, [])
 
   // 2. Switch on the blank session.
   agents.blank = true

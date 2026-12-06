@@ -1,7 +1,12 @@
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { CommandDescriptor, CommandRuntime } from '@deepseek-ai/dsh-commands'
 import type { I18n } from '../i18n/index.js'
-import type { AgentPresetSummary, AgentPresetsLike } from './services.js'
+import type {
+  AgentPresetSummary,
+  AgentPresetsLike,
+  PermissionCatalogLike,
+  PermissionPresetsLike,
+} from './services.js'
 
 export interface CommandItem {
   name: string
@@ -10,10 +15,32 @@ export interface CommandItem {
   inputHint?: string
 }
 
+/** One row the UI may render in a picker opened by a command. */
+export interface CommandChoiceItem {
+  id: string
+  label: string
+  description?: string
+  /** Rendered muted; the cursor skips it and Enter never selects it. */
+  disabled?: boolean
+  /** Marks the value currently in effect. */
+  active?: boolean
+}
+
+/** A command's request to render a picker and resolve the chosen id. */
+export interface CommandChoice {
+  title: string
+  hint: string
+  items: readonly CommandChoiceItem[]
+  /** Shown when `items` is empty; defaults to the picker's built-in message. */
+  emptyText?: string
+}
+
 export interface CommandHost {
   newSession(): Promise<void>
   resumeSession(): Promise<void>
   chooseModel(): Promise<void>
+  /** Show a picker; resolves the chosen id, or undefined when cancelled. */
+  choose(choice: CommandChoice): Promise<string | undefined>
   renameSession(title: string): Promise<void>
   quit(): void
   notice(level: 'info' | 'warn' | 'error', messageKey: string, params?: Readonly<Record<string, string | number>>): void
@@ -24,6 +51,7 @@ export interface CommandControllerOptions {
   agent: Agent
   commands?: CommandRuntime
   presets?: AgentPresetsLike
+  permissions?: PermissionPresetsLike
   /** True while the session has no open or completed turn. */
   /** False when the session already started; undefined when it cannot be determined. */
   isBlankSession?: () => boolean | undefined
@@ -36,7 +64,10 @@ export interface ParsedSlashCommand {
   rawInput: string
 }
 
-const LOCAL = new Set(['new', 'resume', 'compact', 'help', 'quit', 'model', 'rename', 'preset'])
+const LOCAL = new Set(['new', 'resume', 'compact', 'help', 'quit', 'model', 'rename', 'preset', 'permission'])
+
+/** Permission presets that widen access enough to deserve a second look. */
+const RISKY_PERMISSIONS = new Set(['danger-full-access', 'auto'])
 
 export function parseSlashCommand(line: string): ParsedSlashCommand | undefined {
   const match = /^\/([a-zA-Z0-9_-]+)(?:\s+([\s\S]*))?$/u.exec(line.trim())
@@ -48,6 +79,7 @@ export class CommandController {
   private readonly agent: Agent
   private readonly commands: CommandRuntime | undefined
   private readonly presets: AgentPresetsLike | undefined
+  private readonly permissions: PermissionPresetsLike | undefined
   private readonly isBlankSession: (() => boolean | undefined) | undefined
   private readonly i18n: I18n
   private readonly host: CommandHost
@@ -56,6 +88,7 @@ export class CommandController {
     this.agent = options.agent
     this.commands = options.commands
     this.presets = options.presets
+    this.permissions = options.permissions
     this.isBlankSession = options.isBlankSession
     this.i18n = options.i18n
     this.host = options.host
@@ -66,6 +99,11 @@ export class CommandController {
       { name: 'new', description: this.i18n.t('command.new.description') },
       { name: 'resume', description: this.i18n.t('command.resume.description') },
       { name: 'model', description: this.i18n.t('command.model.description') },
+      {
+        name: 'permission',
+        description: this.i18n.t('command.permission.description'),
+        inputHint: this.i18n.t('command.permission.hint'),
+      },
       {
         name: 'preset',
         description: this.i18n.t('command.preset.description'),
@@ -103,6 +141,9 @@ export class CommandController {
         return true
       case 'model':
         await this.host.chooseModel()
+        return true
+      case 'permission':
+        await this.executePermission(line, parsed.rawInput, signal)
         return true
       case 'preset':
         await this.executePreset(parsed.rawInput)
@@ -150,7 +191,7 @@ export class CommandController {
 
     const requested = rawInput.trim()
     if (requested === '') {
-      await this.showPresetList(presets, rows)
+      await this.choosePreset(presets, rows)
       return
     }
 
@@ -162,6 +203,70 @@ export class CommandController {
       return
     }
 
+    await this.applyPreset(presets, rows, requested)
+  }
+
+  /** Bare `/preset`: list every preset in the dock picker, then apply the choice. */
+  private async choosePreset(
+    presets: AgentPresetsLike,
+    rows: readonly AgentPresetSummary[],
+  ): Promise<void> {
+    let defaultId: string | undefined
+    let diagnostics: Awaited<ReturnType<AgentPresetsLike['diagnostics']>> = []
+    try {
+      defaultId = await presets.defaultId()
+      diagnostics = await presets.diagnostics()
+    } catch {
+      // A list without a default marker is still useful.
+    }
+
+    let current: string | undefined
+    try {
+      current = presets.composedPreset?.(this.agent.ctx)
+    } catch {
+      current = undefined
+    }
+
+    // Presets only compose before the first turn; keep the roster visible but
+    // let the hint explain why Enter does nothing.
+    const locked = this.isBlankSession?.() === false
+    const items: CommandChoiceItem[] = rows.map((row) => ({
+      id: row.id,
+      label: `${row.id} — ${row.name ?? this.i18n.t('command.preset.unknownName')}${
+        row.id === defaultId ? ` (${this.i18n.t('modal.preset.default')})` : ''
+      }`,
+      ...(row.broken === undefined
+        ? {}
+        : { description: this.i18n.t('modal.preset.broken', { reason: row.broken }) }),
+      ...(locked || row.broken !== undefined ? { disabled: true } : {}),
+      ...(row.id === current ? { active: true } : {}),
+    }))
+    for (const diagnostic of diagnostics) {
+      items.push({
+        id: `diagnostic:${diagnostic.id}`,
+        label: this.i18n.t('modal.preset.diagnostic', {
+          id: diagnostic.id,
+          reason: diagnostic.reason,
+        }),
+        disabled: true,
+      })
+    }
+
+    const selected = await this.host.choose({
+      title: this.i18n.t('modal.preset.title'),
+      hint: this.i18n.t(locked ? 'modal.preset.lockedHint' : 'modal.preset.hint'),
+      items,
+      emptyText: this.i18n.t('modal.preset.empty'),
+    })
+    if (selected === undefined) return
+    await this.applyPreset(presets, rows, selected)
+  }
+
+  private async applyPreset(
+    presets: AgentPresetsLike,
+    rows: readonly AgentPresetSummary[],
+    requested: string,
+  ): Promise<void> {
     if (this.isBlankSession?.() === false) {
       this.host.notice('warn', 'command.preset.locked')
       return
@@ -184,39 +289,92 @@ export class CommandController {
     }
   }
 
-  private async showPresetList(
-    presets: AgentPresetsLike,
-    rows: readonly AgentPresetSummary[],
-  ): Promise<void> {
-    let defaultId: string | undefined
-    let diagnostics: Awaited<ReturnType<AgentPresetsLike['diagnostics']>> = []
-    try {
-      defaultId = await presets.defaultId()
-      diagnostics = await presets.diagnostics()
-    } catch {
-      // A list without a default marker is still useful.
+  /**
+   * `/permission`: switch the sandbox/approval bundle. Bare invocation opens the
+   * catalog picker; a named argument keeps the direct, scriptable path. Without
+   * a usable catalog the remote command stays the fallback, so a deployment
+   * that composes no permission service behaves exactly as before.
+   */
+  private async executePermission(line: string, rawInput: string, signal: AbortSignal): Promise<void> {
+    const permissions = this.permissions
+    const catalog = readPermissionCatalog(permissions)
+    const set = permissions?.set
+    if (permissions === undefined || catalog === undefined || set === undefined) {
+      await this.executeRemote(line, signal)
+      return
     }
 
-    const lines = [this.i18n.t('command.preset.listTitle')]
-    for (const row of rows) {
-      const suffix = [
-        row.id === defaultId ? this.i18n.t('command.preset.defaultMark') : '',
-        row.broken === undefined ? '' : this.i18n.t('command.preset.brokenMark', { reason: row.broken }),
-      ].join('')
-      lines.push(this.i18n.t('command.preset.listRow', {
-        id: row.id,
-        name: row.name ?? this.i18n.t('command.preset.unknownName'),
-        suffix,
-      }))
+    const requested = rawInput.trim()
+    if (requested !== '') {
+      if (!catalog.options.some((option) => option.value === requested)) {
+        this.host.notice('warn', 'command.permission.unknown', {
+          id: requested,
+          available: catalog.options.map((option) => option.value).join(', ') ||
+            this.i18n.t('command.preset.none'),
+        })
+        return
+      }
+      this.applyPermission(set, requested)
+      return
     }
-    for (const diagnostic of diagnostics) {
-      lines.push(this.i18n.t('command.preset.diagnosticRow', {
-        id: diagnostic.id,
-        reason: diagnostic.reason,
-      }))
+
+    if (catalog.options.length === 0) {
+      this.host.notice('warn', 'command.permission.empty')
+      return
     }
-    if (rows.length === 0 && diagnostics.length === 0) lines.push(this.i18n.t('command.preset.empty'))
-    this.host.output(lines.join('\n'))
+
+    let current: string | undefined
+    try {
+      current = permissions.current(this.agent.session)
+    } catch {
+      current = undefined
+    }
+
+    const selected = await this.host.choose({
+      title: this.i18n.t('modal.permission.title'),
+      hint: this.i18n.t('modal.permission.hint'),
+      items: catalog.options.map((option) => ({
+        id: option.value,
+        label:
+          option.name === option.value ? option.value : `${option.value} — ${option.name}`,
+        ...(option.description === undefined ? {} : { description: option.description }),
+        ...(option.value === current ? { active: true } : {}),
+      })),
+    })
+    if (selected === undefined || selected === current) return
+
+    // A widening switch deserves a deliberate second keystroke; the typed
+    // argument path above stays fast on purpose.
+    if (RISKY_PERMISSIONS.has(selected)) {
+      const auto = selected === 'auto'
+      const confirmed = await this.host.choose({
+        title: this.i18n.t(
+          auto ? 'modal.permission.autoConfirmTitle' : 'modal.permission.confirmTitle',
+        ),
+        hint: this.i18n.t(auto ? 'modal.permission.autoConfirmHint' : 'modal.permission.confirmHint'),
+        items: [
+          { id: 'cancel', label: this.i18n.t('modal.permission.cancel') },
+          {
+            id: 'confirm',
+            label: this.i18n.t(
+              auto ? 'modal.permission.autoConfirm' : 'modal.permission.confirm',
+            ),
+          },
+        ],
+      })
+      if (confirmed !== 'confirm') return
+    }
+
+    this.applyPermission(set, selected)
+  }
+
+  private applyPermission(set: NonNullable<PermissionPresetsLike['set']>, name: string): void {
+    try {
+      set(this.agent.session, name)
+      this.host.notice('info', 'command.permission.selected', { name })
+    } catch (error) {
+      this.host.notice('error', 'command.permission.failed', { reason: errorMessage(error) })
+    }
   }
 
   private async executeRemote(line: string, signal: AbortSignal): Promise<void> {
@@ -258,6 +416,18 @@ export class CommandController {
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
+}
+
+/** Read the permission catalog once; missing or throwing means "no local picker". */
+function readPermissionCatalog(
+  permissions: PermissionPresetsLike | undefined,
+): PermissionCatalogLike | undefined {
+  if (permissions?.catalog === undefined) return undefined
+  try {
+    return permissions.catalog()
+  } catch {
+    return undefined
+  }
 }
 
 /** RemoteError carries a stable `code`; plain errors do not. */

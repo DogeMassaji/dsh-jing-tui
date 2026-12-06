@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { CommandDescriptor, CommandExecution, CommandRuntime } from '@deepseek-ai/dsh-commands'
 import { stripTerminalSequences, type TUI } from '@earendil-works/pi-tui'
-import { CommandController, parseSlashCommand, type CommandHost } from '../src/dsh/commands.js'
+import { CommandController, parseSlashCommand, type CommandChoice, type CommandHost } from '../src/dsh/commands.js'
 import type { AgentPresetSummary, AgentPresetsLike } from '../src/dsh/services.js'
 import { I18n } from '../src/i18n/index.js'
 import { en } from '../src/i18n/en.js'
@@ -18,17 +18,27 @@ function createHost(): CommandHost & {
   calls: string[]
   notices: Array<{ key: string; level: string; params?: Readonly<Record<string, string | number>> }>
   outputs: string[]
+  choices: CommandChoice[]
+  answers: Array<string | undefined>
 } {
   const calls: string[] = []
   const notices: Array<{ key: string; level: string; params?: Readonly<Record<string, string | number>> }> = []
   const outputs: string[] = []
+  const choices: CommandChoice[] = []
+  const answers: Array<string | undefined> = []
   return {
     calls,
     notices,
     outputs,
+    choices,
+    answers,
     newSession: async () => { calls.push('new') },
     resumeSession: async () => { calls.push('resume') },
     chooseModel: async () => { calls.push('model') },
+    choose: async (choice) => {
+      choices.push(choice)
+      return answers.shift()
+    },
     renameSession: async (title) => { calls.push(`rename:${title}`) },
     quit: () => { calls.push('quit') },
     notice: (level, messageKey, params) => {
@@ -111,7 +121,18 @@ test('dispatches local commands and lists remote descriptors', async () => {
   assert.equal(await controller.execute('/quit', new AbortController().signal), true)
   assert.deepEqual(host.calls, ['new', 'resume', 'model', 'rename:New title', 'quit'])
   assert.equal(host.notices.some((notice) => notice.key === 'command.help.body'), true)
-  assert.deepEqual(controller.list().map((item) => item.name), ['new', 'resume', 'model', 'preset', 'rename', 'compact', 'help', 'quit', 'goal'])
+  assert.deepEqual(controller.list().map((item) => item.name), [
+    'new',
+    'resume',
+    'model',
+    'permission',
+    'preset',
+    'rename',
+    'compact',
+    'help',
+    'quit',
+    'goal',
+  ])
 })
 
 test('delegates remote commands and reports failures/unknown commands', async () => {
@@ -249,7 +270,7 @@ function presetController(
   return { host, controller }
 }
 
-test('/preset lists ids, names, the default marker and diagnostics', async () => {
+test('/preset opens a picker with ids, default marker, broken and diagnostic rows', async () => {
   const presets = new FakePresets(
     [
       { id: 'standard', name: 'Standard mode' },
@@ -258,14 +279,45 @@ test('/preset lists ids, names, the default marker and diagnostics', async () =>
     { default: 'standard', diagnostics: [{ id: 'broken', reason: 'bad yaml' }] },
   )
   const { host, controller } = presetController(presets)
+  host.answers.push(undefined)
   await controller.execute('/preset', new AbortController().signal)
 
-  assert.equal(host.outputs.length, 1)
-  const text = host.outputs[0] ?? ''
-  assert.match(text, /Agent presets:/u)
-  assert.match(text, /standard — Standard mode \(default\)/u)
-  assert.match(text, /ptc — PTC mode — unavailable: missing tool/u)
-  assert.match(text, /broken — skipped: bad yaml/u)
+  assert.equal(host.outputs.length, 0)
+  assert.equal(host.choices.length, 1)
+  const choice = host.choices[0]
+  assert.ok(choice !== undefined)
+  assert.equal(choice.title, 'Agent preset')
+  assert.deepEqual(
+    choice.items.map((item) => item.label),
+    ['standard — Standard mode (default)', 'ptc — PTC mode', 'skipped: broken — bad yaml'],
+  )
+  assert.equal(choice.items[0]?.disabled, undefined)
+  assert.equal(choice.items[1]?.disabled, true)
+  assert.equal(choice.items[2]?.disabled, true)
+  assert.deepEqual(presets.selects, [])
+})
+
+test('/preset applies the picker choice on a blank session', async () => {
+  const presets = new FakePresets([{ id: 'standard' }, { id: 'ptc', name: 'PTC mode' }])
+  const { host, controller } = presetController(presets)
+  host.answers.push('ptc')
+  await controller.execute('/preset', new AbortController().signal)
+
+  assert.deepEqual(presets.selects, [{ id: 'ptc' }])
+  assert.deepEqual(host.notices.map((notice) => notice.key), ['command.preset.selected'])
+})
+
+test('/preset keeps the roster visible but disabled once the session started', async () => {
+  const presets = new FakePresets([{ id: 'standard' }, { id: 'ptc' }])
+  const { host, controller } = presetController(presets, { blank: false })
+  host.answers.push(undefined)
+  await controller.execute('/preset', new AbortController().signal)
+
+  const choice = host.choices[0]
+  assert.ok(choice !== undefined)
+  assert.match(choice.hint, /run \/new/u)
+  assert.deepEqual(choice.items.map((item) => item.disabled), [true, true])
+  assert.deepEqual(presets.selects, [])
 })
 
 test('/preset <id> selects on a blank session and reports the result', async () => {

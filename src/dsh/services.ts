@@ -47,6 +47,21 @@ export interface AgentPresetsLike {
   diagnostics(): Promise<readonly AgentPresetDiagnostic[]>
 }
 
+/** One selectable permission preset advertised by the host catalog. */
+export interface PermissionOption {
+  /** Stable value written back by {@link PermissionPresetsLike.set}. */
+  readonly value: string
+  /** Display label; falls back to the raw value when the host has none. */
+  readonly name: string
+  /** One user-facing sentence about the preset; omitted when unconfigured. */
+  readonly description?: string
+}
+
+/** Process-level list of permission presets a client may offer. */
+export interface PermissionCatalogLike {
+  readonly options: readonly PermissionOption[]
+}
+
 /** The user-facing permission preset (sandbox mode + approval policy bundle). */
 export interface PermissionPresetsLike {
   /**
@@ -55,6 +70,14 @@ export interface PermissionPresetsLike {
    * Undefined while the service has not finished initializing.
    */
   current(session: Agent['session']): string | undefined
+  /**
+   * Selectable presets in host contribution order. Optional so a composition
+   * without the permission service keeps working; undefined means "fall back
+   * to the remote `/permission` command".
+   */
+  catalog?(): PermissionCatalogLike | undefined
+  /** Record a switch for one session; unknown names throw. */
+  set?(session: Agent['session'], name: string): void
 }
 
 /** Header-derived resolution context for one workspace file read. */

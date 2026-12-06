@@ -360,6 +360,144 @@ test('status bar reports permission, branch and composed preset, and follows /pe
   }
 })
 
+test('/permission lists the catalog in the dock and applies a confirmed full-access switch', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  terminal.columns = 100
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const registry = new Registry()
+  const state = { preset: 'workspace-write' }
+  const runtime = new DshRuntime({
+    agents: registry,
+    sessionQuery: fakeQuery(),
+    permissionPresets: {
+      current: () => state.preset,
+      catalog: () => ({
+        options: [
+          { value: 'workspace-write', name: 'Workspace Write' },
+          { value: 'danger-full-access', name: 'Full access' },
+        ],
+      }),
+      set: (_session, name) => {
+        state.preset = name
+      },
+    },
+    cwd: '/tmp/project',
+  })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+  })
+  const screen = (): string => stripTerminalSequences(tui.getScreenLines().join('\n'))
+
+  await app.start()
+  tui.renderNow(true)
+  assert.match(screen(), /workspace-write/u)
+
+  terminal.input('/permission')
+  terminal.input('\r')
+  await tick()
+  tui.renderNow(true)
+  assert.match(screen(), /Permission preset/u)
+  assert.match(screen(), /workspace-write — Workspace Write \(current\)/u)
+  assert.match(screen(), /danger-full-access — Full access/u)
+
+  // Move to the risky preset and open the second step.
+  terminal.input('\u001b[B')
+  terminal.input('\r')
+  await tick()
+  tui.renderNow(true)
+  assert.match(screen(), /Enable full access\?/u)
+
+  // The confirmation starts on Cancel; Esc keeps the old preset.
+  terminal.input('\u001b')
+  await tick()
+  tui.renderNow(true)
+  assert.equal(state.preset, 'workspace-write')
+  assert.doesNotMatch(screen(), /Enable full access\?/u)
+
+  // Walk the same path and confirm on purpose.
+  terminal.input('/permission')
+  terminal.input('\r')
+  await tick()
+  terminal.input('\u001b[B')
+  terminal.input('\r')
+  await tick()
+  terminal.input('\u001b[B')
+  terminal.input('\r')
+  await tick()
+  await tick()
+  tui.renderNow(true)
+  assert.equal(state.preset, 'danger-full-access')
+  assert.match(screen(), /danger-full-access/u)
+  await app.quit(0)
+})
+
+test('/preset lists presets in the dock and switches on a blank session', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  terminal.columns = 100
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const registry = new Registry()
+  let composed = 'standard'
+  const runtime = new DshRuntime({
+    agents: registry,
+    sessionQuery: fakeQuery(),
+    agentPresets: {
+      available: true,
+      list: async () => [
+        { id: 'standard', name: 'Standard mode' },
+        { id: 'ptc', name: 'PTC mode' },
+      ],
+      resolve: async (id?: string) => ({ id: id ?? 'standard', name: 'Standard mode' }),
+      select: async (_agent, id: string) => {
+        composed = id
+        return id
+      },
+      mount: async () => undefined,
+      defaultId: async () => 'standard',
+      composedPreset: () => composed,
+      diagnostics: async () => [],
+    },
+    cwd: '/tmp/project',
+  })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+  })
+  const screen = (): string => stripTerminalSequences(tui.getScreenLines().join('\n'))
+
+  await app.start()
+  tui.renderNow(true)
+  assert.match(screen(), /preset standard/u)
+
+  terminal.input('/preset')
+  terminal.input('\r')
+  await tick()
+  tui.renderNow(true)
+  assert.match(screen(), /Agent preset/u)
+  assert.match(screen(), /standard — Standard mode \(default\) \(current\)/u)
+  assert.match(screen(), /ptc — PTC mode/u)
+
+  terminal.input('\u001b[B')
+  terminal.input('\r')
+  await tick()
+  await tick()
+  tui.renderNow(true)
+  assert.equal(composed, 'ptc')
+  assert.match(screen(), /preset ptc/u)
+  assert.match(screen(), /Agent preset: ptc/u)
+  await app.quit(0)
+})
+
 function fakePresets(): AgentPresetsLike {
   return {
     available: true,

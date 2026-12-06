@@ -92,6 +92,11 @@ class Lifecycle {
     const tui = new TuiAltScreen(terminal)
     this.tui = tui
 
+    // The permission-preset service finishes its own async init after this
+    // row starts, so probe it lazily instead of snapshotting at startup.
+    const permissionPresets = (): PermissionPresetsLike | undefined =>
+      this.ctx.get('permissionPresets') as PermissionPresetsLike | undefined
+
     const services: RuntimeServices = {
       agents: this.ctx.agents,
       ...(this.ctx.get('sessionQuery') === undefined ? {} : { sessionQuery: this.ctx.get('sessionQuery') }),
@@ -114,8 +119,11 @@ class Lifecycle {
       // The permission-preset service finishes its own async init after this
       // row starts, so probe it lazily instead of snapshotting at startup.
       permissionPresets: {
-        current: (session) =>
-          (this.ctx.get('permissionPresets') as PermissionPresetsLike | undefined)?.current(session),
+        current: (session) => permissionPresets()?.current(session),
+        catalog: () => permissionPresets()?.catalog?.(),
+        set: (session, name) => {
+          permissionPresets()?.set?.(session, name)
+        },
       },
       cwd: this.config?.cwd ?? process.cwd(),
     }

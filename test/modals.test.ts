@@ -237,6 +237,76 @@ test('choice modal windows long lists and keeps the selection on screen', () => 
   assert.deepEqual(selected, ['12'])
 })
 
+test('choice modal skips disabled rows and marks the active value', () => {
+  const selected: string[] = []
+  const modal = new ChoiceModal(
+    i18n,
+    theme,
+    'Permission preset',
+    [
+      { id: 'read-only', label: 'Read Only', disabled: true },
+      { id: 'workspace-write', label: 'Workspace Write', active: true },
+      { id: 'danger-full-access', label: 'Full access', disabled: true },
+    ],
+    '↑/↓ select · Enter apply · Esc cancel',
+    (item) => selected.push(item.id),
+    () => {},
+    { maxVisible: 10 },
+  )
+  const plain = (): string => modal.render(60).map((line) => line.replace(/\u001b\[[0-9;]*m/gu, '')).join('\n')
+
+  const first = plain()
+  assert.match(first, /Workspace Write \(current\)/u)
+  assert.doesNotMatch(first, /❯ Read Only/u)
+  assert.doesNotMatch(first, /❯ Full access/u)
+
+  // Movement wraps around the only enabled row; disabled rows never take the cursor.
+  modal.handleInput('\u001b[B')
+  modal.handleInput('\u001b[A')
+  assert.match(plain(), /❯ Workspace Write \(current\)/u)
+
+  modal.handleInput('\r')
+  assert.deepEqual(selected, ['workspace-write'])
+})
+
+test('choice modal empty text replaces the default session message', () => {
+  const modal = new ChoiceModal(
+    i18n,
+    theme,
+    'Agent preset',
+    [],
+    'hint',
+    () => {},
+    () => {},
+    { emptyText: 'No agent presets are available.' },
+  )
+  const text = modal.render(60).map((line) => line.replace(/\u001b\[[0-9;]*m/gu, '')).join('\n')
+  assert.match(text, /No agent presets are available\./u)
+  assert.doesNotMatch(text, /No sessions in this workspace/u)
+})
+
+test('choice modal re-evaluates a function window on every render', () => {
+  const items = Array.from({ length: 20 }, (_, index) => ({ id: String(index), label: `Item ${index + 1}` }))
+  let window = 3
+  const modal = new ChoiceModal(
+    i18n,
+    theme,
+    'Pick',
+    items,
+    'hint',
+    () => {},
+    () => {},
+    { maxVisible: () => window },
+  )
+  const plain = (): string => modal.render(60).map((line) => line.replace(/\u001b\[[0-9;]*m/gu, '')).join('\n')
+
+  assert.match(plain(), /Item 3\b/u)
+  assert.doesNotMatch(plain(), /Item 4\b/u)
+  window = 6
+  assert.match(plain(), /Item 6\b/u)
+  assert.doesNotMatch(plain(), /Item 7\b/u)
+})
+
 test('approval broker queues FIFO, aborts and closes', async () => {
   const agent = new FakeAgent()
   const prompts: string[] = []

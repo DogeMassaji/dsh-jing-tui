@@ -12,6 +12,7 @@ import { ApprovalBroker } from '../dsh/approval-broker.js'
 import type { QuestionHost, QuestionPrompt } from '../dsh/question-broker.js'
 import { QuestionBroker } from '../dsh/question-broker.js'
 import { CommandController } from '../dsh/commands.js'
+import type { CommandChoice } from '../dsh/commands.js'
 import { mergeLocalEntries, type LocalTranscriptEntry } from '../dsh/transcript-fold.js'
 import { readGitBranch } from '../dsh/git-branch.js'
 import { DshRuntime } from '../dsh/runtime.js'
@@ -26,6 +27,7 @@ import type { ModelChoice, ModelSelectionChoice } from '../dsh/model-catalog.js'
 import { validateSessionTitle } from '../dsh/session-title.js'
 import type { I18n } from '../i18n/index.js'
 import { SlashCommandProvider, TuiAutocompleteProvider } from './autocomplete.js'
+import { ChoiceModal } from './choice-modal.js'
 import { EditorPane } from './editor-pane.js'
 import { createLayout } from './layout.js'
 import { ApprovalModal, QuestionModal } from './modal.js'
@@ -315,12 +317,16 @@ export class App {
         agent: prepared.agent,
         ...(this.options.runtime.commands === undefined ? {} : { commands: this.options.runtime.commands }),
         ...(this.options.runtime.agentPresets === undefined ? {} : { presets: this.options.runtime.agentPresets }),
+        ...(this.options.runtime.permissionPresets === undefined
+          ? {}
+          : { permissions: this.options.runtime.permissionPresets }),
         isBlankSession: () => this.options.runtime.isBlankSession(prepared.agent),
         i18n: this.i18n,
         host: {
           newSession: () => this.requestNewSession(),
           resumeSession: () => this.showResume(),
           chooseModel: () => this.showModel(),
+          choose: (choice) => this.choose(choice),
           renameSession: (title) => this.renameSession(title),
           quit: () => {
             void this.quit(0)
@@ -624,6 +630,43 @@ export class App {
   private focusChat(): void {
     this.tui.setFocus(this.editor.editor)
     this.tui.requestRender()
+  }
+
+  /**
+   * Render a command's picker in the dock. The command awaits the chosen id;
+   * Esc, ctrl+c on the modal and session teardown all resolve undefined.
+   */
+  private choose(request: CommandChoice): Promise<string | undefined> {
+    return new Promise<string | undefined>((resolve) => {
+      let done = false
+      let entry: ActiveDockModal | undefined
+      const finish = (id: string | undefined): void => {
+        if (done) return
+        done = true
+        if (entry !== undefined) this.finishDockModal(entry)
+        resolve(id)
+      }
+      const modal = new ChoiceModal(
+        this.i18n,
+        this.theme,
+        request.title,
+        request.items.map((item) => ({
+          id: item.id,
+          label: item.label,
+          ...(item.description === undefined ? {} : { description: item.description }),
+          ...(item.disabled === undefined ? {} : { disabled: item.disabled }),
+          ...(item.active === undefined ? {} : { active: item.active }),
+        })),
+        request.hint,
+        (item) => finish(item.id),
+        () => finish(undefined),
+        {
+          maxVisible: () => this.dockWindowSize(),
+          ...(request.emptyText === undefined ? {} : { emptyText: request.emptyText }),
+        },
+      )
+      entry = this.openDockModal(modal, () => modal.handleInput('\u001b'), 'picker')
+    })
   }
 
   private async showModel(): Promise<void> {
