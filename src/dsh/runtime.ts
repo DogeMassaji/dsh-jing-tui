@@ -94,18 +94,13 @@ function errorMessage(error: unknown): string {
  * agents.get() is borrowed and is never disposed by this runtime.
  */
 export class DshRuntime {
-  readonly agents: AgentRegistryLike
-  readonly sessionQuery: SessionQueryEngine | undefined
-  readonly commands: CommandRuntime | undefined
-  readonly tools: ToolRegistryLike | undefined
-  readonly tokenMeter: ContextPressureService | undefined
-  readonly agentDefaultModel: AgentDefaultModelService | undefined
-  readonly workspaceFiles: WorkspaceFilesLike | undefined
-  readonly sessionTitle: SessionTitleLike | undefined
-  readonly sessionProjectionCache: SessionProjectionCacheLike | undefined
-  readonly llm: LlmLike | undefined
-  readonly agentPresets: AgentPresetsLike | undefined
-  readonly permissionPresets: PermissionPresetsLike | undefined
+  /**
+   * The service source, not a snapshot: DSH services finish async init after
+   * the TUI starts, and a health check can only gate input if the runtime
+   * observes the services that arrive while it waits. Every optional getter
+   * therefore reads the source on each access.
+   */
+  private readonly services: RuntimeServices
   readonly cwd: string
   private handle: AgentHandle | undefined
   private owned = false
@@ -114,19 +109,56 @@ export class DshRuntime {
   private presetWarning: RuntimePresetWarning | undefined
 
   constructor(services: RuntimeServices) {
-    this.agents = services.agents
-    this.sessionQuery = services.sessionQuery
-    this.commands = services.commands
-    this.tools = services.tools
-    this.tokenMeter = services.tokenMeter
-    this.agentDefaultModel = services.agentDefaultModel
-    this.workspaceFiles = services.workspaceFiles
-    this.sessionTitle = services.sessionTitle
-    this.sessionProjectionCache = services.sessionProjectionCache
-    this.llm = services.llm
-    this.agentPresets = services.agentPresets
-    this.permissionPresets = services.permissionPresets
+    this.services = services
     this.cwd = services.cwd ?? process.cwd()
+  }
+
+  get agents(): AgentRegistryLike {
+    return this.services.agents
+  }
+
+  get sessionQuery(): SessionQueryEngine | undefined {
+    return this.services.sessionQuery
+  }
+
+  get commands(): CommandRuntime | undefined {
+    return this.services.commands
+  }
+
+  get tools(): ToolRegistryLike | undefined {
+    return this.services.tools
+  }
+
+  get tokenMeter(): ContextPressureService | undefined {
+    return this.services.tokenMeter
+  }
+
+  get agentDefaultModel(): AgentDefaultModelService | undefined {
+    return this.services.agentDefaultModel
+  }
+
+  get workspaceFiles(): WorkspaceFilesLike | undefined {
+    return this.services.workspaceFiles
+  }
+
+  get sessionTitle(): SessionTitleLike | undefined {
+    return this.services.sessionTitle
+  }
+
+  get sessionProjectionCache(): SessionProjectionCacheLike | undefined {
+    return this.services.sessionProjectionCache
+  }
+
+  get llm(): LlmLike | undefined {
+    return this.services.llm
+  }
+
+  get agentPresets(): AgentPresetsLike | undefined {
+    return this.services.agentPresets
+  }
+
+  get permissionPresets(): PermissionPresetsLike | undefined {
+    return this.services.permissionPresets
   }
 
   get agent(): Agent | undefined {

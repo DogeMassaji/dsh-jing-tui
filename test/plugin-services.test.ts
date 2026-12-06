@@ -108,3 +108,18 @@ test('the title probe reports an unavailable service and forwards once it arrive
   assert.deepEqual(probe.rename(session, 'Title'), { title: 'Title' })
   assert.deepEqual(calls, [{ session, title: 'Title' }])
 })
+
+test('runtimeServices forwards a service that appears after startup', () => {
+  const host: Host = {}
+  const services = runtimeServices(fakeContext(host), '/w/a')
+  assert.equal(services.sessionQuery, undefined)
+  assert.equal(services.llm, undefined)
+
+  const query = { listSessions: async () => [] } as unknown as SessionQueryEngine
+  const llm = {} as NonNullable<ReturnType<typeof runtimeServices>['llm']>
+  host.sessionQuery = query
+  host.llm = llm
+
+  assert.equal(services.sessionQuery, query)
+  assert.equal(services.llm, llm)
+})

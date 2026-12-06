@@ -3,14 +3,11 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { ProcessTerminal, TuiAltScreen } from '@earendil-works/pi-tui'
 import type { Context } from '@deepseek-ai/cordis'
-import type { AgentDefaultModelService, RuntimeServices } from './dsh/runtime.js'
+import type { RuntimeServices } from './dsh/runtime.js'
 import type {
-  AgentPresetsLike,
-  LlmLike,
   PermissionPresetsLike,
   SessionProjectionCacheLike,
   SessionTitleLike,
-  WorkspaceFilesLike,
 } from './dsh/services.js'
 import { DshRuntime } from './dsh/runtime.js'
 import { I18n } from './i18n/index.js'
@@ -124,34 +121,50 @@ export function sessionTitleProbe(ctx: Context): SessionTitleLike {
 }
 
 /**
- * Collect the host services the TUI consumes.
+ * Collect the host services the TUI consumes as a live view over the context.
  *
  * `agents` is guaranteed by the readiness gate in `src/index.ts` (`apply`
- * waits for `agents` + `agentLoop` before calling {@link startPlugin}).
- * Optional capabilities are copied only when present, except the ones that
- * finish an asynchronous init after this row starts: those go through probes
- * so a late arrival still reaches the UI instead of being frozen as absent.
+ * waits for `agents` + `agentLoop` before calling {@link startPlugin}). Every
+ * other capability is read on each property access: DSH services finish their
+ * async init after this row starts, and the startup health check can only
+ * gate input if a service that arrives during the wait is visible afterwards.
+ * The cache, title and permission probes keep their own late-arrival shape.
  */
 export function runtimeServices(ctx: Context, cwd: string): RuntimeServices {
+  const sessionTitle = sessionTitleProbe(ctx)
+  const sessionProjectionCache = projectionCacheProbe(ctx)
+  const permissionPresets = permissionPresetsProbe(ctx)
   return {
-    agents: ctx.agents,
-    ...(ctx.get('sessionQuery') === undefined ? {} : { sessionQuery: ctx.get('sessionQuery') }),
-    ...(ctx.get('commands') === undefined ? {} : { commands: ctx.get('commands') }),
-    ...(ctx.get('tools') === undefined ? {} : { tools: ctx.get('tools') }),
-    ...(ctx.get('tokenMeter') === undefined ? {} : { tokenMeter: ctx.get('tokenMeter') }),
-    ...(ctx.get('agentDefaultModel') === undefined
-      ? {}
-      : { agentDefaultModel: ctx.get('agentDefaultModel') as AgentDefaultModelService }),
-    ...(ctx.get('workspaceFiles') === undefined
-      ? {}
-      : { workspaceFiles: ctx.get('workspaceFiles') as WorkspaceFilesLike }),
-    sessionTitle: sessionTitleProbe(ctx),
-    sessionProjectionCache: projectionCacheProbe(ctx),
-    ...(ctx.get('llm') === undefined ? {} : { llm: ctx.get('llm') as LlmLike }),
-    ...(ctx.get('jingTuiAgentPresets') === undefined
-      ? {}
-      : { agentPresets: ctx.get('jingTuiAgentPresets') as AgentPresetsLike }),
-    permissionPresets: permissionPresetsProbe(ctx),
+    get agents() {
+      return ctx.agents
+    },
+    get sessionQuery(): RuntimeServices['sessionQuery'] {
+      return ctx.get('sessionQuery') as RuntimeServices['sessionQuery']
+    },
+    get commands(): RuntimeServices['commands'] {
+      return ctx.get('commands') as RuntimeServices['commands']
+    },
+    get tools(): RuntimeServices['tools'] {
+      return ctx.get('tools') as RuntimeServices['tools']
+    },
+    get tokenMeter(): RuntimeServices['tokenMeter'] {
+      return ctx.get('tokenMeter') as RuntimeServices['tokenMeter']
+    },
+    get agentDefaultModel(): RuntimeServices['agentDefaultModel'] {
+      return ctx.get('agentDefaultModel') as RuntimeServices['agentDefaultModel']
+    },
+    get workspaceFiles(): RuntimeServices['workspaceFiles'] {
+      return ctx.get('workspaceFiles') as RuntimeServices['workspaceFiles']
+    },
+    sessionTitle,
+    sessionProjectionCache,
+    get llm(): RuntimeServices['llm'] {
+      return ctx.get('llm') as RuntimeServices['llm']
+    },
+    get agentPresets(): RuntimeServices['agentPresets'] {
+      return ctx.get('jingTuiAgentPresets') as RuntimeServices['agentPresets']
+    },
+    permissionPresets,
     cwd,
   }
 }

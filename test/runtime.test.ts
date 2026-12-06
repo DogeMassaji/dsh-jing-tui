@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
-import { DshRuntime, type AgentRegistryLike } from '../src/dsh/runtime.js'
+import { DshRuntime, type AgentRegistryLike, type RuntimeServices } from '../src/dsh/runtime.js'
 import { FakeTerminal } from './fake-terminal.js'
 
 function fakeAgent(
@@ -275,4 +275,33 @@ test('dispose keeps releasing parked sessions after one handle fails', async () 
 
   await runtime.dispose()
   assert.deepEqual(disposed.sort(), ['a', 'b'])
+})
+
+test('services that arrive after construction stay visible through the runtime', () => {
+  const agents = new FakeRegistry()
+  let sessionQuery: RuntimeServices['sessionQuery']
+  let llm: RuntimeServices['llm']
+  const runtime = new DshRuntime({
+    get agents() {
+      return agents
+    },
+    get sessionQuery() {
+      return sessionQuery
+    },
+    get llm() {
+      return llm
+    },
+    cwd: '/tmp/project',
+  })
+
+  assert.equal(runtime.sessionQuery, undefined)
+  assert.equal(runtime.llm, undefined)
+
+  const query = {} as NonNullable<RuntimeServices['sessionQuery']>
+  const model = {} as NonNullable<RuntimeServices['llm']>
+  sessionQuery = query
+  llm = model
+
+  assert.equal(runtime.sessionQuery, query)
+  assert.equal(runtime.llm, model)
 })
