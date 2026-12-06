@@ -16,6 +16,9 @@ import type {} from '@deepseek-ai/dsh-commands'
 
 export type ToolStatus = 'running' | 'ok' | 'failed' | 'rejected' | 'cancelled'
 
+/** Web's client projection cap: nested PTC calls stop at this depth. */
+export const MAX_SUB_CALL_DEPTH = 256
+
 /** How a settled turn is summarized in the transcript footer. */
 export type TurnOutcome = 'completed' | 'stopped' | 'failed'
 

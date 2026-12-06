@@ -1,6 +1,7 @@
 import type { ToolCallView } from '@deepseek-ai/dsh-tools'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import { contentText, parseToolArguments, reasoningText } from './messages.js'
+import { MAX_SUB_CALL_DEPTH } from './types.js'
 import type {
   SessionEvent,
   SubCallSlot,
@@ -50,9 +51,6 @@ function updateTool(entries: TranscriptEntry[], index: number, patch: Partial<To
   if (entry === undefined || entry.kind !== 'tool') return
   entries[index] = { ...entry, tool: { ...entry.tool, ...patch } }
 }
-
-/** Web's client projection cap; the fold and the renderer share this depth. */
-export const MAX_SUB_CALL_DEPTH = 256
 
 interface PtcDispatchStartData {
   rootCallId: string

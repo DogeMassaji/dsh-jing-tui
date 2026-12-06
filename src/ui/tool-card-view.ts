@@ -9,6 +9,7 @@ import type {
 } from '../dsh/types.js'
 import type { I18n } from '../i18n/index.js'
 import { formatDuration } from '../dsh/messages.js'
+import { MAX_SUB_CALL_DEPTH } from '../dsh/types.js'
 import type { ToolCardData, ToolStatus } from '../dsh/types.js'
 import { sanitizeLine } from './sanitize.js'
 import type { Theme } from './theme.js'
@@ -345,6 +346,30 @@ function callInfoRows(
 }
 
 /**
+ * One nested PTC row: the child card rendered two columns narrower, with a
+ * muted gutter connecting it to its parent. Fold keeps the children hidden, so
+ * only an expanded parent grows the tree.
+ */
+function renderSubCalls(
+  subCalls: readonly ToolCardData[] | undefined,
+  width: number,
+  i18n: I18n,
+  theme: Theme,
+  now: number,
+  depth: number,
+): string[] {
+  if (subCalls === undefined || subCalls.length === 0 || depth >= MAX_SUB_CALL_DEPTH) return []
+  const childWidth = Math.max(1, width - 2)
+  const rows: string[] = []
+  for (const child of subCalls) {
+    for (const row of renderToolCard(child, childWidth, i18n, theme, now, true, depth + 1)) {
+      rows.push(`${theme.muted('│')}${row}`)
+    }
+  }
+  return rows
+}
+
+/**
  * Render one tool call as a full-width background band, matching pi's tool
  * rows: bold title, no border box.
  *
@@ -364,6 +389,7 @@ export function renderToolCard(
   theme: Theme,
   now = Date.now(),
   expanded = false,
+  depth = 0,
 ): string[] {
   if (width <= 0) return ['']
   const contentWidth = Math.max(1, width - PADDING_X * 2)
@@ -402,6 +428,14 @@ export function renderToolCard(
 
   const body = [...callInfoRows(tool, entries, theme), ...output]
   rows.push(...body.flatMap((line) => wrap(line, contentWidth)))
+  const subCallRows = renderSubCalls(tool.subCalls, width, i18n, theme, now, depth)
   rows.push(...footer.flatMap((line) => wrap(line, contentWidth)))
-  return [paddingRow, ...rows.map((row) => bandRow(row, width, band, bgOpen)), paddingRow]
+  // Child cards keep their own status band; the gutter row stays outside the
+  // parent's band so the two colours never repaint each other.
+  return [
+    paddingRow,
+    ...rows.map((row) => bandRow(row, width, band, bgOpen)),
+    ...subCallRows.map((row) => ` ${row}`),
+    paddingRow,
+  ]
 }

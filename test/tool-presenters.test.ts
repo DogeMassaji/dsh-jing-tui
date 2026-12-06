@@ -165,6 +165,64 @@ test('moves presenter-titled arguments into the expanded body', () => {
   assert.doesNotMatch(expanded, /path: README/)
 })
 
+test('indents PTC children under an expanded parent', () => {
+  const child = tool({
+    name: 'read',
+    callId: 'sub-1',
+    callView: { card: 'generic', title: 'Read a.ts' },
+    argumentsValue: { path: 'a.ts' },
+    resultView: { card: 'read', path: 'a.ts', offset: 1, lines: [{ number: 1, text: 'const x = 1' }], totalLines: 1 },
+  })
+  const parent = tool({
+    name: 'run_code',
+    callId: 'root',
+    callView: { card: 'generic', title: 'Run code' },
+    argumentsValue: {},
+    resultText: 'done',
+    subCalls: [child],
+  })
+  const folded = plain(renderToolCard(parent, 60, i18n, theme)).join('\n')
+  assert.doesNotMatch(folded, /Read a\.ts/)
+  assert.doesNotMatch(folded, /│/)
+
+  const expandedRows = renderToolCard(parent, 60, i18n, theme, 2_000, true)
+  const expanded = plain(expandedRows).join('\n')
+  assert.match(expanded, /│ .*Read a\.ts/)
+  assert.match(expanded, /const x = 1/)
+  for (const row of expandedRows) assert.equal(visibleWidth(row), 60)
+})
+
+test('nests the PTC gutter for deeper children', () => {
+  const grandchild = tool({
+    name: 'glob',
+    callId: 'g',
+    callView: { card: 'generic', title: 'Glob *.ts' },
+    argumentsValue: { pattern: '*.ts' },
+    resultText: 'a.ts',
+  })
+  const child = tool({
+    name: 'grep',
+    callId: 'c',
+    callView: { card: 'generic', title: 'Grep x' },
+    argumentsValue: { pattern: 'x' },
+    resultText: 'hit',
+    subCalls: [grandchild],
+  })
+  const parent = tool({
+    name: 'run_code',
+    callId: 'r',
+    callView: { card: 'generic', title: 'Run code' },
+    argumentsValue: {},
+    resultText: 'ok',
+    subCalls: [child],
+  })
+  const rows = renderToolCard(parent, 80, i18n, theme, 2_000, true)
+  const text = plain(rows).join('\n')
+  assert.match(text, /│ .*Grep x/)
+  assert.match(text, /│ │ .*Glob \*\.ts/)
+  for (const row of rows) assert.equal(visibleWidth(row), 80)
+})
+
 test('renders read, search and web result cards', () => {
   const read = plain(
     renderToolCard(
