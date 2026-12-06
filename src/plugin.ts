@@ -10,6 +10,7 @@ import type {
   SessionTitleLike,
 } from './dsh/services.js'
 import { DshRuntime } from './dsh/runtime.js'
+import { gateStartup, missingServicesMessage, type ServiceSource } from './dsh/service-health.js'
 import { I18n } from './i18n/index.js'
 import { en } from './i18n/en.js'
 import { App } from './ui/app.js'
@@ -169,6 +170,36 @@ export function runtimeServices(ctx: Context, cwd: string): RuntimeServices {
   }
 }
 
+/** The app surface the startup gate drives; kept narrow for tests. */
+export interface StartupApp {
+  mount(): Promise<void>
+  begin(sessionId?: string): Promise<void>
+}
+
+/**
+ * Mount the TUI, wait for every hard DSH service, then open the first session.
+ *
+ * A failed health check reports the exact missing names through `fail` and
+ * never calls `begin`, so the input path cannot start half-wired.
+ *
+ * @param options - app hooks, context, optional session id and failure sink.
+ */
+export async function startAppWithGate(options: {
+  app: StartupApp
+  ctx: Context
+  sessionId?: string
+  fail: (error: Error) => void
+  timeoutMs?: number
+}): Promise<void> {
+  await gateStartup({
+    mount: () => options.app.mount(),
+    begin: () => options.app.begin(options.sessionId),
+    fail: (missing) => options.fail(new Error(missingServicesMessage(missing))),
+    source: options.ctx as unknown as ServiceSource,
+    ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
+  })
+}
+
 class Lifecycle {
   private readonly ctx: Context
   private readonly config: Config | undefined
@@ -211,7 +242,13 @@ class Lifecycle {
       },
     })
     this.app = app
-    await app.start(this.config?.sessionId)
+    await startAppWithGate({
+      app,
+      ctx: this.ctx,
+      ...(this.config?.sessionId === undefined ? {} : { sessionId: this.config.sessionId }),
+      fail: (error) => this.fail(error),
+      timeoutMs: SERVICE_WAIT_MS,
+    })
   }
 
   async dispose(): Promise<void> {
