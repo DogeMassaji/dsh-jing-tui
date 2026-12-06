@@ -169,20 +169,20 @@ function webLines(theme: Theme, view: WebResultView): string[] {
 function callBody(theme: Theme, view: ToolCallView): string[] {
   switch (view.card) {
     case 'terminal':
-      // The command is the card title, so the body starts with the result.
+      // The command line is emitted as call info; the body is the result only.
       return []
     case 'diff':
       return diffLines(theme, view.diffs)
     case 'generic':
-      // Arguments are the card title's muted summary.
+      // Generic arguments are rendered as the expanded call info, not the body.
       return []
   }
 }
 
 interface ResultParts {
-  /** Rows that count against the ten-row preview. */
+  /** Output rows, rendered only on an expanded card. */
   lines: string[]
-  /** Summary rows (exit code, match count) that stay visible even when collapsed. */
+  /** Summary rows (exit code, match count) that close the expanded result. */
   footer: string[]
 }
 

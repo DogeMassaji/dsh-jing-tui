@@ -216,11 +216,13 @@ test('nests the PTC gutter for deeper children', () => {
     resultText: 'ok',
     subCalls: [child],
   })
-  const rows = renderToolCard(parent, 80, i18n, theme, 2_000, true)
-  const text = plain(rows).join('\n')
-  assert.match(text, /│ .*Grep x/)
-  assert.match(text, /│ │ .*Glob \*\.ts/)
-  for (const row of rows) assert.equal(visibleWidth(row), 80)
+  for (const width of [80, 120]) {
+    const rows = renderToolCard(parent, width, i18n, theme, 2_000, true)
+    const text = plain(rows).join('\n')
+    assert.match(text, /│ .*Grep x/)
+    assert.match(text, /│ │ .*Glob \*\.ts/)
+    for (const row of rows) assert.equal(visibleWidth(row), width)
+  }
 })
 
 test('renders read, search and web result cards', () => {

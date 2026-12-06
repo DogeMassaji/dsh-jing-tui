@@ -189,6 +189,29 @@ test('folds PTC dispatches under the parent tool card', () => {
   }
 })
 
+test('maps PTC failures like tool results', () => {
+  const settle = (options: { code?: string; reason?: string }): ToolCardData | undefined => {
+    resetFixtureSeq()
+    let state = emptyTranscriptState()
+    state = applySessionEvent(state, toolCall('root', 'run_code', '{}'))
+    state = applySessionEvent(state, ptcStart('root', 'sub', 'bash', { command: 'x' }))
+    state = applySessionEvent(
+      state,
+      ptcDispatch('root', 'sub', 'bash', { command: 'x' }, 'failed output', { isError: true, ...options }),
+    )
+    const root = state.entries[0]
+    return root?.kind === 'tool' ? root.tool.subCalls?.[0] : undefined
+  }
+
+  const failed = settle({ code: 'BOOM', reason: 'exploded' })
+  assert.equal(failed?.status, 'failed')
+  assert.match(failed?.error ?? '', /exploded/)
+  assert.equal(failed?.resultText, 'failed output')
+
+  assert.equal(settle({ code: 'ABORTED' })?.status, 'cancelled')
+  assert.equal(settle({ code: 'SANDBOX_ESCALATION_REJECTED' })?.status, 'rejected')
+})
+
 test('resolves presenters for PTC children and passes meta through', () => {
   resetFixtureSeq()
   let state = emptyTranscriptState()
@@ -221,8 +244,8 @@ test('nests PTC children and accepts a settle-first dispatch', () => {
   let state = emptyTranscriptState()
   state = applySessionEvent(state, toolCall('root', 'run_code', '{}'))
   state = applySessionEvent(state, ptcStart('root', 'a', 'grep', { pattern: 'x' }))
-  state = applySessionEvent(state, ptcStart('a', 'b', 'read', { path: 'b.ts' }))
-  state = applySessionEvent(state, ptcDispatch('a', 'b', 'read', { path: 'b.ts' }, 'nested'))
+  state = applySessionEvent(state, ptcStart('a', 'b', 'read', { path: 'b.ts' }, 'root'))
+  state = applySessionEvent(state, ptcDispatch('a', 'b', 'read', { path: 'b.ts' }, 'nested', { rootCallId: 'root' }))
   state = applySessionEvent(state, ptcDispatch('root', 'c', 'glob', { pattern: '*.ts' }, 'c.ts'))
 
   const root = state.entries[0]

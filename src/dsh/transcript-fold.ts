@@ -116,6 +116,11 @@ function updateAtPath(tool: ToolCardData, path: readonly number[], patch: Partia
   return { ...tool, subCalls: next }
 }
 
+/**
+ * Append one child under `parent`. The sibling array is copied per append, so
+ * one event costs O(path depth + sibling count); the PTC dispatch rate is
+ * bounded by the tool executor, which keeps the quadratic total small.
+ */
 function appendSubCall(entries: TranscriptEntry[], parent: SubCallSlot, child: ToolCardData): number {
   const entry = entries[parent.root]
   if (entry?.kind !== 'tool') return -1

@@ -84,7 +84,10 @@ export function turnStart(time = 1_000): SessionEvent {
   return event('turn/start', { turn: 1 }, { time })
 }
 
-export function turnEnd(kind: 'completed' | 'aborted' | 'error' = 'completed', time = 3_500): SessionEvent {
+export function turnEnd(
+  kind: 'completed' | 'aborted' | 'interrupted' | 'error' = 'completed',
+  time = 3_500,
+): SessionEvent {
   const reason =
     kind === 'error'
       ? { kind, error: { message: 'boom', code: 'UNKNOWN' } }
@@ -134,9 +137,15 @@ export function compactCheckpoint(text = 'condensed history', compactionId = 'co
   })
 }
 
-export function ptcStart(parentCallId: string, subCallId: string, name: string, args: unknown): SessionEvent {
+export function ptcStart(
+  parentCallId: string,
+  subCallId: string,
+  name: string,
+  args: unknown,
+  rootCallId = parentCallId,
+): SessionEvent {
   return event('tool/ptc-dispatch-start', {
-    rootCallId: parentCallId,
+    rootCallId,
     parentCallId,
     subCallId,
     name,
@@ -150,17 +159,25 @@ export function ptcDispatch(
   name: string,
   args: unknown,
   text: string,
-  options: { isError?: boolean; code?: string; meta?: unknown } = {},
+  options: { isError?: boolean; code?: string; reason?: string; meta?: unknown; rootCallId?: string } = {},
 ): SessionEvent {
   return event('tool/ptc-dispatch', {
-    rootCallId: parentCallId,
+    rootCallId: options.rootCallId ?? parentCallId,
     parentCallId,
     subCallId,
     name,
     arguments: args,
     isError: options.isError === true,
     content: [{ type: 'text', text }],
-    ...(options.code === undefined ? {} : { error: { name: 'ToolError', code: options.code } }),
+    ...(options.code === undefined
+      ? {}
+      : {
+          error: {
+            name: 'ToolError',
+            code: options.code,
+            ...(options.reason === undefined ? {} : { reason: options.reason }),
+          },
+        }),
     ...(options.meta === undefined ? {} : { meta: options.meta }),
   })
 }
