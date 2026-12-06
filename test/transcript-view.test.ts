@@ -271,18 +271,19 @@ test('expanding tools re-renders tool cards and collapses back', () => {
   const view = new TranscriptView(i18n, theme)
   view.setState(state, undefined)
 
-  const collapsed = plain(view.render(80)).join('\n')
-  assert.match(collapsed, /line 4/)
-  assert.doesNotMatch(collapsed, /line 5/)
-  assert.match(collapsed, /ctrl\+o to expand/)
+  const folded = plain(view.render(80)).join('\n')
+  assert.doesNotMatch(folded, /line 1\b/)
+  assert.match(folded, /bash/)
+  assert.doesNotMatch(folded, /ctrl\+o/)
 
   view.setToolsExpanded(true)
   const expanded = plain(view.render(80)).join('\n')
+  assert.match(expanded, /line 1\b/)
   assert.match(expanded, /line 20/)
-  assert.doesNotMatch(expanded, /ctrl\+o to expand/)
+  assert.doesNotMatch(expanded, /ctrl\+o/)
 
   view.setToolsExpanded(false)
-  assert.match(plain(view.render(80)).join('\n'), /ctrl\+o to expand/)
+  assert.doesNotMatch(plain(view.render(80)).join('\n'), /line 1\b/)
 })
 
 test('reuses a tool card block while the expansion state is unchanged', () => {

@@ -29,7 +29,6 @@ export const en = {
   'notice.command': 'Command: /{name}',
   'notice.orphanToolResult': 'Tool result arrived without a matching call.',
   'notice.turnError': 'Turn failed: {reason}',
-  'notice.turnInterrupted': 'Turn interrupted.',
 
   'tool.running': 'running',
   'tool.ok': 'ok',
@@ -37,8 +36,6 @@ export const en = {
   'tool.rejected': 'rejected',
   'tool.cancelled': 'cancelled',
   'tool.interrupted': 'interrupted',
-  'tool.moreLines': '… ({count} more lines, ctrl+o to expand)',
-  'tool.moreLine': '… (1 more line, ctrl+o to expand)',
   'tool.filesOmitted': '… {count} more files',
   'tool.exitCode': 'exit {code}',
   'tool.noOutput': 'no output',

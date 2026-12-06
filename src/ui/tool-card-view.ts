@@ -13,11 +13,7 @@ import type { ToolCardData, ToolStatus } from '../dsh/types.js'
 import { sanitizeLine } from './sanitize.js'
 import type { Theme } from './theme.js'
 
-/**
- * Rows shown before `ctrl+o` expands the card. Four rows keep the collapsed card
- * compact: the card is a preview, not the output viewer.
- */
-const COLLAPSED_PREVIEW_LINES = 4
+/** Collapsed fallback titles keep at most this many characters of arguments. */
 const COLLAPSED_ARGS_CHARS = 100
 const PADDING_X = 1
 /** Below this width the card degrades to a single truncated title line. */
@@ -263,17 +259,21 @@ function presentedTitle(tool: ToolCardData): string | undefined {
   return title === undefined || title === '' || title === tool.name ? undefined : title
 }
 
+/** The presenter's one-line description for a terminal call, if it has one. */
+function terminalDescription(tool: ToolCardData): string | undefined {
+  if (tool.callView?.card !== 'terminal') return undefined
+  const description = tool.callView.description?.trim()
+  return description === undefined || description === '' ? undefined : description
+}
+
 /**
- * True when the presenter title already spells out every argument value, as
- * grep's `Grep /pattern/ in /path (glob)` does. The title then *is* the call
- * line, so repeating the argument summary would only duplicate it.
+ * True when one argument value is already spelled out by the title, as grep's
+ * `Grep /pattern/ in /path (glob)` does. Listing it again in the body would
+ * only duplicate the call line.
  */
-function argumentsCoveredByTitle(entries: readonly ArgumentEntry[], title: string): boolean {
-  if (entries.length === 0) return true
-  return entries.every(({ value }) => {
-    const text = typeof value === 'string' ? value : (JSON.stringify(value) ?? String(value))
-    return text === '' || title.includes(text)
-  })
+function valueCoveredByTitle(value: unknown, title: string): boolean {
+  const text = typeof value === 'string' ? value : (JSON.stringify(value) ?? String(value))
+  return text !== '' && title.includes(text)
 }
 
 function headerText(
@@ -283,44 +283,21 @@ function headerText(
   now: number,
   inlineArgs: string,
 ): string {
+  const description = terminalDescription(tool)
   const presented = presentedTitle(tool)
   const title =
-    presented === undefined
-      ? theme.bold(tool.name)
-      : tool.callView?.card === 'terminal'
-        ? theme.bold(`$ ${presented}`)
-        : theme.bold(presented)
-  const args = inlineArgs
+    description !== undefined
+      ? theme.bold(description)
+      : presented === undefined
+        ? theme.bold(tool.name)
+        : tool.callView?.card === 'terminal'
+          ? theme.bold(`$ ${presented}`)
+          : theme.bold(presented)
   const durationMs = (tool.endedAt ?? now) - tool.startedAt
   const suffix = [durationMs >= 0 ? formatDuration(durationMs) : '', statusLabel(i18n, tool.status)].filter(
     (part) => part !== '',
   )
-  return `${title}${args === '' ? '' : ` ${theme.muted(args)}`}${theme.muted(` · ${suffix.join(' · ')}`)}`
-}
-
-interface Preview {
-  rows: string[]
-  remaining: number
-}
-
-/**
- * Take whole source rows until the rendered-row budget is used up. A single
- * source row longer than the budget contributes its head only, so a collapsed
- * card can never grow past the preview height.
- */
-function collapsedPreview(body: readonly string[], contentWidth: number): Preview {
-  const rows: string[] = []
-  let shown = 0
-  for (const line of body) {
-    const wrapped = wrap(line, contentWidth)
-    if (rows.length + wrapped.length > COLLAPSED_PREVIEW_LINES) break
-    rows.push(...wrapped)
-    shown += 1
-  }
-  if (shown === 0 && body.length > 0) {
-    rows.push(...wrap(body[0] ?? '', contentWidth).slice(0, COLLAPSED_PREVIEW_LINES))
-  }
-  return { rows, remaining: body.length - shown }
+  return `${title}${inlineArgs === '' ? '' : ` ${theme.muted(inlineArgs)}`}${theme.muted(` · ${suffix.join(' · ')}`)}`
 }
 
 const BAND_CLOSE = '\u001b[49m'
@@ -343,13 +320,42 @@ function bandRow(row: string, width: number, band: Band, bgOpen: string): string
 }
 
 /**
+ * The call information an expanded card shows above its result: the command
+ * line when the title is a description, then every argument the title does not
+ * already contain. Diff cards skip this block because their body already is the
+ * call's content, so the raw argument would repeat the whole file.
+ */
+function callInfoRows(
+  tool: ToolCardData,
+  entries: readonly ArgumentEntry[],
+  theme: Theme,
+): string[] {
+  if (tool.callView?.card === 'diff') return []
+  const terminal = tool.callView?.card === 'terminal' ? tool.callView : undefined
+  const description = terminalDescription(tool)
+  const coverage = terminal === undefined ? (presentedTitle(tool) ?? tool.name) : description
+  const rows: string[] = []
+  if (terminal !== undefined && description !== undefined) rows.push(theme.muted(`$ ${terminal.title}`))
+  const shown = entries.filter(({ key, value }) => {
+    if (terminal !== undefined && (key === 'command' || key === 'description')) return false
+    return coverage === undefined || !valueCoveredByTitle(value, coverage)
+  })
+  rows.push(...expandedArguments(theme, shown))
+  return rows
+}
+
+/**
  * Render one tool call as a full-width background band, matching pi's tool
- * rows: bold title (the presenter's title, or the tool name plus a muted
- * `key=value` argument summary), muted output collapsed to four rows with a
- * `ctrl+o` hint, and no border box.
+ * rows: bold title, no border box.
+ *
+ * The title prefers the presenter's one-line description; without one it falls
+ * back to the call line (`$ command` or the presenter title), and a card with
+ * no presenter at all shows the tool name plus a muted `key=value` summary.
+ * Folded cards keep only that title row. `expanded` adds the call information
+ * the title does not already spell out, then the whole result.
  *
  * The result is deterministic and width-bounded; callers can snapshot it
- * without a terminal. `expanded` shows every row and one argument line each.
+ * without a terminal.
  */
 export function renderToolCard(
   tool: ToolCardData,
@@ -361,31 +367,24 @@ export function renderToolCard(
 ): string[] {
   if (width <= 0) return ['']
   const contentWidth = Math.max(1, width - PADDING_X * 2)
-  const presented = presentedTitle(tool)
   const entries = argumentEntries(tool)
-  const generic = tool.callView?.card === 'generic'
-  const covered = presented !== undefined && argumentsCoveredByTitle(entries, presented)
-  // The call is always one line: the title carries the arguments unless it
-  // already mentions them (grep). Expanded cards show the per-argument rows.
-  const inlineArgs =
-    expanded || entries.length === 0 || (presented !== undefined && !(generic && !covered))
-      ? ''
-      : collapsedArguments(entries)
+  const fallback = terminalDescription(tool) === undefined && presentedTitle(tool) === undefined
+  // Only the fallback card has no presenter line; its folded title carries the
+  // muted argument summary. Every other card lists arguments when expanded.
+  const inlineArgs = !expanded && fallback ? collapsedArguments(entries) : ''
   const header = headerText(tool, i18n, theme, now, inlineArgs)
+  const band = statusBand(theme, tool.status)
+  const bgOpen = bandOpen(band)
+  const paddingRow = band(' '.repeat(width))
 
   if (width < MIN_BAND_WIDTH) return [fit(header, width)]
 
-  // Expanded cards show the whole call line; only the collapsed preview truncates.
-  const rows: string[] = expanded ? wrap(header, contentWidth) : [fit(header, contentWidth)]
-  if (expanded && presented === undefined && entries.length > 0) {
-    rows.push(...expandedArguments(theme, entries).flatMap((line) => wrap(line, contentWidth)))
+  if (!expanded) {
+    const title = bandRow(fit(header, contentWidth), width, band, bgOpen)
+    return [paddingRow, title, paddingRow]
   }
 
-  const callInfo: string[] = []
-  if (expanded && presented !== undefined && generic && entries.length > 0 && !covered) {
-    callInfo.push(...expandedArguments(theme, entries))
-  }
-
+  const rows: string[] = wrap(header, contentWidth)
   const output: string[] = []
   let footer: string[] = []
   if (tool.error !== undefined) output.push(...tool.error.split('\n').map((line) => theme.error(line)))
@@ -401,26 +400,8 @@ export function renderToolCard(
     output.push(...tool.resultText.split('\n').map((line) => theme.muted(line)))
   }
 
-  // A collapsed card is bounded by rendered rows, not source rows: one endless
-  // line (minified JSON, a long command) would otherwise wrap into a full screen
-  // even though only a "10 line" preview was requested. The hint counts the
-  // source rows that are not fully shown.
-  const body = [...callInfo, ...output]
-  if (expanded) {
-    rows.push(...body.flatMap((line) => wrap(line, contentWidth)))
-  } else {
-    const preview = collapsedPreview(body, contentWidth)
-    rows.push(...preview.rows)
-    if (preview.remaining > 0) {
-      const hint =
-        preview.remaining === 1 ? i18n.t('tool.moreLine') : i18n.t('tool.moreLines', { count: preview.remaining })
-      rows.push(fit(theme.muted(hint), contentWidth))
-    }
-  }
+  const body = [...callInfoRows(tool, entries, theme), ...output]
+  rows.push(...body.flatMap((line) => wrap(line, contentWidth)))
   rows.push(...footer.flatMap((line) => wrap(line, contentWidth)))
-
-  const band = statusBand(theme, tool.status)
-  const bgOpen = bandOpen(band)
-  const paddingRow = band(' '.repeat(width))
   return [paddingRow, ...rows.map((row) => bandRow(row, width, band, bgOpen)), paddingRow]
 }
