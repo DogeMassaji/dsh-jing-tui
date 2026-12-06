@@ -309,6 +309,27 @@ test('choice modal marks current with a dot and default with a suffix, and Shift
   assert.doesNotMatch(plain(), /standard \(default\)/u)
 })
 
+test('choice modal accepts the ESC CR shift+enter variant', () => {
+  const defaults: string[] = []
+  const modal = new ChoiceModal(
+    i18n,
+    theme,
+    'Agent preset',
+    [{ id: 'standard', label: 'standard' }],
+    'hint',
+    () => {},
+    () => {},
+    {
+      onDefault: (item) => {
+        defaults.push(item.id)
+        return true
+      },
+    },
+  )
+  modal.handleInput('\u001b\r')
+  assert.deepEqual(defaults, ['standard'])
+})
+
 test('choice modal keeps the marker when a default is rejected', () => {
   const modal = new ChoiceModal(
     i18n,

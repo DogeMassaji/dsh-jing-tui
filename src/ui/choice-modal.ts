@@ -92,7 +92,11 @@ export class ChoiceModal implements Component, Focusable {
     }
     // Kitty reports CSI-u; Ghostty maps shift+enter to a bare newline. Treat
     // the newline as Shift+Enter only when this modal offers a default action.
-    if (matchesKey(data, 'shift+enter') || (data === '\n' && this.onDefault !== undefined)) {
+    if (
+      matchesKey(data, 'shift+enter') ||
+      data === '\u001b\r' ||
+      (data === '\n' && this.onDefault !== undefined)
+    ) {
       const item = this.items[this.selected]
       if (item !== undefined && item.disabled !== true && this.onDefault !== undefined) {
         if (this.onDefault(item) !== false) this.defaultId = item.id
