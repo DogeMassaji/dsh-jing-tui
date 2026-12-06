@@ -13,6 +13,8 @@ export const en = {
   'status.contextDetail': 'ctx {percent}% ({tokens}/{window})',
   'status.contextUnknown': 'ctx --',
   'status.modelPending': 'next request',
+  'status.dshStarting': 'DSH starting…',
+  'status.dshStarted': 'DSH started.',
   'status.working': 'Working…',
 
   'transcript.thinkingCollapsed': 'Thinking...',

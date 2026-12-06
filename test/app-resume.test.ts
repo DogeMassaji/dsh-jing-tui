@@ -159,7 +159,11 @@ async function harness(
   rows: number,
   extraSessions = 0,
   events: Record<string, unknown[]> = {},
-  options: { titleService?: SessionTitleLike | null } = {},
+  options: {
+    titleService?: SessionTitleLike | null
+    startupHintMs?: number
+    mountOnly?: boolean
+  } = {},
 ): Promise<Harness> {
   const terminal = new FakeTerminal()
   terminal.columns = columns
@@ -212,8 +216,10 @@ async function harness(
     i18n: new I18n(en),
     theme: createTheme('256color'),
     onExit: () => {},
+    ...(options.startupHintMs === undefined ? {} : { startupHintMs: options.startupHintMs }),
   })
-  await app.start()
+  if (options.mountOnly === true) await app.mount()
+  else await app.start()
   tui.renderNow(true)
   await tick(20)
   tui.renderNow(true)
@@ -300,6 +306,36 @@ test('/model applies a selection, /rename calls the title service, /resume switc
   terminal.input('\r')
   await tick(50)
   assert.deepEqual(registry.resumed, ['older'])
+  await app.quit(0)
+})
+
+test('startup keeps input closed and hints starting until begin opens the dock', async () => {
+  const { app, tui, terminal, registry, screen } = await harness(120, 40, 0, {}, {
+    mountOnly: true,
+    startupHintMs: 30,
+  })
+  tui.renderNow(true)
+
+  assert.match(screen(), /DSH starting…/)
+  assert.doesNotMatch(screen(), /DSH started\./)
+
+  terminal.input('hello')
+  terminal.input('\r')
+  await tick(30)
+  assert.equal(registry.agent?.followups.length ?? 0, 0)
+
+  await app.begin()
+  tui.renderNow(true)
+  assert.match(screen(), /DSH started\./)
+
+  terminal.input('hello')
+  terminal.input('\r')
+  await tick(30)
+  assert.equal(registry.agent?.followups.length, 1)
+
+  await tick(60)
+  tui.renderNow(true)
+  assert.doesNotMatch(screen(), /DSH started\./)
   await app.quit(0)
 })
 

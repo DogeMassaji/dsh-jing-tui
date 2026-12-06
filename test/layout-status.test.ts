@@ -63,6 +63,23 @@ test('a long session title at 80 columns keeps the context detail visible', () =
   assert.match(second, /…/)
 })
 
+test('the dock hint renders on the left of the session row and yields first when narrow', () => {
+  const data = {
+    workspace: '~/workspace/dsh-jing-tui',
+    effort: 'high',
+    preset: 'standard',
+    sessionName: 'a session title that takes room',
+    hint: 'DSH started.',
+    snapshot: { phase: 'idle' as const, elapsedMs: 0, model: 'deepseek-v3', contextPercent: 12, contextTokens: 12_000, contextWindow: 32_000 },
+  }
+  const wide = plain(new StatusBar(i18n, theme, data).render(120)[1] ?? '')
+  assert.ok(wide.startsWith('DSH started.'))
+  assert.match(wide, /a session title that takes room/)
+
+  const narrowLines = new StatusBar(i18n, theme, data).render(40)
+  assert.equal(visibleWidth(narrowLines[1] ?? ''), 40)
+})
+
 test('status bar stays bounded at 80 and 120 columns while truncating first', () => {
   const bar = new StatusBar(i18n, theme, {
     workspace: '~/workspace/a-rather-long-workspace-name/dsh-jing-tui',

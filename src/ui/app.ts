@@ -53,6 +53,8 @@ export interface AppOptions {
   loadChunkSize?: number
   /** Test seam: hydration yield; defaults to a macrotask. */
   yieldToLoop?: () => Promise<void>
+  /** How long `DSH started.` stays in the dock; defaults to 2000 ms. */
+  startupHintMs?: number
 }
 
 type DockModalKind = 'picker' | 'approval' | 'question'
@@ -87,9 +89,9 @@ export class App {
   private readonly editor: EditorPane
   private readonly root: ReturnType<typeof createLayout>
   private readonly removeInputListener: () => void
-  private readonly sessionBrowser: SessionBrowser | undefined
+  private sessionBrowser: SessionBrowser | undefined
   private readonly fileCompletion: FileCompletionProvider
-  private readonly modelCatalog: ModelCatalog
+  private modelCatalog: ModelCatalog | undefined
   private readonly clock: () => number
   private currentCwd: string
   private gitBranch: string | undefined
@@ -108,7 +110,10 @@ export class App {
   private localSeq = 0
   private quitting = false
   private switching = false
+  private mounted = false
   private started = false
+  private startupHint: 'starting' | 'started' | undefined
+  private startupHintTimer: NodeJS.Timeout | undefined
   private lastTitle: string | undefined
 
   constructor(options: AppOptions) {
@@ -133,22 +138,6 @@ export class App {
       now: this.clock,
       onDiagnostic: (level, key, params) => this.pushNotice(level, key, params),
     })
-    this.modelCatalog = new ModelCatalog({
-      ...(options.runtime.llm === undefined ? {} : { llm: options.runtime.llm }),
-      now: this.clock,
-    })
-
-    this.sessionBrowser =
-      options.runtime.sessionQuery === undefined
-        ? undefined
-        : new SessionBrowser({
-            query: options.runtime.sessionQuery,
-            ...(options.runtime.sessionProjectionCache === undefined
-              ? {}
-              : { cache: options.runtime.sessionProjectionCache }),
-            cwd: this.currentCwd,
-          })
-
     this.editor = new EditorPane({
       tui: this.tui,
       i18n: this.i18n,
@@ -175,29 +164,84 @@ export class App {
     return this.dockModals[this.dockModals.length - 1]
   }
 
+  /**
+   * Mount the chrome and the initial session in one call (existing callers).
+   *
+   * Startup health checks use {@link mount} + {@link begin} instead so the
+   * input stays closed while DSH services finish their async init.
+   */
   async start(sessionId?: string): Promise<void> {
-    if (this.started) return
-    this.started = true
+    await this.mount()
+    await this.begin(sessionId)
+  }
+
+  /**
+   * Enter the alternate screen and paint the chrome without opening input.
+   *
+   * The dock hint says `DSH starting…` until {@link begin} runs, so a long
+   * service wait never looks like a frozen editor.
+   */
+  async mount(): Promise<void> {
+    if (this.mounted) return
+    this.mounted = true
+    this.startupHint = 'starting'
     // Enter the alternate screen first so a long session restore can paint the
     // chrome and the partial transcript while history is still folding.
     this.tui.setLayoutRoot(this.root)
     this.tui.start()
     this.editor.setDisabled(true)
     this.tui.setFocus(this.editor.editor)
+    this.refreshStatus()
     this.tui.requestRender(true)
+  }
+
+  /**
+   * Open the initial session and only then enable input.
+   *
+   * The caller is responsible for having waited for every hard DSH service;
+   * this method never probes services itself.
+   */
+  async begin(sessionId?: string): Promise<void> {
+    if (this.started) return
+    if (!this.mounted) await this.mount()
+    this.started = true
     try {
       await this.openSession(sessionId)
     } finally {
       this.editor.setDisabled(false)
     }
     this.tui.setFocus(this.editor.editor)
+    this.markStarted()
     this.tui.requestRender(true)
+  }
+
+  /** Swap the starting hint for the two-second started notice. */
+  private markStarted(): void {
+    this.startupHint = 'started'
+    this.refreshStatus()
+    if (this.startupHintTimer !== undefined) clearTimeout(this.startupHintTimer)
+    const timer = setTimeout(() => {
+      this.startupHintTimer = undefined
+      this.startupHint = undefined
+      this.refreshStatus()
+    }, this.options.startupHintMs ?? 2000)
+    timer.unref?.()
+    this.startupHintTimer = timer
+  }
+
+  private clearStartupHint(): void {
+    if (this.startupHintTimer !== undefined) {
+      clearTimeout(this.startupHintTimer)
+      this.startupHintTimer = undefined
+    }
+    this.startupHint = undefined
   }
 
   async quit(code = 0): Promise<void> {
     if (this.quitting) return
     this.quitting = true
     this.stopStatusTimer()
+    this.clearStartupHint()
     this.cancelDockModals()
     this.editor.setDisabled(true)
     try {
@@ -221,6 +265,7 @@ export class App {
     if (this.quitting) return
     this.quitting = true
     this.stopStatusTimer()
+    this.clearStartupHint()
     this.cancelDockModals()
     this.editor.setDisabled(true)
     try {
@@ -610,8 +655,15 @@ export class App {
     const permission =
       agent === undefined ? undefined : attempt(() => this.options.runtime.permissionPresets?.current(agent.session))
     const preset = agent === undefined ? undefined : attempt(() => this.options.runtime.agentPresets?.composedPreset?.(agent.ctx))
+    const hint =
+      this.startupHint === 'starting'
+        ? this.i18n.t('status.dshStarting')
+        : this.startupHint === 'started'
+          ? this.i18n.t('status.dshStarted')
+          : undefined
     return {
       workspace: workspaceLabel(this.currentCwd),
+      ...(hint === undefined ? {} : { hint }),
       ...(selection?.reasoningEffort === undefined ? {} : { effort: selection.reasoningEffort }),
       ...(sessionName === undefined ? {} : { sessionName }),
       ...(this.gitBranch === undefined ? {} : { gitBranch: this.gitBranch }),
@@ -691,10 +743,14 @@ export class App {
   }
 
   private async showModel(): Promise<void> {
-    if (this.options.runtime.llm === undefined) {
+    const llm = this.options.runtime.llm
+    if (llm === undefined) {
       this.pushNotice('warn', 'error.modelCatalog')
       return
     }
+    // Built on first use for the same late-init reason as the session browser.
+    this.modelCatalog ??= new ModelCatalog({ llm, now: this.clock })
+    const catalog = this.modelCatalog
     const adapter = this.adapter
     if (adapter === undefined) return
     let done = false
@@ -729,7 +785,7 @@ export class App {
       onCancel: cancel,
     })
     entry = this.openDockModal(modal, () => modal.handleInput('\u001b'), 'picker')
-    void this.modelCatalog
+    void catalog
       .list()
       .then((rows) => {
         if (done || this.quitting) return
@@ -769,16 +825,21 @@ export class App {
   }
 
   private async showResume(): Promise<void> {
-    if (this.options.runtime.sessionQuery === undefined) {
+    const query = this.options.runtime.sessionQuery
+    if (query === undefined) {
       this.pushNotice('warn', 'error.noSessionQuery')
       return
     }
-
+    // Built on first use: the query and cache services may finish their async
+    // init after the App constructor ran.
+    this.sessionBrowser ??= new SessionBrowser({
+      query,
+      ...(this.options.runtime.sessionProjectionCache === undefined
+        ? {}
+        : { cache: this.options.runtime.sessionProjectionCache }),
+      cwd: this.currentCwd,
+    })
     const browser = this.sessionBrowser
-    if (browser === undefined) {
-      this.pushNotice('warn', 'error.noSessionQuery')
-      return
-    }
     browser.setCwd(this.currentCwd)
     let done = false
     let entry: ActiveDockModal | undefined

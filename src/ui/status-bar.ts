@@ -18,6 +18,8 @@ export interface StatusBarData {
   preset?: string
   /** Session title; absent until the session is named. */
   sessionName?: string
+  /** Transient dock hint on row 2's left side, e.g. the startup notice. */
+  hint?: string
 }
 
 /**
@@ -109,16 +111,28 @@ export class StatusBar implements Component {
    * terminal, so the title is truncated first and the row is right-aligned.
    */
   private sessionLine(width: number, unknown: string): string {
+    const right = this.sessionContent(width, unknown)
+    const hint = this.data.hint
+    if (hint === undefined || hint === '') return alignStatusRow('', right, width)
+    // The hint yields first: the session title and context detail are the
+    // information the row exists for.
+    const budget = width - visibleWidth(right) - 1
+    const label = budget <= 0 ? '' : truncateToWidth(hint, budget, '…')
+    return alignStatusRow(label === '' ? '' : this.theme.muted(label), right, width)
+  }
+
+  /** Unaligned session content; truncates the title before the context detail. */
+  private sessionContent(width: number, unknown: string): string {
     const name = this.data.sessionName
     const separator = this.theme.muted(' · ')
     const ctx = this.contextText()
     const full = `${name === undefined ? unknown : this.theme.text(name)}${separator}${ctx}`
-    if (visibleWidth(full) + 1 <= width) return alignStatusRow('', full, width)
+    if (visibleWidth(full) + 1 <= width) return full
 
     const nameBudget = width - visibleWidth(separator) - visibleWidth(ctx) - 1
-    if (nameBudget < MIN_SESSION_NAME_WIDTH) return alignStatusRow('', full, width)
+    if (nameBudget < MIN_SESSION_NAME_WIDTH) return full
     const fitted = truncateToWidth(name ?? '', nameBudget, '…')
-    return alignStatusRow('', `${fitted === '' ? unknown : this.theme.text(fitted)}${separator}${ctx}`, width)
+    return `${fitted === '' ? unknown : this.theme.text(fitted)}${separator}${ctx}`
   }
 
   private contextText(): string {
@@ -163,6 +177,7 @@ function normalizeData(data: StatusBarData): StatusBarData {
     ...(data.effort === undefined ? {} : { effort: sanitizeLine(data.effort) }),
     ...(data.preset === undefined ? {} : { preset: sanitizeLine(data.preset) }),
     ...(data.sessionName === undefined ? {} : { sessionName: sanitizeLine(data.sessionName) }),
+    ...(data.hint === undefined ? {} : { hint: sanitizeLine(data.hint) }),
     ...(data.snapshot === undefined
       ? {}
       : {
