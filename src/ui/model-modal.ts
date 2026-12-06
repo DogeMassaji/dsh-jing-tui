@@ -226,7 +226,8 @@ export class ModelModal implements Component, Focusable {
     }
     const row = this.pending
     if (row === undefined) return
-    const count = row.efforts.length + 1
+    const count = row.efforts.length
+    if (count === 0) return
     if (matchesKey(data, 'up')) {
       this.effortIndex = (this.effortIndex - 1 + count) % count
       return
@@ -239,22 +240,17 @@ export class ModelModal implements Component, Focusable {
   }
 
   private effortOptions(row: ModelChoice): readonly { name: string }[] {
-    return [
-      { name: this.options.i18n.t('modal.model.effortNone') },
-      ...row.efforts.map((effort) => ({ name: effort.name })),
-    ]
+    return row.efforts
   }
 
   private effortAt(index: number): { id: string; name: string } | undefined {
-    const row = this.pending
-    if (row === undefined || index === 0) return undefined
-    return row.efforts[index - 1]
+    return this.pending?.efforts[index]
   }
 
   /**
    * Preselect the effort that would apply without a change: the session's
    * recorded effort for this model, else the model's declared default, else
-   * "default" itself.
+   * the first advertised effort.
    */
   private initialEffortIndex(row: ModelChoice): number {
     const isCurrent =
@@ -262,7 +258,7 @@ export class ModelModal implements Component, Focusable {
     const preferred = isCurrent ? this.current?.reasoningEffort : row.defaultEffort
     if (preferred !== undefined) {
       const index = row.efforts.findIndex((effort) => effort.id === preferred)
-      if (index >= 0) return index + 1
+      if (index >= 0) return index
     }
     return 0
   }

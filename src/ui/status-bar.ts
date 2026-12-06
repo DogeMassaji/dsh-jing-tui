@@ -26,7 +26,7 @@ export interface StatusBarData {
  * Two-row dock status.
  *
  * Row 1 — environment left, model right:
- *   `~/w/dsh-jing-tui · workspace-write · main        deepseek-v3 · effort high · preset standard`
+ *   `~/w/dsh-jing-tui · workspace-write · main        deepseek-v3 · high · standard`
  * Row 2 — transient dock hint left (startup notices; empty while idle),
  * session right:
  *   `DSH started.                              修复登录页样式 · ctx 12% (123k/1m)`
@@ -94,16 +94,8 @@ export class StatusBar implements Component {
     if (snapshot?.modelPending === true) {
       parts.push(this.theme.warning(this.i18n.t('status.modelPending')))
     }
-    parts.push(
-      this.theme.muted(
-        this.i18n.t('status.effort', { effort: this.data.effort ?? this.i18n.t('status.unknown') }),
-      ),
-    )
-    parts.push(
-      this.theme.muted(
-        this.i18n.t('status.preset', { preset: this.data.preset ?? this.i18n.t('status.unknown') }),
-      ),
-    )
+    parts.push(this.theme.muted(this.data.effort ?? unknown))
+    parts.push(this.theme.muted(this.data.preset ?? unknown))
     return parts.join(this.theme.muted(' · '))
   }
 

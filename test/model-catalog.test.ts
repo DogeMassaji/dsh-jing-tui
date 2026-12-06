@@ -141,6 +141,7 @@ test('model modal filters, cycles reasoning effort and applies the selection', (
   const effortStep = modal.render(80).map((line) => line.replace(/\u001b\[[0-9;]*m/gu, '')).join('\n')
   assert.match(effortStep, /Reasoning effort · p1\/m1/)
   assert.match(effortStep, /❯ Low/)
+  assert.doesNotMatch(effortStep, /\bdefault\b/u)
   modal.handleInput('\u001b[B')
   modal.handleInput('\r')
   assert.deepEqual(applied[0], { provider: 'p1', model: 'm1', reasoningEffort: 'high' })
@@ -191,7 +192,7 @@ test('Enter opens an effort step that preselects the effective effort', () => {
   assert.match(text(), /❯ High/)
   modal.handleInput('\u001b[B')
   modal.handleInput('\r')
-  assert.deepEqual(applied[0], { provider: 'p1', model: 'm1' })
+  assert.deepEqual(applied[0], { provider: 'p1', model: 'm1', reasoningEffort: 'low' })
 })
 
 test('the model search box draws a single prompt glyph', () => {

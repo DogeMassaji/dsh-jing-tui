@@ -687,6 +687,11 @@ export class App {
   private statusData(): StatusBarData {
     const agent = this.adapter?.agent
     const selection = agent === undefined ? undefined : currentSelection(agent)
+    // The session may not have recorded an effort (older sessions, or the
+    // adapter defaulted one per request); the global default is the fallback
+    // the runtime keeps in sync, so it is always the best known value.
+    const defaults = attempt(() => this.options.runtime.agentDefaultModel?.currentSelection())
+    const effort = selection?.reasoningEffort ?? defaults?.reasoningEffort
     const sessionName = this.transcriptState?.title
     // Optional services: a deployment without permission presets or a preset
     // registry still renders, with `--` in the affected field.
@@ -702,7 +707,7 @@ export class App {
     return {
       workspace: workspaceLabel(this.currentCwd),
       ...(hint === undefined ? {} : { hint }),
-      ...(selection?.reasoningEffort === undefined ? {} : { effort: selection.reasoningEffort }),
+      ...(effort === undefined ? {} : { effort }),
       ...(sessionName === undefined ? {} : { sessionName }),
       ...(this.gitBranch === undefined ? {} : { gitBranch: this.gitBranch }),
       ...(permission === undefined ? {} : { permission }),
@@ -802,6 +807,21 @@ export class App {
         applyModelSelection(adapter.agent, selection)
         adapter.modelChanged(choice.model, running)
         this.refreshStatus()
+        // Keep the global default in step with the session choice, like DSH's
+        // own session controller; the session switch already took effect.
+        const defaults = this.options.runtime.agentDefaultModel
+        if (defaults !== undefined) {
+          const saved = {
+            provider: selection.provider,
+            model: selection.model,
+            ...(selection.reasoningEffort === undefined
+              ? {}
+              : { reasoningEffort: selection.reasoningEffort as never }),
+          }
+          void defaults.saveSelection(saved).catch((error: unknown) => {
+            this.pushNotice('warn', 'modal.model.saveFailed', { reason: errorMessage(error) })
+          })
+        }
       } catch (error) {
         this.pushNotice('error', 'modal.model.applyFailed', { reason: errorMessage(error) })
       }

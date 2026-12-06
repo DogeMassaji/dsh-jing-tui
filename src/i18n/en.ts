@@ -8,8 +8,6 @@ export const en = {
   'startup.intro': 'A pi-tui frontend for DeepSeek Harness.',
 
   'status.unknown': '--',
-  'status.effort': 'effort {effort}',
-  'status.preset': 'preset {preset}',
   'status.contextDetail': 'ctx {percent}% ({tokens}/{window})',
   'status.contextUnknown': 'ctx --',
   'status.modelPending': 'next request',
@@ -151,13 +149,13 @@ export const en = {
   'modal.model.empty': 'No models in the catalog.',
   'modal.model.unavailable': 'The model catalog is unavailable.',
   'modal.model.current': 'current',
-  'modal.model.effortNone': 'default',
   'modal.model.effortTitle': 'Reasoning effort',
   'modal.model.effortHint': '↑/↓ effort · Enter apply · Esc back',
   'modal.model.pending': 'next request',
   'modal.model.none': 'no reasoning levels',
   'modal.model.hint': 'type to search · ↑/↓ model · Enter next · Esc cancel',
   'modal.model.applyFailed': 'Could not switch model: {reason}',
+  'modal.model.saveFailed': 'Could not save the default model: {reason}',
   'modal.model.selected': 'Model: {model}',
 
   'command.rename.description': 'Rename the current session',

@@ -106,6 +106,8 @@ fullscreen 期间宿主写入 stderr 的日志会改道到 `$DSH_HOME/logs/dsh-j
 
 `/new`、`/resume`、`/model`、`/permission`、`/preset`、`/rename <title>`、`/compact`、`/help`、`/quit`。`/compact` 与未知命令交给 DSH 命令服务；本地命令优先。`/permission` 与 `/preset` 无参时打开 dock 列表，方向键选择、Enter 应用、Esc 取消；带参时直接切换。
 
+`/model` 同时选择模型与推理强度（effort），所选值会保存为后续会话的全局默认；状态栏右上是 `model · effort · preset`，缺省字段显示 `--`。
+
 ### 权限预设
 
 `/permission` 打开权限列表，当前值标 `(current)`，Enter 应用；仅实验性的 `auto` 会再弹一次风险确认，取消则保持原权限，`danger-full-access` 直接生效。`/permission <预设>` 直接切换，不再确认。权限预设由部署配置（sandbox 模式 + approval 策略成组），jing-tui 只读取 DSH 权限服务发布的目录；服务缺席时回退到远程 `/permission` 命令。

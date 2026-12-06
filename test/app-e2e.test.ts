@@ -363,7 +363,7 @@ test('status bar reports permission, branch and composed preset, and follows /pe
     tui.renderNow(true)
     assert.match(screen(), /workspace-write/)
     assert.match(screen(), /· main/)
-    assert.match(screen(), /effort -- · preset standard/)
+    assert.match(screen(), /· -- · standard/)
 
     terminal.input('/permission danger-full-access')
     terminal.input('\r')
@@ -375,6 +375,119 @@ test('status bar reports permission, branch and composed preset, and follows /pe
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
+})
+
+test('status bar reads the global default effort when the session has none', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  terminal.columns = 120
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const runtime = new DshRuntime({
+    agents: new Registry(),
+    sessionQuery: fakeQuery(),
+    agentPresets: fakePresets(),
+    agentDefaultModel: {
+      currentSelection: () => ({ provider: 'p1', model: 'm1', reasoningEffort: 'high' }),
+      saveSelection: async () => {},
+    },
+    cwd: '/tmp/project',
+  })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+  })
+  const screen = (): string => stripTerminalSequences(tui.getScreenLines().join('\n'))
+
+  await app.start()
+  tui.renderNow(true)
+  assert.match(screen(), /· high · standard/u)
+  await app.quit(0)
+})
+
+test('the model picker saves the chosen effort as the global default', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  terminal.columns = 120
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const saved: Array<{ provider: string; model: string; reasoningEffort?: string }> = []
+  let currentDefault: { provider: string; model: string; reasoningEffort?: string } = {
+    provider: 'p1',
+    model: 'm1',
+  }
+  const runtime = new DshRuntime({
+    agents: new Registry(),
+    sessionQuery: fakeQuery(),
+    agentPresets: fakePresets(),
+    agentDefaultModel: {
+      currentSelection: () => currentDefault,
+      saveSelection: async (next) => {
+        currentDefault = next
+        saved.push(next)
+      },
+    },
+    llm: {
+      listProviders: () => [{ id: 'p1', name: 'P1' }],
+      listModels: async () => [{ provider: 'p1', id: 'm1', name: 'Model one' }],
+      resolveModelInfo: async () => ({
+        provider: 'p1',
+        id: 'm1',
+        name: 'Model one',
+        context: { contextWindow: 64_000 },
+        reasoning: {
+          efforts: [
+            { id: 'low', name: 'Low' },
+            { id: 'high', name: 'High' },
+          ],
+          defaultEffort: 'high',
+        },
+      }),
+    },
+    cwd: '/tmp/project',
+  })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+  })
+  const screen = (): string => stripTerminalSequences(tui.getScreenLines().join('\n'))
+  const settle = async (): Promise<void> => {
+    for (let step = 0; step < 4; step += 1) await tick()
+  }
+
+  await app.start()
+  await settle()
+  tui.renderNow(true)
+  // Opening a session filled the missing effort from the model catalog.
+  assert.deepEqual(saved[0], { provider: 'p1', model: 'm1', reasoningEffort: 'high' })
+
+  terminal.input('/model')
+  terminal.input('\r')
+  await settle()
+  tui.renderNow(true)
+  assert.match(screen(), /Model and reasoning/u)
+  assert.match(screen(), /p1\/m1/u)
+
+  terminal.input('\r')
+  await settle()
+  tui.renderNow(true)
+  assert.match(screen(), /Reasoning effort/u)
+  assert.doesNotMatch(screen(), /\bdefault\b/u)
+
+  // High is preselected; move to Low and apply.
+  terminal.input('\u001b[B')
+  terminal.input('\r')
+  await settle()
+  tui.renderNow(true)
+  assert.deepEqual(saved.at(-1), { provider: 'p1', model: 'm1', reasoningEffort: 'low' })
+  assert.match(screen(), /· low · standard/u)
+  await app.quit(0)
 })
 
 test('/permission lists the catalog in the dock and applies full access directly', async () => {
@@ -537,7 +650,7 @@ test('/preset lists presets in the dock and switches on a blank session', async 
 
   await app.start()
   tui.renderNow(true)
-  assert.match(screen(), /preset standard/u)
+  assert.match(screen(), /· standard/u)
 
   terminal.input('/preset')
   terminal.input('\r')
@@ -553,7 +666,7 @@ test('/preset lists presets in the dock and switches on a blank session', async 
   await tick()
   tui.renderNow(true)
   assert.equal(composed, 'ptc')
-  assert.match(screen(), /preset ptc/u)
+  assert.match(screen(), /· ptc/u)
   assert.match(screen(), /Agent preset: ptc/u)
   await app.quit(0)
 })

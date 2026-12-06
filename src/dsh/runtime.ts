@@ -37,6 +37,12 @@ export interface AgentDefaultModelService {
     model?: string
     reasoningEffort?: AgentOptions['reasoningEffort']
   }
+  /** Persist the complete selection as the default for future sessions. */
+  saveSelection(selection: {
+    provider: string
+    model: string
+    reasoningEffort?: AgentOptions['reasoningEffort']
+  }): Promise<void>
 }
 
 export interface RuntimeServices {
@@ -107,6 +113,7 @@ export class DshRuntime {
   /** Sessions with unfinished work, keyed by session id; always owned handles. */
   private readonly parked = new Map<string, AgentHandle>()
   private presetWarning: RuntimePresetWarning | undefined
+  private defaultEffortSettled = false
 
   constructor(services: RuntimeServices) {
     this.services = services
@@ -170,11 +177,51 @@ export class DshRuntime {
   }
 
   /**
+   * Persist an effort for the global default model when the deployment config
+   * omitted one. The adapter applies a default at request time but deliberately
+   * does not record it, so a client that only reads the selection sees no
+   * effort. Resolving it once keeps the status bar and new sessions accurate.
+   */
+  private async ensureDefaultEffort(): Promise<void> {
+    if (this.defaultEffortSettled) return
+    this.defaultEffortSettled = true
+    const model = this.agentDefaultModel
+    const llm = this.llm
+    if (model === undefined || llm === undefined) return
+
+    let selection: ReturnType<AgentDefaultModelService['currentSelection']>
+    try {
+      selection = model.currentSelection()
+    } catch {
+      return
+    }
+    if (selection.reasoningEffort !== undefined) return
+    const provider = selection.provider
+    const modelId = selection.model
+    if (provider === undefined || modelId === undefined) return
+
+    try {
+      const info = await llm.resolveModelInfo(provider, modelId)
+      const effort = info.reasoning?.defaultEffort
+      if (effort === undefined) return
+      await model.saveSelection({
+        provider,
+        model: modelId,
+        reasoningEffort: effort as AgentOptions['reasoningEffort'],
+      })
+    } catch {
+      // A catalog or settings failure leaves the selection untouched; the
+      // status bar keeps showing `--` rather than inventing an effort.
+    }
+  }
+
+  /**
    * Prepare a session without disturbing the current one. Callers can load
    * the new transcript first and only then commit, so a failed /new or
    * /resume never destroys the live session.
    */
   async prepare(sessionId?: string): Promise<PreparedSession> {
+    await this.ensureDefaultEffort()
     if (sessionId !== undefined) {
       // Switching to the session that already owns the UI is a no-op: returning
       // a borrowed handle would let commit dispose the live agent underneath it.

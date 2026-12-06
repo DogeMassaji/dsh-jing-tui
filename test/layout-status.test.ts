@@ -42,7 +42,7 @@ test('status bar renders environment, model, session and context rows', () => {
   assert.equal(visibleWidth(lines[0]), 120)
   assert.equal(visibleWidth(lines[1]), 120)
   assert.ok(first.startsWith('~/workspace/dsh-jing-tui · danger-full-access · main'))
-  assert.ok(first.endsWith('deepseek-v3 · effort high · preset standard'))
+  assert.ok(first.endsWith('deepseek-v3 · high · standard'))
   assert.ok(second.trimStart().startsWith('fix the login page · ctx 12% (123k/1M)'))
 })
 
@@ -112,7 +112,7 @@ test('status bar degrades every unknown field to a placeholder', () => {
   const lines = bar.render(60).map(plain)
   assert.equal(lines.length, 2)
   assert.ok(lines[0]?.startsWith('~/w/x · -- · --'))
-  assert.ok(lines[0]?.endsWith('-- · effort -- · preset --'))
+  assert.ok(lines[0]?.endsWith('-- · -- · --'))
   assert.ok(lines[1]?.endsWith('-- · ctx --'))
 })
 
