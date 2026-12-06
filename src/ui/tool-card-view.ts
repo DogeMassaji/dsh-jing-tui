@@ -357,13 +357,17 @@ function renderSubCalls(
   theme: Theme,
   now: number,
   depth: number,
+  band: Band,
 ): string[] {
   if (subCalls === undefined || subCalls.length === 0 || depth >= MAX_SUB_CALL_DEPTH) return []
   const childWidth = Math.max(1, width - 2)
+  // The gutter belongs to the parent card, so it carries the parent's band
+  // colour; the child card's own band fills the remaining columns.
+  const gutter = band(` ${theme.muted('│')}`)
   const rows: string[] = []
   for (const child of subCalls) {
     for (const row of renderToolCard(child, childWidth, i18n, theme, now, true, depth + 1)) {
-      rows.push(`${theme.muted('│')}${row}`)
+      rows.push(`${gutter}${row}`)
     }
   }
   return rows
@@ -428,14 +432,14 @@ export function renderToolCard(
 
   const body = [...callInfoRows(tool, entries, theme), ...output]
   rows.push(...body.flatMap((line) => wrap(line, contentWidth)))
-  const subCallRows = renderSubCalls(tool.subCalls, width, i18n, theme, now, depth)
+  const subCallRows = renderSubCalls(tool.subCalls, width, i18n, theme, now, depth, band)
   rows.push(...footer.flatMap((line) => wrap(line, contentWidth)))
-  // Child cards keep their own status band; the gutter row stays outside the
-  // parent's band so the two colours never repaint each other.
+  // Child cards keep their own status band; the two-column gutter is painted
+  // with this card's band so the PTC column never shows the terminal background.
   return [
     paddingRow,
     ...rows.map((row) => bandRow(row, width, band, bgOpen)),
-    ...subCallRows.map((row) => ` ${row}`),
+    ...subCallRows,
     paddingRow,
   ]
 }

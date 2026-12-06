@@ -192,6 +192,34 @@ test('indents PTC children under an expanded parent', () => {
   for (const row of expandedRows) assert.equal(visibleWidth(row), 60)
 })
 
+test('paints the PTC gutter with the parent band colour', () => {
+  const child = tool({
+    name: 'read',
+    callId: 'sub',
+    status: 'ok',
+    callView: { card: 'generic', title: 'Read a.ts' },
+    resultText: 'x',
+  })
+  const parent = tool({
+    name: 'run_code',
+    callId: 'root',
+    status: 'failed',
+    callView: { card: 'generic', title: 'Run code' },
+    resultText: 'boom',
+    subCalls: [child],
+  })
+  const rows = renderToolCard(parent, 60, i18n, theme, 2_000, true)
+  const gutterRow = rows.find((row) => stripTerminalSequences(row).includes('│'))
+  assert.ok(gutterRow !== undefined)
+  const cells = backgrounds(gutterRow)
+  const parentBg = /^\u001b\[([0-9;]+)m/u.exec(theme.toolErrorBg('x'))?.[1]
+  const childBg = /^\u001b\[([0-9;]+)m/u.exec(theme.toolSuccessBg('x'))?.[1]
+  assert.ok(parentBg !== undefined && childBg !== undefined)
+  assert.equal(cells[0], parentBg, 'gutter space carries the parent band')
+  assert.equal(cells[1], parentBg, 'the vertical line carries the parent band')
+  assert.equal(cells[2], childBg, 'the child card keeps its own band')
+})
+
 test('nests the PTC gutter for deeper children', () => {
   const grandchild = tool({
     name: 'glob',
