@@ -41,6 +41,28 @@ test('subscribes before taking the live cut and replays the gap', async () => {
   )
 })
 
+test('detach releases the UI without cancelling the agent', async () => {
+  const agent = new FakeAgent()
+  agent.status = 'running'
+  let closed = 0
+  const query = new FakeSessionQuery()
+  const { adapter } = createAdapter(agent, query, { close: () => { closed += 1 } })
+  const loading = adapter.load()
+  query.pending.get('session-test')?.([])
+  await loading
+
+  adapter.detach()
+  assert.equal(agent.cancels.length, 0)
+  assert.equal(closed, 1)
+  const before = adapter.state
+  agent.emitSession({ ...userMessage('after detach'), seq: 2 })
+  assert.equal(adapter.state, before)
+
+  adapter.shutdown()
+  assert.equal(agent.cancels.length, 0)
+  assert.equal(closed, 1)
+})
+
 test('hydrates from the live observation, releases it and never reads the log', async () => {
   resetFixtureSeq()
   const agent = new FakeAgent()

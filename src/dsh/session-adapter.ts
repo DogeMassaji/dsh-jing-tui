@@ -213,9 +213,23 @@ export class SessionAdapter {
     this.emit()
   }
 
-  shutdown(): void {
+  /**
+   * Release the UI projection without touching the agent. Parking a session
+   * means its turn keeps running while this adapter stops observing it.
+   */
+  detach(): void {
     if (this.stopped) return
     this.stopped = true
+    for (const unsubscribe of this.unsubscribers) unsubscribe()
+    this.unsubscribers = []
+    this.interactions?.close()
+    this.buffer = []
+    this.badSeqs.clear()
+    this.emitting = false
+  }
+
+  shutdown(): void {
+    if (this.stopped) return
     if (this.status.phase === 'running' || this.status.phase === 'cancelling' || this.agent.status === 'running') {
       try {
         this.agent.cancel({ kind: 'user' }, { keepInbox: true })
@@ -223,12 +237,7 @@ export class SessionAdapter {
         // The agent may already be gone; disposal still proceeds.
       }
     }
-    for (const unsubscribe of this.unsubscribers) unsubscribe()
-    this.unsubscribers = []
-    this.interactions?.close()
-    this.buffer = []
-    this.badSeqs.clear()
-    this.emitting = false
+    this.detach()
   }
 
   private subscribe(): void {
