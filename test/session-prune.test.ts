@@ -112,8 +112,6 @@ test('a malformed log is reported as unreadable instead of throwing the scan', a
 
 test('scan keeps only zero-turn unnamed sessions in the requested workspace', async () => {
   const root = tempRoot()
-  const lockedIds = new Set(['locked-session'])
-  const unknownIds = new Set(['unknown-session'])
   try {
     writeSession(root, 'ws', 'empty-session', { events: ['permission/preset', 'sandbox/mode', 'approval/policy'] })
     writeSession(root, 'ws', 'empty-plain-session', { plain: true })
@@ -154,8 +152,6 @@ test('scan keeps only zero-turn unnamed sessions in the requested workspace', as
     assert.equal(byId.get('no-log'), 'no-log')
     assert.equal(byId.get('locked-session'), 'locked')
     assert.equal(byId.get('unknown-session'), 'lock-unknown')
-    assert.ok(lockedIds.has('locked-session'))
-    assert.ok(unknownIds.has('unknown-session'))
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

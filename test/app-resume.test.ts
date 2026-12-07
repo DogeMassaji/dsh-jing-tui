@@ -165,8 +165,6 @@ async function harness(
     titleService?: SessionTitleLike | null
     startupHintMs?: number
     mountOnly?: boolean
-    /** Keep the startup draft instead of opening a live session for the test. */
-    draft?: boolean
   } = {},
 ): Promise<Harness> {
   const terminal = new FakeTerminal()
@@ -226,7 +224,7 @@ async function harness(
   else await app.start()
   // Most cases exercise the live surface. Drive the production draft path once
   // and drop the seed message, so the transcript and inbox start clean.
-  if (options.mountOnly !== true && options.draft !== true) {
+  if (options.mountOnly !== true) {
     terminal.input('seed')
     terminal.input('\r')
     await tick(20)
