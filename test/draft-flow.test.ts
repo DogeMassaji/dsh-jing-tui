@@ -28,6 +28,8 @@ class Registry implements AgentRegistryLike {
   readonly disposed: string[] = []
   agents: FakeAgent[] = []
   failCreate: Error | undefined
+  /** Make releasing a live handle throw, to test draft fallback. */
+  failDispose: Error | undefined
   /** Held open to test a quit racing session creation. */
   deferNext: Promise<void> | undefined
 
@@ -56,6 +58,7 @@ class Registry implements AgentRegistryLike {
     return {
       agent: agent.asAgent(),
       dispose: async () => {
+        if (this.failDispose !== undefined) throw this.failDispose
         this.disposed.push(agent.id)
       },
     }
@@ -65,7 +68,13 @@ class Registry implements AgentRegistryLike {
     const agent = new FakeAgent(String(options.resumeSessionId))
     this.agents.push(agent)
     this.resumed.push(String(options.resumeSessionId))
-    return { agent: agent.asAgent(), dispose: async () => {} }
+    return {
+      agent: agent.asAgent(),
+      dispose: async () => {
+        if (this.failDispose !== undefined) throw this.failDispose
+        this.disposed.push(agent.id)
+      },
+    }
   }
 
   get(id: string): Agent | undefined {
@@ -403,6 +412,71 @@ test('a permission that cannot be pinned is surfaced after the session is create
     const agent = h.registry.latest
     assert.ok(agent !== undefined)
     assert.equal(agent.followups.length, 1)
+  } finally {
+    h.dispose()
+  }
+})
+
+test('a failing release still lands in a usable draft with a notice', async () => {
+  const h = await harness({ sessionId: 'saved-session' })
+  try {
+    h.registry.failDispose = new Error('release failed')
+    await sendLine(h, '/new')
+    assert.match(h.screen(), /Could not open session: release failed/)
+
+    h.registry.failDispose = undefined
+    await sendLine(h, 'go')
+    assert.equal(h.registry.created.length, 1)
+    assert.equal(h.registry.latest?.followups.length, 1)
+  } finally {
+    h.dispose()
+  }
+})
+
+test('three /new calls in a row still create nothing', async () => {
+  const h = await harness()
+  try {
+    await sendLine(h, '/new')
+    await sendLine(h, '/new')
+    await sendLine(h, '/new')
+    assert.equal(h.registry.created.length, 0)
+
+    await sendLine(h, 'after resets')
+    assert.equal(h.registry.created.length, 1)
+    assert.equal(h.registry.latest?.followups.length, 1)
+  } finally {
+    h.dispose()
+  }
+})
+
+test('/rename then the first message keeps the same titled session', async () => {
+  const h = await harness()
+  try {
+    await sendLine(h, '/rename Kept title')
+    assert.equal(h.registry.created.length, 1)
+    const session = h.registry.latest
+
+    await sendLine(h, 'into the titled session')
+    assert.equal(h.registry.created.length, 1)
+    assert.equal(h.registry.latest, session)
+    assert.equal(session?.followups.length, 1)
+    assert.match(h.screen(), /Kept title/)
+  } finally {
+    h.dispose()
+  }
+})
+
+test('a failed draft /rename keeps the draft and can be retried', async () => {
+  const h = await harness()
+  try {
+    h.registry.failCreate = new Error('no factory')
+    await sendLine(h, '/rename Retry title')
+    assert.equal(h.registry.created.length, 0)
+    assert.match(h.screen(), /Could not create the session: no factory/)
+
+    await sendLine(h, 'go')
+    assert.equal(h.registry.created.length, 1)
+    assert.equal(h.registry.latest?.followups.length, 1)
   } finally {
     h.dispose()
   }

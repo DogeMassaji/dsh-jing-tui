@@ -511,20 +511,29 @@ export class App {
    */
   private async enterDraft(): Promise<void> {
     this.cancelDockModals()
+    this.stopStatusTimer()
     const previous = this.adapter
-    const park = previous !== undefined && this.options.runtime.shouldParkCurrent()
-    await this.options.runtime.releaseCurrent({ park })
     const previousApproval = this.approvalBroker
     const previousQuestion = this.questionBroker
-    this.stopStatusTimer()
+    // Stop the old projection first: a late frame must not repaint the draft,
+    // and the UI binding must already be gone if releasing the handle fails.
+    try {
+      previous?.detach()
+    } catch {
+      // Detach is best effort; releasing the handle below still runs.
+    }
     this.adapter = undefined
     this.approvalBroker = undefined
     this.questionBroker = undefined
+    const park = previous !== undefined && this.options.runtime.shouldParkCurrent()
+    let releaseError: string | undefined
     try {
-      if (park) previous?.detach()
-      else await previous?.shutdown()
-    } catch {
-      // The old agent may already be disposed by runtime.releaseCurrent.
+      await this.options.runtime.releaseCurrent({ park })
+    } catch (error) {
+      // The handle is already dropped by the runtime; keep going into the
+      // draft and tell the user after the view reset, when the notice can
+      // survive the transcript clear.
+      releaseError = errorMessage(error)
     }
     previousApproval?.close()
     previousQuestion?.close()
@@ -545,6 +554,9 @@ export class App {
     this.commands = this.buildCommands()
     const presetWarning = this.options.runtime.takePresetWarning()
     if (presetWarning !== undefined) this.pushNotice('warn', presetWarning.key, presetWarning.params)
+    if (releaseError !== undefined) {
+      this.pushNotice('warn', 'error.session', { reason: releaseError })
+    }
     this.resolveEffectiveEffort()
     this.refreshStatus()
     this.refreshTranscript()
@@ -876,8 +888,7 @@ export class App {
     const agent = this.adapter?.agent
     const draft = this.sessionDraft
     // Without a session the draft's choices stand in for the recorded state.
-    const selection =
-      agent === undefined ? draft?.model ?? this.defaultModelSelection() : currentSelection(agent)
+    const selection = agent === undefined ? this.currentDraftSelection() : currentSelection(agent)
     // A session records an effort only when one was pinned. Otherwise the
     // adapter applies its own default, resolved for display but never saved.
     const defaults = attempt(() => this.options.runtime.agentDefaultModel?.currentSelection())
@@ -940,8 +951,7 @@ export class App {
    */
   private resolveEffectiveEffort(): void {
     const agent = this.adapter?.agent
-    const selection =
-      agent === undefined ? this.sessionDraft?.model ?? this.defaultModelSelection() : currentSelection(agent)
+    const selection = agent === undefined ? this.currentDraftSelection() : currentSelection(agent)
     if (selection?.reasoningEffort !== undefined) {
       this.effectiveEffort = undefined
       this.effectiveEffortKey = undefined
@@ -969,6 +979,11 @@ export class App {
       .catch(() => {
         if (this.effectiveEffortKey === key) this.effectiveEffort = undefined
       })
+  }
+
+  /** Draft selection when the user picked one, else the global default. */
+  private currentDraftSelection(): ModelSelectionChoice | undefined {
+    return this.sessionDraft?.model ?? this.defaultModelSelection()
   }
 
   /** Complete default route, or undefined when the deployment names none. */
@@ -1085,8 +1100,7 @@ export class App {
       done = true
       if (entry !== undefined) this.finishDockModal(entry)
     }
-    const current =
-      adapter === undefined ? this.sessionDraft?.model ?? this.defaultModelSelection() : currentSelection(adapter.agent)
+    const current = adapter === undefined ? this.currentDraftSelection() : currentSelection(adapter.agent)
     // No default until the user has picked model+effort at least once.
     const global = this.defaultModelSelection()
     const defaultSelection =

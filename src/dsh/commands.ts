@@ -113,6 +113,9 @@ export class CommandController {
   private readonly host: CommandHost
 
   constructor(options: CommandControllerOptions) {
+    if ((options.agent === undefined) === (options.draft === undefined)) {
+      throw new TypeError('CommandController needs exactly one of agent or draft')
+    }
     this.agent = options.agent
     this.draft = options.draft
     this.commands = options.commands

@@ -9,6 +9,7 @@ import {
 } from '../src/dsh/commands.js'
 import type { AgentPresetSummary, AgentPresetsLike, PermissionPresetsLike } from '../src/dsh/services.js'
 import { I18n } from '../src/i18n/index.js'
+import { FakeAgent } from './fake-dsh.js'
 import { en } from '../src/i18n/en.js'
 
 const i18n = new I18n(en)
@@ -226,4 +227,19 @@ test('draft dispatch keeps /new, /rename and /model on the host', async () => {
   await controller.execute('/quit', new AbortController().signal)
 
   assert.deepEqual(host.calls, ['new', 'model', 'rename:Draft title', 'quit'])
+})
+
+test('the controller rejects configurations with neither or both session surfaces', () => {
+  const host = createHost()
+  assert.throws(() => new CommandController({ i18n, host }), TypeError)
+  assert.throws(
+    () =>
+      new CommandController({
+        agent: new FakeAgent().asAgent(),
+        draft: createDraft(),
+        i18n,
+        host,
+      }),
+    TypeError,
+  )
 })
