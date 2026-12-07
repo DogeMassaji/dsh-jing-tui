@@ -115,6 +115,11 @@ async function harness(attempts: { error?: string }[]): Promise<Harness> {
     onExit: () => {},
   })
   await app.start()
+  // /compact needs a live session; enter it through the draft's first message.
+  terminal.input('seed')
+  terminal.input('\r')
+  await settle()
+  if (registry.agent !== undefined) registry.agent.followups.length = 0
   tui.renderNow(true)
   return {
     app,

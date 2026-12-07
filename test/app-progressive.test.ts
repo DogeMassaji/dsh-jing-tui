@@ -72,7 +72,8 @@ test('the first hydrated chunk is painted before the whole history finishes', as
     onExit: () => {},
   })
 
-  const starting = app.start()
+  // Lazy sessions mean startup no longer hydrates; resume exercises the same path.
+  const starting = app.start('session-test')
   await tick()
   await tick()
   tui.renderNow(true)

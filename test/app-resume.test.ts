@@ -165,6 +165,8 @@ async function harness(
     titleService?: SessionTitleLike | null
     startupHintMs?: number
     mountOnly?: boolean
+    /** Keep the startup draft instead of opening a live session for the test. */
+    draft?: boolean
   } = {},
 ): Promise<Harness> {
   const terminal = new FakeTerminal()
@@ -222,6 +224,15 @@ async function harness(
   })
   if (options.mountOnly === true) await app.mount()
   else await app.start()
+  // Most cases exercise the live surface. Drive the production draft path once
+  // and drop the seed message, so the transcript and inbox start clean.
+  if (options.mountOnly !== true && options.draft !== true) {
+    terminal.input('seed')
+    terminal.input('\r')
+    await tick(20)
+    await tick(20)
+    if (registry.agent !== undefined) registry.agent.followups.length = 0
+  }
   tui.renderNow(true)
   await tick(20)
   tui.renderNow(true)
@@ -355,15 +366,15 @@ test('a failed begin clears the starting hint and stays retryable', async () => 
     mountOnly: true,
     startupHintMs: 30,
   })
-  const appWithSession = app as unknown as { openSession(id?: string): Promise<void> }
-  const original = appWithSession.openSession.bind(app)
+  const draftApp = app as unknown as { enterDraft(): Promise<void> }
+  const original = draftApp.enterDraft.bind(app)
   let failOnce = true
-  appWithSession.openSession = async (id?: string) => {
+  draftApp.enterDraft = async () => {
     if (failOnce) {
       failOnce = false
       throw new Error('boom')
     }
-    return original(id)
+    return original()
   }
 
   await assert.rejects(app.begin(), /boom/u)
@@ -374,16 +385,17 @@ test('a failed begin clears the starting hint and stays retryable', async () => 
   await app.begin()
   tui.renderNow(true)
   assert.match(screen(), /DSH started\./u)
-  assert.equal(registry.created.length, 1)
+  // The retry lands in the draft: no session is created until a message.
+  assert.deepEqual(registry.created, [])
   await app.quit(0)
 })
 
-test('concurrent begin calls open a single session', async () => {
+test('concurrent begin calls settle on a single draft', async () => {
   const { app, registry } = await harness(120, 40, 0, {}, { mountOnly: true })
 
   await Promise.all([app.begin(), app.begin()])
 
-  assert.equal(registry.created.length, 1)
+  assert.deepEqual(registry.created, [])
   await app.quit(0)
 })
 
@@ -697,7 +709,7 @@ test('dock pickers cap their height so the transcript keeps the screen', async (
   }
 })
 
-test('running /new starts a session without a confirmation dialog', async () => {
+test('running /new parks the turn and waits in the draft for the next message', async () => {
   const { app, tui, terminal, registry, screen } = await harness(80, 24)
   registry.agent.status = 'running'
   const previous = registry.agent
@@ -706,13 +718,17 @@ test('running /new starts a session without a confirmation dialog', async () => 
   terminal.input('\r')
   await tick(100)
   tui.renderNow(true)
-  assert.notEqual(registry.agent, previous)
-  assert.equal(previous.cancels.length, 1)
+  // The running session keeps its turn: /new parks it instead of cancelling,
+  // and no new session exists until the draft gets its first message.
+  assert.equal(registry.agent, previous)
+  assert.equal(previous.cancels.length, 0)
+  assert.deepEqual(registry.created, ['session-test'])
   assert.doesNotMatch(screen(), /Session is running/)
 
   terminal.input('after new')
   terminal.input('\r')
   await tick(20)
+  assert.equal(registry.created.length, 2)
   const message = registry.agent?.followups.at(-1)
   const text = message?.content.find((block) => block.type === 'text')
   assert.equal(text?.type === 'text' ? text.text : '', 'after new')

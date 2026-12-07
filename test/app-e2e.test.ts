@@ -29,6 +29,20 @@ import {
 
 const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
 
+/** Drive the draft through its first message, then keep the inbox clean. */
+async function startLive(
+  terminal: FakeTerminal,
+  registry: { agent: FakeAgent | undefined },
+): Promise<FakeAgent> {
+  terminal.input('seed')
+  terminal.input('\r')
+  for (let step = 0; step < 4; step += 1) await tick()
+  const agent = registry.agent
+  assert.ok(agent !== undefined)
+  agent.followups.length = 0
+  return agent
+}
+
 class Registry implements AgentRegistryLike {
   agent: FakeAgent | undefined
 
@@ -175,7 +189,7 @@ test('app boots, streams, shows cards, resolves approval, cancels and restores t
   assert.doesNotMatch(afterAltScreen, /Assistant|dsh-jing-tui|workspace/)
 })
 
-test('a failed /new keeps the live session usable', async () => {
+test('/new releases the live session and the next message starts a new one', async () => {
   resetFixtureSeq()
   const terminal = new FakeTerminal()
   const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
@@ -184,7 +198,6 @@ test('a failed /new keeps the live session usable', async () => {
   const registry: AgentRegistryLike = {
     create: async () => {
       creates += 1
-      if (creates > 1) throw new Error('factory failed')
       return base.create()
     },
     resume: async () => base.resume(),
@@ -202,16 +215,19 @@ test('a failed /new keeps the live session usable', async () => {
   })
 
   await app.start()
+  const first = await startLive(terminal, base)
   terminal.input('/new')
   terminal.input('\r')
-  await tick()
-  await tick()
+  for (let step = 0; step < 3; step += 1) await tick()
   tui.renderNow(true)
-  assert.match(stripTerminalSequences(tui.getScreenLines().join('\n')), /Could not resume session/)
+  assert.doesNotMatch(stripTerminalSequences(tui.getScreenLines().join('\n')), /Could not/)
+  assert.equal(creates, 1)
 
   terminal.input('still here')
   terminal.input('\r')
-  await tick()
+  for (let step = 0; step < 3; step += 1) await tick()
+  assert.equal(creates, 2)
+  assert.notEqual(base.agent, first)
   assert.equal(base.agent?.followups.length, 1)
   assert.equal(exited, false)
   await app.quit(0)
@@ -233,9 +249,7 @@ test('a Kitty Ctrl+T release does not toggle thinking a second time', async () =
   })
 
   await app.start()
-  await tick()
-  const agent = registry.agent
-  assert.ok(agent !== undefined)
+  const agent = await startLive(terminal, registry)
   agent.emitSession(assistantMessage('answer', 'visible reasoning'))
   tui.renderNow(true)
   const collapsed = stripTerminalSequences(tui.getScreenLines().join('\n'))
@@ -273,9 +287,7 @@ test('Ctrl+O expands tool output and collapses it again', async () => {
   })
 
   await app.start()
-  await tick()
-  const agent = registry.agent
-  assert.ok(agent !== undefined)
+  const agent = await startLive(terminal, registry)
   const output = Array.from({ length: 15 }, (_, index) => `row ${index + 1}`).join('\n')
   agent.emitSession(toolCall('call-1', 'bash', '{"command":"seq 15"}'))
   agent.emitSession(toolResult('call-1', output))
@@ -314,9 +326,7 @@ test('turn end appends the footer line', async () => {
   })
 
   await app.start()
-  await tick()
-  const agent = registry.agent
-  assert.ok(agent !== undefined)
+  const agent = await startLive(terminal, registry)
   agent.emitSession(userMessage('ship it'))
   agent.emitSession(turnStart(1_000))
   agent.emitSession(assistantMessage('done'))
@@ -361,6 +371,7 @@ test('status bar reports permission, branch and composed preset, and follows /pe
     const screen = (): string => stripTerminalSequences(tui.getScreenLines().join('\n'))
 
     await app.start()
+    await startLive(terminal, registry)
     tui.renderNow(true)
     assert.match(screen(), /workspace-write/)
     assert.match(screen(), /· main/)
@@ -419,8 +430,9 @@ test('the model picker saves the chosen effort as the global default', async () 
     provider: 'p1',
     model: 'm1',
   }
+  const registry = new Registry()
   const runtime = new DshRuntime({
-    agents: new Registry(),
+    agents: registry,
     sessionQuery: fakeQuery(),
     agentPresets: fakePresets(),
     agentDefaultModel: {
@@ -463,6 +475,7 @@ test('the model picker saves the chosen effort as the global default', async () 
   }
 
   await app.start()
+  await startLive(terminal, registry)
   await settle()
   tui.renderNow(true)
   // No model default is seeded at startup; the adapter default is display-only.
@@ -550,6 +563,7 @@ test('/permission lists the catalog in the dock and applies full access directly
   const screen = (): string => stripTerminalSequences(tui.getScreenLines().join('\n'))
 
   await app.start()
+  await startLive(terminal, registry)
   tui.renderNow(true)
   assert.match(screen(), /workspace-write/u)
 
@@ -674,6 +688,7 @@ test('/preset lists presets in the dock and switches on a blank session', async 
   const screen = (): string => stripTerminalSequences(tui.getScreenLines().join('\n'))
 
   await app.start()
+  await startLive(terminal, registry)
   tui.renderNow(true)
   assert.match(screen(), /· standard/u)
 
@@ -850,6 +865,11 @@ test('the startup banner adds no session events and observes the same live cut',
     })
 
     await app.start()
+    // Enter the live surface, then drop the seed so only history remains.
+    terminal.input('seed')
+    terminal.input('\r')
+    for (let step = 0; step < 4; step += 1) await tick()
+    if (registry.agent !== undefined) registry.agent.followups.length = 0
     tui.renderNow(true)
     const screen = stripTerminalSequences(tui.getScreenLines().join('\n'))
     const followups = registry.agent?.followups.length ?? -1
