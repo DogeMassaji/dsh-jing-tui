@@ -530,3 +530,23 @@ test('releaseCurrent parks unfinished work and disposes an idle session', async 
   await runtime.releaseCurrent()
   assert.equal(agents.disposed, 1)
 })
+
+test('a failed permission pin leaves a one-shot warning instead of silence', async () => {
+  const agents = new FakeRegistry()
+  const runtime = new DshRuntime({
+    agents,
+    permissionPresets: {
+      current: () => 'workspace-write',
+      catalog: () => ({ options: [] }),
+      set: () => {
+        throw new Error('preset unavailable')
+      },
+    },
+  })
+
+  const prepared = await runtime.prepare(undefined, { permission: 'danger-full-access' })
+  assert.equal(prepared.agent.id.length > 0, true)
+  assert.equal(runtime.takePermissionWarning(), 'preset unavailable')
+  assert.equal(runtime.takePermissionWarning(), undefined)
+  await runtime.dispose()
+})

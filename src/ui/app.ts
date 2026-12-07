@@ -480,6 +480,10 @@ export class App {
       }
       const presetWarning = this.options.runtime.takePresetWarning()
       if (presetWarning !== undefined) this.pushNotice('warn', presetWarning.key, presetWarning.params)
+      const permissionWarning = this.options.runtime.takePermissionWarning()
+      if (permissionWarning !== undefined) {
+        this.pushNotice('error', 'command.permission.failed', { reason: permissionWarning })
+      }
       this.commands = this.buildCommands(prepared.agent)
       this.resolveEffectiveEffort()
       this.refreshStatus()

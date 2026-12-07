@@ -133,6 +133,7 @@ export class DshRuntime {
   /** Sessions with unfinished work, keyed by session id; always owned handles. */
   private readonly parked = new Map<string, AgentHandle>()
   private presetWarning: RuntimePresetWarning | undefined
+  private permissionWarning: string | undefined
 
   constructor(services: RuntimeServices) {
     this.services = services
@@ -279,9 +280,18 @@ export class DshRuntime {
     try {
       if (service.current(agent.session) === wanted) return
       set.call(service, agent.session, wanted)
-    } catch {
-      // An unknown or currently unavailable preset leaves the composition default.
+    } catch (error) {
+      // The session stays usable under the composition default, but the user
+      // asked for this preset and must hear that it did not apply.
+      this.permissionWarning ??= errorMessage(error)
     }
+  }
+
+  /** One-shot degradation notice for the permission pinned at creation. */
+  takePermissionWarning(): string | undefined {
+    const warning = this.permissionWarning
+    this.permissionWarning = undefined
+    return warning
   }
 
   /**

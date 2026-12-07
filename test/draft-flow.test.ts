@@ -109,6 +109,8 @@ class Query implements SessionQueryEngine {
 
 interface HarnessOptions {
   sessionId?: string
+  /** Make the permission service reject the pinned draft choice. */
+  permissionFailure?: Error
 }
 
 interface Harness {
@@ -161,6 +163,7 @@ async function harness(options: HarnessOptions = {}): Promise<Harness> {
       ],
     }),
     set: (_session, name) => {
+      if (options.permissionFailure !== undefined) throw options.permissionFailure
       permissions.push(name)
     },
   }
@@ -385,6 +388,21 @@ test('a quit during session creation releases the handle without sending', async
     assert.equal(h.registry.agents.length, 1)
     assert.deepEqual(h.registry.disposed, [h.registry.agents[0]?.id])
     assert.equal(h.registry.agents[0]?.followups.length ?? 0, 0)
+  } finally {
+    h.dispose()
+  }
+})
+
+test('a permission that cannot be pinned is surfaced after the session is created', async () => {
+  const h = await harness({ permissionFailure: new Error('preset unavailable') })
+  try {
+    await sendLine(h, '/permission danger-full-access')
+    await sendLine(h, 'go')
+    assert.equal(h.registry.created.length, 1)
+    assert.match(h.screen(), /Could not switch permission preset: preset unavailable/)
+    const agent = h.registry.latest
+    assert.ok(agent !== undefined)
+    assert.equal(agent.followups.length, 1)
   } finally {
     h.dispose()
   }
