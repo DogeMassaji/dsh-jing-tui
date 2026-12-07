@@ -87,6 +87,8 @@ dsh --profile dsh-jing-tui
 
 进入项目目录后启动，新建会话的 `cwd` 就是当前目录。
 
+启动与 `/new` 先进入**草稿态**：此时还没有 DSH 会话，状态栏按全局默认显示 preset / permission / model。只有发送第一条消息、或在草稿态执行 `/rename <title>`，才会真正创建会话。因此启动后不输入直接退出，不会在 `$DSH_HOME/sessions` 留下空会话；草稿态下的 `/preset`、`/permission`、`/model` 改的是草稿，建会话时一并应用。
+
 fullscreen 期间宿主写入 stderr 的日志会改道到 `$DSH_HOME/logs/dsh-jing-tui.log`，避免撕裂画面。
 
 ### 快捷键
@@ -104,7 +106,7 @@ fullscreen 期间宿主写入 stderr 的日志会改道到 `$DSH_HOME/logs/dsh-j
 
 ### 命令
 
-`/new`、`/resume`、`/model`、`/permission`、`/preset`、`/rename <title>`、`/compact`、`/help`、`/quit`。`/compact` 与未知命令交给 DSH 命令服务；本地命令优先。`/permission` 与 `/preset` 无参时打开 dock 列表，方向键选择、Enter 应用到当前会话、Esc 取消；带参时直接切换。
+`/new`、`/resume`、`/model`、`/permission`、`/preset`、`/rename <title>`、`/compact`、`/help`、`/quit`。`/compact` 与未知命令交给 DSH 命令服务；本地命令优先。草稿态下 `/compact` 及其他需要 DSH 会话的命令只会提示先发送一条消息；`/new` 会丢弃当前草稿并重置为全局默认。`/permission` 与 `/preset` 无参时打开 dock 列表，方向键选择、Enter 应用到当前会话、Esc 取消；带参时直接切换。
 
 `/model` 同时选择模型与推理强度（effort）；有推理等级的模型必须选一个具体 effort，不再提供 `default` 选项。model 的全局默认**没有初始值**：首次使用时仍按部署默认模型运行，选择一次 model+effort 后才写入全局默认并标记 `(default)`。状态栏右上是 `model · effort · preset`；effort 显示实际生效值（用户未固定时取模型 adapter 的默认值，仅用于显示，不写成默认）。
 
@@ -206,3 +208,14 @@ npm test
 ```
 
 测试使用 fake Terminal 与 fake DSH 服务，不需要真实终端、真实模型或网络。
+
+### 清理历史空会话
+
+旧版本在启动与 `/new` 时会立即落盘一个零 turn 会话。需要清理时运行（默认 dry-run，只列不删）：
+
+```sh
+npm run prune -- --dry-run
+npm run prune -- --yes
+```
+
+`--cwd <path>` 指定 workspace（默认当前目录），`--all` 扫描全部 workspace。已命名、有消息/轮次、子代理、目录含额外文件、写锁被占用或无法确认的会话都会跳过；脚本只随仓库提供，不随 npm 包发布。

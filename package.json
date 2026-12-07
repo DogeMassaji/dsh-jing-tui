@@ -24,7 +24,8 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "npm run build && tsx --test test/*.test.ts"
+    "test": "npm run build && tsx --test test/*.test.ts",
+    "prune": "tsx scripts/prune-empty-sessions.ts"
   },
   "dependencies": {
     "@earendil-works/pi-tui": "1.6.1"
