@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { readdir, readFile, rm, stat } from 'node:fs/promises'
+import { readdir, readFile, realpath, rm, stat } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import { zstdDecompressSync } from 'node:zlib'
 
@@ -226,6 +226,7 @@ export async function removeEmptySessions(
   options: PruneRemoveOptions,
 ): Promise<PruneRemoveResult> {
   const root = resolve(options.root)
+  const rootReal = await realpath(root).catch(() => root)
   const probeLock = options.probeLock ?? probeWriterLock
   const readLog = options.readLog ?? readSessionLog
   const removeDir = options.removeDir ?? (async (dir: string) => rm(dir, { recursive: true }))
@@ -234,8 +235,16 @@ export async function removeEmptySessions(
 
   for (const candidate of candidates) {
     const dir = resolve(candidate.dir)
-    const id = basename(dir)
-    if (dirname(dirname(dir)) !== root || id !== candidate.id) {
+    // Resolve symlinks before trusting the layout: a replaced workspace or a
+    // symlinked session directory must not widen the deletion target.
+    let realDir: string
+    try {
+      realDir = await realpath(dir)
+    } catch {
+      skipped.push({ dir, id: candidate.id, reason: 'outside-root' })
+      continue
+    }
+    if (dirname(dirname(realDir)) !== rootReal || basename(realDir) !== candidate.id) {
       skipped.push({ dir, id: candidate.id, reason: 'outside-root' })
       continue
     }
@@ -313,6 +322,15 @@ export async function readSessionLog(path: string): Promise<PruneSessionLog> {
  */
 export async function probeWriterLock(lockPath: string): Promise<boolean | undefined> {
   if (process.platform === 'win32') return undefined
+  // `flock` opens the path with O_CREAT. A missing lock file means no writer
+  // ever materialized this session, so checking existence first keeps a
+  // dry-run from creating files inside candidate directories.
+  try {
+    await stat(lockPath)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
+    return undefined
+  }
   const result = spawnSync('flock', ['-n', lockPath, 'true'], { stdio: 'ignore' })
   if (result.error !== undefined) return undefined
   if (result.status === 0) return false

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -25,6 +25,8 @@ interface SessionSpec {
   headerId?: string
   extraFile?: string
   malformed?: boolean
+  /** Write the writer-lock file; enabled by default. */
+  lock?: boolean
 }
 
 function writeSession(
@@ -51,7 +53,7 @@ function writeSession(
     const name = spec.plain === true ? SESSION_LOG_PLAIN : SESSION_LOG_ZSTD
     writeFileSync(join(dir, name), spec.plain === true ? body : zstdCompressSync(Buffer.from(body)))
   }
-  writeFileSync(join(dir, SESSION_LOCK), '')
+  if (spec.lock !== false) writeFileSync(join(dir, SESSION_LOCK), '')
   if (spec.extraFile !== undefined) writeFileSync(join(dir, spec.extraFile), 'x')
   return dir
 }
@@ -250,3 +252,38 @@ test('the POSIX probe sees a real flock holder', async (t) => {
   }
 })
 
+
+test('dry-run never creates a lock file just to probe it', async (t) => {
+  if (process.platform === 'win32') return t.skip('POSIX flock only')
+  const root = tempRoot()
+  try {
+    const dir = writeSession(root, 'ws', 'no-lock-session', { lock: false })
+    const result = await findEmptySessions({ root, cwd: '/tmp/project' })
+    assert.deepEqual(result.candidates.map((candidate) => candidate.id), ['no-lock-session'])
+    assert.equal(existsSync(join(dir, SESSION_LOCK)), false)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('a symlinked session directory cannot escape the session root', async (t) => {
+  if (process.platform === 'win32') return t.skip('symlink semantics differ')
+  const root = tempRoot()
+  const outsideRoot = tempRoot()
+  try {
+    const outside = writeSession(outsideRoot, 'ws', 'escaped')
+    mkdirSync(join(root, 'ws'), { recursive: true })
+    symlinkSync(outside, join(root, 'ws', 'escaped'))
+
+    const result = await removeEmptySessions(
+      [{ id: 'escaped', dir: join(root, 'ws', 'escaped'), workspace: 'ws', bytes: 1 }],
+      { root, probeLock: async () => false },
+    )
+    assert.deepEqual(result.removed, [])
+    assert.equal(result.skipped[0]?.reason, 'outside-root')
+    assert.equal(existsSync(outside), true)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+    rmSync(outsideRoot, { recursive: true, force: true })
+  }
+})
