@@ -108,11 +108,11 @@ const INERT_EVENTS: ReadonlySet<string> = new Set([
  * event type can never turn this into a data-loss tool by default.
  */
 export function emptinessOf(eventTypes: readonly string[]): PruneSkipReason | undefined {
-  if (eventTypes.includes('session/title')) return 'named'
   if (eventTypes.some((type) => type === 'user/message' || type === 'assistant/message')) {
     return 'has-messages'
   }
   if (eventTypes.some((type) => type.startsWith('turn/'))) return 'has-turns'
+  if (eventTypes.includes('session/title')) return 'named'
   if (eventTypes.some((type) => !INERT_EVENTS.has(type))) return 'has-events'
   return undefined
 }
@@ -249,16 +249,34 @@ export async function removeEmptySessions(
       continue
     }
 
+    let files: string[]
+    try {
+      files = await readdir(dir)
+    } catch (error) {
+      skipped.push({ dir, id: candidate.id, reason: 'unreadable', detail: errorMessage(error) })
+      continue
+    }
+    const logName = files.find((name) => name === SESSION_LOG_ZSTD || name === SESSION_LOG_PLAIN)
+    if (logName === undefined) {
+      skipped.push({ dir, id: candidate.id, reason: 'no-log' })
+      continue
+    }
+    const extras = files.filter((name) => name !== logName && name !== SESSION_LOCK)
+    if (extras.length > 0) {
+      skipped.push({ dir, id: candidate.id, reason: 'extra-files', detail: extras.join(', ') })
+      continue
+    }
+
     let log: PruneSessionLog
     try {
-      log = await readLog(join(dir, SESSION_LOG_ZSTD))
-    } catch {
-      try {
-        log = await readLog(join(dir, SESSION_LOG_PLAIN))
-      } catch (error) {
-        skipped.push({ dir, id: candidate.id, reason: 'unreadable', detail: errorMessage(error) })
-        continue
-      }
+      log = await readLog(join(dir, logName))
+    } catch (error) {
+      skipped.push({ dir, id: candidate.id, reason: 'unreadable', detail: errorMessage(error) })
+      continue
+    }
+    if (log.header.origin === 'subagent') {
+      skipped.push({ dir, id: candidate.id, reason: 'subagent' })
+      continue
     }
     if (log.header.id !== candidate.id) {
       skipped.push({ dir, id: candidate.id, reason: 'id-mismatch', detail: log.header.id })

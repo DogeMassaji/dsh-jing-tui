@@ -166,6 +166,45 @@ test('a held writer lock is skipped and left on disk', async () => {
   }
 })
 
+test('an unreadable session root reports a Chinese error instead of crashing', async () => {
+  const home = tempHome()
+  try {
+    // A file where the session root should be makes readdir fail.
+    writeFileSync(join(home, 'sessions'), 'not a directory')
+    const errors: string[] = []
+    const code = await runPrune(['--all'], {
+      out: () => {},
+      err: (line) => errors.push(line),
+      env: { DSH_HOME: home },
+      cwd: '/tmp/project',
+      probeLock: async () => false,
+    })
+    assert.equal(code, 1)
+    assert.match(errors.join('\n'), /读取会话目录失败/)
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test('candidate strings are stripped of terminal escapes before printing', async () => {
+  const home = tempHome()
+  try {
+    writeSession(home, 'ws', 'escape-session', { cwd: '/tmp/project\u001b[31mred' })
+    const lines: string[] = []
+    await runPrune(['--all'], {
+      out: (line) => lines.push(line),
+      err: () => {},
+      env: { DSH_HOME: home },
+      cwd: '/tmp/project',
+      probeLock: async () => false,
+    })
+    assert.equal(lines.some((line) => line.includes('\u001b')), false)
+    assert.match(lines.join('\n'), /red/)
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
 test('an unknown argument exits with the usage error', async () => {
   const lines: string[] = []
   const errors: string[] = []

@@ -67,6 +67,7 @@ test('the emptiness predicate keeps anything with a message, turn or title', () 
   assert.equal(emptinessOf(['permission/preset', 'sandbox/mode', 'approval/policy']), undefined)
   assert.equal(emptinessOf(['agent-preset/selected']), undefined)
   assert.equal(emptinessOf(['session/title']), 'named')
+  assert.equal(emptinessOf(['session/title', 'user/message']), 'has-messages')
   assert.equal(emptinessOf(['user/message']), 'has-messages')
   assert.equal(emptinessOf(['assistant/message']), 'has-messages')
   assert.equal(emptinessOf(['turn/start']), 'has-turns')
@@ -285,5 +286,21 @@ test('a symlinked session directory cannot escape the session root', async (t) =
   } finally {
     rmSync(root, { recursive: true, force: true })
     rmSync(outsideRoot, { recursive: true, force: true })
+  }
+})
+
+test('removal re-checks extra files that appeared after the scan', async () => {
+  const root = tempRoot()
+  try {
+    const dir = writeSession(root, 'ws', 'empty-session')
+    const candidate: PruneCandidate = { id: 'empty-session', dir, workspace: 'ws', bytes: 1 }
+    writeFileSync(join(dir, 'notes.txt'), 'user data')
+
+    const result = await removeEmptySessions([candidate], { root, probeLock: async () => false })
+    assert.deepEqual(result.removed, [])
+    assert.equal(result.skipped[0]?.reason, 'extra-files')
+    assert.equal(existsSync(dir), true)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
   }
 })

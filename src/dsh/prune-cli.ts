@@ -103,6 +103,13 @@ function parseArgs(argv: readonly string[]): Args {
   return args
 }
 
+/** Strip terminal control sequences from on-disk strings before echoing them. */
+function safeText(text: string): string {
+  return text
+    .replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/gu, '')
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/gu, '')
+}
+
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
@@ -124,7 +131,7 @@ function printCandidates(io: PruneCliIo, candidates: readonly PruneCandidate[]):
   }
   io.out(`可删除的空会话：${candidates.length} 个`)
   for (const candidate of candidates) {
-    io.out(`  - ${candidate.id}  ${candidate.cwd ?? '--'}  ${formatTime(candidate.createdAt)}  ${formatBytes(candidate.bytes)}`)
+    io.out(`  - ${safeText(candidate.id)}  ${safeText(candidate.cwd ?? '--')}  ${formatTime(candidate.createdAt)}  ${formatBytes(candidate.bytes)}`)
   }
 }
 
@@ -133,7 +140,7 @@ function printSkips(io: PruneCliIo, skipped: readonly PruneSkip[]): void {
   io.out(`跳过：${skipped.length} 个`)
   for (const skip of skipped) {
     const detail = skip.detail === undefined ? '' : `（${skip.detail}）`
-    io.out(`  - ${skip.id ?? skip.dir}  ${REASONS[skip.reason]}${detail}`)
+    io.out(`  - ${safeText(skip.id ?? skip.dir)}  ${REASONS[skip.reason]}${safeText(detail)}`)
   }
 }
 
@@ -167,14 +174,20 @@ export async function runPrune(
   const root = join(home, 'sessions')
   const cwd = resolve(args.cwd ?? io.cwd)
 
-  io.out(`会话根目录：${root}`)
-  io.out(args.all ? '范围：全部 workspace' : `范围：${cwd}`)
+  io.out(`会话根目录：${safeText(root)}`)
+  io.out(args.all ? '范围：全部 workspace' : `范围：${safeText(cwd)}`)
 
-  const scan = await findEmptySessions({
-    root,
-    ...(args.all ? { all: true } : { cwd }),
-    probeLock: io.probeLock,
-  })
+  let scan
+  try {
+    scan = await findEmptySessions({
+      root,
+      ...(args.all ? { all: true } : { cwd }),
+      probeLock: io.probeLock,
+    })
+  } catch (error) {
+    io.err(`读取会话目录失败：${error instanceof Error ? error.message : String(error)}`)
+    return 1
+  }
   printCandidates(io, scan.candidates)
   // A scoped run reads the whole corpus to filter by header cwd; every other
   // workspace is simply out of scope, not an actionable skip.
@@ -191,10 +204,16 @@ export async function runPrune(
   }
   if (scan.candidates.length === 0) return 0
 
-  const result = await removeEmptySessions(scan.candidates, { root, probeLock: io.probeLock })
+  let result
+  try {
+    result = await removeEmptySessions(scan.candidates, { root, probeLock: io.probeLock })
+  } catch (error) {
+    io.err(`删除会话失败：${error instanceof Error ? error.message : String(error)}`)
+    return 1
+  }
   if (result.removed.length > 0) {
     io.out(`已删除：${result.removed.length} 个`)
-    for (const dir of result.removed) io.out(`  - ${dir}`)
+    for (const dir of result.removed) io.out(`  - ${safeText(dir)}`)
   } else {
     io.out('没有文件被删除。')
   }
