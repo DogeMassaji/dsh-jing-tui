@@ -6,6 +6,7 @@ import test from 'node:test'
 import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
 import { DefaultsStore } from '../src/dsh/defaults.js'
 import { DshRuntime, type AgentRegistryLike, type RuntimeServices } from '../src/dsh/runtime.js'
+import type { AgentPresetsLike, PermissionPresetsLike } from '../src/dsh/services.js'
 import { FakeTerminal } from './fake-terminal.js'
 
 function fakeAgent(
@@ -437,4 +438,96 @@ test('resumed sessions keep their recorded permission instead of the stored defa
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+function draftPresets(mounted: string[]): AgentPresetsLike {
+  return {
+    available: true,
+    list: async () => [{ id: 'ptc' }, { id: 'standard' }],
+    resolve: async (id?: string) => ({ id: id ?? 'standard' }),
+    select: async () => 'ptc',
+    mount: async (_agentCtx: unknown, id?: string) => {
+      mounted.push(String(id))
+      return undefined
+    },
+    defaultId: async () => 'standard',
+    diagnostics: async () => [],
+  }
+}
+
+test('draftDefaults resolves the preset, permission and model defaults', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'jing-draft-defaults-'))
+  try {
+    const defaults = new DefaultsStore({ path: join(dir, 'defaults.json') })
+    defaults.setPreset('ptc')
+    defaults.setPermission('danger-full-access')
+    const agents = new FakeRegistry()
+    const runtime = new DshRuntime({
+      agents,
+      defaults,
+      agentPresets: draftPresets([]),
+      agentDefaultModel: {
+        currentSelection: () => ({ provider: 'fake', model: 'fake-model', reasoningEffort: 'high' }),
+        saveSelection: async () => {},
+      },
+    })
+
+    const draft = await runtime.draftDefaults()
+    assert.deepEqual(draft, {
+      presetId: 'ptc',
+      permission: 'danger-full-access',
+      model: { provider: 'fake', model: 'fake-model', reasoningEffort: 'high' },
+    })
+    assert.equal(agents.created.length, 0)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('creating a draft session applies its preset and permission overrides', async () => {
+  const mounted: string[] = []
+  const permissions: string[] = []
+  const agents = new FakeRegistry()
+  const permissionPresets: PermissionPresetsLike = {
+    current: () => 'workspace-write',
+    catalog: () => ({ options: [] }),
+    set: (_session, name) => {
+      permissions.push(name)
+    },
+  }
+  const runtime = new DshRuntime({
+    agents,
+    agentPresets: draftPresets(mounted),
+    permissionPresets,
+  })
+
+  const prepared = await runtime.prepare(undefined, {
+    presetId: 'ptc',
+    permission: 'danger-full-access',
+  })
+  const createOptions = agents.created[0] as {
+    setup?: (agentCtx: unknown, agent: Agent) => Promise<void>
+  }
+  assert.equal(typeof createOptions.setup, 'function')
+  await createOptions.setup?.({}, prepared.agent)
+
+  assert.deepEqual(mounted, ['ptc'])
+  assert.deepEqual(permissions, ['danger-full-access'])
+  await runtime.dispose()
+})
+
+test('releaseCurrent parks unfinished work and disposes an idle session', async () => {
+  const agents = new FakeRegistry()
+  const runtime = new DshRuntime({ agents })
+  await runtime.open('a')
+  await runtime.releaseCurrent({ park: true })
+  assert.equal(runtime.agent, undefined)
+
+  const prepared = await runtime.prepare('a')
+  assert.equal(prepared.parked, true)
+  assert.deepEqual(agents.resumed.map((options) => options.resumeSessionId), ['a'])
+  await runtime.commit(prepared)
+
+  await runtime.releaseCurrent()
+  assert.equal(agents.disposed, 1)
 })

@@ -86,6 +86,28 @@ export interface CommitOptions {
   park?: boolean
 }
 
+/**
+ * Choices a draft session made before it exists. They only apply when the
+ * runtime creates a session; a resumed session keeps its recorded state.
+ */
+export interface NewSessionOverrides {
+  /** Agent preset to compose instead of the configured default. */
+  presetId?: string
+  /** Permission preset to pin instead of jing-tui's default. */
+  permission?: string
+}
+
+/** Values the draft state starts from, resolved from the configured defaults. */
+export interface DraftDefaults {
+  presetId?: string
+  permission?: string
+  model?: {
+    provider: string
+    model: string
+    reasoningEffort?: AgentOptions['reasoningEffort']
+  }
+}
+
 /** One-shot preset degradation the UI should tell the user about. */
 export interface RuntimePresetWarning {
   /** i18n key of the notice. */
@@ -186,8 +208,11 @@ export class DshRuntime {
    * Prepare a session without disturbing the current one. Callers can load
    * the new transcript first and only then commit, so a failed /new or
    * /resume never destroys the live session.
+   *
+   * @param sessionId - resume this session; omitted means create a new one.
+   * @param overrides - draft choices; only used when creating.
    */
-  async prepare(sessionId?: string): Promise<PreparedSession> {
+  async prepare(sessionId?: string, overrides: NewSessionOverrides = {}): Promise<PreparedSession> {
     if (sessionId !== undefined) {
       // Switching to the session that already owns the UI is a no-op: returning
       // a borrowed handle would let commit dispose the live agent underneath it.
@@ -216,7 +241,7 @@ export class DshRuntime {
       return { agent: handle.agent, owned: true, handle }
     }
 
-    const presetId = await this.defaultPresetId()
+    const presetId = overrides.presetId ?? await this.defaultPresetId()
     const setup = this.presetSetup(presetId)
     const handle = await this.agents.create({
       sessionId: `session-${randomUUID()}` as SessionId,
@@ -224,8 +249,43 @@ export class DshRuntime {
       ...(this.agentOptions() === undefined ? {} : { agentOptions: this.agentOptions() }),
       ...(setup === undefined ? {} : { setup }),
     })
-    this.applyDefaultPermission(handle.agent)
+    this.applyPermission(handle.agent, overrides.permission ?? this.defaults?.permission())
     return { agent: handle.agent, owned: true, handle }
+  }
+
+  /**
+   * Resolve the values a draft session starts from. Preset resolution follows
+   * the same "jing-tui default, then deployment default" order as creation;
+   * the other two come straight from the configured defaults.
+   */
+  async draftDefaults(): Promise<DraftDefaults> {
+    const presetId = await this.defaultPresetId()
+    let permission: string | undefined
+    try {
+      permission = this.defaults?.permission()
+    } catch {
+      permission = undefined
+    }
+    let model: DraftDefaults['model']
+    try {
+      const selection = this.agentDefaultModel?.currentSelection()
+      if (selection?.provider !== undefined && selection.model !== undefined) {
+        model = {
+          provider: selection.provider,
+          model: selection.model,
+          ...(selection.reasoningEffort === undefined
+            ? {}
+            : { reasoningEffort: selection.reasoningEffort }),
+        }
+      }
+    } catch {
+      model = undefined
+    }
+    return {
+      ...(presetId === undefined ? {} : { presetId }),
+      ...(permission === undefined ? {} : { permission }),
+      ...(model === undefined ? {} : { model }),
+    }
   }
 
   /**
@@ -233,10 +293,9 @@ export class DshRuntime {
    * sessions keep their recorded permission; failure degrades to the
    * composition default instead of blocking the new session.
    */
-  private applyDefaultPermission(agent: Agent): void {
+  private applyPermission(agent: Agent, wanted: string | undefined): void {
     const service = this.permissionPresets
     const set = service?.set
-    const wanted = this.defaults?.permission()
     if (service === undefined || set === undefined || wanted === undefined) return
     try {
       if (service.current(agent.session) === wanted) return
@@ -356,12 +415,26 @@ export class DshRuntime {
     }
   }
 
-  async closeCurrent(): Promise<void> {
+  /**
+   * Release the current binding without opening a replacement. A session with
+   * unfinished work is parked (so a later prepare can claim it back); an idle
+   * one is disposed. Used when the UI returns to a draft session.
+   */
+  async releaseCurrent(options: CommitOptions = {}): Promise<void> {
     const handle = this.handle
     const owned = this.owned
     this.handle = undefined
     this.owned = false
-    if (handle !== undefined && owned) await handle.dispose()
+    if (handle === undefined || !owned) return
+    if (options.park === true) {
+      this.parked.set(String(handle.agent.id), handle)
+      return
+    }
+    await handle.dispose()
+  }
+
+  async closeCurrent(): Promise<void> {
+    await this.releaseCurrent()
   }
 
   async dispose(): Promise<void> {
