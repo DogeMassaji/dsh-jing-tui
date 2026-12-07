@@ -476,7 +476,6 @@ test('draftDefaults resolves the preset, permission and model defaults', async (
     assert.deepEqual(draft, {
       presetId: 'ptc',
       permission: 'danger-full-access',
-      model: { provider: 'fake', model: 'fake-model', reasoningEffort: 'high' },
     })
     assert.equal(agents.created.length, 0)
   } finally {

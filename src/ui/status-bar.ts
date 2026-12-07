@@ -14,6 +14,8 @@ export interface StatusBarData {
   snapshot?: StatusSnapshot
   /** Reasoning effort of the current model selection. */
   effort?: string
+  /** Model shown before a session exists (draft state), when no snapshot names one. */
+  model?: string
   /** Composed agent preset of the live session. */
   preset?: string
   /** Session title; absent until the session is named. */
@@ -85,8 +87,9 @@ export class StatusBar implements Component {
 
   private modelLine(unknown: string): string {
     const snapshot = this.data.snapshot
+    const model = snapshot?.model ?? this.data.model
     const parts = [
-      snapshot?.model === undefined ? unknown : this.theme.accent(snapshot.model),
+      model === undefined ? unknown : this.theme.accent(model),
     ]
     if (snapshot?.modelPending === true) {
       parts.push(this.theme.warning(this.i18n.t('status.modelPending')))
@@ -153,6 +156,7 @@ function normalizeData(data: StatusBarData): StatusBarData {
     ...(data.permission === undefined ? {} : { permission: sanitizeLine(data.permission) }),
     ...(data.gitBranch === undefined ? {} : { gitBranch: sanitizeLine(data.gitBranch) }),
     ...(data.effort === undefined ? {} : { effort: sanitizeLine(data.effort) }),
+    ...(data.model === undefined ? {} : { model: sanitizeLine(data.model) }),
     ...(data.preset === undefined ? {} : { preset: sanitizeLine(data.preset) }),
     ...(data.sessionName === undefined ? {} : { sessionName: sanitizeLine(data.sessionName) }),
     ...(data.snapshot === undefined

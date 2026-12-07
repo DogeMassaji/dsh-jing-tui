@@ -137,6 +137,7 @@ export const en = {
   'error.session': 'Could not open session: {reason}',
   'error.interrupt': 'Could not interrupt the current turn: {reason}',
   'error.submit': 'Could not submit: {reason}',
+  'error.create': 'Could not create the session: {reason}',
   'error.agent': 'Agent error: {reason}',
   'error.render': 'Render error: {reason}',
   'error.sessionTitle': 'Session titles are unavailable; rename is disabled.',

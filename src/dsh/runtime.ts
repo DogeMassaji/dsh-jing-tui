@@ -101,11 +101,6 @@ export interface NewSessionOverrides {
 export interface DraftDefaults {
   presetId?: string
   permission?: string
-  model?: {
-    provider: string
-    model: string
-    reasoningEffort?: AgentOptions['reasoningEffort']
-  }
 }
 
 /** One-shot preset degradation the UI should tell the user about. */
@@ -266,25 +261,9 @@ export class DshRuntime {
     } catch {
       permission = undefined
     }
-    let model: DraftDefaults['model']
-    try {
-      const selection = this.agentDefaultModel?.currentSelection()
-      if (selection?.provider !== undefined && selection.model !== undefined) {
-        model = {
-          provider: selection.provider,
-          model: selection.model,
-          ...(selection.reasoningEffort === undefined
-            ? {}
-            : { reasoningEffort: selection.reasoningEffort }),
-        }
-      }
-    } catch {
-      model = undefined
-    }
     return {
       ...(presetId === undefined ? {} : { presetId }),
       ...(permission === undefined ? {} : { permission }),
-      ...(model === undefined ? {} : { model }),
     }
   }
 
