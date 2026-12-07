@@ -1,0 +1,252 @@
+import assert from 'node:assert/strict'
+import { spawn, spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import { zstdCompressSync } from 'node:zlib'
+import {
+  emptinessOf,
+  findEmptySessions,
+  probeWriterLock,
+  readSessionLog,
+  removeEmptySessions,
+  SESSION_LOCK,
+  SESSION_LOG_PLAIN,
+  SESSION_LOG_ZSTD,
+  type PruneCandidate,
+} from '../src/dsh/session-prune.js'
+
+interface SessionSpec {
+  cwd?: string
+  origin?: 'subagent'
+  events?: readonly string[]
+  plain?: boolean
+  headerId?: string
+  extraFile?: string
+  malformed?: boolean
+}
+
+function writeSession(
+  root: string,
+  workspace: string,
+  id: string,
+  spec: SessionSpec = {},
+): string {
+  const dir = join(root, workspace, id)
+  mkdirSync(dir, { recursive: true })
+  const header = {
+    type: 'session',
+    version: 4,
+    id: spec.headerId ?? id,
+    createdAt: 1_700_000_000_000,
+    cwd: spec.cwd ?? '/tmp/project',
+    ...(spec.origin === undefined ? {} : { origin: spec.origin }),
+  }
+  const events = (spec.events ?? []).map((type, index) => ({ type, seq: index, time: 1, data: {} }))
+  const body = [JSON.stringify(header), ...events.map((event) => JSON.stringify(event))].join('\n') + '\n'
+  if (spec.malformed === true) {
+    writeFileSync(join(dir, SESSION_LOG_PLAIN), 'not json\n')
+  } else {
+    const name = spec.plain === true ? SESSION_LOG_PLAIN : SESSION_LOG_ZSTD
+    writeFileSync(join(dir, name), spec.plain === true ? body : zstdCompressSync(Buffer.from(body)))
+  }
+  writeFileSync(join(dir, SESSION_LOCK), '')
+  if (spec.extraFile !== undefined) writeFileSync(join(dir, spec.extraFile), 'x')
+  return dir
+}
+
+function tempRoot(): string {
+  return mkdtempSync(join(tmpdir(), 'jing-prune-'))
+}
+
+test('the emptiness predicate keeps anything with a message, turn or title', () => {
+  assert.equal(emptinessOf([]), undefined)
+  assert.equal(emptinessOf(['permission/preset', 'sandbox/mode', 'approval/policy']), undefined)
+  assert.equal(emptinessOf(['agent-preset/selected']), undefined)
+  assert.equal(emptinessOf(['session/title']), 'named')
+  assert.equal(emptinessOf(['user/message']), 'has-messages')
+  assert.equal(emptinessOf(['assistant/message']), 'has-messages')
+  assert.equal(emptinessOf(['turn/start']), 'has-turns')
+  assert.equal(emptinessOf(['tool/call']), 'has-events')
+  assert.equal(emptinessOf(['goal/change']), 'has-events')
+})
+
+test('the default reader parses both compressed and plain artifacts', async () => {
+  const root = tempRoot()
+  try {
+    const zstdDir = writeSession(root, 'ws', 'zstd-session', { events: ['permission/preset'] })
+    const plainDir = writeSession(root, 'ws', 'plain-session', { plain: true, events: ['turn/start'] })
+
+    const zstd = await readSessionLog(join(zstdDir, SESSION_LOG_ZSTD))
+    assert.equal(zstd.header.id, 'zstd-session')
+    assert.deepEqual(zstd.eventTypes, ['permission/preset'])
+    assert.equal(zstd.header.cwd, '/tmp/project')
+
+    const plain = await readSessionLog(join(plainDir, SESSION_LOG_PLAIN))
+    assert.equal(plain.header.id, 'plain-session')
+    assert.deepEqual(plain.eventTypes, ['turn/start'])
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('a malformed log is reported as unreadable instead of throwing the scan', async () => {
+  const root = tempRoot()
+  try {
+    writeSession(root, 'ws', 'broken', { malformed: true })
+    const result = await findEmptySessions({
+      root,
+      cwd: '/tmp/project',
+      probeLock: async () => false,
+    })
+    assert.deepEqual(result.candidates, [])
+    assert.deepEqual(result.skipped.map((skip) => skip.reason), ['unreadable'])
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('scan keeps only zero-turn unnamed sessions in the requested workspace', async () => {
+  const root = tempRoot()
+  const lockedIds = new Set(['locked-session'])
+  const unknownIds = new Set(['unknown-session'])
+  try {
+    writeSession(root, 'ws', 'empty-session', { events: ['permission/preset', 'sandbox/mode', 'approval/policy'] })
+    writeSession(root, 'ws', 'empty-plain-session', { plain: true })
+    writeSession(root, 'ws', 'named-session', { events: ['permission/preset', 'session/title'] })
+    writeSession(root, 'ws', 'messaged-session', { events: ['user/message'] })
+    writeSession(root, 'ws', 'turn-session', { events: ['turn/start'] })
+    writeSession(root, 'ws', 'subagent-session', { origin: 'subagent' })
+    writeSession(root, 'ws', 'other-cwd', { cwd: '/tmp/elsewhere' })
+    writeSession(root, 'ws', 'id-mismatch', { headerId: 'different-id' })
+    writeSession(root, 'ws', 'extra-files', { extraFile: 'notes.txt' })
+    writeSession(root, 'ws', 'locked-session')
+    writeSession(root, 'ws', 'unknown-session')
+    mkdirSync(join(root, 'ws', 'no-log'), { recursive: true })
+    writeFileSync(join(root, 'ws', 'no-log', SESSION_LOCK), '')
+
+    const result = await findEmptySessions({
+      root,
+      cwd: '/tmp/project',
+      probeLock: async (lockPath) => {
+        if (lockPath.includes('/locked-session/')) return true
+        if (lockPath.includes('/unknown-session/')) return undefined
+        return false
+      },
+    })
+
+    assert.deepEqual(
+      result.candidates.map((candidate) => candidate.id).sort(),
+      ['empty-plain-session', 'empty-session'],
+    )
+    const byId = new Map(result.skipped.map((skip) => [skip.id, skip.reason]))
+    assert.equal(byId.get('named-session'), 'named')
+    assert.equal(byId.get('messaged-session'), 'has-messages')
+    assert.equal(byId.get('turn-session'), 'has-turns')
+    assert.equal(byId.get('subagent-session'), 'subagent')
+    assert.equal(byId.get('other-cwd'), 'cwd-mismatch')
+    assert.equal(byId.get('id-mismatch'), 'id-mismatch')
+    assert.equal(byId.get('extra-files'), 'extra-files')
+    assert.equal(byId.get('no-log'), 'no-log')
+    assert.equal(byId.get('locked-session'), 'locked')
+    assert.equal(byId.get('unknown-session'), 'lock-unknown')
+    assert.ok(lockedIds.has('locked-session'))
+    assert.ok(unknownIds.has('unknown-session'))
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('--all scans every workspace while the cwd filter scopes the corpus', async () => {
+  const root = tempRoot()
+  try {
+    writeSession(root, 'ws-a', 'in-a', { cwd: '/tmp/project' })
+    writeSession(root, 'ws-b', 'in-b', { cwd: '/tmp/other' })
+
+    const scoped = await findEmptySessions({ root, cwd: '/tmp/project', probeLock: async () => false })
+    assert.deepEqual(scoped.candidates.map((candidate) => candidate.id), ['in-a'])
+
+    const all = await findEmptySessions({ root, all: true, probeLock: async () => false })
+    assert.deepEqual(all.candidates.map((candidate) => candidate.id).sort(), ['in-a', 'in-b'])
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('removal re-validates the log, the lock and the path before deleting', async () => {
+  const root = tempRoot()
+  const outsideRoot = tempRoot()
+  try {
+    const emptyDir = writeSession(root, 'ws', 'empty-session')
+    const namedDir = writeSession(root, 'ws', 'named-session', { events: ['session/title'] })
+    const lockedDir = writeSession(root, 'ws', 'locked-session')
+    const outside = writeSession(outsideRoot, 'ws', 'outside-session')
+
+    const candidates: PruneCandidate[] = [
+      { id: 'empty-session', dir: emptyDir, workspace: 'ws', bytes: 1 },
+      { id: 'named-session', dir: namedDir, workspace: 'ws', bytes: 1 },
+      { id: 'locked-session', dir: lockedDir, workspace: 'ws', bytes: 1 },
+      { id: 'outside-session', dir: outside, workspace: 'ws', bytes: 1 },
+    ]
+
+    const result = await removeEmptySessions(candidates, {
+      root,
+      // true means held: only the locked fixture reports an owner.
+      probeLock: async (lockPath) => lockPath.includes('/locked-session/'),
+    })
+
+    assert.deepEqual(result.removed, [emptyDir])
+    assert.equal(existsSync(emptyDir), false)
+    assert.equal(existsSync(namedDir), true)
+    assert.equal(existsSync(lockedDir), true)
+    assert.equal(existsSync(outside), true)
+    const reasons = new Map(result.skipped.map((skip) => [skip.id, skip.reason]))
+    assert.equal(reasons.get('named-session'), 'named')
+    assert.equal(reasons.get('locked-session'), 'locked')
+    assert.equal(reasons.get('outside-session'), 'outside-root')
+  } finally {
+    rmSync(outsideRoot, { recursive: true, force: true })
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('an unknown lock state refuses deletion instead of guessing', async () => {
+  const root = tempRoot()
+  try {
+    const dir = writeSession(root, 'ws', 'empty-session')
+    const result = await removeEmptySessions(
+      [{ id: 'empty-session', dir, workspace: 'ws', bytes: 1 }],
+      { root, probeLock: async () => undefined },
+    )
+    assert.deepEqual(result.removed, [])
+    assert.equal(result.skipped[0]?.reason, 'lock-unknown')
+    assert.equal(existsSync(dir), true)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('the POSIX probe sees a real flock holder', async (t) => {
+  if (process.platform === 'win32') return t.skip('POSIX only')
+  const version = spawnSync('flock', ['--version'], { stdio: 'ignore' })
+  if (version.error !== undefined) return t.skip('flock(1) is unavailable')
+
+  const root = tempRoot()
+  try {
+    const dir = writeSession(root, 'ws', 'held-session')
+    const lockPath = join(dir, SESSION_LOCK)
+    assert.equal(await probeWriterLock(lockPath), false)
+
+    const child = spawn('flock', ['-x', lockPath, 'sleep', '2'], { stdio: 'ignore' })
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      assert.equal(await probeWriterLock(lockPath), true)
+    } finally {
+      child.kill()
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
