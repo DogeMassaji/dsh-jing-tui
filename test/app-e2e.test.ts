@@ -864,12 +864,9 @@ test('the startup banner adds no session events and observes the same live cut',
       onExit: () => {},
     })
 
-    await app.start()
-    // Enter the live surface, then drop the seed so only history remains.
-    terminal.input('seed')
-    terminal.input('\r')
-    for (let step = 0; step < 4; step += 1) await tick()
-    if (registry.agent !== undefined) registry.agent.followups.length = 0
+    // Resume instead of seeding a message: the startup path must not send
+    // anything, so `followups === 0` below stays an honest assertion.
+    await app.start('session-test')
     tui.renderNow(true)
     const screen = stripTerminalSequences(tui.getScreenLines().join('\n'))
     const followups = registry.agent?.followups.length ?? -1
