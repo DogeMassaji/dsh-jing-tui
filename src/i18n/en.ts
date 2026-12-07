@@ -81,6 +81,7 @@ export const en = {
   'command.help.body': '/new start a session · /resume resume a session · /model choose model · /permission choose permission · /preset switch agent preset · /rename <title> rename · /compact compact · /help commands · /quit exit',
   'command.unknown': 'Unknown command: /{name}',
   'command.failed': 'Command failed: {reason}',
+  'command.needSession': 'This command needs a session; send a message first.',
 
   'command.preset.description': 'Choose or switch the agent preset',
   'command.preset.unknownName': 'unnamed preset',
@@ -95,6 +96,7 @@ export const en = {
   'command.preset.unavailable': 'Agent presets are unavailable in this composition.',
   'command.preset.unavailableReason': 'Agent presets are unavailable: {reason}',
   'command.preset.failed': 'Could not switch agent preset: {reason}',
+  'command.preset.broken': 'Preset "{id}" cannot be used: {reason}',
 
   'command.permission.description': 'Choose the permission preset',
   'command.permission.hint': '<preset id>',

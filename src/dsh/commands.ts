@@ -60,8 +60,23 @@ export interface CommandHost {
   output(text: string): void
 }
 
+/**
+ * The draft session's mutable choices. The App owns the draft; the command
+ * controller only reads and rewrites it until the first message materializes
+ * a real DSH session.
+ */
+export interface DraftCommandState {
+  preset(): string | undefined
+  setPreset(id: string): void
+  permission(): string | undefined
+  setPermission(name: string): void
+}
+
 export interface CommandControllerOptions {
-  agent: Agent
+  /** Live agent; omitted while the UI sits in a draft session. */
+  agent?: Agent
+  /** Draft choices, present exactly when `agent` is omitted. */
+  draft?: DraftCommandState
   commands?: CommandRuntime
   presets?: AgentPresetsLike
   permissions?: PermissionPresetsLike
@@ -87,7 +102,8 @@ export function parseSlashCommand(line: string): ParsedSlashCommand | undefined 
 }
 
 export class CommandController {
-  private readonly agent: Agent
+  private readonly agent: Agent | undefined
+  private readonly draft: DraftCommandState | undefined
   private readonly commands: CommandRuntime | undefined
   private readonly presets: AgentPresetsLike | undefined
   private readonly permissions: PermissionPresetsLike | undefined
@@ -98,6 +114,7 @@ export class CommandController {
 
   constructor(options: CommandControllerOptions) {
     this.agent = options.agent
+    this.draft = options.draft
     this.commands = options.commands
     this.presets = options.presets
     this.permissions = options.permissions
@@ -242,10 +259,14 @@ export class CommandController {
     }
 
     let current: string | undefined
-    try {
-      current = presets.composedPreset?.(this.agent.ctx)
-    } catch {
-      current = undefined
+    if (this.draft !== undefined) {
+      current = this.draft.preset()
+    } else if (this.agent !== undefined) {
+      try {
+        current = presets.composedPreset?.(this.agent.ctx)
+      } catch {
+        current = undefined
+      }
     }
 
     // Presets only compose before the first turn; keep the roster visible but
@@ -305,8 +326,21 @@ export class CommandController {
       return
     }
 
+    if (this.draft !== undefined) {
+      const row = rows.find((candidate) => candidate.id === requested)
+      if (row?.broken !== undefined) {
+        this.host.notice('warn', 'command.preset.broken', { id: requested, reason: row.broken })
+        return
+      }
+      this.draft.setPreset(requested)
+      this.host.notice('info', 'command.preset.selected', { id: requested })
+      return
+    }
+
+    const agent = this.agent
+    if (agent === undefined) return
     try {
-      const selected = await presets.select(this.agent, requested)
+      const selected = await presets.select(agent, requested)
       this.host.notice('info', 'command.preset.selected', { id: selected || requested })
     } catch (error) {
       const code = errorCode(error)
@@ -356,10 +390,14 @@ export class CommandController {
     }
 
     let current: string | undefined
-    try {
-      current = permissions.current(this.agent.session)
-    } catch {
-      current = undefined
+    if (this.draft !== undefined) {
+      current = this.draft.permission()
+    } else if (this.agent !== undefined) {
+      try {
+        current = permissions.current(this.agent.session)
+      } catch {
+        current = undefined
+      }
     }
 
     const configuredDefault = this.defaults?.permission() ?? DEFAULT_PERMISSION_PRESET
@@ -414,11 +452,17 @@ export class CommandController {
   }
 
   private applyPermission(permissions: PermissionPresetsLike, name: string): void {
+    if (this.draft !== undefined) {
+      this.draft.setPermission(name)
+      this.host.notice('info', 'command.permission.selected', { name })
+      return
+    }
     const set = permissions.set
-    if (set === undefined) return
+    const agent = this.agent
+    if (set === undefined || agent === undefined) return
     try {
       // Call on the service instance: a host service's `set` may rely on `this`.
-      set.call(permissions, this.agent.session, name)
+      set.call(permissions, agent.session, name)
       this.host.notice('info', 'command.permission.selected', { name })
     } catch (error) {
       this.host.notice('error', 'command.permission.failed', { reason: errorMessage(error) })
@@ -428,16 +472,23 @@ export class CommandController {
   private async executeRemote(line: string, signal: AbortSignal): Promise<void> {
     const parsed = parseSlashCommand(line)
     if (parsed === undefined) return
+    if (this.draft !== undefined) {
+      // Remote commands need a live DSH session; the draft has none yet.
+      this.host.notice('warn', 'command.needSession')
+      return
+    }
     if (this.commands === undefined) {
       this.host.notice('warn', 'error.noCommands')
       return
     }
+    const agent = this.agent
+    if (agent === undefined) return
     if (!this.remoteDescriptors().some((descriptor) => descriptor.name === parsed.name)) {
       this.host.notice('warn', 'command.unknown', { name: parsed.name })
       return
     }
     try {
-      const execution = await this.commands.execute(this.agent, line, [], signal)
+      const execution = await this.commands.execute(agent, line, [], signal)
       if (execution === undefined) {
         this.host.notice('warn', 'command.unknown', { name: parsed.name })
         return
@@ -453,7 +504,7 @@ export class CommandController {
   }
 
   private remoteDescriptors(): readonly CommandDescriptor[] {
-    if (this.commands === undefined) return []
+    if (this.commands === undefined || this.agent === undefined) return []
     try {
       return this.commands.list(this.agent)
     } catch {
