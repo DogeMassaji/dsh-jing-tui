@@ -25,8 +25,11 @@ const tick = (ms = 20): Promise<void> => new Promise((resolve) => setTimeout(res
 class Registry implements AgentRegistryLike {
   readonly created: Array<{ setup?: (agentCtx: unknown, agent: Agent) => Promise<void> }> = []
   readonly resumed: string[] = []
+  readonly disposed: string[] = []
   agents: FakeAgent[] = []
   failCreate: Error | undefined
+  /** Held open to test a quit racing session creation. */
+  deferNext: Promise<void> | undefined
 
   get latest(): FakeAgent | undefined {
     return this.agents.at(-1)
@@ -41,11 +44,21 @@ class Registry implements AgentRegistryLike {
       this.failCreate = undefined
       throw error
     }
+    if (this.deferNext !== undefined) {
+      const gate = this.deferNext
+      this.deferNext = undefined
+      await gate
+    }
     const agent = new FakeAgent(String(options.sessionId))
     this.agents.push(agent)
     this.created.push(options)
     await options.setup?.(agent.ctx, agent.asAgent())
-    return { agent: agent.asAgent(), dispose: async () => {} }
+    return {
+      agent: agent.asAgent(),
+      dispose: async () => {
+        this.disposed.push(agent.id)
+      },
+    }
   }
 
   async resume(options: { resumeSessionId: string }): Promise<AgentHandle> {
@@ -349,6 +362,29 @@ test('an explicit sessionId still resumes instead of entering the draft', async 
   try {
     assert.deepEqual(h.registry.resumed, ['saved-session'])
     assert.equal(h.registry.created.length, 0)
+  } finally {
+    h.dispose()
+  }
+})
+
+test('a quit during session creation releases the handle without sending', async () => {
+  const h = await harness()
+  try {
+    let release!: () => void
+    h.registry.deferNext = new Promise<void>((resolve) => {
+      release = resolve
+    })
+
+    h.terminal.input('hello')
+    h.terminal.input('\r')
+    await tick(10)
+    await h.app.quit(0)
+    release()
+    await tick(40)
+
+    assert.equal(h.registry.agents.length, 1)
+    assert.deepEqual(h.registry.disposed, [h.registry.agents[0]?.id])
+    assert.equal(h.registry.agents[0]?.followups.length ?? 0, 0)
   } finally {
     h.dispose()
   }

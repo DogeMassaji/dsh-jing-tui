@@ -142,6 +142,8 @@ export class App {
   private lastTitle: string | undefined
   /** Null until the first message (or `/rename`) creates a real session. */
   private sessionDraft: SessionDraft | undefined
+  /** True while a draft is becoming a session; a quit must not be raced. */
+  private materializing = false
 
   constructor(options: AppOptions) {
     this.options = options
@@ -358,6 +360,11 @@ export class App {
       ...(options.draft?.presetId === undefined ? {} : { presetId: options.draft.presetId }),
       ...(options.draft?.permission === undefined ? {} : { permission: options.draft.permission }),
     })
+    if (this.quitting) {
+      // A quit during creation must not leave an owned handle behind.
+      await this.options.runtime.rollback(prepared)
+      throw new Error('TUI is quitting')
+    }
     let adapter: SessionAdapter | undefined
     let approvalBroker: ApprovalBroker | undefined
     let questionBroker: QuestionBroker | undefined
@@ -411,6 +418,7 @@ export class App {
         },
       })
       await created.load()
+      if (this.quitting) throw new Error('TUI is quitting')
 
       const previousAdapter = this.adapter
       // A session that still has work keeps running after the switch; one that
@@ -421,6 +429,17 @@ export class App {
         && this.options.runtime.shouldParkCurrent()
       await this.options.runtime.commit(prepared, { park: parkPrevious })
       committed = true
+      if (this.quitting) {
+        // The commit won the race: release the freshly bound handle, then let
+        // the quit path stop the UI without ever sending the first message.
+        try {
+          await created.shutdown()
+        } catch {
+          // Teardown is best effort; the handle release below still runs.
+        }
+        await this.options.runtime.closeCurrent().catch(() => {})
+        throw new Error('TUI is quitting')
+      }
       const previousApproval = this.approvalBroker
       const previousQuestion = this.questionBroker
       this.stopStatusTimer()
@@ -532,10 +551,16 @@ export class App {
   private async materializeDraft(title?: string): Promise<void> {
     const draft = this.sessionDraft
     if (draft === undefined) throw new Error('No draft session')
-    await this.openSession(undefined, {
-      draft,
-      ...(title === undefined ? {} : { title }),
-    })
+    if (this.materializing) throw new Error('TUI is busy')
+    this.materializing = true
+    try {
+      await this.openSession(undefined, {
+        draft,
+        ...(title === undefined ? {} : { title }),
+      })
+    } finally {
+      this.materializing = false
+    }
   }
 
   /** Write the title before the adapter folds its first cut. */
@@ -647,6 +672,7 @@ export class App {
         throw new SessionCreateError(errorMessage(error))
       }
     }
+    if (this.quitting) return
     const adapter = this.adapter
     if (adapter === undefined) throw new Error('No live session')
     adapter.send(text)
