@@ -103,9 +103,18 @@ export async function loadWorkspaceBoard(options: WorkspaceBoardOptions): Promis
     currentWorkspaceId = undefined
   }
 
+  const byCwd = new Map<string, SessionRecord[]>()
+  for (const record of records) {
+    const path = record.header.cwd
+    if (path === undefined || path === '') continue
+    const group = byCwd.get(path)
+    if (group === undefined) byCwd.set(path, [record])
+    else group.push(record)
+  }
   const context: JoinContext = {
     records,
     byId,
+    byCwd,
     cache: options.cache,
     currentSessionId,
     archived,
@@ -151,6 +160,7 @@ export async function loadWorkspaceBoard(options: WorkspaceBoardOptions): Promis
 interface JoinContext {
   records: readonly SessionRecord[]
   byId: ReadonlyMap<string, SessionRecord>
+  byCwd: ReadonlyMap<string, readonly SessionRecord[]>
   cache?: SessionProjectionCacheLike
   currentSessionId?: string
   archived: ReadonlySet<string>
@@ -168,15 +178,16 @@ function joinWorkspaceSessions(
   context: JoinContext,
 ): readonly WorkspaceSessionRow[] {
   const members = new Set<string>(entity.sessionIds.map(String))
-  for (const record of context.records) {
+  for (const record of context.byCwd.get(entity.path) ?? []) {
     if (record.header.origin === 'subagent') continue
-    if (record.header.cwd !== entity.path) continue
     members.add(String(record.header.id))
   }
   const ordered: string[] = []
   const seen = new Set<string>()
   const push = (id: string): void => {
-    if (!members.has(id) || seen.has(id) || !context.byId.has(id)) return
+    const record = context.byId.get(id)
+    if (record === undefined || record.header.origin === 'subagent') return
+    if (!members.has(id) || seen.has(id)) return
     seen.add(id)
     ordered.push(id)
   }

@@ -117,6 +117,21 @@ test('the board orders pinned, then recorded, then cwd-matched sessions', async 
   assert.deepEqual(rows.map((row) => row.current), [false, false, true, false])
 })
 
+test('subagent sessions never join a workspace pane', async () => {
+  const project = entity('w1', '/a', 'Project A', ['s1', 'sub'])
+  const board = await loadWorkspaceBoard({
+    registry: registry([project], { current: new Map([['/a', project]]) }),
+    query: query([
+      record(header('s1', '/a', 1)),
+      record(header('sub', '/a', 2, 'subagent')),
+    ]),
+    currentSessionId: 's1',
+    currentCwd: '/a',
+  })
+  assert.deepEqual(board.sessions.get('id:w1')?.map((row) => row.id), ['s1'])
+  assert.equal(board.workspaces[0]?.sessionCount, 1)
+})
+
 test('the live session is kept visible even when it is not indexed yet', async () => {
   const project = entity('w1', '/a', 'Project A', [])
   const board = await loadWorkspaceBoard({
