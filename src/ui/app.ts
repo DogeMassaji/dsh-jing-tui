@@ -25,6 +25,7 @@ import { workspaceLabel, SessionBrowser, type SessionRow } from '../dsh/session-
 import { FileCompletionProvider } from '../dsh/file-completion.js'
 import { ModelCatalog, applyModelSelection, currentSelection } from '../dsh/model-catalog.js'
 import type { ModelChoice, ModelSelectionChoice } from '../dsh/model-catalog.js'
+import type { LlmReasoningEffortLike } from '../dsh/services.js'
 import { validateSessionTitle } from '../dsh/session-title.js'
 import type { I18n } from '../i18n/index.js'
 import { SlashCommandProvider, TuiAutocompleteProvider } from './autocomplete.js'
@@ -1162,8 +1163,86 @@ export class App {
   /** `/provider`: provider → models of that provider → effort. */
   private async showProvider(): Promise<void> {}
 
-  /** `/effort`: change the current model's reasoning effort. */
-  private async showEffort(): Promise<void> {}
+  /** `/effort`: change the current model's reasoning effort and persist it. */
+  private async showEffort(): Promise<void> {
+    const llm = this.options.runtime.llm
+    if (llm === undefined) {
+      this.pushNotice('warn', 'error.modelCatalog')
+      return
+    }
+    const selection = this.currentModelSelection()
+    if (selection === undefined) {
+      this.pushNotice('warn', 'command.effort.noModel')
+      return
+    }
+    let info: Awaited<ReturnType<typeof llm.resolveModelInfo>>
+    try {
+      info = await llm.resolveModelInfo(selection.provider, selection.model)
+    } catch {
+      this.pushNotice('warn', 'error.modelCatalog')
+      return
+    }
+    const efforts = info.reasoning?.efforts ?? []
+    if (efforts.length === 0) {
+      this.pushNotice('info', 'modal.effort.empty')
+      return
+    }
+    const current = selection.reasoningEffort ?? info.reasoning?.defaultEffort
+    const selected = await this.choose({
+      title: this.i18n.t('modal.effort.title'),
+      hint: this.i18n.t('modal.effort.hint'),
+      items: efforts.map((effort) => ({
+        id: effort.id,
+        label: effort.name === effort.id ? effort.id : `${effort.id} — ${effort.name}`,
+        ...(effort.description === undefined ? {} : { description: effort.description }),
+        ...(effort.id === current ? { active: true } : {}),
+      })),
+    })
+    if (selected === undefined) return
+    const effort = efforts.find((candidate) => candidate.id === selected)
+    if (effort === undefined) return
+    this.applyEffort(selection, effort)
+  }
+
+  /** Apply an effort-only change in-session and persist it as the global setting. */
+  private applyEffort(selection: ModelSelectionChoice, effort: LlmReasoningEffortLike): void {
+    const next: ModelSelectionChoice = {
+      provider: selection.provider,
+      model: selection.model,
+      reasoningEffort: effort.id,
+    }
+    try {
+      const adapter = this.adapter
+      if (adapter !== undefined) applyModelSelection(adapter.agent, next)
+      else if (this.sessionDraft !== undefined) this.sessionDraft.model = next
+      else {
+        this.pushNotice('warn', 'command.effort.noModel')
+        return
+      }
+      this.resolveEffectiveEffort()
+      this.refreshStatus()
+      this.tui.requestRender()
+    } catch (error) {
+      this.pushNotice('error', 'command.effort.failed', { reason: errorMessage(error) })
+      return
+    }
+    const defaults = this.options.runtime.agentDefaultModel
+    if (defaults === undefined) return
+    void defaults.saveSelection({
+      provider: next.provider,
+      model: next.model,
+      reasoningEffort: next.reasoningEffort as never,
+    }).catch((error: unknown) => {
+      this.pushNotice('warn', 'modal.model.saveFailed', { reason: errorMessage(error) })
+    })
+  }
+
+  /** Route the effort picker: the live session's route, else its draft or default. */
+  private currentModelSelection(): ModelSelectionChoice | undefined {
+    const agent = this.adapter?.agent
+    if (agent !== undefined) return currentSelection(agent) ?? this.defaultModelSelection()
+    return this.currentDraftSelection()
+  }
 
   /** Ctrl+T / Ctrl+O also persist: the keyboard toggle and `/settings` share one store. */
   private persistViewSetting(key: 'thinkingView' | 'toolsView', expanded: boolean): void {

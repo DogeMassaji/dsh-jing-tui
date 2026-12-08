@@ -183,6 +183,13 @@ export const en = {
   'modal.model.saveFailed': 'Could not save the default model: {reason}',
   'modal.model.selected': 'Model: {model}',
 
+  'modal.effort.title': 'Reasoning effort',
+  'modal.effort.hint': '↑/↓ select · Enter apply · Esc cancel',
+  'modal.effort.empty': 'This model has no reasoning efforts.',
+
+  'modal.provider.title': 'Provider',
+  'modal.provider.hint': '↑/↓ provider · Enter choose model · Esc cancel',
+
   'command.rename.description': 'Rename the current session',
   'command.rename.hint': '<new title>',
   'command.preset.hint': '<preset id>',
