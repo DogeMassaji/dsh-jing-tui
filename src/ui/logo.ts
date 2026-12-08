@@ -1,7 +1,8 @@
 import type { Theme } from './theme.js'
 
 /**
- * The hand-drawn 16x16 `Jing-logo.png`, cropped to its 13x6 bounding box.
+ * The hand-drawn 16x16 source (`docs/assets/Jing-logo.png`), cropped to its
+ * 13x6 bounding box.
  * `B` is the blue stroke, `Y` the yellow accents and `.` the source's black
  * background, which is deliberately left transparent so the terminal
  * background shows through.
