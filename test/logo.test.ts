@@ -10,9 +10,9 @@ const plainTheme = createTheme('256color', false)
 const plain = (lines: readonly string[]): string[] => lines.map((line) => stripTerminalSequences(line))
 
 const COMPACT = [
-  '  ▀█▀▀  ▄▄  ▄▄',
-  '   █ █ █ █ █ █',
-  '▀▄▄▀     ▄▄▄▄▀',
+  ' ▀█▀▀▀ ▄▄  ▄▄',
+  '  █ █ █ █ █ █',
+  '▄▄▀      ▄▄▄▀',
 ]
 
 /** A theme stub that makes the two logo colours visible in assertions. */
@@ -21,10 +21,10 @@ const markedTheme = {
   warning: (value: string) => `<y>${value}</y>`,
 } as unknown as Theme
 
-test('folds the source art to a fixed 14x3 compact mark', () => {
+test('folds the source art to a fixed 13x3 compact mark', () => {
   const lines = renderJingLogo(80, plainTheme)
   assert.equal(lines.length, LOGO_HEIGHT)
-  assert.equal(LOGO_WIDTH, 14)
+  assert.equal(LOGO_WIDTH, 13)
   assert.deepEqual(lines, COMPACT)
   for (const line of lines) assert.equal(visibleWidth(line), LOGO_WIDTH)
 })
@@ -32,13 +32,13 @@ test('folds the source art to a fixed 14x3 compact mark', () => {
 test('paints blue with accent and yellow with warning', () => {
   const marked = renderJingLogo(80, markedTheme)
   assert.deepEqual(marked, [
-    '  <b>▀</b><b>█</b><b>▀</b><b>▀</b>  <b>▄</b><b>▄</b>  <b>▄</b><b>▄</b>',
-    '   <b>█</b> <y>█</y> <y>█</y> <b>█</b> <b>█</b> <b>█</b>',
-    '<b>▀</b><b>▄</b><b>▄</b><b>▀</b>     <b>▄</b><b>▄</b><b>▄</b><b>▄</b><b>▀</b>',
+    ' <b>▀</b><b>█</b><b>▀</b><b>▀</b><b>▀</b> <b>▄</b><b>▄</b>  <b>▄</b><b>▄</b>',
+    '  <b>█</b> <y>█</y> <y>█</y> <b>█</b> <b>█</b> <b>█</b>',
+    '<b>▄</b><b>▄</b><b>▀</b>      <b>▄</b><b>▄</b><b>▄</b><b>▀</b>',
   ])
   const joined = marked.join('')
   assert.equal((joined.match(/<y>/gu) ?? []).length, 2, 'exactly the two yellow accents')
-  assert.equal((joined.match(/<b>/gu) ?? []).length, 21)
+  assert.equal((joined.match(/<b>/gu) ?? []).length, 20)
 })
 
 test('disappears when the content column cannot hold the mark', () => {

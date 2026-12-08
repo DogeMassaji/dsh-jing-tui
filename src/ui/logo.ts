@@ -1,28 +1,28 @@
 import type { Theme } from './theme.js'
 
 /**
- * The hand-drawn 16x16 `Jing-logo.png`, cropped to its 14x6 bounding box.
+ * The hand-drawn 16x16 `Jing-logo.png`, cropped to its 13x6 bounding box.
  * `B` is the blue stroke, `Y` the yellow accents and `.` the source's black
  * background, which is deliberately left transparent so the terminal
  * background shows through.
  *
  * The mark is always drawn compact: one cell per pixel column, two pixel rows
- * folded into one cell with `▀`/`▄`/`█` (14x3). The fold keeps the source
+ * folded into one cell with `▀`/`▄`/`█` (13x3). The fold keeps the source
  * pixels square, so the mark is half the scale without changing its shape.
  * Colours come from the theme, so the mark follows the active palette instead
  * of hard-coding the PNG's RGB values.
  */
 const ART: readonly string[] = [
-  '..BBBB........',
-  '...B....BB..BB',
-  '...B.Y.Y.B.B.B',
-  '...B.Y.Y.B.B.B',
-  'B..B.........B',
-  '.BB......BBBB.',
+  '.BBBBB.......',
+  '..B....BB..BB',
+  '..B.Y.Y.B.B.B',
+  '..B.Y.Y.B.B.B',
+  '..B.........B',
+  'BB.......BBB.',
 ]
 
 /** Columns the mark needs: one column per source pixel. */
-export const LOGO_WIDTH = 14
+export const LOGO_WIDTH = 13
 /** Rows the mark needs: two source rows per cell. */
 export const LOGO_HEIGHT = 3
 
