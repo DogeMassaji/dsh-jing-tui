@@ -1341,9 +1341,10 @@ export class App {
       theme: this.theme,
       maxVisible: () => this.dockWindowSize(),
       maxRows: () => this.modalMaxRows(),
-      load: (next) =>
+      load: (next, signal) =>
         loadBackgroundData({
           tab: next,
+          ...(signal === undefined ? {} : { signal }),
           ...(runtime.sessionQuery === undefined ? {} : { query: runtime.sessionQuery }),
           ...(runtime.sessionProjectionCache === undefined
             ? {}

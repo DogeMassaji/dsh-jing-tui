@@ -1704,6 +1704,8 @@ test('/bg lists workspaces, tasks and subagents and reloads each tab', async () 
     sessionRecord('s4', '/tmp/project', 4, 'subagent'),
   ]
   let listings = 0
+  const listingSignals: Array<AbortSignal | undefined> = []
+  const rosterSignals: Array<AbortSignal | undefined> = []
   const teamCalls: string[] = []
   const rosterCalls: string[] = []
   const roster: SubagentDescendantLike[] = [
@@ -1714,8 +1716,9 @@ test('/bg lists workspaces, tasks and subagents and reloads each tab', async () 
     agents: registry,
     sessionQuery: {
       ...fakeQuery(),
-      listSessions: async () => {
+      listSessions: async (signal?: AbortSignal) => {
         listings += 1
+        listingSignals.push(signal)
         return records
       },
     } as unknown as SessionQueryEngine,
@@ -1730,8 +1733,9 @@ test('/bg lists workspaces, tasks and subagents and reloads each tab', async () 
       },
     },
     subagents: {
-      listDescendants: async (root: string) => {
+      listDescendants: async (root: string, signal?: AbortSignal) => {
         rosterCalls.push(root)
+        rosterSignals.push(signal)
         return roster
       },
     },
@@ -1798,6 +1802,9 @@ test('/bg lists workspaces, tasks and subagents and reloads each tab', async () 
   await settle()
   tui.renderNow(true)
   assert.doesNotMatch(screen(), /Background/u)
+  // Closing (and leaving the subagents tab) cancels the in-flight reads.
+  assert.equal(listingSignals.at(-1)?.aborted, true, 'closing aborts the corpus read')
+  assert.equal(rosterSignals.at(-1)?.aborted, true, 'leaving the tab aborts its walk')
 
   // 80×24: the same view stays inside the width and the half-screen budget.
   terminal.resize(80, 24)

@@ -49,8 +49,8 @@ export interface BackgroundModalOptions {
   maxVisible?: number | (() => number)
   /** Total dock rows allowed; hints are cut first so the list keeps a row. */
   maxRows?: () => number
-  /** One tab's read; rejects to report an error only for that tab. */
-  load: (tab: BackgroundTab) => Promise<BackgroundData>
+  /** One tab's read; `signal` aborts on the next tab switch or on close. */
+  load: (tab: BackgroundTab, signal?: AbortSignal) => Promise<BackgroundData>
   /** Called after an async read settles so the dock can repaint. */
   onChange?: () => void
   onCancel: () => void
@@ -75,6 +75,9 @@ export class BackgroundModal implements Component, Focusable {
   private readonly filtered: Row[] = []
   private selected = 0
   private generation = 0
+  /** Controller of the in-flight read; aborted on switch and on close. */
+  private inflight: AbortController | undefined
+  private closed = false
 
   constructor(private readonly options: BackgroundModalOptions) {
     this.tab = options.tab
@@ -103,7 +106,7 @@ export class BackgroundModal implements Component, Focusable {
 
   handleInput(data: string): void {
     if (matchesKey(data, 'escape')) {
-      this.options.onCancel()
+      this.cancel()
       return
     }
     if (matchesKey(data, 'tab')) {
@@ -166,26 +169,41 @@ export class BackgroundModal implements Component, Focusable {
     return Math.max(1, Math.floor(value))
   }
 
-  /** Start one tab read; the generation makes stale responses harmless. */
+  /**
+   * Start one tab read. The generation makes stale responses harmless; the
+   * controller also cancels the previous read (a subagent catalog walk must not
+   * keep running after the user moved on or closed the view).
+   */
   private request(tab: BackgroundTab): void {
     const generation = ++this.generation
+    this.inflight?.abort()
+    const controller = new AbortController()
+    this.inflight = controller
     this.states.set(tab, { phase: 'loading' })
     this.syncRows()
     void this.options
-      .load(tab)
+      .load(tab, controller.signal)
       .then((data) => {
-        if (generation !== this.generation || this.tab !== tab) return
+        if (this.closed || generation !== this.generation || this.tab !== tab) return
         this.states.set(tab, { phase: 'ready', data })
         this.syncRows()
       })
       .catch((error: unknown) => {
-        if (generation !== this.generation || this.tab !== tab) return
+        if (this.closed || generation !== this.generation || this.tab !== tab) return
         this.states.set(tab, {
           phase: 'failed',
           error: error instanceof Error ? error.message : String(error),
         })
         this.syncRows()
       })
+  }
+
+  /** Close from any state: cancel the in-flight read, then hand off to the dock. */
+  private cancel(): void {
+    if (this.closed) return
+    this.closed = true
+    this.inflight?.abort()
+    this.options.onCancel()
   }
 
   /** Rebuild the formatted rows of the active tab and notify the dock. */

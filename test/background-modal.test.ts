@@ -45,6 +45,7 @@ const fixture: Fixture = {
 interface Harness {
   modal: BackgroundModal
   calls: BackgroundTab[]
+  signals: Array<AbortSignal | undefined>
   cancels: number
   renders: number
 }
@@ -52,14 +53,16 @@ interface Harness {
 function harness(options: {
   tab?: BackgroundTab
   data?: Partial<Fixture>
-  load?: (tab: BackgroundTab) => Promise<BackgroundData>
+  load?: (tab: BackgroundTab, signal?: AbortSignal) => Promise<BackgroundData>
   maxRows?: () => number
   maxVisible?: number
 } = {}): Harness {
   const calls: BackgroundTab[] = []
+  const signals: Array<AbortSignal | undefined> = []
   const state: Harness = {
     modal: undefined as never,
     calls,
+    signals,
     cancels: 0,
     renders: 0,
   }
@@ -71,9 +74,10 @@ function harness(options: {
     home: '/home/me',
     ...(options.maxRows === undefined ? {} : { maxRows: options.maxRows }),
     ...(options.maxVisible === undefined ? {} : { maxVisible: options.maxVisible }),
-    load: async (tab) => {
+    load: async (tab, signal) => {
       calls.push(tab)
-      return options.load === undefined ? data[tab] : options.load(tab)
+      signals.push(signal)
+      return options.load === undefined ? data[tab] : options.load(tab, signal)
     },
     onChange: () => {
       state.renders += 1
@@ -275,6 +279,7 @@ test('a slow tab cannot overwrite the tab the user switched to', async () => {
   h.modal.handleInput('\t')
   await tick()
   assert.match(screen(h.modal), /Write docs/u)
+  assert.equal(h.signals[0]?.aborted, true, 'the stale read is cancelled')
 
   resolveWorkspace?.(fixture.workspace)
   await tick()
@@ -294,4 +299,5 @@ test('Enter is inert in a read-only view and Esc cancels', async () => {
 
   h.modal.handleInput('\u001b')
   assert.equal(h.cancels, 1)
+  assert.equal(h.signals.at(-1)?.aborted, true, 'closing cancels the in-flight read')
 })
