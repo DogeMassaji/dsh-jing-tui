@@ -8,30 +8,36 @@ import type { Context } from '@deepseek-ai/cordis'
 import { I18n } from '../src/i18n/index.js'
 import { en } from '../src/i18n/en.js'
 import { startupBanner } from '../src/plugin.js'
+import { renderJingLogo } from '../src/ui/logo.js'
 import { renderStartupBanner } from '../src/ui/startup-banner.js'
 import { createTheme } from '../src/ui/theme.js'
 
 const i18n = new I18n(en)
 const banner = { version: '1.2.3', dshVersion: '0.2.2-rc.5' }
+const version = 'dsh-jing-tui v1.2.3 · DSH v0.2.2-rc.5'
+const intro = 'A pi-tui frontend for DeepSeek Harness.'
 
 function plain(lines: readonly string[]): string[] {
   return lines.map((line) => stripTerminalSequences(line))
 }
 
-test('startup banner renders version and intro at 80 and 120 columns', () => {
+test('startup banner puts the wordmark left of the version and intro', () => {
   const theme = createTheme('256color')
   for (const width of [80, 120]) {
-    const lines = renderStartupBanner(banner, width, i18n, theme)
-    assert.equal(lines.length, 2)
-    assert.equal(plain(lines)[0], ' dsh-jing-tui v1.2.3 · DSH v0.2.2-rc.5')
-    assert.equal(plain(lines)[1], ' A pi-tui frontend for DeepSeek Harness.')
+    const lines = plain(renderStartupBanner(banner, width, i18n, theme))
+    const logo = renderJingLogo(width - 1, createTheme('256color', false))
+    assert.equal(logo.length, 3)
+    assert.equal(lines.length, 3)
+    assert.equal(lines[0], ` ${logo[0]}  ${version}`)
+    assert.equal(lines[1], ` ${logo[1]}  ${intro}`)
+    assert.equal(lines[2], ` ${logo[2]}`)
     for (const line of lines) assert.ok(visibleWidth(line) <= width)
   }
 })
 
 test('startup banner degrades a missing DSH version to --', () => {
-  const lines = renderStartupBanner({ version: '1.2.3' }, 80, i18n, createTheme('256color'))
-  assert.equal(plain(lines)[0], ' dsh-jing-tui v1.2.3 · DSH --')
+  const lines = plain(renderStartupBanner({ version: '1.2.3' }, 80, i18n, createTheme('256color')))
+  assert.ok(lines[0]?.endsWith('dsh-jing-tui v1.2.3 · DSH --'))
 })
 
 test('startup banner emits no ANSI when colours are disabled', () => {
@@ -39,14 +45,23 @@ test('startup banner emits no ANSI when colours are disabled', () => {
   for (const line of lines) assert.doesNotMatch(line, /\u001b\[/)
 })
 
-test('startup banner wraps narrow columns without overflowing', () => {
+test('startup banner drops the mark when the text column gets too narrow', () => {
   const theme = createTheme('256color')
   for (const width of [10, 20, 32]) {
-    const lines = renderStartupBanner(banner, width, i18n, theme)
+    const lines = plain(renderStartupBanner(banner, width, i18n, theme))
     assert.ok(lines.length > 2)
+    assert.doesNotMatch(lines.join('\n'), /[▀▄█]/u, 'text-only below the two-column threshold')
     for (const line of lines) assert.ok(visibleWidth(line) <= width, `${line} exceeds ${width}`)
   }
   assert.deepEqual(renderStartupBanner(banner, 1, i18n, theme), [])
+})
+
+test('startup banner keeps the mark while the text column can wrap', () => {
+  const theme = createTheme('256color')
+  const lines = renderStartupBanner(banner, 40, i18n, theme)
+  assert.match(plain(lines).join('\n'), /[▀▄█]/u)
+  assert.ok(lines.length > 3, 'wrapped text continues below the mark')
+  for (const line of lines) assert.ok(visibleWidth(line) <= 40, `${line} exceeds 40`)
 })
 
 test('startup intro mirrors the package description', () => {
@@ -78,11 +93,13 @@ test('startupBanner resolves this package version and the host manifest', (t) =>
 })
 
 test('startup banner normalizes a leading v in the host version', () => {
-  const lines = renderStartupBanner(
-    { version: '1.2.3', dshVersion: 'v0.2.2-rc.5' },
-    80,
-    i18n,
-    createTheme('256color'),
+  const lines = plain(
+    renderStartupBanner(
+      { version: '1.2.3', dshVersion: 'v0.2.2-rc.5' },
+      80,
+      i18n,
+      createTheme('256color'),
+    ),
   )
-  assert.equal(plain(lines)[0], ' dsh-jing-tui v1.2.3 · DSH v0.2.2-rc.5')
+  assert.ok(lines[0]?.endsWith('dsh-jing-tui v1.2.3 · DSH v0.2.2-rc.5'))
 })

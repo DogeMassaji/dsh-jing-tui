@@ -397,8 +397,9 @@ test('renders the startup banner once, before every entry', () => {
     lines.filter((line) => line.includes(text)).length
 
   const first = plain(view.render(80))
-  assert.equal(first[0]?.trim(), banner)
-  assert.equal(first[1]?.trim(), intro)
+  assert.match(first[0] ?? '', /[▀▄█]/u, 'the wordmark shares the version row')
+  assert.ok(first[0]?.includes(banner))
+  assert.ok(first[1]?.includes(intro))
   assert.equal(count(first, banner), 1)
 
   // Re-render, entry growth and toggles must not duplicate the banner.
@@ -438,22 +439,23 @@ test('the startup banner is not part of the transcript entries or render stats',
 
   const empty = new TranscriptView(i18n, theme)
   empty.setBanner({ version: '9.9.9' })
-  assert.equal(plain(empty.render(80))[0]?.trim(), 'dsh-jing-tui v9.9.9 · DSH --')
+  assert.ok(plain(empty.render(80)).find((line) => line.includes('dsh-jing-tui'))?.endsWith('dsh-jing-tui v9.9.9 · DSH --'))
 })
 
 test('an empty banner view keeps its banner when the first entry arrives', () => {
   resetFixtureSeq()
   const view = new TranscriptView(i18n, theme)
   view.setBanner({ version: '9.9.9' })
-  assert.deepEqual(plain(view.render(80)), [
-    ' dsh-jing-tui v9.9.9 · DSH --',
-    ' A pi-tui frontend for DeepSeek Harness.',
-  ])
+  const empty = plain(view.render(80))
+  assert.equal(empty.length, 3)
+  assert.match(empty[0] ?? '', /[▀▄█].*dsh-jing-tui v9\.9\.9 · DSH --/u)
+  assert.match(empty[1] ?? '', /A pi-tui frontend for DeepSeek Harness\./u)
+  assert.match(empty[2] ?? '', /^ [▀▄█]/u)
 
   const next = applySessionEvent(emptyTranscriptState(), assistantMessage('first answer'))
   view.setState(next, undefined)
   const lines = plain(view.render(80))
-  assert.equal(lines[0]?.trim(), 'dsh-jing-tui v9.9.9 · DSH --')
+  assert.ok(lines.find((line) => line.includes('dsh-jing-tui v9.9.9'))?.endsWith('dsh-jing-tui v9.9.9 · DSH --'))
   assert.equal(lines.filter((line) => line.includes('dsh-jing-tui v9.9.9')).length, 1)
   assert.ok(lines.findIndex((line) => line.includes('first answer')) > 1)
 })
