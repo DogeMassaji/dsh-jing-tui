@@ -1229,6 +1229,8 @@ test('/effort lists the model efforts, applies the pick and persists it', async 
   tui.renderNow(true)
   assert.deepEqual(agent.selections.at(-1), { provider: 'p1', model: 'm1', reasoningEffort: 'low' })
   assert.deepEqual(saved.at(-1), { provider: 'p1', model: 'm1', reasoningEffort: 'low' })
+  assert.equal(agent.selections.length, 1, 'one select per apply')
+  assert.equal(saved.length, 1, 'one save per apply')
   assert.match(screen(), /· low ·/u)
 
   // Same picker on a narrow terminal stays inside the width.
@@ -1317,6 +1319,7 @@ test('/provider narrows the catalog to one provider and saves the route', async 
   resetFixtureSeq()
   const terminal = new FakeTerminal()
   terminal.columns = 120
+  terminal.rows = 40
   const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
   const saved: Array<{ provider: string; model: string; reasoningEffort?: string }> = []
   const registry = new Registry()
@@ -1374,7 +1377,10 @@ test('/provider narrows the catalog to one provider and saves the route', async 
   tui.renderNow(true)
   assert.deepEqual(agent.selections.at(-1), { provider: 'p2', model: 'm2', reasoningEffort: 'low' })
   assert.deepEqual(saved.at(-1), { provider: 'p2', model: 'm2', reasoningEffort: 'low' })
+  assert.equal(agent.selections.length, 1, 'one select per apply')
+  assert.equal(saved.length, 1, 'one save per apply')
   assert.match(screen(), /· low ·/u)
+  assert.ok(tui.getScreenLines().length <= 40, 'a 40-row terminal never overflows')
   assertFits(tui, 120)
   await app.quit(0)
 })
@@ -1571,5 +1577,32 @@ test('/provider shows the empty model state when the provider has no models', as
   const screen = stripTerminalSequences(tui.getScreenLines().join('\n'))
   assert.match(screen, /Model and reasoning/u)
   assert.match(screen, /No models in the catalog\./u)
+  await app.quit(0)
+})
+test('/provider warns when the LLM service is missing', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const runtime = new DshRuntime({
+    agents: new Registry(),
+    sessionQuery: fakeQuery(),
+    cwd: '/tmp/project',
+  })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+  })
+  await app.start()
+  terminal.input('/provider')
+  terminal.input('\r')
+  for (let step = 0; step < 4; step += 1) await tick()
+  tui.renderNow(true)
+  const screen = stripTerminalSequences(tui.getScreenLines().join('\n'))
+  assert.match(screen, /The model catalog is unavailable\./u)
+  assert.doesNotMatch(screen, /Provider/u)
   await app.quit(0)
 })
