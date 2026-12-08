@@ -122,7 +122,7 @@ export class SessionBrowser {
 
   private rowOf(record: { header: SessionHeader; live: boolean }): SessionRow {
     const header = record.header
-    const title = readTitle(this.readValues(header))
+    const title = cachedTitleOf(this.options.cache, header)
     const row: SessionRow = {
       id: String(header.id),
       cwd: header.cwd ?? this.options.cwd,
@@ -138,21 +138,6 @@ export class SessionBrowser {
     const title = this.titles.get(row.id)
     if (title === undefined || title === row.title) return row
     return { ...row, title }
-  }
-
-  /**
-   * Read this header's cached projection block. A missing service, an absent
-   * record, or a malformed row all mean "no metadata", never a failed list.
-   */
-  private readValues(header: SessionHeader): Readonly<Record<string, unknown>> | undefined {
-    const cache = this.options.cache
-    if (cache === undefined) return undefined
-    try {
-      const block = cache.cachedSnapshot(header)
-      return (block ?? cache.cachedPredecessorTitle(header))?.values
-    } catch {
-      return undefined
-    }
   }
 
   private emit(): void {
@@ -171,6 +156,27 @@ export class SessionBrowser {
 function compareRows(left: SessionRow, right: SessionRow): number {
   if (left.createdAt !== right.createdAt) return right.createdAt - left.createdAt
   return left.id < right.id ? -1 : left.id > right.id ? 1 : 0
+}
+
+/**
+ * Title text stored in the persisted projection cache for one header, or
+ * `undefined` when the cache is missing, has no record, or the title is blank.
+ *
+ * Zero I/O: the cache only serves rows it already folded. A missing service, an
+ * absent record, or a malformed row all mean "no metadata", never a failed
+ * list; `/resume` and the `/bg` workspace tab share this exact read.
+ */
+export function cachedTitleOf(
+  cache: SessionProjectionCacheLike | undefined,
+  header: SessionHeader,
+): string | undefined {
+  if (cache === undefined) return undefined
+  try {
+    const block = cache.cachedSnapshot(header)
+    return readTitle((block ?? cache.cachedPredecessorTitle(header))?.values)
+  } catch {
+    return undefined
+  }
 }
 
 function readTitle(values: Readonly<Record<string, unknown>> | undefined): string | undefined {
