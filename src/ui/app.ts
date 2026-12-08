@@ -617,6 +617,8 @@ export class App {
         newSession: () => this.requestNewSession(),
         resumeSession: () => this.showResume(),
         chooseModel: () => this.showModel(),
+        chooseProvider: () => this.showProvider(),
+        chooseEffort: () => this.showEffort(),
         settings: async () => this.showSettings(),
         choose: (choice) => this.choose(choice),
         renameSession: (title) => this.renameSession(title),
@@ -1156,6 +1158,12 @@ export class App {
         this.tui.requestRender()
       })
   }
+
+  /** `/provider`: provider → models of that provider → effort. */
+  private async showProvider(): Promise<void> {}
+
+  /** `/effort`: change the current model's reasoning effort. */
+  private async showEffort(): Promise<void> {}
 
   /** Ctrl+T / Ctrl+O also persist: the keyboard toggle and `/settings` share one store. */
   private persistViewSetting(key: 'thinkingView' | 'toolsView', expanded: boolean): void {

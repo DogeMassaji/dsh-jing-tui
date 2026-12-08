@@ -38,6 +38,8 @@ function createHost(): CommandHost & {
     newSession: async () => { calls.push('new') },
     resumeSession: async () => { calls.push('resume') },
     chooseModel: async () => { calls.push('model') },
+    chooseProvider: async () => { calls.push('provider') },
+    chooseEffort: async () => { calls.push('effort') },
     choose: async (choice) => {
       choices.push(choice)
       return answers.shift()
@@ -208,6 +210,8 @@ test('session-bound remote commands only explain that a message is needed', asyn
     'new',
     'resume',
     'model',
+    'effort',
+    'provider',
     'permission',
     'preset',
     'settings',
@@ -225,10 +229,12 @@ test('draft dispatch keeps /new, /rename and /model on the host', async () => {
 
   await controller.execute('/new', new AbortController().signal)
   await controller.execute('/model', new AbortController().signal)
+  await controller.execute('/provider', new AbortController().signal)
+  await controller.execute('/effort', new AbortController().signal)
   await controller.execute('/rename Draft title', new AbortController().signal)
   await controller.execute('/quit', new AbortController().signal)
 
-  assert.deepEqual(host.calls, ['new', 'model', 'rename:Draft title', 'quit'])
+  assert.deepEqual(host.calls, ['new', 'model', 'provider', 'effort', 'rename:Draft title', 'quit'])
 })
 
 test('the controller rejects configurations with neither or both session surfaces', () => {

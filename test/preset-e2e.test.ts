@@ -61,6 +61,8 @@ function commandHost(): CommandHost & {
     newSession: async () => {},
     resumeSession: async () => {},
     chooseModel: async () => {},
+    chooseProvider: async () => {},
+    chooseEffort: async () => {},
     choose: async (choice) => {
       choices.push(choice)
       return answers.shift()

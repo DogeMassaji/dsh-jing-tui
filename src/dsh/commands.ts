@@ -52,6 +52,10 @@ export interface CommandHost {
   newSession(): Promise<void>
   resumeSession(): Promise<void>
   chooseModel(): Promise<void>
+  /** Open the provider picker, then its model and effort steps. */
+  chooseProvider(): Promise<void>
+  /** Change only the reasoning effort of the current model. */
+  chooseEffort(): Promise<void>
   /** Show a picker; resolves the chosen id, or undefined when cancelled. */
   choose(choice: CommandChoice): Promise<string | undefined>
   renameSession(title: string): Promise<void>
@@ -95,7 +99,20 @@ export interface ParsedSlashCommand {
   rawInput: string
 }
 
-const LOCAL = new Set(['new', 'resume', 'compact', 'help', 'quit', 'model', 'rename', 'preset', 'permission', 'settings'])
+const LOCAL = new Set([
+  'new',
+  'resume',
+  'compact',
+  'help',
+  'quit',
+  'model',
+  'provider',
+  'effort',
+  'rename',
+  'preset',
+  'permission',
+  'settings',
+])
 
 export function parseSlashCommand(line: string): ParsedSlashCommand | undefined {
   const match = /^\/([a-zA-Z0-9_-]+)(?:\s+([\s\S]*))?$/u.exec(line.trim())
@@ -134,6 +151,8 @@ export class CommandController {
       { name: 'new', description: this.i18n.t('command.new.description') },
       { name: 'resume', description: this.i18n.t('command.resume.description') },
       { name: 'model', description: this.i18n.t('command.model.description') },
+      { name: 'effort', description: this.i18n.t('command.effort.description') },
+      { name: 'provider', description: this.i18n.t('command.provider.description') },
       {
         name: 'permission',
         description: this.i18n.t('command.permission.description'),
@@ -177,6 +196,12 @@ export class CommandController {
         return true
       case 'model':
         await this.host.chooseModel()
+        return true
+      case 'provider':
+        await this.host.chooseProvider()
+        return true
+      case 'effort':
+        await this.host.chooseEffort()
         return true
       case 'permission':
         await this.executePermission(line, parsed.rawInput, signal)
