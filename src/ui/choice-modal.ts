@@ -1,4 +1,5 @@
 import {
+  Input,
   matchesKey,
   truncateToWidth,
   visibleWidth,
@@ -35,12 +36,14 @@ export interface ChoiceModalOptions {
 }
 
 export class ChoiceModal implements Component, Focusable {
-  focused = false
+  private _focused = false
   private selected = 0
   private readonly maxVisible: number | (() => number)
   private readonly emptyText: string | undefined
   private readonly maxHintLines: number
   private readonly onDefault: ((item: ChoiceItem) => boolean) | undefined
+  private readonly input: Input
+  private readonly filtered: ChoiceItem[] = []
   private defaultId: string | undefined
 
   constructor(
@@ -58,9 +61,26 @@ export class ChoiceModal implements Component, Focusable {
     this.maxHintLines = Math.max(1, Math.floor(options.maxHintLines ?? 4))
     this.onDefault = options.onDefault
     this.defaultId = this.items.find((item) => item.default === true)?.id
+    this.input = new Input({
+      placeholder: i18n.t('modal.choice.search'),
+      placeholderStyle: theme.muted,
+    })
+    this.input.focused = true
+    this.filtered.push(...this.items)
   }
 
-  invalidate(): void {}
+  get focused(): boolean {
+    return this._focused
+  }
+
+  set focused(value: boolean) {
+    this._focused = value
+    this.input.focused = value
+  }
+
+  invalidate(): void {
+    this.input.invalidate()
+  }
 
   /** Evaluated on every render so a dock resize never keeps a stale window. */
   private rowWindow(): number {
@@ -71,6 +91,10 @@ export class ChoiceModal implements Component, Focusable {
   handleInput(data: string): void {
     if (matchesKey(data, 'escape')) {
       this.onCancel()
+      return
+    }
+    if (matchesKey(data, 'tab')) {
+      // The picker filters by typing; a stray Tab must not edit the query.
       return
     }
     if (this.items.length === 0) return
@@ -97,18 +121,22 @@ export class ChoiceModal implements Component, Focusable {
       data === '\u001b\r' ||
       (data === '\n' && this.onDefault !== undefined)
     ) {
-      const item = this.items[this.selected]
+      const item = this.filtered[this.selected]
       if (item !== undefined && item.disabled !== true && this.onDefault !== undefined) {
         if (this.onDefault(item) !== false) this.defaultId = item.id
       }
       return
     }
     if (matchesKey(data, 'enter')) {
-      const item = this.items[this.selected]
+      const item = this.filtered[this.selected]
       // Disabled rows stay focusable so their hint is readable; Enter still
       // refuses to confirm them.
       if (item !== undefined && item.disabled !== true) this.onSelect(item)
+      return
     }
+    this.input.handleInput(data)
+    this.selected = 0
+    this.recompute()
   }
 
   render(width: number): readonly string[] {
@@ -118,13 +146,23 @@ export class ChoiceModal implements Component, Focusable {
       return modalRows(this.title, [this.theme.muted(truncateToWidth(empty, inner, '…'))], width, this.theme)
     }
 
+    const body: string[] = []
+    body.push(this.theme.muted(truncateToWidth(this.input.render(inner).join(' '), inner, '…')))
+    body.push('')
+
+    if (this.filtered.length === 0) {
+      body.push(this.theme.muted(truncateToWidth(this.i18n.t('modal.choice.noMatch'), inner, '…')))
+      body.push('')
+      for (const line of this.hintRows(inner)) body.push(this.theme.muted(line))
+      return modalRows(this.title, body, width, this.theme)
+    }
+
     // One row per item: the prototype forbids a second explanation row, so a
     // focused item's description moves to the hint bar instead.
     const { start, end } = this.window()
 
-    const body: string[] = []
     for (let index = start; index < end; index += 1) {
-      const item = this.items[index]
+      const item = this.filtered[index]
       if (item === undefined) continue
       const cursor = index === this.selected
       const current = item.active === true ? '· ' : ''
@@ -136,8 +174,8 @@ export class ChoiceModal implements Component, Focusable {
       else if (item.disabled === true) body.push(this.theme.muted(label))
       else body.push(label)
     }
-    if (start > 0 || end < this.items.length) {
-      body.push(this.theme.muted(`  (${this.selected + 1}/${this.items.length})`))
+    if (start > 0 || end < this.filtered.length) {
+      body.push(this.theme.muted(`  (${this.selected + 1}/${this.filtered.length})`))
     }
     body.push('')
     for (const line of this.hintRows(inner)) body.push(this.theme.muted(line))
@@ -155,7 +193,7 @@ export class ChoiceModal implements Component, Focusable {
       .map((line) => line.replace(/\s+$/u, ''))
       .slice(0, this.maxHintLines)
     const budget = this.maxHintLines - guidance.length
-    const focused = this.items[this.selected]
+    const focused = this.filtered[this.selected]
     const description =
       focused?.description === undefined
         ? []
@@ -175,7 +213,7 @@ export class ChoiceModal implements Component, Focusable {
 
   /** Window of one-row items around the selection. */
   private window(): { start: number; end: number } {
-    const count = this.items.length
+    const count = this.filtered.length
     if (count === 0) return { start: 0, end: 0 }
     const size = Math.min(this.rowWindow(), count)
     const start = Math.max(0, Math.min(this.selected - Math.floor(size / 2), count - size))
@@ -184,7 +222,7 @@ export class ChoiceModal implements Component, Focusable {
 
   /** Move one item in `direction`, wrapping at the ends. */
   private move(direction: number): void {
-    const count = this.items.length
+    const count = this.filtered.length
     if (count === 0) return
     this.selected = (((this.selected + direction) % count) + count) % count
   }
@@ -192,6 +230,21 @@ export class ChoiceModal implements Component, Focusable {
   /** Page movement within the list bounds. */
   private movePage(direction: number): void {
     const target = this.selected + direction * this.rowWindow()
-    this.selected = Math.max(0, Math.min(this.items.length - 1, target))
+    this.selected = Math.max(0, Math.min(this.filtered.length - 1, target))
+  }
+
+  /** Rebuild the filtered list; a new query always starts from the first row. */
+  private recompute(): void {
+    const query = this.input.getValue().trim().toLocaleLowerCase()
+    const next =
+      query === ''
+        ? [...this.items]
+        : this.items.filter((item) => {
+            const haystack = `${item.label} ${item.description ?? ''}`.toLocaleLowerCase()
+            return haystack.includes(query)
+          })
+    this.filtered.length = 0
+    this.filtered.push(...next)
+    if (this.selected >= this.filtered.length) this.selected = Math.max(0, this.filtered.length - 1)
   }
 }

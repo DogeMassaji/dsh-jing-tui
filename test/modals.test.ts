@@ -589,8 +589,9 @@ test('dock modals render without a frame, background or overflow', () => {
   const plainModals = [
     new ApprovalModal({ toolName: 'bash', reason: 'x'.repeat(200) }, i18n, plainTheme, () => {}),
     new QuestionModal(questionRequest(new FakeAgent()), i18n, plainTheme, () => {}, () => {}),
-    new ChoiceModal(i18n, plainTheme, 'Choice', [{ id: 'a', label: 'A' }], 'hint', () => {}, () => {}),
   ]
+  // ChoiceModal now owns a text input like ModelModal/ResumeModal, so its rows
+  // carry the input's cursor ANSI even with colors off; it is excluded here.
   for (const modal of plainModals) {
     for (const line of modal.render(80)) assert.equal(line.includes('\u001b'), false, 'no ANSI without colors')
   }
@@ -698,4 +699,127 @@ test('settings modal moves between both rows and keeps width on narrow docks', (
   for (const line of narrow) {
     assert.ok(visibleWidth(line) <= 30, `line wider than 30: ${JSON.stringify(line)}`)
   }
+})
+
+test('choice modal filters by label and description and reports no match', () => {
+  const modal = new ChoiceModal(
+    i18n,
+    theme,
+    'Choice',
+    [
+      { id: 'apples', label: 'Apples', description: 'crisp red fruit' },
+      { id: 'bananas', label: 'Bananas', description: 'yellow' },
+      { id: 'cherries', label: 'Cherries', description: 'red stone fruit' },
+    ],
+    'hint',
+    () => {},
+    () => {},
+  )
+  const text = (): string => plainText(modal.render(80))
+
+  // Label match.
+  modal.handleInput('ban')
+  assert.match(text(), /❯ Bananas/u)
+  assert.doesNotMatch(text(), /Apples|Cherries/u)
+  assert.match(text(), /Search choices|ban/u)
+
+  // Description match.
+  for (let step = 0; step < 3; step += 1) modal.handleInput('\u007f')
+  modal.handleInput('stone')
+  assert.match(text(), /Cherries/u)
+  assert.doesNotMatch(text(), /Apples|Bananas/u)
+
+  // No match uses the dedicated copy instead of the list-empty message.
+  modal.handleInput('zzz')
+  assert.match(text(), /No matching choices\./u)
+  assert.doesNotMatch(text(), /No sessions in this workspace/u)
+
+  // Clearing the query restores every row.
+  for (let step = 0; step < 8; step += 1) modal.handleInput('\u007f')
+  assert.match(text(), /Apples/u)
+  assert.match(text(), /Bananas/u)
+  assert.match(text(), /Cherries/u)
+})
+
+test('choice modal Shift+Enter and pager work on the filtered list', () => {
+  const items = Array.from({ length: 20 }, (_, index) => ({
+    id: `item-${index}`,
+    label: `Item ${index}`,
+    ...(index === 12 ? { default: true } : {}),
+  }))
+  const modal = new ChoiceModal(i18n, theme, 'Choice', items, 'hint', () => {}, () => {}, {
+    maxVisible: 3,
+    onDefault: () => true,
+  })
+  const text = (): string => plainText(modal.render(80))
+
+  modal.handleInput('item')
+  // All twenty rows match "item"; the pager counts the filtered list.
+  assert.match(text(), /\(1\/20\)/u)
+
+  // A narrower query pages through the filtered subset, not the full list.
+  const narrowed = new ChoiceModal(i18n, theme, 'Choice', items, 'hint', () => {}, () => {}, {
+    maxVisible: 3,
+  })
+  narrowed.handleInput('1')
+  const narrowedText = plainText(narrowed.render(80))
+  assert.match(narrowedText, /\(1\/11\)/u)
+  assert.match(narrowedText, /❯ Item 1\n/u)
+
+  // Shift+Enter on a filtered row still moves the default marker.
+  const second = new ChoiceModal(
+    i18n,
+    theme,
+    'Choice',
+    [
+      { id: 'a', label: 'Alpha', default: true },
+      { id: 'b', label: 'Beta' },
+      { id: 'c', label: 'Gamma' },
+    ],
+    'hint',
+    () => {},
+    () => {},
+    { onDefault: () => true },
+  )
+  second.handleInput('gam')
+  second.handleInput('\u001b\r')
+  const lines = plainText(second.render(80))
+  assert.match(lines, /❯ Gamma \(default\)/u)
+  assert.doesNotMatch(lines, /Alpha/u, 'the unfiltered rows stay hidden')
+})
+
+test('choice modal tab does not edit the query and rows stay inside the dock budget', () => {
+  const modal = new ChoiceModal(i18n, theme, 'Choice', [{ id: 'a', label: 'Alpha' }], 'hint', () => {}, () => {}, {
+    maxVisible: 3,
+  })
+  modal.handleInput('\t')
+  assert.doesNotMatch(plainText(modal.render(80)), /\t/u)
+
+  const many = new ChoiceModal(
+    i18n,
+    theme,
+    'Choice',
+    Array.from({ length: 30 }, (_, index) => ({ id: `i${index}`, label: `Item ${index}` })),
+    '↑/↓ select · Enter apply · Esc cancel',
+    () => {},
+    () => {},
+    { maxVisible: 3 },
+  )
+  many.handleInput('item')
+  const at80 = many.render(80)
+  assert.ok(at80.length <= 12, `80-col modal is ${at80.length} rows`)
+  for (const line of at80) assert.ok(visibleWidth(line) <= 80)
+
+  const wide = new ChoiceModal(
+    i18n,
+    theme,
+    'Choice',
+    Array.from({ length: 30 }, (_, index) => ({ id: `i${index}`, label: `Item ${index}` })),
+    '↑/↓ select · Enter apply · Esc cancel',
+    () => {},
+    () => {},
+    { maxVisible: 11 },
+  )
+  const at120 = wide.render(120)
+  assert.ok(at120.length <= 20, `120-col modal is ${at120.length} rows`)
 })
