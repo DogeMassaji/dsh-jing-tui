@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { stripTerminalSequences, TuiAltScreen } from '@earendil-works/pi-tui'
+import { stripTerminalSequences, TuiAltScreen, visibleWidth } from '@earendil-works/pi-tui'
 import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
 import type { CommandRuntime } from '@deepseek-ai/dsh-commands'
 import type { CommandChoice } from '../src/dsh/commands.js'
@@ -1134,4 +1134,429 @@ test('ctrl+t and ctrl+o persist the view settings and idle shows the hint row', 
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+/** Two providers with distinct models; every model advertises low/high. */
+function fakeLlm(options: { efforts?: boolean; providers?: boolean } = {}) {
+  const efforts = options.efforts !== false
+  return {
+    listProviders: () =>
+      options.providers === false
+        ? []
+        : [
+            { id: 'p1', name: 'P1' },
+            { id: 'p2', name: 'P2' },
+          ],
+    listModels: async (provider: string) => {
+      if (provider === 'p1') return [{ provider: 'p1', id: 'm1', name: 'Model one' }]
+      if (provider === 'p2') return [{ provider: 'p2', id: 'm2', name: 'Model two' }]
+      return []
+    },
+    resolveModelInfo: async (provider: string, model: string) => ({
+      provider,
+      id: model,
+      name: model,
+      ...(efforts
+        ? {
+            reasoning: {
+              efforts: [
+                { id: 'low', name: 'Low' },
+                { id: 'high', name: 'High' },
+              ],
+              defaultEffort: 'high',
+            },
+          }
+        : {}),
+    }),
+  }
+}
+
+function assertFits(tui: TuiAltScreen, columns: number): void {
+  for (const line of tui.getScreenLines()) {
+    assert.ok(
+      visibleWidth(stripTerminalSequences(line)) <= columns,
+      `line exceeds ${columns} columns: ${stripTerminalSequences(line)}`,
+    )
+  }
+}
+
+test('/effort lists the model efforts, applies the pick and persists it', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  terminal.columns = 120
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const saved: Array<{ provider: string; model: string; reasoningEffort?: string }> = []
+  const registry = new Registry()
+  const runtime = new DshRuntime({
+    agents: registry,
+    sessionQuery: fakeQuery(),
+    llm: fakeLlm(),
+    agentDefaultModel: {
+      currentSelection: () => ({ provider: 'fake', model: 'fake-model' }),
+      saveSelection: async (next) => { saved.push(next) },
+    },
+    cwd: '/tmp/project',
+  })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+  })
+  const screen = (): string => stripTerminalSequences(tui.getScreenLines().join('\n'))
+  const settle = async (): Promise<void> => {
+    for (let step = 0; step < 4; step += 1) await tick()
+  }
+
+  await app.start()
+  const agent = await startLive(terminal, registry)
+  agent.currentModel = { provider: 'p1', model: 'm1', reasoningEffort: 'high' }
+  await settle()
+
+  terminal.input('/effort')
+  terminal.input('\r')
+  await settle()
+  tui.renderNow(true)
+  assert.match(screen(), /Reasoning effort/u)
+  assert.match(screen(), /❯ · high — High/u)
+  assert.match(screen(), /  low — Low/u)
+  assertFits(tui, 120)
+
+  terminal.input('\u001b[B')
+  terminal.input('\r')
+  await settle()
+  tui.renderNow(true)
+  assert.deepEqual(agent.selections.at(-1), { provider: 'p1', model: 'm1', reasoningEffort: 'low' })
+  assert.deepEqual(saved.at(-1), { provider: 'p1', model: 'm1', reasoningEffort: 'low' })
+  assert.match(screen(), /· low ·/u)
+
+  // Same picker on a narrow terminal stays inside the width.
+  terminal.columns = 80
+  tui.requestRender(true)
+  terminal.input('/effort')
+  terminal.input('\r')
+  await settle()
+  tui.renderNow(true)
+  assert.match(screen(), /Reasoning effort/u)
+  assertFits(tui, 80)
+  terminal.input('\u001b')
+  await settle()
+  await app.quit(0)
+})
+
+test('/effort warns when the session has no model at all', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const runtime = new DshRuntime({
+    agents: new Registry(),
+    sessionQuery: fakeQuery(),
+    llm: fakeLlm(),
+    cwd: '/tmp/project',
+  })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+  })
+  const screen = (): string => stripTerminalSequences(tui.getScreenLines().join('\n'))
+
+  await app.start()
+  terminal.input('/effort')
+  terminal.input('\r')
+  for (let step = 0; step < 4; step += 1) await tick()
+  tui.renderNow(true)
+  assert.match(screen(), /No model is selected/u)
+  assert.doesNotMatch(screen(), /Reasoning effort/u)
+  await app.quit(0)
+})
+
+test('/effort degrades when the LLM service or the efforts are missing', async () => {
+  resetFixtureSeq()
+  const cases: Array<{ llm: ReturnType<typeof fakeLlm> | undefined; expected: RegExp }> = [
+    { llm: undefined, expected: /The model catalog is unavailable\./u },
+    { llm: fakeLlm({ efforts: false }), expected: /This model has no reasoning efforts\./u },
+  ]
+  for (const item of cases) {
+    const terminal = new FakeTerminal()
+    const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+    const runtime = new DshRuntime({
+      agents: new Registry(),
+      sessionQuery: fakeQuery(),
+      ...(item.llm === undefined ? {} : { llm: item.llm }),
+      agentDefaultModel: {
+        currentSelection: () => ({ provider: 'p1', model: 'm1' }),
+        saveSelection: async () => {},
+      },
+      cwd: '/tmp/project',
+    })
+    const app = new App({
+      tui,
+      terminal,
+      runtime,
+      i18n: new I18n(en),
+      theme: createTheme('256color'),
+      onExit: () => {},
+    })
+    await app.start()
+    terminal.input('/effort')
+    terminal.input('\r')
+    for (let step = 0; step < 4; step += 1) await tick()
+    tui.renderNow(true)
+    assert.match(stripTerminalSequences(tui.getScreenLines().join('\n')), item.expected)
+    assert.doesNotMatch(stripTerminalSequences(tui.getScreenLines().join('\n')), /Reasoning effort/u)
+    await app.quit(0)
+  }
+})
+
+test('/provider narrows the catalog to one provider and saves the route', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  terminal.columns = 120
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const saved: Array<{ provider: string; model: string; reasoningEffort?: string }> = []
+  const registry = new Registry()
+  const runtime = new DshRuntime({
+    agents: registry,
+    sessionQuery: fakeQuery(),
+    llm: fakeLlm(),
+    agentDefaultModel: {
+      currentSelection: () => ({ provider: 'fake', model: 'fake-model' }),
+      saveSelection: async (next) => { saved.push(next) },
+    },
+    cwd: '/tmp/project',
+  })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+  })
+  const screen = (): string => stripTerminalSequences(tui.getScreenLines().join('\n'))
+  const settle = async (): Promise<void> => {
+    for (let step = 0; step < 4; step += 1) await tick()
+  }
+
+  await app.start()
+  const agent = await startLive(terminal, registry)
+  agent.currentModel = { provider: 'p1', model: 'm1', reasoningEffort: 'high' }
+  await settle()
+
+  terminal.input('/provider')
+  terminal.input('\r')
+  await settle()
+  tui.renderNow(true)
+  assert.match(screen(), /Provider/u)
+  assert.match(screen(), /❯ · p1 — P1/u)
+  assert.match(screen(), /  p2 — P2/u)
+
+  terminal.input('\u001b[B')
+  terminal.input('\r')
+  await settle()
+  tui.renderNow(true)
+  assert.match(screen(), /Model and reasoning/u)
+  assert.match(screen(), /p2\/m2/u)
+  assert.doesNotMatch(screen(), /p1\/m1/u)
+
+  terminal.input('\r')
+  await settle()
+  tui.renderNow(true)
+  assert.match(screen(), /Reasoning effort/u)
+  terminal.input('\u001b[B')
+  terminal.input('\r')
+  await settle()
+  tui.renderNow(true)
+  assert.deepEqual(agent.selections.at(-1), { provider: 'p2', model: 'm2', reasoningEffort: 'low' })
+  assert.deepEqual(saved.at(-1), { provider: 'p2', model: 'm2', reasoningEffort: 'low' })
+  assert.match(screen(), /· low ·/u)
+  assertFits(tui, 120)
+  await app.quit(0)
+})
+
+test('/provider returns to the provider list when the model step is cancelled', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  terminal.columns = 80
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const saved: unknown[] = []
+  const registry = new Registry()
+  const runtime = new DshRuntime({
+    agents: registry,
+    sessionQuery: fakeQuery(),
+    llm: fakeLlm(),
+    agentDefaultModel: {
+      currentSelection: () => ({ provider: 'fake', model: 'fake-model' }),
+      saveSelection: async (next) => { saved.push(next) },
+    },
+    cwd: '/tmp/project',
+  })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+  })
+  const screen = (): string => stripTerminalSequences(tui.getScreenLines().join('\n'))
+  const settle = async (): Promise<void> => {
+    for (let step = 0; step < 4; step += 1) await tick()
+  }
+
+  await app.start()
+  const agent = await startLive(terminal, registry)
+  agent.currentModel = { provider: 'p1', model: 'm1', reasoningEffort: 'high' }
+  await settle()
+
+  terminal.input('/provider')
+  terminal.input('\r')
+  await settle()
+  terminal.input('\r')
+  await settle()
+  tui.renderNow(true)
+  assert.match(screen(), /Model and reasoning/u)
+  assertFits(tui, 80)
+
+  terminal.input('\u001b')
+  await settle()
+  tui.renderNow(true)
+  assert.match(screen(), /Provider/u)
+  assert.match(screen(), /p2 — P2/u)
+
+  terminal.input('\u001b')
+  await settle()
+  tui.renderNow(true)
+  assert.doesNotMatch(screen(), /Provider/u)
+  assert.equal(saved.length, 0)
+  assert.equal(agent.selections.length, 0)
+  await app.quit(0)
+})
+
+test('/provider reports an empty provider registry', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const runtime = new DshRuntime({
+    agents: new Registry(),
+    sessionQuery: fakeQuery(),
+    llm: fakeLlm({ providers: false }),
+    cwd: '/tmp/project',
+  })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+  })
+  await app.start()
+  terminal.input('/provider')
+  terminal.input('\r')
+  for (let step = 0; step < 4; step += 1) await tick()
+  tui.renderNow(true)
+  assert.match(stripTerminalSequences(tui.getScreenLines().join('\n')), /No providers are registered\./u)
+  await app.quit(0)
+})
+test('/effort in a draft persists the pick and applies it when the session starts', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  terminal.columns = 120
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const saved: Array<{ provider: string; model: string; reasoningEffort?: string }> = []
+  const registry = new Registry()
+  const runtime = new DshRuntime({
+    agents: registry,
+    sessionQuery: fakeQuery(),
+    llm: fakeLlm(),
+    agentDefaultModel: {
+      currentSelection: () => ({ provider: 'p1', model: 'm1' }),
+      saveSelection: async (next) => { saved.push(next) },
+    },
+    cwd: '/tmp/project',
+  })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+  })
+  const screen = (): string => stripTerminalSequences(tui.getScreenLines().join('\n'))
+  const settle = async (): Promise<void> => {
+    for (let step = 0; step < 4; step += 1) await tick()
+  }
+
+  await app.start()
+  terminal.input('/effort')
+  terminal.input('\r')
+  await settle()
+  tui.renderNow(true)
+  // The model's default effort is what the draft would use, so it starts focused.
+  assert.match(screen(), /❯ · high — High/u)
+
+  terminal.input('\u001b[A')
+  terminal.input('\r')
+  await settle()
+  tui.renderNow(true)
+  assert.deepEqual(saved.at(-1), { provider: 'p1', model: 'm1', reasoningEffort: 'low' })
+  assert.match(screen(), /· low ·/u)
+
+  // The first message materializes the draft with the persisted pick.
+  terminal.input('seed')
+  terminal.input('\r')
+  await settle()
+  const agent = registry.agent
+  assert.ok(agent !== undefined)
+  assert.deepEqual(agent.selections.at(-1), { provider: 'p1', model: 'm1', reasoningEffort: 'low' })
+  await app.quit(0)
+})
+
+test('/provider shows the empty model state when the provider has no models', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  terminal.columns = 100
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const registry = new Registry()
+  const runtime = new DshRuntime({
+    agents: registry,
+    sessionQuery: fakeQuery(),
+    llm: {
+      listProviders: () => [{ id: 'empty', name: 'Empty' }],
+      listModels: async () => [],
+      resolveModelInfo: async (provider: string, model: string) => ({ provider, id: model, name: model }),
+    },
+    cwd: '/tmp/project',
+  })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+  })
+  const settle = async (): Promise<void> => {
+    for (let step = 0; step < 4; step += 1) await tick()
+  }
+
+  await app.start()
+  await startLive(terminal, registry)
+  terminal.input('/provider')
+  terminal.input('\r')
+  await settle()
+  terminal.input('\r')
+  await settle()
+  tui.renderNow(true)
+  const screen = stripTerminalSequences(tui.getScreenLines().join('\n'))
+  assert.match(screen, /Model and reasoning/u)
+  assert.match(screen, /No models in the catalog\./u)
+  await app.quit(0)
 })

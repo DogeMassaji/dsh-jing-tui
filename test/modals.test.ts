@@ -440,6 +440,30 @@ test('choice modal keeps the pager and cursor when every row is disabled', () =>
   assert.match(plain(), /run \/new/u)
 })
 
+test('choice modal starts on the requested item and applies it', () => {
+  const selected: string[] = []
+  const modal = new ChoiceModal(
+    i18n,
+    theme,
+    'Reasoning effort',
+    [
+      { id: 'low', label: 'low — Low' },
+      { id: 'high', label: 'high — High', active: true },
+    ],
+    '↑/↓ select · Enter apply · Esc cancel',
+    (item) => selected.push(item.id),
+    () => {},
+    { initialId: 'high' },
+  )
+  const plain = (): string => modal.render(60).map((line) => line.replace(/\u001b\[[0-9;]*m/gu, '')).join('\n')
+  assert.match(plain(), /❯ · high — High/u)
+  assert.match(plain(), /  low — Low/u)
+  modal.handleInput('\u001b[A')
+  assert.match(plain(), /❯ low — Low/u)
+  modal.handleInput('\r')
+  assert.deepEqual(selected, ['low'])
+})
+
 test('choice modal renders one row per item and moves the focused description to the hint bar', () => {
   const items = [
     { id: 'standard', label: 'Standard', description: 'default mode' },
