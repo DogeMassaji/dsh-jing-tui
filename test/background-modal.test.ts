@@ -21,10 +21,19 @@ interface Fixture {
 const fixture: Fixture = {
   workspace: {
     kind: 'workspace',
-    items: [
-      { cwd: '/home/me/project', count: 2, latestAt: 2, title: 'Fix login page' },
-      { cwd: '/srv/other', count: 1, latestAt: 1 },
-    ],
+    board: {
+      workspaces: [
+        { id: 'w1', path: '/home/me/project', title: 'project', sessionCount: 2, current: true, synthetic: false },
+        { id: 'w2', path: '/srv/other', title: 'other', sessionCount: 1, current: false, synthetic: false },
+      ],
+      sessions: new Map([
+        ['id:w1', [
+          { id: 's1', title: 'Fix login page', createdAt: 2, current: true, archived: false, pinned: false },
+          { id: 's2', title: 'Write docs', createdAt: 1, current: false, archived: false, pinned: false },
+        ]],
+      ]),
+      managed: true,
+    },
   },
   tasks: {
     kind: 'tasks',
@@ -101,12 +110,8 @@ test('background modal renders three tabs, the active tab and workspace rows', a
   assert.match(screen(h.modal), /workspace\s+tasks\s+subagents/u)
   const text = screen(h.modal)
   assert.match(text, /Background/u)
-  assert.match(text, /~\/project/u)
-  assert.match(text, /2 sessions/u)
-  assert.match(text, /Fix login page/u)
-  assert.match(text, /\/srv\/other/u)
-  assert.match(text, /1 session/u)
-  assert.match(text, /\(untitled\)/u)
+  assert.match(text, /project\s+·\s+2/u)
+  assert.match(text, /other\s+·\s+1/u)
   assert.match(text, /Tab\/Shift\+Tab switch/u)
   assert.deepEqual(h.calls, ['workspace'])
   assert.ok(h.renders > 0, 'a settled read repaints the dock')
@@ -204,8 +209,7 @@ test('empty, unavailable and error states are per tab', async () => {
   // The failed tab can still be left for a healthy one.
   failed.modal.handleInput('\t')
   await tick()
-  assert.match(screen(failed.modal), /~/u)
-  assert.match(screen(failed.modal), /2 sessions/u)
+  assert.match(screen(failed.modal), /project/u)
 })
 
 test('the list scrolls, pages and renders the pager within the row budget', async () => {
@@ -241,7 +245,18 @@ test('80 and 120 columns never overflow, even with long titles', async () => {
       data: {
         workspace: {
           kind: 'workspace',
-          items: [{ cwd: `/very/long/workspace/${'y'.repeat(60)}`, count: 1234, latestAt: 1, title: long }],
+          board: {
+            workspaces: [{
+              id: 'w1',
+              path: `/very/long/workspace/${'y'.repeat(60)}`,
+              title: long,
+              sessionCount: 1234,
+              current: true,
+              synthetic: false,
+            }],
+            sessions: new Map(),
+            managed: true,
+          },
         },
       },
     })

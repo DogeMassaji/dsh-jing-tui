@@ -11,7 +11,6 @@ import type { SessionQueryEngine, SessionRecord } from '@deepseek-ai/dsh-session
 import type { ApprovalRequest } from '@deepseek-ai/dsh-user-approval'
 import type { AgentPresetsLike, SubagentDescendantLike } from '../src/dsh/services.js'
 import { DefaultsStore } from '../src/dsh/defaults.js'
-import { workspaceLabel } from '../src/dsh/session-browser.js'
 import { DshRuntime, type AgentRegistryLike } from '../src/dsh/runtime.js'
 import { I18n } from '../src/i18n/index.js'
 import { en } from '../src/i18n/en.js'
@@ -1763,12 +1762,8 @@ test('/bg lists workspaces, tasks and subagents and reloads each tab', async () 
   tui.renderNow(true)
   assert.match(screen(), /Background/u)
   assert.match(screen(), /workspace\s+tasks\s+subagents/u)
-  // The view shortens `$HOME`; compute the expected label instead of assuming
-  // the test machine's home directory.
-  assert.ok(screen().includes(workspaceLabel('/tmp/project', process.env.HOME)))
-  assert.match(screen(), /2 sessions/u)
-  assert.match(screen(), /Fix login/u)
-  assert.ok(screen().includes(workspaceLabel('/tmp/other', process.env.HOME)))
+  assert.match(screen(), /project\s+·\s+2/u)
+  assert.match(screen(), /other\s+·\s+1/u)
   assertFits(tui, 120)
   assertModalHeight(tui, 40)
   assert.equal(listings, 1)

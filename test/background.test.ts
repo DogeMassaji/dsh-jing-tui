@@ -6,12 +6,13 @@ import {
   loadBackgroundData,
   summarizeSubagents,
   summarizeTasks,
-  summarizeWorkspaces,
 } from '../src/dsh/background.js'
 import type {
   AgentTeamsLike,
   SessionProjectionCacheLike,
   SubagentsLike,
+  WorkspaceEntityLike,
+  WorkspaceRegistryLike,
 } from '../src/dsh/services.js'
 import type { SessionQueryEngine } from '../src/dsh/types.js'
 import { FakeAgent } from './fake-dsh.js'
@@ -49,52 +50,36 @@ function query(records: readonly SessionRecord[]): SessionQueryEngine {
   } as unknown as SessionQueryEngine
 }
 
-test('workspaces dedupe by cwd, count sessions and keep the newest title', () => {
-  const rows = summarizeWorkspaces(
-    [
-      record(header('a1', '/a', 1)),
-      record(header('a2', '/a', 5)),
-      record(header('b1', '/b', 3)),
-      // A subagent session is not top-level history.
-      record(header('s1', '/a', 9, 'subagent')),
-      // No cwd cannot be attributed to a workspace.
-      record(header('x1', undefined, 8)),
-    ],
-    titleCache({ a1: 'old', a2: 'new', b1: 'b', s1: 'sub' }),
-  )
-  assert.deepEqual(rows, [
-    { cwd: '/a', count: 2, latestAt: 5, title: 'new' },
-    { cwd: '/b', count: 1, latestAt: 3, title: 'b' },
-  ])
-})
+function workspaceEntity(
+  id: string,
+  path: string,
+  title: string,
+  sessionIds: readonly string[],
+): WorkspaceEntityLike {
+  return { id, path, title, sessionIds, setTitle: async () => {} }
+}
 
-test('workspaces fall back to no title, tie-break on cwd, and survive a broken cache', () => {
-  const rows = summarizeWorkspaces(
-    [
-      record(header('a1', '/a', 1)),
-      record(header('a2', '/a', 5)),
-      record(header('b1', '/b', 5)),
-    ],
-    titleCache({ a1: 'older title' }),
-  )
-  assert.deepEqual(rows, [
-    { cwd: '/a', count: 2, latestAt: 5, title: undefined },
-    { cwd: '/b', count: 1, latestAt: 5 },
-  ])
-
-  const broken: SessionProjectionCacheLike = {
-    cachedSnapshot: () => {
-      throw new Error('cache offline')
-    },
-    cachedPredecessorTitle: () => undefined,
+function registry(
+  workspaces: readonly WorkspaceEntityLike[],
+  options: {
+    archived?: readonly string[]
+    pinned?: readonly string[]
+    current?: ReadonlyMap<string, WorkspaceEntityLike>
+  } = {},
+): WorkspaceRegistryLike {
+  return {
+    list: () => [...workspaces],
+    create: async () => workspaces[0]!,
+    delete: async () => true,
+    resolveByPath: async (path) => options.current?.get(path),
+    archiveSession: async () => {},
+    unarchiveSession: async () => {},
+    archivedSessionIds: options.archived ?? [],
+    pinSession: async () => {},
+    unpinSession: async () => {},
+    pinnedSessionIds: options.pinned ?? [],
   }
-  assert.deepEqual(summarizeWorkspaces([record(header('a1', '/a', 1))], broken), [
-    { cwd: '/a', count: 1, latestAt: 1 },
-  ])
-  assert.deepEqual(summarizeWorkspaces([record(header('a1', '/a', 1))]), [
-    { cwd: '/a', count: 1, latestAt: 1 },
-  ])
-})
+}
 
 test('tasks keep id, status and subject', () => {
   assert.deepEqual(
@@ -123,16 +108,19 @@ test('subagents keep child fields and diagnostic reasons', () => {
   )
 })
 
-test('workspace data reads one corpus listing and degrades without the service', async () => {
+test('workspace data falls back to cwd aggregation without the registry', async () => {
   const records = [record(header('a1', '/a', 1))]
   assert.deepEqual(await loadBackgroundData({ tab: 'workspace' }), {
     kind: 'unavailable',
     reason: 'service',
   })
-  assert.deepEqual(await loadBackgroundData({ tab: 'workspace', query: query(records) }), {
-    kind: 'workspace',
-    items: [{ cwd: '/a', count: 1, latestAt: 1 }],
-  })
+  const data = await loadBackgroundData({ tab: 'workspace', query: query(records), currentCwd: '/a' })
+  assert.equal(data.kind, 'workspace')
+  if (data.kind !== 'workspace') return
+  assert.equal(data.board.managed, false)
+  assert.deepEqual(data.board.workspaces, [
+    { path: '/a', title: 'a', sessionCount: 1, current: true, synthetic: false },
+  ])
 
   const failing = {
     listSessions: async () => {
@@ -143,6 +131,26 @@ test('workspace data reads one corpus listing and degrades without the service',
     loadBackgroundData({ tab: 'workspace', query: failing }),
     /corpus offline/u,
   )
+})
+
+test('workspace data joins the registry and marks the live session', async () => {
+  const records = [record(header('a1', '/a', 1)), record(header('a2', '/a', 2))]
+  const entity = workspaceEntity('w1', '/a', 'Project A', ['a2', 'a1'])
+  const data = await loadBackgroundData({
+    tab: 'workspace',
+    query: query(records),
+    workspaceRegistry: registry([entity], { current: new Map([['/a', entity]]) }),
+    currentSessionId: 'a1',
+    currentCwd: '/a',
+  })
+  assert.equal(data.kind, 'workspace')
+  if (data.kind !== 'workspace') return
+  assert.equal(data.board.managed, true)
+  assert.deepEqual(data.board.workspaces, [
+    { id: 'w1', path: '/a', title: 'Project A', sessionCount: 2, current: true, synthetic: false },
+  ])
+  assert.deepEqual(data.board.sessions.get('id:w1')?.map((row) => row.id), ['a2', 'a1'])
+  assert.equal(data.board.sessions.get('id:w1')?.[1]?.current, true)
 })
 
 test('tasks read the Team board for a live agent only', async () => {
