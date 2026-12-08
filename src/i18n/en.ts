@@ -190,6 +190,12 @@ export const en = {
   'modal.provider.title': 'Provider',
   'modal.provider.hint': '↑/↓ provider · Enter choose model · Esc cancel',
 
+  'modal.prompt.renameWorkspace.title': 'Rename workspace',
+  'modal.prompt.renameWorkspace.hint': 'Type the display title · Enter save · Esc cancel',
+  'modal.prompt.newWorkspace.title': 'New workspace',
+  'modal.prompt.newWorkspace.hint': 'Absolute path to an existing directory · Enter register · Esc cancel',
+  'modal.prompt.renameSession.title': 'Rename session',
+  'modal.prompt.renameSession.hint': 'Type the session title · Enter save · Esc cancel',
   'modal.bg.title': 'Background',
   'modal.bg.search': 'Search this view',
   'modal.bg.hint': 'Tab/Shift+Tab switch · type to filter · ↑/↓ scroll · Esc close',

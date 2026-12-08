@@ -11,6 +11,7 @@ import { ApprovalModal, QuestionModal } from '../src/ui/modal.js'
 import type { SessionRow } from '../src/dsh/session-browser.js'
 import { ChoiceModal } from '../src/ui/choice-modal.js'
 import { SettingsModal } from '../src/ui/settings-modal.js'
+import { TextPromptModal } from '../src/ui/text-prompt-modal.js'
 import { ModelModal } from '../src/ui/model-modal.js'
 import { ResumeModal } from '../src/ui/resume-modal.js'
 import { createTheme } from '../src/ui/theme.js'
@@ -889,4 +890,55 @@ test('choice modal trades item rows for wrapped hints under a row budget', () =>
   const rows120 = at120.render(120)
   assert.ok(rows120.length <= 20, `120x40 modal is ${rows120.length} rows`)
   assert.match(plainText(rows120), /Shift\+Enter default/u)
+})
+
+test('text prompt submits the trimmed value and cancels on escape', () => {
+  const submitted: string[] = []
+  let cancels = 0
+  const modal = new TextPromptModal({
+    title: i18n.t('modal.prompt.renameWorkspace.title'),
+    hint: i18n.t('modal.prompt.renameWorkspace.hint'),
+    value: 'Old name',
+    i18n,
+    theme,
+    onSubmit: (value) => { submitted.push(value) },
+    onCancel: () => { cancels += 1 },
+  })
+  assert.match(stripTerminalSequences(modal.render(80).join('\n')), /Old name/u)
+  modal.handleInput('!')
+  modal.handleInput('  ')
+  modal.handleInput('\r')
+  assert.deepEqual(submitted, ['Old name!'])
+  assert.equal(cancels, 0)
+
+  // An empty field is not a submission.
+  for (let index = 0; index < 20; index += 1) modal.handleInput('\u007f')
+  modal.handleInput('\r')
+  assert.deepEqual(submitted, ['Old name!'])
+
+  modal.handleInput('\u001b')
+  assert.equal(cancels, 1)
+})
+
+test('text prompt stays inside 80/120 columns and the dock row budget', () => {
+  const modal = new TextPromptModal({
+    title: i18n.t('modal.prompt.newWorkspace.title'),
+    hint: i18n.t('modal.prompt.newWorkspace.hint'),
+    value: `/home/me/${'y'.repeat(120)}`,
+    i18n,
+    theme,
+    maxRows: () => 10,
+    onSubmit: () => {},
+    onCancel: () => {},
+  })
+  for (const width of [80, 120]) {
+    const lines = modal.render(width)
+    for (const line of lines) {
+      assert.ok(
+        visibleWidth(stripTerminalSequences(line)) <= width,
+        `line exceeds ${width}: ${stripTerminalSequences(line)}`,
+      )
+    }
+    assert.ok(lines.length <= 10, `modal fits the budget: ${lines.length}`)
+  }
 })
