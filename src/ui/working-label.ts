@@ -43,18 +43,21 @@ export class WorkingLabel implements Component {
 
   render(width: number): readonly string[] {
     if (width <= 0) return []
+    if (width === 1) return ['…']
     if (this.visible) {
-      if (width === 1) return ['…']
       const label = truncateToWidth(this.i18n.t('status.working'), width - 1, '…')
       // Shortcuts available right now sit on the same row, right-aligned; the
       // shared status-row aligner truncates the hint first on narrow terminals.
       const hint = this.theme.muted(this.i18n.t('status.workingHints'))
       return [alignStatusRow(` ${this.theme.success(label)}`, hint, width)]
     }
-    if (this.transient === undefined) return []
-    if (width === 1) return ['…']
-    const notice = truncateToWidth(this.transient.text, width - 1, '…')
-    const paint = this.transient.tone === 'success' ? this.theme.success : this.theme.warning
-    return [` ${paint(notice)}`]
+    if (this.transient !== undefined) {
+      const notice = truncateToWidth(this.transient.text, width - 1, '…')
+      const paint = this.transient.tone === 'success' ? this.theme.success : this.theme.warning
+      return [` ${paint(notice)}`]
+    }
+    // Idle keeps the row so the available shortcuts stay discoverable; there is
+    // no `Working…` label, only the idle hint set, right-aligned.
+    return [alignStatusRow('', this.theme.muted(this.i18n.t('status.idleHints')), width)]
   }
 }

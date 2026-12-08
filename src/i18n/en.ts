@@ -15,6 +15,7 @@ export const en = {
   'status.dshStarted': 'DSH started.',
   'status.working': 'Working…',
   'status.workingHints': 'ctrl+o tools · ctrl+t thinking · ctrl+c interrupt',
+  'status.idleHints': 'ctrl+o tools · ctrl+t thinking · ctrl+c clear · ctrl+d quit',
 
   'transcript.thinkingCollapsed': 'Thinking...',
   'transcript.interrupted': 'interrupted',
@@ -121,7 +122,6 @@ export const en = {
   'modal.settings.expand': 'expand',
   'command.settings.description': 'Change persisted view settings',
   'command.settings.failed': 'Could not save the setting: {reason}',
-  'shortcut.effortUnavailable': 'Reasoning effort is unavailable for the current model.',
   'modal.preset.title': 'Agent preset',
   'modal.preset.hint': '↑/↓ select · Enter switch · Shift+Enter default · Esc cancel',
   'modal.preset.lockedHint': 'Already started · Shift+Enter default · Esc cancel',

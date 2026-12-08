@@ -192,15 +192,16 @@ test('layout composes transcript, working label, editor and status', () => {
   assert.match(rendered, /STATUS/)
 })
 
-test('working label claims one row above the editor only while a turn is active', () => {
+test('working label keeps one row in idle and running states', () => {
   const working = new WorkingLabel(i18n, theme)
   const layout = createStatusLayout(working)
   const idle = layout.render(80).map(plain)
   assert.equal(idle.some((line) => line.includes('Working…')), false)
+  assert.ok(idle.some((line) => line.includes(i18n.t('status.idleHints'))), 'idle shows its shortcut row')
 
   working.setVisible(true)
   const running = layout.render(80).map(plain)
-  assert.equal(running.length, idle.length + 1)
+  assert.equal(running.length, idle.length, 'the row does not add height when a turn starts')
   const workingRow = running.findIndex((line) => line.includes('Working…'))
   const editorRow = running.findIndex((line) => line.trim() === 'EDITOR')
   assert.ok(workingRow >= 0)
@@ -247,7 +248,9 @@ test('dock modal stays width-bounded at 80 and 120 columns', () => {
 
 test('working label shows a transient startup notice and yields to a running turn', () => {
   const label = new WorkingLabel(i18n, theme)
-  assert.deepEqual(label.render(40), [])
+  const idle = label.render(40)[0] ?? ''
+  assert.match(plain(idle), /ctrl\+o tools/u)
+  assert.equal(visibleWidth(idle), 40)
 
   label.setTransient('DSH starting…', 'warning')
   assert.deepEqual(label.render(40), [` ${theme.warning('DSH starting…')}`])
@@ -265,7 +268,7 @@ test('working label shows a transient startup notice and yields to a running tur
   assert.deepEqual(label.render(40), [` ${theme.success('DSH started.')}`])
 
   label.setTransient(undefined)
-  assert.deepEqual(label.render(40), [])
+  assert.match(plain(label.render(40)[0] ?? ''), /ctrl\+o tools/u)
 })
 
 test('working label shows the running shortcuts right-aligned within the dock width', () => {
@@ -281,7 +284,9 @@ test('working label shows the running shortcuts right-aligned within the dock wi
     assert.equal(visibleWidth(line), width)
   }
 
-  // Idle renders no row at all, so the dock keeps its height between turns.
+  // Idle keeps the row but swaps in the idle hint set and drops the label.
   label.setVisible(false)
-  assert.deepEqual(label.render(80), [])
+  const idle = plain(label.render(80)[0] ?? '')
+  assert.doesNotMatch(idle, /Working…/u)
+  assert.match(idle, /ctrl\+d quit/u)
 })

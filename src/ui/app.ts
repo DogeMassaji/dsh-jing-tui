@@ -131,9 +131,6 @@ export class App {
   private statusSnapshot: StatusSnapshot | undefined
   /** Adapter-default effort for the live model; display-only, never persisted. */
   private effectiveEffort: string | undefined
-  /** Queued shift+tab presses waiting for the current resolve to settle. */
-  private effortSteps = 0
-  private effortRunning = false
   private effectiveEffortKey: string | undefined
   private statusTimer: NodeJS.Timeout | undefined
   private localSeq = 0
@@ -717,11 +714,6 @@ export class App {
       return undefined
     }
 
-    if (matchesKey(data, 'shift+tab')) {
-      // Always consume: a stray tab must not reach the editor or its completion.
-      if (!this.switching && !this.quitting) this.cycleEffort()
-      return { consume: true }
-    }
     if (matchesKey(data, 'alt+h')) {
       const hidden = this.fileCompletion.toggleHidden()
       this.pushNotice('info', hidden ? 'completion.file.hiddenOn' : 'completion.file.hiddenOff')
@@ -729,16 +721,22 @@ export class App {
       return { consume: true }
     }
     if (matchesKey(data, 'ctrl+t')) {
-      this.transcriptView.setThinkingExpanded(!this.transcriptView.isThinkingExpanded)
+      const expanded = !this.transcriptView.isThinkingExpanded
+      this.transcriptView.setThinkingExpanded(expanded)
+      this.persistViewSetting('thinkingView', expanded)
       this.tui.requestRender()
       return { consume: true }
     }
     if (matchesKey(data, 'ctrl+o')) {
-      this.transcriptView.setToolsExpanded(!this.transcriptView.isToolsExpanded)
+      const expanded = !this.transcriptView.isToolsExpanded
+      this.transcriptView.setToolsExpanded(expanded)
+      this.persistViewSetting('toolsView', expanded)
       this.tui.requestRender()
       return { consume: true }
     }
     if (matchesKey(data, 'ctrl+c')) {
+      // A switch/quit in flight owns the session; do not race it with another quit.
+      if (this.quitting || this.switching) return { consume: true }
       if (this.isRunning()) {
         try {
           this.adapter?.cancel()
@@ -765,77 +763,6 @@ export class App {
       return { consume: true }
     }
     return undefined
-  }
-
-  /**
-   * `shift+tab`: apply the next advertised reasoning effort to the live
-   * session. The global default stays untouched — only `/model` persists one.
-   */
-  private cycleEffort(): void {
-    this.effortSteps += 1
-    if (!this.effortRunning) void this.drainEffortSteps()
-  }
-
-  /**
-   * Serve queued shift+tab presses one at a time: each step re-reads the live
-   * selection after the previous `model.select`, so two quick presses move two
-   * levels instead of computing the same next value twice.
-   */
-  private async drainEffortSteps(): Promise<void> {
-    this.effortRunning = true
-    try {
-      while (this.effortSteps > 0) {
-        this.effortSteps -= 1
-        if (!(await this.applyNextEffort())) {
-          this.effortSteps = 0
-          return
-        }
-      }
-    } finally {
-      this.effortRunning = false
-    }
-  }
-
-  /** Apply one effort step; false stops the queue (unavailable or stale session). */
-  private async applyNextEffort(): Promise<boolean> {
-    const adapter = this.adapter
-    const agent = adapter?.agent
-    const selection = agent === undefined ? undefined : currentSelection(agent)
-    const provider = selection?.provider
-    const model = selection?.model
-    const llm = this.options.runtime.llm
-    if (adapter === undefined || agent === undefined || provider === undefined || model === undefined || llm === undefined) {
-      this.pushNotice('warn', 'shortcut.effortUnavailable')
-      return false
-    }
-    const sessionId = adapter.sessionId
-    const unchanged = (): boolean => this.adapter !== adapter || adapter.sessionId !== sessionId
-    let info: Awaited<ReturnType<typeof llm.resolveModelInfo>>
-    try {
-      info = await llm.resolveModelInfo(provider, model)
-    } catch {
-      if (!this.quitting && !this.switching && !unchanged()) {
-        this.pushNotice('warn', 'shortcut.effortUnavailable')
-      }
-      return false
-    }
-    if (this.quitting || this.switching || unchanged()) return false
-    const efforts = info.reasoning?.efforts ?? []
-    const recorded = selection?.reasoningEffort
-    let index = recorded === undefined ? -1 : efforts.findIndex((effort) => effort.id === recorded)
-    if (index < 0 && info.reasoning?.defaultEffort !== undefined) {
-      index = efforts.findIndex((effort) => effort.id === info.reasoning?.defaultEffort)
-    }
-    const next = efforts.length === 0 ? undefined : efforts[(index + 1) % efforts.length]
-    if (next === undefined) {
-      this.pushNotice('warn', 'shortcut.effortUnavailable')
-      return false
-    }
-    applyModelSelection(agent, { provider, model, reasoningEffort: next.id })
-    this.effectiveEffort = undefined
-    this.refreshStatus()
-    this.tui.requestRender()
-    return true
   }
 
   private approvalHost(owner: object): ApprovalHost {
@@ -1228,6 +1155,21 @@ export class App {
         this.pushNotice('warn', 'error.modelCatalog', { reason: errorMessage(error) })
         this.tui.requestRender()
       })
+  }
+
+  /** Ctrl+T / Ctrl+O also persist: the keyboard toggle and `/settings` share one store. */
+  private persistViewSetting(key: 'thinkingView' | 'toolsView', expanded: boolean): void {
+    const defaults = this.options.runtime.defaults
+    if (defaults === undefined) return
+    try {
+      defaults.setSettings(
+        key === 'thinkingView'
+          ? { thinkingView: expanded ? 'expand' : 'fold' }
+          : { toolsView: expanded ? 'expand' : 'fold' },
+      )
+    } catch (error) {
+      this.pushNotice('warn', 'command.settings.failed', { reason: errorMessage(error) })
+    }
   }
 
   /** `/settings`: two persisted view toggles, applied and saved on change. */
