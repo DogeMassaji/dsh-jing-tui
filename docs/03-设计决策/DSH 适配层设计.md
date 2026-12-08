@@ -491,7 +491,7 @@ agent.followup(message) // 新轮
 
 ## 七、与第一版功能设计的差异
 
-以下三处需要回写到 `docs/01-项目概述/01-功能设计_v0.1.0-dev.0.md`：
+以下三处需要回写到 `docs/01-项目概述/功能设计_v0.1.0-dev.0.md`：
 
 | 设计稿 | 实际协议 | 建议 |
 |---|---|---|
@@ -525,7 +525,7 @@ agent.followup(message) // 新轮
 - 根 agent 的所有权：v0.1.0-dev.0 是“TUI 自建”还是“attach profile 已建”；两者都要定义清楚 dispose 边界。
 - `/resume` 的跨进程占用：v0.1.0-dev.0 不额外做会话挂载账本，直接依赖 DSH 的单写者租约；冲突以可诊断错误呈现。
 - 子代理事件：v0.1.0-dev.0 只显示单行事件卡，还是订阅子 agent 的 session；后者会扩大事件过滤范围。
-- 压缩展示（已定）：`compaction/end` 成功推一条 notice，失败不造行、交给 `/compact` 的命令失败框；不做紫底摘要块，摘要正文不进 transcript。详见 `docs/01-项目概述/00-项目原型.md` 的 P3 与缺陷记录 BUG-006。
+- 压缩展示（已定）：`compaction/end` 成功推一条 notice，失败不造行、交给 `/compact` 的命令失败框；不做紫底摘要块，摘要正文不进 transcript。详见 `docs/01-项目概述/项目原型.md` 的 P3 与缺陷记录 BUG-006。
 - `sessionQuery` 缺失时的降级：仅实时 + 诊断，还是允许兼容读取；不引入文件解析。
 - 计时提问：`pending` 结果的 UI 语义与后续回答入口。
 
