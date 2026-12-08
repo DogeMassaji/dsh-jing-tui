@@ -43,6 +43,7 @@ function createHost(): CommandHost & {
       return answers.shift()
     },
     renameSession: async (title) => { calls.push(`rename:${title}`) },
+    settings: async () => { calls.push('settings') },
     quit: () => { calls.push('quit') },
     notice: (level, key, params) => {
       notices.push({ key, level, ...(params === undefined ? {} : { params }) })
@@ -209,6 +210,7 @@ test('session-bound remote commands only explain that a message is needed', asyn
     'model',
     'permission',
     'preset',
+    'settings',
     'rename',
     'compact',
     'help',

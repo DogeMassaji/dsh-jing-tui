@@ -46,6 +46,7 @@ function createHost(): CommandHost & {
       return answers.shift()
     },
     renameSession: async (title) => { calls.push(`rename:${title}`) },
+    settings: async () => { calls.push('settings') },
     quit: () => { calls.push('quit') },
     notice: (level, messageKey, params) => {
       notices.push({ key: messageKey, level, ...(params === undefined ? {} : { params }) })
@@ -133,6 +134,7 @@ test('dispatches local commands and lists remote descriptors', async () => {
     'model',
     'permission',
     'preset',
+    'settings',
     'rename',
     'compact',
     'help',

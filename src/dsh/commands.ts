@@ -55,6 +55,8 @@ export interface CommandHost {
   /** Show a picker; resolves the chosen id, or undefined when cancelled. */
   choose(choice: CommandChoice): Promise<string | undefined>
   renameSession(title: string): Promise<void>
+  /** Open the persisted view-settings modal. */
+  settings(): Promise<void>
   quit(): void
   notice(level: 'info' | 'warn' | 'error', messageKey: string, params?: Readonly<Record<string, string | number>>): void
   output(text: string): void
@@ -93,7 +95,7 @@ export interface ParsedSlashCommand {
   rawInput: string
 }
 
-const LOCAL = new Set(['new', 'resume', 'compact', 'help', 'quit', 'model', 'rename', 'preset', 'permission'])
+const LOCAL = new Set(['new', 'resume', 'compact', 'help', 'quit', 'model', 'rename', 'preset', 'permission', 'settings'])
 
 export function parseSlashCommand(line: string): ParsedSlashCommand | undefined {
   const match = /^\/([a-zA-Z0-9_-]+)(?:\s+([\s\S]*))?$/u.exec(line.trim())
@@ -142,6 +144,7 @@ export class CommandController {
         description: this.i18n.t('command.preset.description'),
         inputHint: this.i18n.t('command.preset.hint'),
       },
+      { name: 'settings', description: this.i18n.t('command.settings.description') },
       {
         name: 'rename',
         description: this.i18n.t('command.rename.description'),
@@ -183,6 +186,9 @@ export class CommandController {
         return true
       case 'rename':
         await this.host.renameSession(parsed.rawInput)
+        return true
+      case 'settings':
+        await this.host.settings()
         return true
       case 'help':
         this.host.notice('info', 'command.help.body')

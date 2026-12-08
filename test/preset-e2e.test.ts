@@ -66,6 +66,7 @@ function commandHost(): CommandHost & {
       return answers.shift()
     },
     renameSession: async () => {},
+    settings: async () => {},
     quit: () => {},
     notice: (level, key, params) => {
       notices.push({ level, key, ...(params === undefined ? {} : { params }) })
