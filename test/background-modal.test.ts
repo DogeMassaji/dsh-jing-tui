@@ -183,12 +183,19 @@ test('empty, unavailable and error states are per tab', async () => {
   const failed = harness({
     tab: 'subagents',
     load: async (tab) => {
-      if (tab === 'subagents') throw new Error('roster offline')
+      if (tab === 'subagents') {
+        throw new Error('boom\nsecond line \u001b[2J cleared')
+      }
       return fixture[tab]
     },
   })
   await tick()
-  assert.match(screen(failed.modal), /Could not read this view: roster offline/u)
+  const failedLines = failed.modal.render(80)
+  assert.match(screen(failed.modal), /Could not read this view: boom second line\s+cleared/u)
+  for (const line of failedLines) {
+    assert.ok(!line.includes('\n'), 'one physical row per rendered line')
+    assert.ok(!line.includes('\u001b[2J'), 'erase sequences are stripped')
+  }
 
   // The failed tab can still be left for a healthy one.
   failed.modal.handleInput('\t')

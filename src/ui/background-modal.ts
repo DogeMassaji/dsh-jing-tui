@@ -223,7 +223,11 @@ export class BackgroundModal implements Component, Focusable {
       return [theme.muted(fit(i18n.t('modal.bg.loading'), inner))]
     }
     if (state.phase === 'failed') {
-      return [theme.error(fit(i18n.t('modal.bg.failed', { reason: state.error ?? '' }), inner))]
+      // The error text is the only external string this view does not build
+      // from a summary row; a raw newline or erase sequence would break the
+      // row budget and clear the screen, so it is sanitized like every row.
+      const text = sanitizeLine(i18n.t('modal.bg.failed', { reason: state.error ?? '' }))
+      return [theme.error(fit(text, inner))]
     }
     const data = state.data
     if (data?.kind === 'unavailable') {
