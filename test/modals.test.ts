@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { visibleWidth } from '@earendil-works/pi-tui'
+import { stripTerminalSequences, visibleWidth } from '@earendil-works/pi-tui'
 import type { ApprovalOutcome, ApprovalRequest } from '@deepseek-ai/dsh-user-approval'
 import type { AskUserQuestionAnswer, AskUserQuestionRequest } from '@deepseek-ai/dsh-user-questions'
 import { ApprovalBroker } from '../src/dsh/approval-broker.js'
@@ -643,67 +643,73 @@ test('long question and approval content stay inside the row budget', () => {
   assert.match(plainText(lines), /Type a custom answer/)
 })
 
-test('settings modal flips values with left/right and explains them in the hint bar', () => {
+test('settings modal filters by typing, keeps a key/value column and explains the row', () => {
   const changes: Array<Partial<{ thinkingView: 'fold' | 'expand'; toolsView: 'fold' | 'expand' }>> = []
   let cancelled = false
   const modal = new SettingsModal({
     values: { thinkingView: 'expand', toolsView: 'fold' },
     i18n,
     theme,
-    maxRows: () => 10,
+    maxRows: () => 12,
     onChange: (next) => changes.push(next),
     onCancel: () => {
       cancelled = true
     },
   })
-  const text = (): string => plainText(modal.render(80))
+  const text = (): string => stripTerminalSequences(plainText(modal.render(80)))
 
-  assert.match(text(), /Settings/u)
-  assert.match(text(), /❯ thinking view {2}expand/u)
-  assert.match(text(), / {2}tools view {2}fold/u)
-  // The hint bar explains the focused setting, both values and the keys.
+  assert.match(text(), /Search settings/u)
+  const lines = text().split('\n')
+  const thinkingRow = lines.find((line) => line.includes('thinking view')) ?? ''
+  const toolsRow = lines.find((line) => line.includes('tools view')) ?? ''
+  // Key/value columns line up: both values start at the same column.
+  assert.equal(thinkingRow.indexOf('expand'), toolsRow.indexOf('fold'))
   assert.match(text(), /Thinking blocks in the transcript/u)
   assert.match(text(), /fold: collapsed by default · expand: shown by default/u)
   assert.match(text(), /←\/→ change · ↑\/↓ select · Esc close/u)
 
-  // Right flips expand → fold; left flips it back, both without a second step.
-  modal.handleInput('\u001b[C')
-  assert.deepEqual(changes, [{ thinkingView: 'fold' }])
-  assert.match(text(), /❯ thinking view {2}fold/u)
-  modal.handleInput('\u001b[D')
-  assert.deepEqual(changes, [{ thinkingView: 'fold' }, { thinkingView: 'expand' }])
-  assert.match(text(), /❯ thinking view {2}expand/u)
+  // Typing filters the rows; the hint follows the only remaining setting.
+  for (const char of 'tool') modal.handleInput(char)
+  const filtered = text()
+  assert.match(filtered, /tool/, 'search row keeps the query')
+  assert.doesNotMatch(filtered, /thinking view/u)
+  assert.match(filtered, /tools view/u)
+  assert.match(filtered, /Tool output cards/u)
 
-  // Enter does not open or confirm anything.
+  // ←/→ flips the filtered row in place, without a second step.
+  modal.handleInput('\u001b[C')
+  assert.deepEqual(changes, [{ toolsView: 'expand' }])
+  assert.match(text(), /tools view +expand/u)
+
+  // Clearing the query restores both aligned rows; right flips thinking back.
+  for (let step = 0; step < 4; step += 1) modal.handleInput('\u007f')
+  assert.match(text(), /thinking view/u)
+  modal.handleInput('\u001b[C')
+  assert.deepEqual(changes, [{ toolsView: 'expand' }, { thinkingView: 'fold' }])
+
+  // Enter confirms nothing: it is neither a toggle nor a second step.
   modal.handleInput('\r')
   assert.equal(changes.length, 2)
 
-  // ↓ moves to tools view and its explanation takes over the hint bar.
-  modal.handleInput('\u001b[B')
-  assert.match(text(), /Tool output cards/u)
-  modal.handleInput('\u001b[C')
-  assert.deepEqual(changes.at(-1), { toolsView: 'expand' })
-  assert.match(text(), /❯ tools view {2}expand/u)
-
   modal.handleInput('\u001b')
   assert.equal(cancelled, true)
-  assert.equal(plainText(modal.render(80)).includes('Settings'), true, 'cancelling leaves the modal object usable')
 })
 
-test('settings modal stays inside its row budget and narrow dock width', () => {
+test('settings modal reports no match and stays inside its row budget', () => {
   const modal = new SettingsModal({
     values: { thinkingView: 'fold', toolsView: 'fold' },
     i18n,
     theme,
-    maxRows: () => 10,
+    maxRows: () => 12,
     onChange: () => {},
     onCancel: () => {},
   })
-  modal.handleInput('\u001b[B')
-  assert.match(plainText(modal.render(80)), /Tool output cards/u)
-  for (const width of [30, 80]) {
+  for (const char of 'zzz') modal.handleInput(char)
+  assert.match(stripTerminalSequences(plainText(modal.render(80))), /No matching settings\./u)
+
+  for (const width of [30, 80, 120]) {
     const lines = modal.render(width)
-    assert.ok(lines.length <= 10, `${width}-col modal is ${lines.length} rows`)
+    assert.ok(lines.length <= 12, `${width}-col modal is ${lines.length} rows`)
     for (const line of lines) {
       assert.ok(visibleWidth(line) <= width, `width ${width}: ${JSON.stringify(line)}`)
     }

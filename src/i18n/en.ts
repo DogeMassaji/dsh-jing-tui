@@ -114,6 +114,8 @@ export const en = {
   'modal.choice.search': 'Search choices',
   'modal.choice.noMatch': 'No matching choices.',
   'modal.settings.title': 'Settings',
+  'modal.settings.search': 'Search settings',
+  'modal.settings.noMatch': 'No matching settings.',
   'modal.settings.hint': '←/→ change · ↑/↓ select · Esc close',
   'modal.settings.values': 'fold: collapsed by default · expand: shown by default',
   'modal.settings.thinkingView': 'thinking view',

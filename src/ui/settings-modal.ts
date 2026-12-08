@@ -1,6 +1,8 @@
 import {
+  Input,
   matchesKey,
   truncateToWidth,
+  visibleWidth,
   wrapTextWithAnsi,
   type Component,
   type Focusable,
@@ -27,20 +29,39 @@ export interface SettingsModalOptions {
 }
 
 /**
- * Single-level settings picker: ↑/↓ picks a row, ←/→ flips its value in place.
- * The hint bar explains the focused setting and both values, so no second step
- * or confirmation is needed — every change applies immediately.
+ * Searchable settings picker: typing filters the rows, ↑/↓ picks one and ←/→
+ * flips its value in place. Every change applies immediately; the hint bar
+ * explains the focused setting, both values and the keys.
  */
 export class SettingsModal implements Component, Focusable {
-  focused = false
+  private _focused = false
   private readonly values: GlobalSettings
+  private readonly input: Input
+  private readonly filtered: SettingsKey[] = []
   private rowIndex = 0
 
   constructor(private readonly options: SettingsModalOptions) {
     this.values = { ...DEFAULT_SETTINGS, ...options.values }
+    this.input = new Input({
+      placeholder: options.i18n.t('modal.settings.search'),
+      placeholderStyle: options.theme.muted,
+    })
+    this.input.focused = true
+    this.recompute()
   }
 
-  invalidate(): void {}
+  get focused(): boolean {
+    return this._focused
+  }
+
+  set focused(value: boolean) {
+    this._focused = value
+    this.input.focused = value
+  }
+
+  invalidate(): void {
+    this.input.invalidate()
+  }
 
   /** Close from any state; ctrl+c uses this instead of the Esc handling. */
   cancel(): void {
@@ -50,6 +71,10 @@ export class SettingsModal implements Component, Focusable {
   handleInput(data: string): void {
     if (matchesKey(data, 'escape')) {
       this.options.onCancel()
+      return
+    }
+    if (matchesKey(data, 'tab')) {
+      // The picker filters by typing; a stray Tab must not edit the query.
       return
     }
     if (matchesKey(data, 'up')) {
@@ -62,7 +87,11 @@ export class SettingsModal implements Component, Focusable {
     }
     if (matchesKey(data, 'left') || matchesKey(data, 'right')) {
       this.toggleValue()
+      return
     }
+    this.input.handleInput(data)
+    this.rowIndex = 0
+    this.recompute()
   }
 
   render(width: number): readonly string[] {
@@ -70,14 +99,26 @@ export class SettingsModal implements Component, Focusable {
     const i18n = this.options.i18n
     const theme = this.options.theme
     const body: string[] = []
-    for (let index = 0; index < SETTINGS_ROWS.length; index += 1) {
-      const key = SETTINGS_ROWS[index]
-      if (key === undefined) continue
-      const active = index === this.rowIndex
-      const label = `${active ? '❯ ' : '  '}${i18n.t(`modal.settings.${key}`)}`
-      const line = fit(`${label}  ${this.valueLabel(key)}`, inner)
-      body.push(active ? theme.selected(line) : line)
+    body.push(theme.muted(truncateToWidth(this.input.render(inner).join(' '), inner, '…')))
+    body.push('')
+
+    if (this.filtered.length === 0) {
+      body.push(theme.muted(truncateToWidth(i18n.t('modal.settings.noMatch'), inner, '…')))
+    } else {
+      // One label column keeps every value aligned, so the two settings read as
+      // a key/value table instead of ragged sentences.
+      const labelWidth = Math.max(...SETTINGS_ROWS.map((key) => visibleWidth(i18n.t(`modal.settings.${key}`))))
+      for (let index = 0; index < this.filtered.length; index += 1) {
+        const key = this.filtered[index]
+        if (key === undefined) continue
+        const active = index === this.rowIndex
+        const label = i18n.t(`modal.settings.${key}`)
+        const gap = ' '.repeat(Math.max(1, labelWidth - visibleWidth(label) + 2))
+        const line = fit(`${active ? '❯ ' : '  '}${label}${gap}${this.valueLabel(key)}`, inner)
+        body.push(active ? theme.selected(line) : line)
+      }
     }
+
     body.push('')
     for (const line of this.hintLines(inner)) body.push(theme.muted(line))
     return modalRows(i18n.t('modal.settings.title'), body, width, theme)
@@ -90,16 +131,19 @@ export class SettingsModal implements Component, Focusable {
    */
   private hintLines(inner: number): string[] {
     const i18n = this.options.i18n
-    const key = SETTINGS_ROWS[this.rowIndex] ?? 'thinkingView'
+    const key = this.filtered[this.rowIndex]
+    const description = key === undefined ? [] : wrap(i18n.t(`modal.settings.${key}.description`), inner)
     const lines = [
-      ...wrap(i18n.t(`modal.settings.${key}.description`), inner),
+      ...description,
       ...wrap(i18n.t('modal.settings.values'), inner),
       ...wrap(i18n.t('modal.settings.hint'), inner),
     ]
     const maxRows = this.options.maxRows?.() ?? Number.POSITIVE_INFINITY
     if (!Number.isFinite(maxRows)) return lines
-    // Rule + title + blank, two rows, one blank, then the hint block.
-    const budget = Math.max(1, Math.floor(maxRows) - MODAL_CHROME_ROWS - SETTINGS_ROWS.length - 1)
+    // Rule + title + blank, the search row and its blank, the visible rows, one
+    // blank, then the hint block.
+    const rows = Math.max(1, this.filtered.length)
+    const budget = Math.max(1, Math.floor(maxRows) - MODAL_CHROME_ROWS - 2 - rows - 1)
     return capLines(lines, budget, inner)
   }
 
@@ -108,16 +152,33 @@ export class SettingsModal implements Component, Focusable {
   }
 
   private moveRow(direction: number): void {
-    const count = SETTINGS_ROWS.length
+    const count = this.filtered.length
+    if (count === 0) return
     this.rowIndex = (this.rowIndex + direction + count) % count
   }
 
   private toggleValue(): void {
-    const key = SETTINGS_ROWS[this.rowIndex]
+    const key = this.filtered[this.rowIndex]
     if (key === undefined) return
     const next: ToggleSetting = this.values[key] === 'fold' ? 'expand' : 'fold'
     this.values[key] = next
     this.options.onChange({ [key]: next })
+  }
+
+  /** Rebuild the row list; a new query always starts from the first row. */
+  private recompute(): void {
+    const query = this.input.getValue().trim().toLocaleLowerCase()
+    const next =
+      query === ''
+        ? [...SETTINGS_ROWS]
+        : SETTINGS_ROWS.filter((key) => {
+            const label = this.options.i18n.t(`modal.settings.${key}`)
+            const description = this.options.i18n.t(`modal.settings.${key}.description`)
+            return `${label} ${description}`.toLocaleLowerCase().includes(query)
+          })
+    this.filtered.length = 0
+    this.filtered.push(...next)
+    if (this.rowIndex >= this.filtered.length) this.rowIndex = Math.max(0, this.filtered.length - 1)
   }
 }
 
@@ -134,7 +195,6 @@ function capLines(lines: readonly string[], max: number, inner: number): string[
   if (lines.length <= max) return [...lines]
   const kept = lines.slice(0, max)
   const last = kept[max - 1] ?? ''
-  const width = Math.max(1, inner - 1)
-  kept[max - 1] = truncateToWidth(`${last}…`, width, '…')
+  kept[max - 1] = truncateToWidth(`${last}…`, Math.max(1, inner - 1), '…')
   return kept
 }
