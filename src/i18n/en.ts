@@ -80,7 +80,7 @@ export const en = {
   'command.help.description': 'Show commands and shortcuts',
   'command.quit.description': 'Exit the TUI',
   'command.help.title': 'Commands',
-  'command.help.body': '/new start a session · /resume resume a session · /model choose model · /permission choose permission · /preset switch agent preset · /settings view settings · /rename <title> rename · /compact compact · /help commands · /quit exit',
+  'command.help.body': 'Commands: {commands}',
   'command.unknown': 'Unknown command: /{name}',
   'command.failed': 'Command failed: {reason}',
   'command.needSession': 'This command needs a session; send a message first.',

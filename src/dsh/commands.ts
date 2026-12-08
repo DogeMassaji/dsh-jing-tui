@@ -218,7 +218,13 @@ export class CommandController {
         await this.host.settings()
         return true
       case 'help':
-        this.host.notice('info', 'command.help.body')
+        // Built from the same list the composer completes, so a new command
+        // can never be missing from /help.
+        this.host.notice('info', 'command.help.body', {
+          commands: this.list()
+            .map((item) => `/${item.name} ${item.description}`)
+            .join(' · '),
+        })
         return true
       case 'quit':
         this.host.quit()

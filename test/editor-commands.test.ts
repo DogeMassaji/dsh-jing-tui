@@ -131,7 +131,11 @@ test('dispatches local commands and lists remote descriptors', async () => {
   assert.equal(await controller.execute('/help', new AbortController().signal), true)
   assert.equal(await controller.execute('/quit', new AbortController().signal), true)
   assert.deepEqual(host.calls, ['new', 'resume', 'model', 'provider', 'effort', 'rename:New title', 'quit'])
-  assert.equal(host.notices.some((notice) => notice.key === 'command.help.body'), true)
+  const help = host.notices.find((notice) => notice.key === 'command.help.body')
+  assert.ok(help !== undefined)
+  const helpBody = String(help.params?.commands ?? '')
+  assert.match(helpBody, /\/model .*\/effort .*\/provider .*\/permission/u)
+  assert.match(helpBody, /\/goal /u)
   assert.deepEqual(controller.list().map((item) => item.name), [
     'new',
     'resume',
