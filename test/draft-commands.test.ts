@@ -46,6 +46,7 @@ function createHost(): CommandHost & {
     },
     renameSession: async (title) => { calls.push(`rename:${title}`) },
     settings: async () => { calls.push('settings') },
+    background: async (tab) => { calls.push(`background:${tab}`) },
     quit: () => { calls.push('quit') },
     notice: (level, key, params) => {
       notices.push({ key, level, ...(params === undefined ? {} : { params }) })
@@ -215,6 +216,9 @@ test('session-bound remote commands only explain that a message is needed', asyn
     'permission',
     'preset',
     'settings',
+    'bg',
+    'tasks',
+    'subagents',
     'rename',
     'compact',
     'help',
@@ -231,10 +235,19 @@ test('draft dispatch keeps /new, /rename and /model on the host', async () => {
   await controller.execute('/model', new AbortController().signal)
   await controller.execute('/provider', new AbortController().signal)
   await controller.execute('/effort', new AbortController().signal)
+  await controller.execute('/bg', new AbortController().signal)
   await controller.execute('/rename Draft title', new AbortController().signal)
   await controller.execute('/quit', new AbortController().signal)
 
-  assert.deepEqual(host.calls, ['new', 'model', 'provider', 'effort', 'rename:Draft title', 'quit'])
+  assert.deepEqual(host.calls, [
+    'new',
+    'model',
+    'provider',
+    'effort',
+    'background:workspace',
+    'rename:Draft title',
+    'quit',
+  ])
 })
 
 test('the controller rejects configurations with neither or both session surfaces', () => {

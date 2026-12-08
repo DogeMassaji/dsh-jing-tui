@@ -7,9 +7,9 @@ import { stripTerminalSequences, TuiAltScreen, visibleWidth } from '@earendil-wo
 import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
 import type { CommandRuntime } from '@deepseek-ai/dsh-commands'
 import type { CommandChoice } from '../src/dsh/commands.js'
-import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
+import type { SessionQueryEngine, SessionRecord } from '@deepseek-ai/dsh-session-query'
 import type { ApprovalRequest } from '@deepseek-ai/dsh-user-approval'
-import type { AgentPresetsLike } from '../src/dsh/services.js'
+import type { AgentPresetsLike, SubagentDescendantLike } from '../src/dsh/services.js'
 import { DefaultsStore } from '../src/dsh/defaults.js'
 import { DshRuntime, type AgentRegistryLike } from '../src/dsh/runtime.js'
 import { I18n } from '../src/i18n/index.js'
@@ -1646,5 +1646,316 @@ test('/provider marks only the persisted default when the session has no model',
   const screen = stripTerminalSequences(tui.getScreenLines().join('\n'))
   assert.match(screen, /❯ p1 — P1 \(default\)/u)
   assert.doesNotMatch(screen, /· p1/u)
+  await app.quit(0)
+})
+
+/** One session-corpus row for the workspace aggregation. */
+function sessionRecord(
+  id: string,
+  cwd: string,
+  createdAt: number,
+  origin = 'root',
+): SessionRecord {
+  return {
+    header: { id, cwd, createdAt, origin },
+    live: false,
+    persisted: true,
+  } as unknown as SessionRecord
+}
+
+function fakeCache(titles: Readonly<Record<string, string>>) {
+  return {
+    cachedSnapshot: (header: { id: unknown }) => {
+      const title = titles[String(header.id)]
+      return title === undefined ? undefined : { asOfSeq: 0, values: { title } }
+    },
+    cachedPredecessorTitle: () => undefined,
+  }
+}
+
+test('/bg lists workspaces, tasks and subagents and reloads each tab', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  terminal.columns = 120
+  terminal.rows = 40
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const registry = new Registry()
+  const records = [
+    sessionRecord('s1', '/tmp/project', 2),
+    sessionRecord('s2', '/tmp/project', 1),
+    sessionRecord('s3', '/tmp/other', 3),
+    // A subagent session is not top-level history and must not join the count.
+    sessionRecord('s4', '/tmp/project', 4, 'subagent'),
+  ]
+  let listings = 0
+  const teamCalls: string[] = []
+  const rosterCalls: string[] = []
+  const roster: SubagentDescendantLike[] = [
+    { kind: 'child', id: 'c1', path: 'reviewer/checker', mode: 'continuable', activity: 'running' },
+    { kind: 'diagnostic', id: 'c2', reason: 'corrupt' },
+  ]
+  const runtime = new DshRuntime({
+    agents: registry,
+    sessionQuery: {
+      ...fakeQuery(),
+      listSessions: async () => {
+        listings += 1
+        return records
+      },
+    } as unknown as SessionQueryEngine,
+    sessionProjectionCache: fakeCache({ s1: 'Fix login', s3: 'Other work' }),
+    agentTeams: {
+      listTasks: (caller: Agent) => {
+        teamCalls.push(caller.id)
+        return [
+          { id: 'T1', subject: 'Fix the flaky test', status: 'in_progress' },
+          { id: 'T2', subject: 'Write docs', status: 'pending' },
+        ]
+      },
+    },
+    subagents: {
+      listDescendants: async (root: string) => {
+        rosterCalls.push(root)
+        return roster
+      },
+    },
+    cwd: '/tmp/project',
+  })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+  })
+  const settle = async (): Promise<void> => {
+    for (let step = 0; step < 4; step += 1) await tick()
+  }
+  const screen = (): string => stripTerminalSequences(tui.getScreenLines().join('\n'))
+
+  await app.start()
+  await startLive(terminal, registry)
+
+  terminal.input('/bg')
+  terminal.input('\r')
+  await settle()
+  tui.renderNow(true)
+  assert.match(screen(), /Background/u)
+  assert.match(screen(), /workspace\s+tasks\s+subagents/u)
+  assert.match(screen(), /\/tmp\/project/u)
+  assert.match(screen(), /2 sessions/u)
+  assert.match(screen(), /Fix login/u)
+  assert.match(screen(), /\/tmp\/other/u)
+  assertFits(tui, 120)
+  assert.equal(listings, 1)
+
+  // Tab → tasks: the Team board is read for the live agent.
+  terminal.input('\t')
+  await settle()
+  tui.renderNow(true)
+  assert.match(screen(), /T1\s+·\s+in progress\s+·\s+Fix the flaky test/u)
+  assert.equal(teamCalls.length, 1)
+  assert.deepEqual(teamCalls, ['session-test'])
+  assertFits(tui, 120)
+
+  // Tab → subagents: the catalog walk starts at the live session.
+  terminal.input('\t')
+  await settle()
+  tui.renderNow(true)
+  assert.match(screen(), /reviewer\/checker\s+·\s+continuable\s+·\s+running/u)
+  assert.match(screen(), /corrupt/u)
+  assert.deepEqual(rosterCalls, ['session-test'])
+  assertFits(tui, 120)
+
+  // Tab → workspace: switching back reloads the corpus.
+  terminal.input('\t')
+  await settle()
+  tui.renderNow(true)
+  assert.equal(listings, 2)
+  assert.match(screen(), /Background/u)
+
+  terminal.input('\u001b')
+  await settle()
+  tui.renderNow(true)
+  assert.doesNotMatch(screen(), /Background/u)
+
+  // 80×24: the same view stays inside the width and the half-screen budget.
+  terminal.resize(80, 24)
+  terminal.input('/bg')
+  terminal.input('\r')
+  await settle()
+  tui.renderNow(true)
+  assert.match(screen(), /Background/u)
+  assertFits(tui, 80)
+  const lines = tui.getScreenLines().map((line) => stripTerminalSequences(line))
+  const rule = lines.findLastIndex((line) => /^─+$/u.test(line.trim()))
+  assert.ok(rule >= 0)
+  assert.ok(lines.length - rule <= Math.floor(terminal.rows / 2), `modal height ${lines.length - rule}`)
+  terminal.input('\u001b')
+  await settle()
+  await app.quit(0)
+})
+
+test('/tasks and /subagents report an empty draft without calling the services', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const registry = new Registry()
+  const teamCalls: string[] = []
+  const rosterCalls: string[] = []
+  const runtime = new DshRuntime({
+    agents: registry,
+    sessionQuery: fakeQuery(),
+    agentTeams: {
+      listTasks: (caller: Agent) => {
+        teamCalls.push(caller.id)
+        return []
+      },
+    },
+    subagents: {
+      listDescendants: async (root: string) => {
+        rosterCalls.push(root)
+        return []
+      },
+    },
+    cwd: '/tmp/project',
+  })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+  })
+  const settle = async (): Promise<void> => {
+    for (let step = 0; step < 4; step += 1) await tick()
+  }
+  const screen = (): string => stripTerminalSequences(tui.getScreenLines().join('\n'))
+
+  await app.start()
+
+  terminal.input('/tasks')
+  terminal.input('\r')
+  await settle()
+  tui.renderNow(true)
+  assert.match(screen(), /No live session yet\./u)
+
+  terminal.input('\u001b')
+  await settle()
+  terminal.input('/subagents')
+  terminal.input('\r')
+  await settle()
+  tui.renderNow(true)
+  assert.match(screen(), /No live session yet\./u)
+
+  terminal.input('\u001b')
+  await settle()
+  terminal.input('/bg')
+  terminal.input('\r')
+  await settle()
+  tui.renderNow(true)
+  assert.match(screen(), /No sessions found\./u)
+
+  assert.deepEqual(teamCalls, [])
+  assert.deepEqual(rosterCalls, [])
+  await app.quit(0)
+})
+
+test('/bg degrades every tab when the host services are missing', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const registry = new Registry()
+  const runtime = new DshRuntime({
+    agents: registry,
+    sessionQuery: fakeQuery(),
+    cwd: '/tmp/project',
+  })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+  })
+  const settle = async (): Promise<void> => {
+    for (let step = 0; step < 4; step += 1) await tick()
+  }
+  const screen = (): string => stripTerminalSequences(tui.getScreenLines().join('\n'))
+
+  await app.start()
+  await startLive(terminal, registry)
+
+  terminal.input('/bg')
+  terminal.input('\r')
+  await settle()
+  tui.renderNow(true)
+  assert.match(screen(), /No sessions found\./u)
+
+  terminal.input('\t')
+  await settle()
+  tui.renderNow(true)
+  assert.match(screen(), /The Team service is not available\./u)
+
+  terminal.input('\t')
+  await settle()
+  tui.renderNow(true)
+  assert.match(screen(), /The subagent service is not available\./u)
+
+  terminal.input('\u001b')
+  await settle()
+  await app.quit(0)
+})
+
+test('/tasks shows a read error while the other tabs stay usable', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const registry = new Registry()
+  const runtime = new DshRuntime({
+    agents: registry,
+    sessionQuery: fakeQuery(),
+    agentTeams: {
+      listTasks: () => {
+        throw new Error('team offline')
+      },
+    },
+    subagents: {
+      listDescendants: async () => [],
+    },
+    cwd: '/tmp/project',
+  })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+  })
+  const settle = async (): Promise<void> => {
+    for (let step = 0; step < 4; step += 1) await tick()
+  }
+  const screen = (): string => stripTerminalSequences(tui.getScreenLines().join('\n'))
+
+  await app.start()
+  await startLive(terminal, registry)
+
+  terminal.input('/tasks')
+  terminal.input('\r')
+  await settle()
+  tui.renderNow(true)
+  assert.match(screen(), /Could not read this view: team offline/u)
+
+  terminal.input('\t')
+  await settle()
+  tui.renderNow(true)
+  assert.match(screen(), /No subagents in this session\./u)
+
+  terminal.input('\u001b')
+  await settle()
   await app.quit(0)
 })
