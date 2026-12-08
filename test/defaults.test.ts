@@ -6,6 +6,7 @@ import test from 'node:test'
 import {
   DEFAULT_AGENT_PRESET,
   DEFAULT_PERMISSION_PRESET,
+  DEFAULT_SETTINGS,
   DefaultsStore,
 } from '../src/dsh/defaults.js'
 
@@ -51,5 +52,53 @@ test('malformed or partial files degrade per field instead of throwing', () => {
     const partial = new DefaultsStore({ path: join(dir, 'defaults.json') })
     assert.equal(partial.preset(), 'minimal')
     assert.equal(partial.permission(), DEFAULT_PERMISSION_PRESET)
+  })
+})
+
+test('settings default to fold/fold when the file has none', () => {
+  withStore((store) => {
+    assert.deepEqual(store.settings(), DEFAULT_SETTINGS)
+    assert.deepEqual(store.load(), { preset: 'standard', permission: 'workspace-write' })
+  })
+})
+
+test('setting one view persists both settings and a new store reads them back', () => {
+  withStore((store, dir) => {
+    store.setSettings({ thinkingView: 'expand' })
+    assert.deepEqual(store.settings(), { thinkingView: 'expand', toolsView: 'fold' })
+
+    const reloaded = new DefaultsStore({ path: join(dir, 'defaults.json') })
+    assert.deepEqual(reloaded.settings(), { thinkingView: 'expand', toolsView: 'fold' })
+    assert.deepEqual(JSON.parse(readFileSync(join(dir, 'defaults.json'), 'utf8')), {
+      preset: 'standard',
+      permission: 'workspace-write',
+      settings: { thinkingView: 'expand', toolsView: 'fold' },
+    })
+  })
+})
+
+test('settings writes keep preset and permission intact, and vice versa', () => {
+  withStore((store, dir) => {
+    store.setPreset('ptc')
+    store.setSettings({ toolsView: 'expand' })
+    store.setPermission('read-only')
+
+    const reloaded = new DefaultsStore({ path: join(dir, 'defaults.json') })
+    assert.equal(reloaded.preset(), 'ptc')
+    assert.equal(reloaded.permission(), 'read-only')
+    assert.deepEqual(reloaded.settings(), { thinkingView: 'fold', toolsView: 'expand' })
+  })
+})
+
+test('unknown or partial settings degrade field by field', () => {
+  withStore((store, dir) => {
+    writeFileSync(
+      store.path,
+      JSON.stringify({ preset: 'minimal', settings: { thinkingView: 'bogus', toolsView: 'expand' } }),
+      'utf8',
+    )
+    const partial = new DefaultsStore({ path: join(dir, 'defaults.json') })
+    assert.deepEqual(partial.settings(), { thinkingView: 'fold', toolsView: 'expand' })
+    assert.equal(partial.preset(), 'minimal')
   })
 })

@@ -7,12 +7,26 @@ export const DEFAULT_AGENT_PRESET = 'standard'
 /** Initial permission preset ('write'); also the fallback for a missing file. */
 export const DEFAULT_PERMISSION_PRESET = 'workspace-write'
 
+/** A fold/expand preference; any other stored value falls back to the default. */
+export type ToggleSetting = 'fold' | 'expand'
+
+/** Rendering preferences persisted by `/settings`. */
+export interface GlobalSettings {
+  thinkingView: ToggleSetting
+  toolsView: ToggleSetting
+}
+
+/** Defaults for a missing or malformed `settings` object. */
+export const DEFAULT_SETTINGS: GlobalSettings = { thinkingView: 'fold', toolsView: 'fold' }
+
 /** jing-tui's persisted choices for future sessions (model/effort live in DSH). */
 export interface GlobalDefaults {
   /** Agent preset for newly created sessions. */
   preset: string
   /** Permission preset for newly created sessions. */
   permission: string
+  /** Written only after the user changes a setting. */
+  settings?: GlobalSettings
 }
 
 export interface DefaultsStoreOptions {
@@ -54,6 +68,7 @@ export class DefaultsStore {
     this.cached = {
       preset: readId(parsed, 'preset') ?? DEFAULT_AGENT_PRESET,
       permission: readId(parsed, 'permission') ?? DEFAULT_PERMISSION_PRESET,
+      ...this.readSettings(parsed),
     }
     return { ...this.cached }
   }
@@ -66,12 +81,38 @@ export class DefaultsStore {
     return this.load().permission
   }
 
+  /**
+   * Rendering preferences, field by field: an unknown or missing value falls
+   * back to the default instead of dropping the whole object.
+   */
+  settings(): GlobalSettings {
+    return { ...(this.load().settings ?? DEFAULT_SETTINGS) }
+  }
+
   setPreset(id: string): void {
     this.write({ ...this.load(), preset: requireId(id) })
   }
 
   setPermission(id: string): void {
     this.write({ ...this.load(), permission: requireId(id) })
+  }
+
+  /** Merge into the persisted settings; other file fields stay untouched. */
+  setSettings(next: Partial<GlobalSettings>): void {
+    const merged = { ...this.settings(), ...next }
+    this.write({ ...this.load(), settings: merged })
+  }
+
+  private readSettings(parsed: unknown): { settings?: GlobalSettings } {
+    const raw = (parsed as Record<string, unknown> | null)?.['settings']
+    if (raw === null || typeof raw !== 'object') return {}
+    const record = raw as Record<string, unknown>
+    return {
+      settings: {
+        thinkingView: readToggle(record['thinkingView']) ?? DEFAULT_SETTINGS.thinkingView,
+        toolsView: readToggle(record['toolsView']) ?? DEFAULT_SETTINGS.toolsView,
+      },
+    }
   }
 
   private write(next: GlobalDefaults): void {
@@ -90,6 +131,10 @@ function initialDefaults(): GlobalDefaults {
 function readId(value: unknown, key: keyof GlobalDefaults): string | undefined {
   const raw = (value as Record<string, unknown> | null)?.[key]
   return typeof raw === 'string' && raw.trim() !== '' ? raw.trim() : undefined
+}
+
+function readToggle(value: unknown): ToggleSetting | undefined {
+  return value === 'fold' || value === 'expand' ? value : undefined
 }
 
 function requireId(id: string): string {
