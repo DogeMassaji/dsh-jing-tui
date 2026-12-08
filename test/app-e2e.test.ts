@@ -1179,6 +1179,21 @@ function assertFits(tui: TuiAltScreen, columns: number): void {
   }
 }
 
+/**
+ * The dock modal must fit the half-screen budget. The last full rule line is
+ * its top edge; the footer is repainted below it, so the distance to the end of
+ * the screen is the modal height.
+ */
+function assertModalHeight(tui: TuiAltScreen, rows: number): void {
+  const lines = tui.getScreenLines().map((line) => stripTerminalSequences(line))
+  const rule = lines.findLastIndex((line) => /^─+$/u.test(line.trim()))
+  assert.ok(rule >= 0, 'the dock modal is visible')
+  assert.ok(
+    lines.length - rule <= Math.floor(rows / 2),
+    `modal height ${lines.length - rule} exceeds half of ${rows} rows`,
+  )
+}
+
 test('/effort lists the model efforts, applies the pick and persists it', async () => {
   resetFixtureSeq()
   const terminal = new FakeTerminal()
@@ -1748,6 +1763,7 @@ test('/bg lists workspaces, tasks and subagents and reloads each tab', async () 
   assert.match(screen(), /Fix login/u)
   assert.match(screen(), /\/tmp\/other/u)
   assertFits(tui, 120)
+  assertModalHeight(tui, 40)
   assert.equal(listings, 1)
 
   // Tab → tasks: the Team board is read for the live agent.
@@ -1788,10 +1804,7 @@ test('/bg lists workspaces, tasks and subagents and reloads each tab', async () 
   tui.renderNow(true)
   assert.match(screen(), /Background/u)
   assertFits(tui, 80)
-  const lines = tui.getScreenLines().map((line) => stripTerminalSequences(line))
-  const rule = lines.findLastIndex((line) => /^─+$/u.test(line.trim()))
-  assert.ok(rule >= 0)
-  assert.ok(lines.length - rule <= Math.floor(terminal.rows / 2), `modal height ${lines.length - rule}`)
+  assertModalHeight(tui, 24)
   terminal.input('\u001b')
   await settle()
   await app.quit(0)
