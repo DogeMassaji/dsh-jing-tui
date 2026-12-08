@@ -104,6 +104,8 @@ export interface NewSessionOverrides {
   presetId?: string
   /** Permission preset to pin instead of jing-tui's default. */
   permission?: string
+  /** Working directory for a new session; defaults to the runtime cwd. */
+  cwd?: string
 }
 
 /** Values the draft state starts from, resolved from the configured defaults. */
@@ -262,7 +264,7 @@ export class DshRuntime {
     const setup = this.presetSetup(presetId)
     const handle = await this.agents.create({
       sessionId: `session-${randomUUID()}` as SessionId,
-      meta: { cwd: this.cwd },
+      meta: { cwd: overrides.cwd ?? this.cwd },
       ...(this.agentOptions() === undefined ? {} : { agentOptions: this.agentOptions() }),
       ...(setup === undefined ? {} : { setup }),
     })

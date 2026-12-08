@@ -9,7 +9,12 @@ import type { CommandRuntime } from '@deepseek-ai/dsh-commands'
 import type { CommandChoice } from '../src/dsh/commands.js'
 import type { SessionQueryEngine, SessionRecord } from '@deepseek-ai/dsh-session-query'
 import type { ApprovalRequest } from '@deepseek-ai/dsh-user-approval'
-import type { AgentPresetsLike, SubagentDescendantLike } from '../src/dsh/services.js'
+import type {
+  AgentPresetsLike,
+  SubagentDescendantLike,
+  WorkspaceEntityLike,
+  WorkspaceRegistryLike,
+} from '../src/dsh/services.js'
 import { DefaultsStore } from '../src/dsh/defaults.js'
 import { DshRuntime, type AgentRegistryLike } from '../src/dsh/runtime.js'
 import { I18n } from '../src/i18n/index.js'
@@ -46,19 +51,26 @@ async function startLive(
 
 class Registry implements AgentRegistryLike {
   agent: FakeAgent | undefined
+  readonly metas: Array<{ cwd?: string }> = []
 
-  async create(): Promise<AgentHandle> {
-    const agent = new FakeAgent()
+  async create(
+    options?: { meta?: { cwd?: string } },
+    id = 'session-test',
+  ): Promise<AgentHandle> {
+    this.metas.push(options?.meta ?? {})
+    const agent = new FakeAgent(id)
     this.agent = agent
     return { agent: agent.asAgent(), dispose: async () => {} }
   }
 
-  async resume(): Promise<AgentHandle> {
-    return this.create()
+  async resume(options?: { resumeSessionId?: string }): Promise<AgentHandle> {
+    return this.create(undefined, options?.resumeSessionId)
   }
 
-  get(): Agent | undefined {
-    return this.agent?.asAgent()
+  get(id?: unknown): Agent | undefined {
+    if (this.agent === undefined) return undefined
+    if (id !== undefined && String(this.agent.id) !== String(id)) return undefined
+    return this.agent.asAgent()
   }
 }
 
@@ -1975,5 +1987,313 @@ test('/tasks shows a read error while the other tabs stay usable', async () => {
 
   terminal.input('\u001b')
   await settle()
+  await app.quit(0)
+})
+
+/** One in-memory workspace registry with recorded mutations. */
+function fakeWorkspaceRegistry(options: {
+  workspaces?: Array<{ id: string; path: string; title: string; sessionIds: readonly string[] }>
+  archived?: readonly string[]
+  pinned?: readonly string[]
+} = {}) {
+  let archived = [...(options.archived ?? [])]
+  let pinned = [...(options.pinned ?? [])]
+  const state = {
+    creates: [] as Array<{ path: string; title?: string }>,
+    deletes: [] as string[],
+    titles: [] as Array<{ id: string; title: string }>,
+    archivedCalls: [] as string[],
+    unarchivedCalls: [] as string[],
+    pins: [] as string[],
+    unpins: [] as string[],
+    get archived() { return archived },
+    get pinned() { return pinned },
+  }
+  const entities: WorkspaceEntityLike[] = (options.workspaces ?? []).map((input) => {
+    const entity = {
+      id: input.id,
+      path: input.path,
+      title: input.title,
+      sessionIds: [...input.sessionIds],
+      async setTitle(title: string) {
+        state.titles.push({ id: input.id, title })
+        entity.title = title
+      },
+    }
+    return entity
+  })
+  const registry: WorkspaceRegistryLike = {
+    list: () => entities,
+    create: async (path, title) => {
+      state.creates.push({ path, ...(title === undefined ? {} : { title }) })
+      const existing = entities.find((entity) => entity.path === path)
+      if (existing !== undefined) return existing
+      const created = {
+        id: `w${entities.length + 1}`,
+        path,
+        title: title ?? path.split('/').filter((part) => part !== '').at(-1) ?? path,
+        sessionIds: [],
+        async setTitle(next: string) {
+          state.titles.push({ id: `w${entities.length + 1}`, title: next })
+          created.title = next
+        },
+      }
+      entities.push(created)
+      return created
+    },
+    delete: async (id) => {
+      state.deletes.push(id)
+      const index = entities.findIndex((entity) => entity.id === id)
+      if (index >= 0) entities.splice(index, 1)
+      return index >= 0
+    },
+    resolveByPath: async (path) => entities.find((entity) => entity.path === path),
+    archiveSession: async (id) => {
+      state.archivedCalls.push(id)
+      if (!archived.includes(id)) archived.push(id)
+    },
+    unarchiveSession: async (id) => {
+      state.unarchivedCalls.push(id)
+      archived = archived.filter((value) => value !== id)
+    },
+    get archivedSessionIds() { return archived },
+    pinSession: async (id) => {
+      state.pins.push(id)
+      if (!pinned.includes(id)) pinned = [id, ...pinned]
+    },
+    unpinSession: async (id) => {
+      state.unpins.push(id)
+      pinned = pinned.filter((value) => value !== id)
+    },
+    get pinnedSessionIds() { return pinned },
+  }
+  return { registry, state, entities }
+}
+
+test('workspace tab renames, creates and removes registrations', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  terminal.columns = 120
+  terminal.rows = 40
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const registry = new Registry()
+  const records = [
+    sessionRecord('s1', '/tmp/project', 2),
+    sessionRecord('s2', '/tmp/project', 1),
+  ]
+  const workspaces = fakeWorkspaceRegistry({
+    workspaces: [{ id: 'w1', path: '/tmp/project', title: 'Project A', sessionIds: ['s1', 's2'] }],
+  })
+  const runtime = new DshRuntime({
+    agents: registry,
+    sessionQuery: { ...fakeQuery(), listSessions: async () => records } as unknown as SessionQueryEngine,
+    sessionProjectionCache: fakeCache({ s1: 'Fix login', s2: 'Write docs' }),
+    workspaceRegistry: workspaces.registry,
+    cwd: '/tmp/project',
+  })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+  })
+  const settle = async (): Promise<void> => {
+    for (let step = 0; step < 4; step += 1) await tick()
+  }
+  const screen = (): string => stripTerminalSequences(tui.getScreenLines().join('\n'))
+
+  await app.start()
+  await startLive(terminal, registry)
+
+  terminal.input('/bg')
+  terminal.input('\r')
+  await settle()
+  tui.renderNow(true)
+  assert.match(screen(), /Project A/u)
+  assert.match(screen(), /sessions · Project A · \/tmp\/project/u)
+  assert.match(screen(), /Fix login/u)
+  assert.match(screen(), /Write docs/u)
+
+  // Rename the workspace; the prompt is prefilled with the current title.
+  terminal.input('\u0012')
+  await settle()
+  tui.renderNow(true)
+  assert.match(screen(), /Rename workspace/u)
+  terminal.input(' renamed')
+  terminal.input('\r')
+  await settle()
+  tui.renderNow(true)
+  assert.deepEqual(workspaces.state.titles, [{ id: 'w1', title: 'Project A renamed' }])
+  assert.match(screen(), /Project A renamed/u)
+
+  // Register a new directory.
+  terminal.input('\u001bn')
+  await settle()
+  terminal.input('/tmp/newdir')
+  terminal.input('\r')
+  await settle()
+  tui.renderNow(true)
+  assert.deepEqual(workspaces.state.creates, [{ path: '/tmp/newdir' }])
+  assert.match(screen(), /newdir/u)
+
+  // Remove the new registration (the current workspace is refused).
+  terminal.input('\u001b[B')
+  await settle()
+  terminal.input('\u001bw')
+  await settle()
+  terminal.input('\u001b[B')
+  terminal.input('\r')
+  await settle()
+  tui.renderNow(true)
+  assert.deepEqual(workspaces.state.deletes, ['w2'])
+  assert.doesNotMatch(screen(), /newdir\s+·\s+0/u)
+
+  terminal.input('\u001b')
+  await settle()
+  await app.quit(0)
+})
+
+test('workspace sessions archive, pin and open, and new sessions use the workspace cwd', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  terminal.columns = 120
+  terminal.rows = 40
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const registry = new Registry()
+  const records = [
+    sessionRecord('s1', '/tmp/project', 2),
+    sessionRecord('s2', '/tmp/project', 1),
+    sessionRecord('s3', '/tmp/other', 3),
+  ]
+  const observes: string[] = []
+  const query = {
+    ...fakeQuery(),
+    listSessions: async () => records,
+    observeSession: async (id: string) => {
+      observes.push(id)
+      return liveObservation(id)
+    },
+  } as unknown as SessionQueryEngine
+  const workspaces = fakeWorkspaceRegistry({
+    workspaces: [
+      { id: 'w1', path: '/tmp/project', title: 'Project A', sessionIds: ['s1', 's2'] },
+      { id: 'w2', path: '/tmp/other', title: 'Other', sessionIds: ['s3'] },
+    ],
+  })
+  const runtime = new DshRuntime({
+    agents: registry,
+    sessionQuery: query,
+    sessionProjectionCache: fakeCache({ s1: 'Fix login', s2: 'Write docs', s3: 'Other work' }),
+    workspaceRegistry: workspaces.registry,
+    cwd: '/tmp/project',
+  })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+  })
+  const settle = async (): Promise<void> => {
+    for (let step = 0; step < 4; step += 1) await tick()
+  }
+  const screen = (): string => stripTerminalSequences(tui.getScreenLines().join('\n'))
+
+  await app.start()
+  await startLive(terminal, registry)
+
+  terminal.input('/bg')
+  terminal.input('\r')
+  await settle()
+  // Enter the session pane and pin the second session.
+  terminal.input('\u001b[C')
+  await settle()
+  terminal.input('\u001b[B')
+  await settle()
+  terminal.input('\u0010')
+  await settle()
+  tui.renderNow(true)
+  assert.deepEqual(workspaces.state.pins, ['s2'])
+  assert.match(screen(), /★ Write docs/u)
+
+  // Archive the pinned session after confirming; the row disappears.
+  terminal.input('\u0004')
+  await settle()
+  terminal.input('\u001b[B')
+  terminal.input('\r')
+  await settle()
+  tui.renderNow(true)
+  assert.deepEqual(workspaces.state.archivedCalls, ['s2'])
+  assert.doesNotMatch(screen(), /Write docs\s+·\s+just now/u)
+
+  // Show archived rows and restore it.
+  terminal.input('\u001ba')
+  await settle()
+  tui.renderNow(true)
+  assert.match(screen(), /\[archived\]/u)
+  terminal.input('\u0004')
+  await settle()
+  assert.deepEqual(workspaces.state.unarchivedCalls, ['s2'])
+
+  // Open the other workspace's session: the App resumes it.
+  terminal.input('\u001b[D')
+  await settle()
+  terminal.input('\u001b[B')
+  await settle()
+  terminal.input('\u001b[C')
+  await settle()
+  terminal.input('\r')
+  await settle()
+  assert.ok(observes.includes('s3'))
+
+  // Ctrl+N creates the next session in the selected workspace.
+  terminal.input('/bg')
+  terminal.input('\r')
+  await settle()
+  terminal.input('\u000e')
+  await settle()
+  terminal.input('seed')
+  terminal.input('\r')
+  await settle()
+  assert.equal(registry.metas.at(-1)?.cwd, '/tmp/project')
+
+  await app.quit(0)
+})
+
+test('/bg reports a missing workspace service for registry actions', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const registry = new Registry()
+  const runtime = new DshRuntime({
+    agents: registry,
+    sessionQuery: fakeQuery(),
+    cwd: '/tmp/project',
+  })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+  })
+  const settle = async (): Promise<void> => {
+    for (let step = 0; step < 4; step += 1) await tick()
+  }
+  const screen = (): string => stripTerminalSequences(tui.getScreenLines().join('\n'))
+
+  await app.start()
+  await startLive(terminal, registry)
+  terminal.input('/bg')
+  terminal.input('\r')
+  await settle()
+  terminal.input('\u001bn')
+  await settle()
+  tui.renderNow(true)
+  assert.match(screen(), /workspace service is not available/u)
   await app.quit(0)
 })

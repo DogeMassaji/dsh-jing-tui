@@ -31,6 +31,7 @@ import { validateSessionTitle } from '../dsh/session-title.js'
 import type { I18n } from '../i18n/index.js'
 import { SlashCommandProvider, TuiAutocompleteProvider } from './autocomplete.js'
 import { BackgroundModal } from './background-modal.js'
+import type { BackgroundWorkspaceActions } from './background-modal.js'
 import { ChoiceModal } from './choice-modal.js'
 import { EditorPane } from './editor-pane.js'
 import { createLayout } from './layout.js'
@@ -39,6 +40,8 @@ import { ModelModal } from './model-modal.js'
 import { ResumeModal } from './resume-modal.js'
 import { SettingsModal } from './settings-modal.js'
 import { StatusBar, type StatusBarData } from './status-bar.js'
+import { TextPromptModal } from './text-prompt-modal.js'
+import type { WorkspaceRow, WorkspaceSessionRow } from '../dsh/workspaces.js'
 import type { StartupBannerData } from './startup-banner.js'
 import type { Theme } from './theme.js'
 import { TranscriptView } from './transcript-view.js'
@@ -87,6 +90,8 @@ interface SessionDraft {
   presetId?: string
   permission?: string
   model?: ModelSelectionChoice
+  /** Directory the draft's eventual session belongs to. */
+  cwd?: string
 }
 
 /**
@@ -366,6 +371,7 @@ export class App {
     const prepared = await this.options.runtime.prepare(sessionId, {
       ...(options.draft?.presetId === undefined ? {} : { presetId: options.draft.presetId }),
       ...(options.draft?.permission === undefined ? {} : { permission: options.draft.permission }),
+      ...(options.draft?.cwd === undefined ? {} : { cwd: options.draft.cwd }),
     })
     if (this.quitting) {
       // A quit during creation must not leave an owned handle behind.
@@ -516,7 +522,7 @@ export class App {
    * status bar and local commands work against the draft, and the first
    * message (or `/rename`) materializes a real session.
    */
-  private async enterDraft(): Promise<void> {
+  private async enterDraft(cwd?: string): Promise<void> {
     this.cancelDockModals()
     this.stopStatusTimer()
     const previous = this.adapter
@@ -551,13 +557,16 @@ export class App {
     this.draft = undefined
     this.statusSnapshot = undefined
     this.lastTitle = undefined
-    // A new session belongs to the configured working directory, not to the
-    // workspace of the session we may have just left.
-    this.currentCwd = this.options.runtime.cwd
+    // A new session belongs to the requested workspace, or to the configured
+    // working directory when none was named.
+    this.currentCwd = cwd ?? this.options.runtime.cwd
     this.gitBranch = readGitBranch(this.currentCwd)
     this.fileCompletion.setScope({ sessionId: '', workspaceRoot: this.currentCwd })
     this.sessionBrowser?.setCwd(this.currentCwd)
-    this.sessionDraft = await this.options.runtime.draftDefaults()
+    this.sessionDraft = {
+      ...(await this.options.runtime.draftDefaults()),
+      cwd: this.currentCwd,
+    }
     this.commands = this.buildCommands()
     const presetWarning = this.options.runtime.takePresetWarning()
     if (presetWarning !== undefined) this.pushNotice('warn', presetWarning.key, presetWarning.params)
@@ -648,7 +657,7 @@ export class App {
     }
   }
 
-  private async switchSession(sessionId?: string): Promise<void> {
+  private async switchSession(sessionId?: string, cwd?: string): Promise<void> {
     if (this.switching) return
     // A picker holds a command's awaited promise; switching sessions must
     // settle it instead of leaving an orphan modal over the new session.
@@ -656,7 +665,7 @@ export class App {
     this.switching = true
     this.editor.setDisabled(true)
     try {
-      if (sessionId === undefined) await this.enterDraft()
+      if (sessionId === undefined) await this.enterDraft(cwd)
       else await this.openSession(sessionId)
     } catch (error) {
       this.pushNotice('error', 'error.resume', { reason: errorMessage(error) })
@@ -1354,13 +1363,217 @@ export class App {
           ...(adapter === undefined
             ? {}
             : { agent: adapter.agent, sessionId: adapter.sessionId }),
+          ...(runtime.workspaceRegistry === undefined
+            ? {}
+            : { workspaceRegistry: runtime.workspaceRegistry }),
+          currentCwd: this.currentCwd,
+          ...(adapter === undefined ? {} : { currentSessionId: adapter.sessionId }),
         }),
+      now: this.clock,
+      notify: (messageKey) => this.pushNotice('warn', messageKey),
+      actions: this.backgroundActions(),
       onChange: () => this.tui.requestRender(),
       onCancel: () => {
         if (entry !== undefined) this.finishDockModal(entry)
       },
     })
     entry = this.openDockModal(modal, () => modal.handleInput('\u001b'), 'picker')
+  }
+
+  /** Workspace mutations live in the App: prompts, confirmations and notices. */
+  private backgroundActions(): BackgroundWorkspaceActions {
+    return {
+      renameWorkspace: (row) => this.renameWorkspaceRow(row),
+      createWorkspace: () => this.createWorkspacePrompt(),
+      deleteWorkspace: (row) => this.deleteWorkspaceRow(row),
+      newSession: (path) => this.switchSession(undefined, path),
+      openSession: (row) => this.switchSession(row.id),
+      renameSession: (row) => this.renameBackgroundSession(row),
+      archiveSession: (row) => this.archiveBackgroundSession(row),
+      unarchiveSession: (row) => this.unarchiveBackgroundSession(row),
+      togglePin: (row) => this.toggleBackgroundPin(row),
+    }
+  }
+
+  private async renameWorkspaceRow(row: WorkspaceRow): Promise<void> {
+    const title = await this.askText({
+      titleKey: 'modal.prompt.renameWorkspace.title',
+      hintKey: 'modal.prompt.renameWorkspace.hint',
+      value: row.title,
+    })
+    if (title === undefined) return
+    const registry = this.options.runtime.workspaceRegistry
+    if (registry === undefined) {
+      this.pushNotice('warn', 'command.bg.serviceMissing')
+      return
+    }
+    try {
+      if (row.synthetic || row.id === undefined) {
+        await registry.create(row.path, title)
+      } else {
+        const entity = registry.list().find((candidate) => String(candidate.id) === row.id)
+        if (entity === undefined) throw new Error(this.i18n.t('command.bg.workspaceGone'))
+        await entity.setTitle(title)
+      }
+      this.pushNotice('info', 'notice.workspace.renamed', { title })
+    } catch (error) {
+      this.pushNotice('error', 'command.bg.failed', { reason: errorMessage(error) })
+    }
+  }
+
+  private async createWorkspacePrompt(): Promise<void> {
+    const path = await this.askText({
+      titleKey: 'modal.prompt.newWorkspace.title',
+      hintKey: 'modal.prompt.newWorkspace.hint',
+      placeholder: this.i18n.t('command.bg.pathPlaceholder'),
+    })
+    if (path === undefined) return
+    const registry = this.options.runtime.workspaceRegistry
+    if (registry === undefined) {
+      this.pushNotice('warn', 'command.bg.serviceMissing')
+      return
+    }
+    try {
+      const workspace = await registry.create(path)
+      this.pushNotice('info', 'notice.workspace.created', { path: workspace.path })
+    } catch (error) {
+      this.pushNotice('error', 'command.bg.failed', { reason: errorMessage(error) })
+    }
+  }
+
+  private async deleteWorkspaceRow(row: WorkspaceRow): Promise<void> {
+    if (row.synthetic || row.id === undefined) return
+    if (row.current) {
+      this.pushNotice('warn', 'command.bg.currentWorkspace')
+      return
+    }
+    const registry = this.options.runtime.workspaceRegistry
+    if (registry === undefined) {
+      this.pushNotice('warn', 'command.bg.serviceMissing')
+      return
+    }
+    if (!(await this.confirmBackground('command.bg.deleteTitle', 'command.bg.deleteHint'))) return
+    try {
+      await registry.delete(row.id)
+      this.pushNotice('info', 'notice.workspace.deleted', { title: row.title })
+    } catch (error) {
+      this.pushNotice('error', 'command.bg.failed', { reason: errorMessage(error) })
+    }
+  }
+
+  private async renameBackgroundSession(row: WorkspaceSessionRow): Promise<void> {
+    if (!row.current) {
+      this.pushNotice('warn', 'command.bg.onlyCurrentSession')
+      return
+    }
+    const title = await this.askText({
+      titleKey: 'modal.prompt.renameSession.title',
+      hintKey: 'modal.prompt.renameSession.hint',
+      ...(row.title === undefined ? {} : { value: row.title }),
+    })
+    if (title === undefined) return
+    await this.renameSession(title)
+  }
+
+  private async archiveBackgroundSession(row: WorkspaceSessionRow): Promise<void> {
+    if (row.current) {
+      this.pushNotice('warn', 'command.bg.currentSession')
+      return
+    }
+    const registry = this.options.runtime.workspaceRegistry
+    if (registry === undefined) {
+      this.pushNotice('warn', 'command.bg.serviceMissing')
+      return
+    }
+    if (!(await this.confirmBackground('command.bg.archiveTitle', 'command.bg.archiveHint'))) return
+    try {
+      await registry.archiveSession(row.id, { stopActivity: true })
+      this.pushNotice('info', 'notice.session.archived', { title: this.sessionRowTitle(row) })
+    } catch (error) {
+      this.pushNotice('error', 'command.bg.failed', { reason: errorMessage(error) })
+    }
+  }
+
+  private async unarchiveBackgroundSession(row: WorkspaceSessionRow): Promise<void> {
+    const registry = this.options.runtime.workspaceRegistry
+    if (registry === undefined) {
+      this.pushNotice('warn', 'command.bg.serviceMissing')
+      return
+    }
+    try {
+      await registry.unarchiveSession(row.id)
+      this.pushNotice('info', 'notice.session.unarchived', { title: this.sessionRowTitle(row) })
+    } catch (error) {
+      this.pushNotice('error', 'command.bg.failed', { reason: errorMessage(error) })
+    }
+  }
+
+  private async toggleBackgroundPin(row: WorkspaceSessionRow): Promise<void> {
+    const registry = this.options.runtime.workspaceRegistry
+    if (registry === undefined) {
+      this.pushNotice('warn', 'command.bg.serviceMissing')
+      return
+    }
+    try {
+      if (row.pinned) await registry.unpinSession(row.id)
+      else await registry.pinSession(row.id)
+      this.pushNotice(
+        'info',
+        row.pinned ? 'notice.session.unpinned' : 'notice.session.pinned',
+        { title: this.sessionRowTitle(row) },
+      )
+    } catch (error) {
+      this.pushNotice('error', 'command.bg.failed', { reason: errorMessage(error) })
+    }
+  }
+
+  private sessionRowTitle(row: WorkspaceSessionRow): string {
+    return row.title ?? row.id
+  }
+
+  /** One-line text prompt stacked above the dock; resolves undefined on Esc. */
+  private askText(options: {
+    titleKey: string
+    hintKey: string
+    value?: string
+    placeholder?: string
+  }): Promise<string | undefined> {
+    return new Promise<string | undefined>((resolve) => {
+      let entry: ActiveDockModal | undefined
+      let done = false
+      const finish = (value: string | undefined): void => {
+        if (done) return
+        done = true
+        if (entry !== undefined) this.finishDockModal(entry)
+        resolve(value)
+      }
+      const modal = new TextPromptModal({
+        title: this.i18n.t(options.titleKey),
+        hint: this.i18n.t(options.hintKey),
+        ...(options.value === undefined ? {} : { value: options.value }),
+        ...(options.placeholder === undefined ? {} : { placeholder: options.placeholder }),
+        i18n: this.i18n,
+        theme: this.theme,
+        maxRows: () => this.modalMaxRows(),
+        onSubmit: (value) => finish(value),
+        onCancel: () => finish(undefined),
+      })
+      entry = this.openDockModal(modal, () => modal.handleInput('\u001b'), 'picker')
+    })
+  }
+
+  /** Two-item confirmation; the cursor starts on Cancel for destructive verbs. */
+  private async confirmBackground(titleKey: string, hintKey: string): Promise<boolean> {
+    const selected = await this.choose({
+      title: this.i18n.t(titleKey),
+      hint: this.i18n.t(hintKey),
+      items: [
+        { id: 'cancel', label: this.i18n.t('modal.confirm.cancel') },
+        { id: 'confirm', label: this.i18n.t('modal.confirm.ok') },
+      ],
+      initialId: 'cancel',
+    })
+    return selected === 'confirm'
   }
 
   /** `/settings`: two persisted view toggles, applied and saved on change. */
