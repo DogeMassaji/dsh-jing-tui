@@ -59,7 +59,12 @@ test('hard services cover every input-path dependency and soft ones stay out', (
     'tools',
     'tokenMeter',
   ])
-  assert.deepEqual(SOFT_SERVICES, ['workspaceFiles', 'permissionPresets', 'jingTuiAgentPresets'])
+  assert.deepEqual(SOFT_SERVICES, [
+    'workspaceFiles',
+    'permissionPresets',
+    'jingTuiAgentPresets',
+    'workspaceRegistry',
+  ])
   for (const name of SOFT_SERVICES) assert.equal(HARD_SERVICES.includes(name as never), false)
   assert.equal(SERVICE_WAIT_MS, 10_000)
 })

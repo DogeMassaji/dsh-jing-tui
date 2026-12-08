@@ -38,7 +38,12 @@ export const HARD_SERVICES = [
  * `/permission`. The preset service is registered under its real injection
  * name, not the UI's logical `agentPresets` label.
  */
-export const SOFT_SERVICES = ['workspaceFiles', 'permissionPresets', 'jingTuiAgentPresets'] as const
+export const SOFT_SERVICES = [
+  'workspaceFiles',
+  'permissionPresets',
+  'jingTuiAgentPresets',
+  'workspaceRegistry',
+] as const
 
 /** Outcome of one readiness wait. */
 export type StartupReadiness =

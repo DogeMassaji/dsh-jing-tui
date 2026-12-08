@@ -7,6 +7,12 @@
 # can list and switch presets without installing a second copy of the DSH
 # packages. Relative plugin names are anchored beside this patch file.
 - insert:
+    # Workspace registry: real DSH workspaces (title/order/archive/pin) shared
+    # with the web and dsh-tui profiles. A TUI-only profile composes it here; a
+    # mixed profile that already mounts the official row keeps that one.
+    - id: dsh-jing-tui-workspace
+      name: '@deepseek-ai/dsh-workspace'
+      disabled: !!js "[...ctx.loader.entries()].some(entry => entry.options.id === 'workspace' && entry.options.name === '@deepseek-ai/dsh-workspace' && !entry.disabled)"
     - id: preset-host
       name: './dist/presets/host.js'
       config:

@@ -44,6 +44,12 @@ test('bundle patch inserts the preset host then the TUI row', async () => {
   const patch = parse(await readFile(new URL('../cordis.patch.yml', import.meta.url), 'utf8')) as Array<Record<string, unknown>>
   assert.deepEqual(patch[0], {
     insert: [
+      {
+        id: 'dsh-jing-tui-workspace',
+        name: '@deepseek-ai/dsh-workspace',
+        // The `!!js` tag is evaluated by the host loader; yaml yields the code.
+        disabled: "[...ctx.loader.entries()].some(entry => entry.options.id === 'workspace' && entry.options.name === '@deepseek-ai/dsh-workspace' && !entry.disabled)",
+      },
       { id: 'preset-host', name: './dist/presets/host.js', config: { default: 'standard' } },
       { id: 'dsh-jing-tui', name: 'dsh-jing-tui' },
     ],
