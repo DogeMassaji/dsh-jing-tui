@@ -1186,6 +1186,7 @@ export class App {
       },
       i18n: this.i18n,
       theme: this.theme,
+      maxRows: () => this.modalMaxRows(),
       onChange: (next) => {
         if (next.thinkingView !== undefined) {
           this.transcriptView.setThinkingExpanded(next.thinkingView === 'expand')

@@ -930,39 +930,33 @@ test('/settings persists a view preference and restores it on startup', async ()
     assert.match(first.screen(), /Settings/u)
     assert.match(first.screen(), /❯ thinking view {2}fold/u)
     assert.match(first.screen(), / {2}tools view {2}fold/u)
+    assert.match(first.screen(), /Thinking blocks in the transcript/u)
 
-    // Enter opens the value step; ctrl+c there closes the modal entirely
-    // instead of only stepping back to the list.
-    first.terminal.input('\r')
+    // ←/→ flips the focused setting in place; no second step or confirmation.
+    first.terminal.input('\u001b[C')
     await settle()
     first.tui.renderNow(true)
-    assert.match(first.screen(), /Settings · thinking view/u)
+    assert.match(first.screen(), /❯ thinking view {2}expand/u)
+    first.terminal.input('\u001b[B')
+    first.terminal.input('\u001b[C')
+    await settle()
+    first.tui.renderNow(true)
+    assert.match(first.screen(), /❯ tools view {2}expand/u)
+
+    // ctrl+c closes the single-level modal.
     first.terminal.input('\u0003')
     await settle()
     first.tui.renderNow(true)
     assert.doesNotMatch(first.screen(), /Settings/u)
 
-    // Reopen, apply fold → expand, then close with Esc.
-    first.terminal.input('/settings')
-    first.terminal.input('\r')
-    await settle()
-    first.terminal.input('\r')
-    await settle()
-    first.terminal.input('\u001b[B')
-    first.terminal.input('\r')
-    await settle()
-    first.tui.renderNow(true)
-    assert.match(first.screen(), /❯ thinking view {2}expand/u)
-    first.terminal.input('\u001b')
-    await settle()
-
-    // Reopening seeds from the live TranscriptView: the change applied at once,
+    // Reopening seeds from the live TranscriptView: both changes applied at once,
     // not only when the next app starts.
     first.terminal.input('/settings')
     first.terminal.input('\r')
     await settle()
     first.tui.renderNow(true)
     assert.match(first.screen(), /❯ thinking view {2}expand/u)
+    assert.match(first.screen(), / {2}tools view {2}expand/u)
     first.terminal.input('\u001b')
     await settle()
 
@@ -971,7 +965,7 @@ test('/settings persists a view preference and restores it on startup', async ()
       settings: { thinkingView: string; toolsView: string }
     }
     assert.equal(saved.settings.thinkingView, 'expand')
-    assert.equal(saved.settings.toolsView, 'fold')
+    assert.equal(saved.settings.toolsView, 'expand')
     assert.equal(saved.preset, 'standard', 'existing fields stay intact')
     await first.app.quit(0)
 
@@ -983,7 +977,7 @@ test('/settings persists a view preference and restores it on startup', async ()
     await settle()
     second.tui.renderNow(true)
     assert.match(second.screen(), /❯ thinking view {2}expand/u)
-    assert.match(second.screen(), / {2}tools view {2}fold/u)
+    assert.match(second.screen(), / {2}tools view {2}expand/u)
     second.terminal.input('\u001b')
     await second.app.quit(0)
   } finally {

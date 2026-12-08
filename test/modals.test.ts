@@ -643,13 +643,14 @@ test('long question and approval content stay inside the row budget', () => {
   assert.match(plainText(lines), /Type a custom answer/)
 })
 
-test('settings modal lists current values and applies a chosen value', () => {
+test('settings modal flips values with left/right and explains them in the hint bar', () => {
   const changes: Array<Partial<{ thinkingView: 'fold' | 'expand'; toolsView: 'fold' | 'expand' }>> = []
   let cancelled = false
   const modal = new SettingsModal({
     values: { thinkingView: 'expand', toolsView: 'fold' },
     i18n,
     theme,
+    maxRows: () => 10,
     onChange: (next) => changes.push(next),
     onCancel: () => {
       cancelled = true
@@ -660,44 +661,52 @@ test('settings modal lists current values and applies a chosen value', () => {
   assert.match(text(), /Settings/u)
   assert.match(text(), /❯ thinking view {2}expand/u)
   assert.match(text(), / {2}tools view {2}fold/u)
-  assert.match(text(), /↑\/↓ select · Enter change · Esc cancel/u)
+  // The hint bar explains the focused setting, both values and the keys.
+  assert.match(text(), /Thinking blocks in the transcript/u)
+  assert.match(text(), /fold: collapsed by default · expand: shown by default/u)
+  assert.match(text(), /←\/→ change · ↑\/↓ select · Esc close/u)
 
-  // Enter on thinking view opens the value step with the current value under the cursor.
-  modal.handleInput('\r')
-  assert.match(text(), /Settings · thinking view/u)
-  assert.match(text(), /❯ expand/u)
-  assert.match(text(), / {2}fold/u)
-  assert.match(text(), /↑\/↓ value · Enter apply · Esc back/u)
-
-  // Wrap down from expand to fold, then apply.
-  modal.handleInput('\u001b[B')
-  modal.handleInput('\r')
+  // Right flips expand → fold; left flips it back, both without a second step.
+  modal.handleInput('\u001b[C')
   assert.deepEqual(changes, [{ thinkingView: 'fold' }])
   assert.match(text(), /❯ thinking view {2}fold/u)
-  assert.equal(cancelled, false)
+  modal.handleInput('\u001b[D')
+  assert.deepEqual(changes, [{ thinkingView: 'fold' }, { thinkingView: 'expand' }])
+  assert.match(text(), /❯ thinking view {2}expand/u)
 
-  // Esc in the value step returns to the list; Esc on the list closes the modal.
+  // Enter does not open or confirm anything.
   modal.handleInput('\r')
-  modal.handleInput('\u001b')
-  assert.match(text(), /❯ thinking view {2}fold/u)
+  assert.equal(changes.length, 2)
+
+  // ↓ moves to tools view and its explanation takes over the hint bar.
+  modal.handleInput('\u001b[B')
+  assert.match(text(), /Tool output cards/u)
+  modal.handleInput('\u001b[C')
+  assert.deepEqual(changes.at(-1), { toolsView: 'expand' })
+  assert.match(text(), /❯ tools view {2}expand/u)
+
   modal.handleInput('\u001b')
   assert.equal(cancelled, true)
+  assert.equal(plainText(modal.render(80)).includes('Settings'), true, 'cancelling leaves the modal object usable')
 })
 
-test('settings modal moves between both rows and keeps width on narrow docks', () => {
+test('settings modal stays inside its row budget and narrow dock width', () => {
   const modal = new SettingsModal({
     values: { thinkingView: 'fold', toolsView: 'fold' },
     i18n,
     theme,
+    maxRows: () => 10,
     onChange: () => {},
     onCancel: () => {},
   })
   modal.handleInput('\u001b[B')
-  modal.handleInput('\r')
-  assert.match(plainText(modal.render(80)), /Settings · tools view/u)
-  const narrow = modal.render(30)
-  for (const line of narrow) {
-    assert.ok(visibleWidth(line) <= 30, `line wider than 30: ${JSON.stringify(line)}`)
+  assert.match(plainText(modal.render(80)), /Tool output cards/u)
+  for (const width of [30, 80]) {
+    const lines = modal.render(width)
+    assert.ok(lines.length <= 10, `${width}-col modal is ${lines.length} rows`)
+    for (const line of lines) {
+      assert.ok(visibleWidth(line) <= width, `width ${width}: ${JSON.stringify(line)}`)
+    }
   }
 })
 

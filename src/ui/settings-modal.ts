@@ -1,35 +1,40 @@
-import { matchesKey, truncateToWidth, type Component, type Focusable } from '@earendil-works/pi-tui'
+import {
+  matchesKey,
+  truncateToWidth,
+  wrapTextWithAnsi,
+  type Component,
+  type Focusable,
+} from '@earendil-works/pi-tui'
 import type { GlobalSettings, SettingsKey, ToggleSetting } from '../dsh/defaults.js'
 import { DEFAULT_SETTINGS } from '../dsh/defaults.js'
 import type { I18n } from '../i18n/index.js'
-import { modalRows } from './modal.js'
+import { modalRows, MODAL_CHROME_ROWS } from './modal.js'
 import type { Theme } from './theme.js'
 
-/** Rows in order; both settings are two-state, so no extra list state is needed. */
+/** Rows in order; both settings are two-state, so one horizontal step toggles. */
 const SETTINGS_ROWS: readonly SettingsKey[] = ['thinkingView', 'toolsView']
-const TOGGLE_VALUES: readonly ToggleSetting[] = ['fold', 'expand']
 
 export interface SettingsModalOptions {
   /** Current values; the modal owns a copy and updates it after each apply. */
   values: GlobalSettings
   i18n: I18n
   theme: Theme
+  /** Total dock rows allowed; long explanations are capped to fit. */
+  maxRows?: () => number
   /** Called with one changed key; the app applies and persists it. */
   onChange: (next: Partial<GlobalSettings>) => void
   onCancel: () => void
 }
 
 /**
- * Two-level settings picker: a two-row list showing the current value of each
- * setting, and a fold/expand step entered with Enter. Esc steps back one level
- * so a user can change both views without reopening the command.
+ * Single-level settings picker: ↑/↓ picks a row, ←/→ flips its value in place.
+ * The hint bar explains the focused setting and both values, so no second step
+ * or confirmation is needed — every change applies immediately.
  */
 export class SettingsModal implements Component, Focusable {
   focused = false
   private readonly values: GlobalSettings
-  private step: 'list' | 'value' = 'list'
   private rowIndex = 0
-  private valueIndex = 0
 
   constructor(private readonly options: SettingsModalOptions) {
     this.values = { ...DEFAULT_SETTINGS, ...options.values }
@@ -37,35 +42,26 @@ export class SettingsModal implements Component, Focusable {
 
   invalidate(): void {}
 
-  /** Close from either step; ctrl+c uses this instead of the Esc step-back. */
+  /** Close from any state; ctrl+c uses this instead of the Esc handling. */
   cancel(): void {
     this.options.onCancel()
   }
 
   handleInput(data: string): void {
     if (matchesKey(data, 'escape')) {
-      if (this.step === 'value') {
-        this.step = 'list'
-        return
-      }
       this.options.onCancel()
       return
     }
-    const count = this.step === 'list' ? SETTINGS_ROWS.length : TOGGLE_VALUES.length
     if (matchesKey(data, 'up')) {
-      this.move(-1, count)
+      this.moveRow(-1)
       return
     }
     if (matchesKey(data, 'down')) {
-      this.move(1, count)
+      this.moveRow(1)
       return
     }
-    if (matchesKey(data, 'enter')) {
-      if (this.step === 'list') {
-        this.enterValue()
-        return
-      }
-      this.applyValue()
+    if (matchesKey(data, 'left') || matchesKey(data, 'right')) {
+      this.toggleValue()
     }
   }
 
@@ -74,67 +70,71 @@ export class SettingsModal implements Component, Focusable {
     const i18n = this.options.i18n
     const theme = this.options.theme
     const body: string[] = []
-    if (this.step === 'list') {
-      for (let index = 0; index < SETTINGS_ROWS.length; index += 1) {
-        const key = SETTINGS_ROWS[index]
-        if (key === undefined) continue
-        const active = index === this.rowIndex
-        const label = `${active ? '❯ ' : '  '}${i18n.t(`modal.settings.${key}`)}`
-        const line = fit(`${label}  ${this.valueLabel(key)}`, inner)
-        body.push(active ? theme.selected(line) : line)
-      }
-      body.push('')
-      body.push(theme.muted(fit(i18n.t('modal.settings.hint'), inner)))
-      return modalRows(i18n.t('modal.settings.title'), body, width, theme)
-    }
-
-    const key = SETTINGS_ROWS[this.rowIndex] ?? 'thinkingView'
-    for (let index = 0; index < TOGGLE_VALUES.length; index += 1) {
-      const value = TOGGLE_VALUES[index]
-      if (value === undefined) continue
-      const active = index === this.valueIndex
-      const line = fit(`${active ? '❯ ' : '  '}${this.valueLabelFrom(value)}`, inner)
+    for (let index = 0; index < SETTINGS_ROWS.length; index += 1) {
+      const key = SETTINGS_ROWS[index]
+      if (key === undefined) continue
+      const active = index === this.rowIndex
+      const label = `${active ? '❯ ' : '  '}${i18n.t(`modal.settings.${key}`)}`
+      const line = fit(`${label}  ${this.valueLabel(key)}`, inner)
       body.push(active ? theme.selected(line) : line)
     }
     body.push('')
-    body.push(theme.muted(fit(i18n.t('modal.settings.valueHint'), inner)))
-    return modalRows(`${i18n.t('modal.settings.title')} · ${i18n.t(`modal.settings.${key}`)}`, body, width, theme)
+    for (const line of this.hintLines(inner)) body.push(theme.muted(line))
+    return modalRows(i18n.t('modal.settings.title'), body, width, theme)
+  }
+
+  /**
+   * Hint bar: what the focused setting does, what each value means, then the
+   * keys. Lines are capped against the dock budget so a wrapped explanation
+   * cannot push the modal past its rows.
+   */
+  private hintLines(inner: number): string[] {
+    const i18n = this.options.i18n
+    const key = SETTINGS_ROWS[this.rowIndex] ?? 'thinkingView'
+    const lines = [
+      ...wrap(i18n.t(`modal.settings.${key}.description`), inner),
+      ...wrap(i18n.t('modal.settings.values'), inner),
+      ...wrap(i18n.t('modal.settings.hint'), inner),
+    ]
+    const maxRows = this.options.maxRows?.() ?? Number.POSITIVE_INFINITY
+    if (!Number.isFinite(maxRows)) return lines
+    // Rule + title + blank, two rows, one blank, then the hint block.
+    const budget = Math.max(1, Math.floor(maxRows) - MODAL_CHROME_ROWS - SETTINGS_ROWS.length - 1)
+    return capLines(lines, budget, inner)
   }
 
   private valueLabel(key: SettingsKey): string {
-    return this.valueLabelFrom(this.values[key])
+    return this.options.i18n.t(`modal.settings.${this.values[key]}`)
   }
 
-  private valueLabelFrom(value: ToggleSetting): string {
-    return this.options.i18n.t(`modal.settings.${value}`)
+  private moveRow(direction: number): void {
+    const count = SETTINGS_ROWS.length
+    this.rowIndex = (this.rowIndex + direction + count) % count
   }
 
-  private move(direction: number, count: number): void {
-    if (count === 0) return
-    if (this.step === 'list') {
-      this.rowIndex = (this.rowIndex + direction + count) % count
-      return
-    }
-    this.valueIndex = (this.valueIndex + direction + count) % count
-  }
-
-  private enterValue(): void {
+  private toggleValue(): void {
     const key = SETTINGS_ROWS[this.rowIndex]
     if (key === undefined) return
-    this.step = 'value'
-    this.valueIndex = Math.max(0, TOGGLE_VALUES.indexOf(this.values[key]))
-  }
-
-  private applyValue(): void {
-    const key = SETTINGS_ROWS[this.rowIndex]
-    const value = TOGGLE_VALUES[this.valueIndex]
-    if (key === undefined || value === undefined) return
-    this.values[key] = value
-    this.options.onChange({ [key]: value })
-    this.step = 'list'
+    const next: ToggleSetting = this.values[key] === 'fold' ? 'expand' : 'fold'
+    this.values[key] = next
+    this.options.onChange({ [key]: next })
   }
 }
 
 function fit(value: string, width: number): string {
   return truncateToWidth(value, Math.max(1, width), '…')
+}
+
+function wrap(value: string, width: number): string[] {
+  return wrapTextWithAnsi(value, Math.max(1, width)).map((line) => line.replace(/\s+$/u, ''))
+}
+
+/** Keep at most `max` lines, marking a cut with a trailing ellipsis. */
+function capLines(lines: readonly string[], max: number, inner: number): string[] {
+  if (lines.length <= max) return [...lines]
+  const kept = lines.slice(0, max)
+  const last = kept[max - 1] ?? ''
+  const width = Math.max(1, inner - 1)
+  kept[max - 1] = truncateToWidth(`${last}…`, width, '…')
+  return kept
 }
