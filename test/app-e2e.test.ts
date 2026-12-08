@@ -1429,6 +1429,19 @@ test('/provider returns to the provider list when the model step is cancelled', 
   assert.match(screen(), /Provider/u)
   assert.match(screen(), /p2 — P2/u)
 
+  // Esc on the effort step unwinds the model step instead of returning to the
+  // model list, so `/provider` needs a single keypress per level.
+  terminal.input('\r')
+  await settle()
+  terminal.input('\r')
+  await settle()
+  tui.renderNow(true)
+  assert.match(screen(), /Reasoning effort/u)
+  terminal.input('\u001b')
+  await settle()
+  tui.renderNow(true)
+  assert.match(screen(), /Provider/u)
+
   terminal.input('\u001b')
   await settle()
   tui.renderNow(true)

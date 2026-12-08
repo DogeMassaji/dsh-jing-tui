@@ -26,6 +26,11 @@ export interface ModelModalOptions {
   maxVisible?: number | (() => number)
   onApply: (choice: ModelChoice, selection: ModelSelectionChoice) => void
   onCancel: () => void
+  /**
+   * Esc on the effort step. Defaults to returning to the model list; the
+   * `/provider` flow passes this to unwind the whole model step instead.
+   */
+  onEffortCancel?: () => void
 }
 
 /**
@@ -232,6 +237,10 @@ export class ModelModal implements Component, Focusable {
 
   private handleEffortInput(data: string): void {
     if (matchesKey(data, 'escape')) {
+      if (this.options.onEffortCancel !== undefined) {
+        this.options.onEffortCancel()
+        return
+      }
       this.mode = 'model'
       this.pending = undefined
       return

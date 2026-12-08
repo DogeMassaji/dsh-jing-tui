@@ -1163,6 +1163,7 @@ export class App {
         maxVisible: () => this.dockWindowSize(),
         onApply: finish,
         onCancel: cancel,
+        ...(options.backOnCancel === true ? { onEffortCancel: () => settle('back') } : {}),
       })
       entry = this.openDockModal(modal, () => modal.handleInput('\u001b'), 'picker')
       void catalog
