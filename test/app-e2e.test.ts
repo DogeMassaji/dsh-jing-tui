@@ -1606,3 +1606,45 @@ test('/provider warns when the LLM service is missing', async () => {
   assert.doesNotMatch(screen, /Provider/u)
   await app.quit(0)
 })
+test('/provider marks only the persisted default when the session has no model', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  terminal.columns = 100
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const registry = new Registry()
+  const runtime = new DshRuntime({
+    agents: registry,
+    sessionQuery: fakeQuery(),
+    llm: fakeLlm(),
+    agentDefaultModel: {
+      currentSelection: () => ({ provider: 'p1', model: 'm1' }),
+      saveSelection: async () => {},
+    },
+    cwd: '/tmp/project',
+  })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+  })
+  const settle = async (): Promise<void> => {
+    for (let step = 0; step < 4; step += 1) await tick()
+  }
+
+  await app.start()
+  const agent = await startLive(terminal, registry)
+  // A session that never recorded a route must not look "current"; only the
+  // persisted default marker applies.
+  agent.currentModel = undefined
+  terminal.input('/provider')
+  terminal.input('\r')
+  await settle()
+  tui.renderNow(true)
+  const screen = stripTerminalSequences(tui.getScreenLines().join('\n'))
+  assert.match(screen, /❯ p1 — P1 \(default\)/u)
+  assert.doesNotMatch(screen, /· p1/u)
+  await app.quit(0)
+})

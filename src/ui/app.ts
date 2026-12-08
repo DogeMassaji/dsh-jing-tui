@@ -1129,19 +1129,7 @@ export class App {
           this.refreshStatus()
           // Choosing model+effort is the explicit default-setting action; the
           // store stays empty until the user does this once.
-          const defaults = this.options.runtime.agentDefaultModel
-          if (defaults !== undefined) {
-            const saved = {
-              provider: selection.provider,
-              model: selection.model,
-              ...(selection.reasoningEffort === undefined
-                ? {}
-                : { reasoningEffort: selection.reasoningEffort as never }),
-            }
-            void defaults.saveSelection(saved).catch((error: unknown) => {
-              this.pushNotice('warn', 'modal.model.saveFailed', { reason: errorMessage(error) })
-            })
-          }
+          this.persistDefaultSelection(selection)
         } catch (error) {
           this.pushNotice('error', 'modal.model.applyFailed', { reason: errorMessage(error) })
         }
@@ -1204,7 +1192,10 @@ export class App {
       this.pushNotice('info', 'command.provider.empty')
       return
     }
-    const current = this.currentModelSelection()
+    // Mark the route the session actually uses; only a persisted default gets
+    // `(default)`, so the two markers never describe the same fallback.
+    const adapter = this.adapter
+    const current = adapter === undefined ? this.currentDraftSelection() : currentSelection(adapter.agent)
     const global = this.defaultModelSelection()
     const items = providers.map((provider) => ({
       id: provider.id,
@@ -1291,12 +1282,19 @@ export class App {
       this.pushNotice('error', 'command.effort.failed', { reason: errorMessage(error) })
       return
     }
+    this.persistDefaultSelection(next)
+  }
+
+  /** Persist a model route as the global default; failures surface as a notice. */
+  private persistDefaultSelection(selection: ModelSelectionChoice): void {
     const defaults = this.options.runtime.agentDefaultModel
     if (defaults === undefined) return
     void defaults.saveSelection({
-      provider: next.provider,
-      model: next.model,
-      reasoningEffort: next.reasoningEffort as never,
+      provider: selection.provider,
+      model: selection.model,
+      ...(selection.reasoningEffort === undefined
+        ? {}
+        : { reasoningEffort: selection.reasoningEffort as never }),
     }).catch((error: unknown) => {
       this.pushNotice('warn', 'modal.model.saveFailed', { reason: errorMessage(error) })
     })
