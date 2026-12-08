@@ -1001,17 +1001,24 @@ test('ctrl+c clears an idle draft before quitting and ctrl+d exits only when emp
   assert.doesNotMatch(screen(), /draft text/u)
   assert.equal(exitCode, undefined)
 
-  // ctrl+d with text is left to the editor, not treated as an exit.
-  terminal.input('abc')
+  // ctrl+d with text stays with the editor: no exit, and the forward-delete
+  // binding still removes the character under the cursor.
+  terminal.input('zebra')
+  terminal.input('\u001b[D')
   terminal.input('\u0004')
   tui.renderNow(true)
   assert.equal(exitCode, undefined)
+  assert.doesNotMatch(screen(), /zebra/u)
+  assert.match(screen(), /zebr/u)
 
-  // Idle and empty: ctrl+c exits.
+  // Idle and empty: ctrl+c clears nothing and exits only on the empty prompt.
   terminal.input('\u0003')
-  terminal.input('\u0003')
+  tui.renderNow(true)
+  assert.doesNotMatch(screen(), /zebr/u)
+  assert.equal(exitCode, undefined, 'ctrl+c on a non-empty draft only clears it')
+  terminal.input('\u0004')
   await tick()
-  assert.equal(exitCode, 0)
+  assert.equal(exitCode, 0, 'ctrl+d exits on an idle, empty prompt')
 })
 
 test('ctrl+c interrupts a running turn instead of quitting', async () => {
