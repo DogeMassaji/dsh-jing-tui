@@ -158,6 +158,48 @@ export interface SessionProjectionCacheLike {
   cachedPredecessorTitle(header: SessionHeader): ProjectionSnapshotLike | undefined
 }
 
+/** One Team task row; the service returns detached views. */
+export interface TeamTaskLike {
+  readonly id: string
+  readonly subject: string
+  readonly status: string
+}
+
+/**
+ * Agent Teams task board (`ctx.agentTeams`), read-only for this TUI.
+ *
+ * The concrete package belongs to a host composition, so only the fields the
+ * view renders are declared; a composition without it degrades to an empty tab.
+ */
+export interface AgentTeamsLike {
+  listTasks(caller: Agent): readonly TeamTaskLike[]
+}
+
+/** One recursive subagent catalog row; `diagnostic` reports an unreadable branch. */
+export interface SubagentDescendantLike {
+  readonly kind: 'child' | 'diagnostic'
+  readonly id: string
+  readonly mode?: string
+  readonly label?: string
+  readonly name?: string
+  readonly path?: string
+  readonly activity?: 'running' | 'inactive'
+  readonly reason?: string
+}
+
+/**
+ * Subagent roster (`ctx.subagents`): a durable catalog walk from a root session.
+ *
+ * Declared structurally for the same reason as {@link AgentTeamsLike}; a
+ * composition without the service shows an empty tab instead of failing.
+ */
+export interface SubagentsLike {
+  listDescendants(
+    rootSessionId: string,
+    signal?: AbortSignal,
+  ): Promise<readonly SubagentDescendantLike[]>
+}
+
 /** Log-backed session title service. */
 export interface SessionTitleLike {
   /**

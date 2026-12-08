@@ -7,10 +7,12 @@ import type { DefaultsStore } from './defaults.js'
 import type { ContextPressureService } from './session-adapter.js'
 import type {
   AgentPresetsLike,
+  AgentTeamsLike,
   LlmLike,
   PermissionPresetsLike,
   SessionProjectionCacheLike,
   SessionTitleLike,
+  SubagentsLike,
   WorkspaceFilesLike,
 } from './services.js'
 import type { ToolRegistryLike } from './tool-presenters.js'
@@ -62,6 +64,10 @@ export interface RuntimeServices {
   agentPresets?: AgentPresetsLike
   /** Permission-preset service from the host layer; absent when uncomposed. */
   permissionPresets?: PermissionPresetsLike
+  /** Agent Teams task board; only Team compositions mount it. */
+  agentTeams?: AgentTeamsLike
+  /** Subagent roster; absent when the composition mounts no subagent service. */
+  subagents?: SubagentsLike
   /** Persisted defaults for future sessions (agent preset and permission). */
   defaults?: DefaultsStore
   cwd?: string
@@ -186,6 +192,14 @@ export class DshRuntime {
 
   get permissionPresets(): PermissionPresetsLike | undefined {
     return this.services.permissionPresets
+  }
+
+  get agentTeams(): AgentTeamsLike | undefined {
+    return this.services.agentTeams
+  }
+
+  get subagents(): SubagentsLike | undefined {
+    return this.services.subagents
   }
 
   get defaults(): DefaultsStore | undefined {

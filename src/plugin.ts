@@ -171,6 +171,12 @@ export function runtimeServices(ctx: Context, cwd: string): RuntimeServices {
     get agentPresets(): RuntimeServices['agentPresets'] {
       return ctx.get('jingTuiAgentPresets') as RuntimeServices['agentPresets']
     },
+    get agentTeams(): RuntimeServices['agentTeams'] {
+      return ctx.get('agentTeams') as RuntimeServices['agentTeams']
+    },
+    get subagents(): RuntimeServices['subagents'] {
+      return ctx.get('subagents') as RuntimeServices['subagents']
+    },
     permissionPresets,
     defaults,
     cwd,
