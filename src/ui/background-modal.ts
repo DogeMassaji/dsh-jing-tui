@@ -2,6 +2,7 @@ import {
   Input,
   matchesKey,
   truncateToWidth,
+  visibleWidth,
   type Component,
   type Focusable,
 } from '@earendil-works/pi-tui'
@@ -11,10 +12,15 @@ import {
   type BackgroundTab,
   type SubagentSummary,
   type TaskSummary,
-  type WorkspaceSummary,
 } from '../dsh/background.js'
-import { workspaceLabel } from '../dsh/session-browser.js'
+import {
+  workspaceKey,
+  type WorkspaceBoard,
+  type WorkspaceRow,
+  type WorkspaceSessionRow,
+} from '../dsh/workspaces.js'
 import type { I18n } from '../i18n/index.js'
+import { formatRelativeTime } from './format.js'
 import { modalRows, MODAL_CHROME_ROWS } from './modal.js'
 import { sanitizeLine } from './sanitize.js'
 import type { Theme } from './theme.js'
@@ -24,6 +30,9 @@ import type { Theme } from './theme.js'
  * tab bar, its blank, the search row, its blank and the blank above the hint.
  */
 const MODAL_FIXED_ROWS = MODAL_CHROME_ROWS + 5
+
+/** The workspace tab adds one column-header row above its two panes. */
+const WORKSPACE_HEADER_ROWS = 1
 
 /** One rendered list row. `muted` marks a diagnostic that is not a child. */
 interface Row {
@@ -38,13 +47,30 @@ interface TabState {
   error?: string
 }
 
+type Pane = 'workspaces' | 'sessions'
+
+/**
+ * Workspace actions the dock delegates to the App: prompts, confirmations,
+ * registry mutation and notices live there, so the modal stays a renderer.
+ * Every callback resolves after the change (or its cancellation).
+ */
+export interface BackgroundWorkspaceActions {
+  renameWorkspace(row: WorkspaceRow): Promise<void> | void
+  createWorkspace(): Promise<void> | void
+  deleteWorkspace(row: WorkspaceRow): Promise<void> | void
+  newSession(path: string): Promise<void> | void
+  openSession(row: WorkspaceSessionRow): Promise<void> | void
+  renameSession(row: WorkspaceSessionRow): Promise<void> | void
+  archiveSession(row: WorkspaceSessionRow): Promise<void> | void
+  unarchiveSession(row: WorkspaceSessionRow): Promise<void> | void
+  togglePin(row: WorkspaceSessionRow): Promise<void> | void
+}
+
 export interface BackgroundModalOptions {
   /** Tab shown first; `/tasks` and `/subagents` land on their own tab. */
   tab: BackgroundTab
   i18n: I18n
   theme: Theme
-  /** Home directory used to shorten workspace paths; defaults to `$HOME`. */
-  home?: string
   /** Rows rendered at once; a function lets the dock reflow on resize. */
   maxVisible?: number | (() => number)
   /** Total dock rows allowed; hints are cut first so the list keeps a row. */
@@ -53,12 +79,20 @@ export interface BackgroundModalOptions {
   load: (tab: BackgroundTab, signal?: AbortSignal) => Promise<BackgroundData>
   /** Called after an async read settles so the dock can repaint. */
   onChange?: () => void
+  /** Read-only notice sink for actions a degraded composition cannot serve. */
+  notify?: (messageKey: string) => void
+  /** Clock for relative timestamps; injectable for tests. */
+  now?: () => number
+  /** Workspace mutations; absent when the composition has no registry. */
+  actions?: BackgroundWorkspaceActions
   onCancel: () => void
 }
 
 /**
  * Read-only background view: one dock modal with workspace / tasks /
- * subagents tabs, a shared search field, one-row entries and a hint bar.
+ * subagents tabs. The workspace tab is a two-pane browser (workspaces on the
+ * left, that workspace's sessions on the right) with delegated actions; the
+ * other tabs keep the single searchable list.
  *
  * Each tab owns its load state. Switching tabs reloads that tab and resets the
  * query, and a stale response can never overwrite a newer tab because every
@@ -78,6 +112,14 @@ export class BackgroundModal implements Component, Focusable {
   /** Controller of the in-flight read; aborted on switch and on close. */
   private inflight: AbortController | undefined
   private closed = false
+
+  private board: WorkspaceBoard | undefined
+  private pane: Pane = 'workspaces'
+  private workspaceCursor = 0
+  private sessionCursor = 0
+  private selectedWorkspaceKey: string | undefined
+  private selectedSessionId: string | undefined
+  private showArchived = false
 
   constructor(private readonly options: BackgroundModalOptions) {
     this.tab = options.tab
@@ -117,7 +159,11 @@ export class BackgroundModal implements Component, Focusable {
       this.switchTab(-1)
       return
     }
-    // Read-only view: Enter never opens or applies anything.
+    if (this.tab === 'workspace') {
+      this.handleWorkspaceInput(data)
+      return
+    }
+    // Read-only tabs: Enter never opens or applies anything.
     if (matchesKey(data, 'enter')) return
     if (matchesKey(data, 'up')) {
       this.move(-1)
@@ -148,14 +194,348 @@ export class BackgroundModal implements Component, Focusable {
     body.push(this.options.theme.muted(fit(this.input.render(inner).join(' '), inner)))
     body.push('')
 
-    const state = this.states.get(this.tab)
-    const hints = this.hintLines(inner)
-    body.push(...this.stateLines(state, inner, hints.length))
-
-    body.push('')
-    for (const line of hints) body.push(this.options.theme.muted(line))
+    if (this.tab === 'workspace') {
+      body.push(...this.renderWorkspace(inner))
+    } else {
+      const state = this.states.get(this.tab)
+      const hints = this.hintLines(inner)
+      body.push(...this.stateLines(state, inner, hints.length))
+      body.push('')
+      for (const line of hints) body.push(this.options.theme.muted(line))
+    }
     return modalRows(this.options.i18n.t('modal.bg.title'), body, width, this.options.theme)
   }
+
+  // ---- workspace tab -------------------------------------------------------
+
+  private handleWorkspaceInput(data: string): void {
+    if (matchesKey(data, 'left')) {
+      this.switchPane('workspaces')
+      return
+    }
+    if (matchesKey(data, 'right')) {
+      this.switchPane('sessions')
+      return
+    }
+    if (matchesKey(data, 'alt+n')) {
+      if (!this.requiresRegistry()) return
+      this.runAction(() => this.options.actions?.createWorkspace())
+      return
+    }
+    if (matchesKey(data, 'alt+w')) {
+      const row = this.selectedWorkspace()
+      if (row === undefined || row.synthetic) return
+      if (!this.requiresRegistry()) return
+      this.runAction(() => this.options.actions?.deleteWorkspace(row))
+      return
+    }
+    if (matchesKey(data, 'alt+a')) {
+      this.showArchived = !this.showArchived
+      this.clampCursors()
+      return
+    }
+    if (matchesKey(data, 'ctrl+n')) {
+      const row = this.selectedWorkspace()
+      if (row === undefined || !this.requiresRegistry()) return
+      this.runAction(() => this.options.actions?.newSession(row.path))
+      return
+    }
+    if (matchesKey(data, 'ctrl+r')) {
+      if (this.pane === 'workspaces') {
+        const row = this.selectedWorkspace()
+        if (row === undefined) return
+        if (!this.requiresRegistry()) return
+        this.runAction(() => this.options.actions?.renameWorkspace(row))
+      } else {
+        const row = this.selectedSession()
+        if (row === undefined) return
+        this.runAction(() => this.options.actions?.renameSession(row))
+      }
+      return
+    }
+    if (matchesKey(data, 'ctrl+d')) {
+      if (this.pane !== 'sessions') return
+      const row = this.selectedSession()
+      if (row === undefined) return
+      if (!this.requiresRegistry()) return
+      this.runAction(() =>
+        this.options.actions === undefined
+          ? undefined
+          : row.archived
+            ? this.options.actions.unarchiveSession(row)
+            : this.options.actions.archiveSession(row),
+      )
+      return
+    }
+    if (matchesKey(data, 'ctrl+p')) {
+      if (this.pane !== 'sessions') return
+      const row = this.selectedSession()
+      if (row === undefined || !this.requiresRegistry()) return
+      this.runAction(() => this.options.actions?.togglePin(row))
+      return
+    }
+    if (matchesKey(data, 'enter')) {
+      if (this.pane === 'workspaces') {
+        this.switchPane('sessions')
+        return
+      }
+      const row = this.selectedSession()
+      if (row === undefined || row.current) return
+      this.runAction(() => this.options.actions?.openSession(row))
+      return
+    }
+    if (matchesKey(data, 'up')) {
+      this.move(-1)
+      return
+    }
+    if (matchesKey(data, 'down')) {
+      this.move(1)
+      return
+    }
+    if (matchesKey(data, 'pageUp')) {
+      this.move(-this.rowWindow())
+      return
+    }
+    if (matchesKey(data, 'pageDown')) {
+      this.move(this.rowWindow())
+      return
+    }
+    this.input.handleInput(data)
+    if (this.pane === 'workspaces') this.workspaceCursor = 0
+    else this.sessionCursor = 0
+    this.recomputeWorkspace()
+  }
+
+  private renderWorkspace(inner: number): string[] {
+    const i18n = this.options.i18n
+    const theme = this.options.theme
+    const state = this.states.get('workspace')
+    if (state === undefined || state.phase === 'loading') {
+      return [theme.muted(fit(i18n.t('modal.bg.loading'), inner))]
+    }
+    if (state.phase === 'failed') {
+      const text = sanitizeLine(i18n.t('modal.bg.failed', { reason: state.error ?? '' }))
+      return [theme.error(fit(text, inner))]
+    }
+    const board = this.board
+    if (board === undefined || state.data?.kind === 'unavailable') {
+      return [theme.muted(fit(this.unavailableText('service'), inner))]
+    }
+
+    const hints = this.workspaceHintLines(inner)
+    const maxRows = this.rowBudget()
+    const visible = Number.isFinite(maxRows)
+      ? Math.max(1, maxRows - MODAL_FIXED_ROWS - WORKSPACE_HEADER_ROWS - hints.length)
+      : Math.min(this.rowWindow(), 12)
+    const windowSize = Math.min(this.rowWindow(), visible)
+    const workspaces = this.visibleWorkspaces()
+    const sessions = this.visibleSessions()
+
+    const lines: string[] = [this.workspaceHeaders(inner, workspaces.length, sessions.length)]
+    const left = this.paneLines(
+      workspaces,
+      this.workspaceCursor,
+      windowSize,
+      this.pane === 'workspaces',
+      (row, cursor) => this.workspaceLine(row, cursor),
+      i18n.t('modal.bg.workspace.empty'),
+      inner,
+    )
+    const right = this.paneLines(
+      sessions,
+      this.sessionCursor,
+      windowSize,
+      this.pane === 'sessions',
+      (row, cursor) => this.sessionLine(row, cursor),
+      i18n.t('modal.bg.sessions.empty'),
+      inner,
+    )
+    lines.push(...this.splitPanes(left, right, inner))
+    lines.push('')
+    for (const line of hints) lines.push(theme.muted(line))
+    return lines
+  }
+
+  /**
+   * One pane's visible rows. An empty list renders its empty text instead of a
+   * blank column, so a workspace without sessions still says why.
+   */
+  private paneLines<T>(
+    rows: readonly T[],
+    cursor: number,
+    windowSize: number,
+    focusedPane: boolean,
+    format: (row: T, focused: boolean) => string,
+    emptyText: string,
+    inner: number,
+  ): (string | undefined)[] {
+    if (rows.length === 0) return [this.options.theme.muted(fit(emptyText, inner))]
+    const count = rows.length
+    const start = Math.max(0, Math.min(cursor - Math.floor(windowSize / 2), count - windowSize))
+    const end = Math.min(start + windowSize, count)
+    const lines: (string | undefined)[] = []
+    for (let index = start; index < end; index += 1) {
+      const row = rows[index]
+      if (row === undefined) continue
+      lines.push(format(row, focusedPane && index === cursor))
+    }
+    return lines
+  }
+
+  private workspaceHeaders(inner: number, workspaceCount: number, sessionCount: number): string {
+    const theme = this.options.theme
+    const i18n = this.options.i18n
+    const workspace = this.selectedWorkspace()
+    const leftWidth = this.leftWidth(inner)
+    const rightWidth = Math.max(1, inner - leftWidth - 3)
+    const left = pad(
+      theme.muted(fit(i18n.t('modal.bg.workspaces.header', { count: workspaceCount }), leftWidth)),
+      leftWidth,
+    )
+    const header = workspace === undefined
+      ? i18n.t('modal.bg.sessions.header', { title: '—', path: '—' })
+      : i18n.t('modal.bg.sessions.header', { title: workspace.title, path: workspace.path })
+    const right = fit(`${header}  ·  ${sessionCount}`, rightWidth)
+    return `${left}${theme.muted(' │ ')}${theme.muted(pad(right, rightWidth))}`
+  }
+
+  private splitPanes(
+    left: readonly (string | undefined)[],
+    right: readonly (string | undefined)[],
+    inner: number,
+  ): string[] {
+    const theme = this.options.theme
+    const leftWidth = this.leftWidth(inner)
+    const rightWidth = Math.max(1, inner - leftWidth - 3)
+    const count = Math.max(left.length, right.length)
+    const lines: string[] = []
+    for (let index = 0; index < count; index += 1) {
+      const leftLine = pad(fit(left[index] ?? '', leftWidth), leftWidth)
+      const rightLine = pad(fit(right[index] ?? '', rightWidth), rightWidth)
+      lines.push(`${leftLine}${theme.muted(' │ ')}${rightLine}`)
+    }
+    return lines
+  }
+
+  private leftWidth(inner: number): number {
+    if (inner < 50) return inner
+    return Math.max(20, Math.floor((inner - 3) * 0.42))
+  }
+
+  private workspaceLine(row: WorkspaceRow, focused: boolean): string {
+    const i18n = this.options.i18n
+    const pointer = focused ? '❯ ' : '  '
+    const mark = row.current ? '● ' : row.synthetic ? '○ ' : '  '
+    const suffix = row.synthetic ? `  ${i18n.t('modal.bg.workspace.synthetic')}` : ''
+    const text = sanitizeLine(`${pointer}${mark}${row.title}  ·  ${row.sessionCount}${suffix}`)
+    return focused ? this.options.theme.selected(text) : text
+  }
+
+  private sessionLine(row: WorkspaceSessionRow, focused: boolean): string {
+    const i18n = this.options.i18n
+    const pointer = focused ? '❯ ' : '  '
+    const star = row.pinned ? '★ ' : '  '
+    const title = row.title ?? i18n.t('modal.bg.workspace.untitled')
+    const now = this.options.now?.() ?? Date.now()
+    const time = formatRelativeTime(row.createdAt, now, i18n)
+    const marks = [
+      row.current ? i18n.t('modal.bg.session.current') : '',
+      row.archived ? i18n.t('modal.bg.session.archived') : '',
+    ]
+      .filter((mark) => mark !== '')
+      .join(' ')
+    const text = sanitizeLine(
+      `${pointer}${star}${title}  ·  ${time}${marks === '' ? '' : `  ${marks}`}`,
+    )
+    if (focused) return this.options.theme.selected(text)
+    return row.archived ? this.options.theme.muted(text) : text
+  }
+
+  private workspaceHintLines(inner: number): string[] {
+    const hints = wrap(this.options.i18n.t('modal.bg.workspace.hint'), inner)
+    const maxRows = this.rowBudget()
+    if (!Number.isFinite(maxRows)) return hints.slice(0, 2)
+    const allowed = Math.max(0, maxRows - MODAL_FIXED_ROWS - WORKSPACE_HEADER_ROWS - 1)
+    return capLines(hints, Math.min(2, allowed), inner)
+  }
+
+  private visibleWorkspaces(): readonly WorkspaceRow[] {
+    const board = this.board
+    if (board === undefined) return []
+    const query = this.pane === 'workspaces' ? this.input.getValue().trim().toLocaleLowerCase() : ''
+    if (query === '') return board.workspaces
+    return board.workspaces.filter((row) =>
+      `${row.title} ${row.path}`.toLocaleLowerCase().includes(query),
+    )
+  }
+
+  private visibleSessions(): readonly WorkspaceSessionRow[] {
+    const workspace = this.selectedWorkspace()
+    const board = this.board
+    if (workspace === undefined || board === undefined) return []
+    const all = board.sessions.get(workspaceKey(workspace)) ?? []
+    const visible = this.showArchived ? all : all.filter((row) => !row.archived)
+    const query = this.pane === 'sessions' ? this.input.getValue().trim().toLocaleLowerCase() : ''
+    if (query === '') return visible
+    return visible.filter((row) =>
+      `${row.title ?? ''} ${row.id}`.toLocaleLowerCase().includes(query),
+    )
+  }
+
+  private selectedWorkspace(): WorkspaceRow | undefined {
+    return this.visibleWorkspaces()[this.workspaceCursor] ?? this.visibleWorkspaces()[0]
+  }
+
+  private selectedSession(): WorkspaceSessionRow | undefined {
+    return this.visibleSessions()[this.sessionCursor]
+  }
+
+  private switchPane(next: Pane): void {
+    if (this.pane === next) return
+    this.pane = next
+    this.input.setValue('')
+    this.clampCursors()
+  }
+
+  private clampCursors(): void {
+    const workspaces = this.visibleWorkspaces()
+    if (this.workspaceCursor >= workspaces.length) {
+      this.workspaceCursor = Math.max(0, workspaces.length - 1)
+    }
+    const sessions = this.visibleSessions()
+    if (this.sessionCursor >= sessions.length) {
+      this.sessionCursor = Math.max(0, sessions.length - 1)
+    }
+    const selected = this.visibleWorkspaces()[this.workspaceCursor]
+    if (selected !== undefined) this.selectedWorkspaceKey = workspaceKey(selected)
+    this.selectedSessionId = sessions[this.sessionCursor]?.id
+  }
+
+  private recomputeWorkspace(): void {
+    this.clampCursors()
+  }
+
+  /** A registry action in a degraded composition only explains itself. */
+  private requiresRegistry(): boolean {
+    if (this.board === undefined) return false
+    if (this.board.managed) return true
+    this.options.notify?.('command.bg.serviceMissing')
+    return false
+  }
+
+  private runAction(action: (() => Promise<void> | void) | undefined): void {
+    if (action === undefined) return
+    void Promise.resolve()
+      .then(() => action())
+      .catch(() => {
+        // The App turns failures into notices; never surface them as rejections.
+      })
+      .then(() => {
+        if (!this.closed && this.tab === 'workspace') this.request('workspace')
+      })
+  }
+
+  // ---- shared -------------------------------------------------------------
 
   /** Dock rows available to the whole modal; Infinity when unconstrained. */
   private rowBudget(): number {
@@ -210,9 +590,29 @@ export class BackgroundModal implements Component, Focusable {
   private syncRows(): void {
     const state = this.states.get(this.tab)
     const data = state?.phase === 'ready' ? state.data : undefined
-    this.rows = data === undefined ? [] : this.formatRows(data)
+    this.board = data?.kind === 'workspace' ? data.board : undefined
+    this.rows =
+      data !== undefined && data.kind !== 'workspace' ? this.formatRows(data) : []
+    if (this.board !== undefined) this.restoreWorkspaceCursor()
     this.recompute()
     this.options.onChange?.()
+  }
+
+  /**
+   * Preserve both selections across a reload: a pinned or archived row can
+   * move in the list, and the cursor must follow the same session.
+   */
+  private restoreWorkspaceCursor(): void {
+    const workspaces = this.visibleWorkspaces()
+    if (this.selectedWorkspaceKey !== undefined) {
+      const index = workspaces.findIndex((row) => workspaceKey(row) === this.selectedWorkspaceKey)
+      if (index >= 0) this.workspaceCursor = index
+    }
+    if (this.selectedSessionId !== undefined) {
+      const index = this.visibleSessions().findIndex((row) => row.id === this.selectedSessionId)
+      if (index >= 0) this.sessionCursor = index
+    }
+    this.clampCursors()
   }
 
   private switchTab(direction: number): void {
@@ -220,6 +620,12 @@ export class BackgroundModal implements Component, Focusable {
     const count = BACKGROUND_TABS.length
     this.tab = BACKGROUND_TABS[(index + direction + count) % count] ?? this.tab
     this.selected = 0
+    this.workspaceCursor = 0
+    this.sessionCursor = 0
+    this.pane = 'workspaces'
+    this.showArchived = false
+    this.selectedWorkspaceKey = undefined
+    this.selectedSessionId = undefined
     this.input.setValue('')
     this.request(this.tab)
   }
@@ -297,8 +703,6 @@ export class BackgroundModal implements Component, Focusable {
 
   private formatRows(data: BackgroundData): Row[] {
     switch (data.kind) {
-      case 'workspace':
-        return data.items.map((item) => ({ id: item.cwd, text: this.workspaceText(item) }))
       case 'tasks':
         return data.items.map((item) => ({ id: item.id, text: this.taskText(item) }))
       case 'subagents':
@@ -307,20 +711,10 @@ export class BackgroundModal implements Component, Focusable {
           text: this.subagentText(item),
           ...(item.kind === 'diagnostic' ? { muted: true } : {}),
         }))
+      case 'workspace':
       case 'unavailable':
         return []
     }
-  }
-
-  private workspaceText(item: WorkspaceSummary): string {
-    const i18n = this.options.i18n
-    const label = workspaceLabel(item.cwd, this.options.home ?? process.env.HOME)
-    const count = i18n.t(
-      item.count === 1 ? 'modal.bg.workspace.countOne' : 'modal.bg.workspace.count',
-      { count: item.count },
-    )
-    const title = item.title ?? i18n.t('modal.bg.workspace.untitled')
-    return sanitizeLine(`${label}  ·  ${count}  ·  ${title}`)
   }
 
   private taskText(item: TaskSummary): string {
@@ -364,6 +758,21 @@ export class BackgroundModal implements Component, Focusable {
   }
 
   private move(delta: number): void {
+    if (this.tab === 'workspace') {
+      if (this.pane === 'workspaces') {
+        const count = this.visibleWorkspaces().length
+        if (count === 0) return
+        this.workspaceCursor = (this.workspaceCursor + delta + count) % count
+        this.sessionCursor = 0
+        this.clampCursors()
+      } else {
+        const count = this.visibleSessions().length
+        if (count === 0) return
+        this.sessionCursor = Math.max(0, Math.min(count - 1, this.sessionCursor + delta))
+        this.clampCursors()
+      }
+      return
+    }
     const count = this.filtered.length
     if (count === 0) return
     this.selected = Math.max(0, Math.min(count - 1, this.selected + delta))
@@ -384,6 +793,13 @@ export class BackgroundModal implements Component, Focusable {
 
 function fit(value: string, width: number): string {
   return truncateToWidth(value, Math.max(1, width), '…')
+}
+
+/** Right-pad a styled line to a column width; the pad stays unstyled. */
+function pad(value: string, width: number): string {
+  const current = visibleWidth(value)
+  if (current >= width) return value
+  return `${value}${' '.repeat(width - current)}`
 }
 
 function wrap(value: string, width: number): string[] {
