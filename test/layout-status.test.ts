@@ -251,6 +251,7 @@ test('working label shows a transient startup notice and yields to a running tur
 
   label.setTransient('DSH starting…', 'warning')
   assert.deepEqual(label.render(40), [` ${theme.warning('DSH starting…')}`])
+  assert.doesNotMatch(plain(label.render(40)[0] ?? ''), /ctrl\+o tools/u, 'transient rows carry no hints')
 
   // A running turn owns the row; the transient notice waits behind it.
   label.setVisible(true)
@@ -270,10 +271,13 @@ test('working label shows a transient startup notice and yields to a running tur
 test('working label shows the running shortcuts right-aligned within the dock width', () => {
   const label = new WorkingLabel(i18n, theme)
   label.setVisible(true)
+  const hint = i18n.t('status.workingHints')
   for (const width of [80, 120]) {
     const line = label.render(width)[0] ?? ''
-    assert.match(plain(line), /^ Working…/u)
-    assert.match(plain(line), /ctrl\+o tools · ctrl\+t thinking · ctrl\+c interrupt/u)
+    const rendered = plain(line)
+    assert.match(rendered, /^ Working…/u)
+    assert.ok(rendered.endsWith(hint), 'hint sits at the right edge')
+    assert.equal(rendered.indexOf(hint), width - visibleWidth(hint))
     assert.equal(visibleWidth(line), width)
   }
 
