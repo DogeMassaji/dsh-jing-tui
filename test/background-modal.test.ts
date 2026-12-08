@@ -261,6 +261,27 @@ test('80 and 120 columns never overflow, even with long titles', async () => {
   }
 })
 
+test('a slow tab cannot overwrite the tab the user switched to', async () => {
+  let resolveWorkspace: ((data: BackgroundData) => void) | undefined
+  const pending = new Promise<BackgroundData>((resolve) => {
+    resolveWorkspace = resolve
+  })
+  const h = harness({
+    load: async (tab) => (tab === 'workspace' ? pending : fixture[tab]),
+  })
+  await tick()
+
+  // Leave the still-loading workspace tab before its read resolves.
+  h.modal.handleInput('\t')
+  await tick()
+  assert.match(screen(h.modal), /Write docs/u)
+
+  resolveWorkspace?.(fixture.workspace)
+  await tick()
+  assert.match(screen(h.modal), /Write docs/u)
+  assert.doesNotMatch(screen(h.modal), /Fix login page/u)
+})
+
 test('Enter is inert in a read-only view and Esc cancels', async () => {
   const h = harness({ tab: 'tasks' })
   await tick()
