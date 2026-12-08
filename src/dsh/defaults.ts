@@ -52,6 +52,8 @@ export interface DefaultsStoreOptions {
 export class DefaultsStore {
   readonly path: string
   private cached: GlobalDefaults | undefined
+  /** Last parsed object, so an unknown field written by another version survives. */
+  private raw: Record<string, unknown> = {}
 
   constructor(options: DefaultsStoreOptions = {}) {
     this.path =
@@ -68,6 +70,7 @@ export class DefaultsStore {
       this.cached = initialDefaults()
       return { ...this.cached }
     }
+    this.raw = isRecord(parsed) ? { ...parsed } : {}
     this.cached = {
       preset: readId(parsed, 'preset') ?? DEFAULT_AGENT_PRESET,
       permission: readId(parsed, 'permission') ?? DEFAULT_PERMISSION_PRESET,
@@ -120,9 +123,11 @@ export class DefaultsStore {
 
   private write(next: GlobalDefaults): void {
     mkdirSync(dirname(this.path), { recursive: true })
+    const payload = { ...this.raw, ...next }
     const temporary = `${this.path}.tmp`
-    writeFileSync(temporary, `${JSON.stringify(next, null, 2)}\n`, 'utf8')
+    writeFileSync(temporary, `${JSON.stringify(payload, null, 2)}\n`, 'utf8')
     renameSync(temporary, this.path)
+    this.raw = payload
     this.cached = { ...next }
   }
 }
@@ -138,6 +143,10 @@ function readId(value: unknown, key: keyof GlobalDefaults): string | undefined {
 
 function readToggle(value: unknown): ToggleSetting | undefined {
   return value === 'fold' || value === 'expand' ? value : undefined
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function requireId(id: string): string {

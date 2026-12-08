@@ -102,3 +102,21 @@ test('unknown or partial settings degrade field by field', () => {
     assert.equal(partial.preset(), 'minimal')
   })
 })
+
+test('writes preserve unknown top-level fields from other versions', () => {
+  withStore((store, dir) => {
+    writeFileSync(
+      store.path,
+      JSON.stringify({ preset: 'minimal', permission: 'read-only', futureFlag: true }),
+      'utf8',
+    )
+    const loaded = new DefaultsStore({ path: join(dir, 'defaults.json') })
+    assert.equal(loaded.preset(), 'minimal')
+    loaded.setSettings({ thinkingView: 'expand' })
+    const written = JSON.parse(readFileSync(join(dir, 'defaults.json'), 'utf8'))
+    assert.equal(written.futureFlag, true)
+    assert.equal(written.preset, 'minimal')
+    assert.equal(written.permission, 'read-only')
+    assert.deepEqual(written.settings, { thinkingView: 'expand', toolsView: 'fold' })
+  })
+})
