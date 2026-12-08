@@ -13,6 +13,7 @@ import {
   type SubagentSummary,
   type TaskSummary,
 } from '../dsh/background.js'
+import { workspaceLabel } from '../dsh/session-browser.js'
 import {
   workspaceKey,
   type WorkspaceBoard,
@@ -56,7 +57,8 @@ type Pane = 'workspaces' | 'sessions'
  */
 export interface BackgroundWorkspaceActions {
   renameWorkspace(row: WorkspaceRow): Promise<void> | void
-  createWorkspace(): Promise<void> | void
+  /** Returns the new workspace key so the reload can select it. */
+  createWorkspace(): Promise<string | undefined> | string | void
   deleteWorkspace(row: WorkspaceRow): Promise<void> | void
   newSession(path: string): Promise<void> | void
   openSession(row: WorkspaceSessionRow): Promise<void> | void
@@ -71,6 +73,8 @@ export interface BackgroundModalOptions {
   tab: BackgroundTab
   i18n: I18n
   theme: Theme
+  /** Home directory used to shorten workspace paths; defaults to `$HOME`. */
+  home?: string
   /** Rows rendered at once; a function lets the dock reflow on resize. */
   maxVisible?: number | (() => number)
   /** Total dock rows allowed; hints are cut first so the list keeps a row. */
@@ -89,10 +93,10 @@ export interface BackgroundModalOptions {
 }
 
 /**
- * Read-only background view: one dock modal with workspace / tasks /
- * subagents tabs. The workspace tab is a two-pane browser (workspaces on the
- * left, that workspace's sessions on the right) with delegated actions; the
- * other tabs keep the single searchable list.
+ * Background view: one dock modal with workspace / tasks / subagents tabs.
+ * The workspace tab is a two-pane browser (workspaces on the left, that
+ * workspace's sessions on the right) whose mutations are delegated to the App;
+ * tasks and subagents keep the read-only single searchable list.
  *
  * Each tab owns its load state. Switching tabs reloads that tab and resets the
  * query, and a stale response can never overwrite a newer tab because every
@@ -119,6 +123,7 @@ export class BackgroundModal implements Component, Focusable {
   private sessionCursor = 0
   private selectedWorkspaceKey: string | undefined
   private selectedSessionId: string | undefined
+  private selectAfterReload: string | undefined
   private showArchived = false
 
   constructor(private readonly options: BackgroundModalOptions) {
@@ -209,12 +214,13 @@ export class BackgroundModal implements Component, Focusable {
   // ---- workspace tab -------------------------------------------------------
 
   private handleWorkspaceInput(data: string): void {
+    const managed = this.board?.managed === true
     if (matchesKey(data, 'left')) {
-      this.switchPane('workspaces')
+      if (managed) this.switchPane('workspaces')
       return
     }
     if (matchesKey(data, 'right')) {
-      this.switchPane('sessions')
+      if (managed) this.switchPane('sessions')
       return
     }
     if (matchesKey(data, 'alt+n')) {
@@ -275,6 +281,7 @@ export class BackgroundModal implements Component, Focusable {
       return
     }
     if (matchesKey(data, 'enter')) {
+      if (!managed) return
       if (this.pane === 'workspaces') {
         this.switchPane('sessions')
         return
@@ -321,6 +328,7 @@ export class BackgroundModal implements Component, Focusable {
     if (board === undefined || state.data?.kind === 'unavailable') {
       return [theme.muted(fit(this.unavailableText('service'), inner))]
     }
+    if (!board.managed) return this.renderDegraded(inner)
 
     const hints = this.workspaceHintLines(inner)
     const maxRows = this.rowBudget()
@@ -332,25 +340,77 @@ export class BackgroundModal implements Component, Focusable {
     const sessions = this.visibleSessions()
 
     const lines: string[] = [this.workspaceHeaders(inner, workspaces.length, sessions.length)]
-    const left = this.paneLines(
-      workspaces,
-      this.workspaceCursor,
-      windowSize,
-      this.pane === 'workspaces',
-      (row, cursor) => this.workspaceLine(row, cursor),
-      i18n.t('modal.bg.workspace.empty'),
-      inner,
+    if (inner < 50) {
+      // Too narrow for two readable columns: keep the focused pane full width.
+      const focused = this.pane === 'workspaces'
+      const rows: readonly (WorkspaceRow | WorkspaceSessionRow)[] = focused ? workspaces : sessions
+      const cursor = focused ? this.workspaceCursor : this.sessionCursor
+      lines.push(
+        ...this.paneLines(
+          rows,
+          cursor,
+          windowSize,
+          true,
+          focused
+            ? (row, isCursor, isFocused) =>
+                this.workspaceLine(row as WorkspaceRow, isCursor, isFocused)
+            : (row, isCursor, isFocused) =>
+                this.sessionLine(row as WorkspaceSessionRow, isCursor, isFocused),
+          this.paneEmptyText(),
+          inner,
+        ),
+      )
+    } else {
+      const left = this.paneLines(
+        workspaces,
+        this.workspaceCursor,
+        windowSize,
+        this.pane === 'workspaces',
+        (row, isCursor, isFocused) => this.workspaceLine(row, isCursor, isFocused),
+        this.paneEmptyText('workspaces'),
+        inner,
+      )
+      const right = this.paneLines(
+        sessions,
+        this.sessionCursor,
+        windowSize,
+        this.pane === 'sessions',
+        (row, isCursor, isFocused) => this.sessionLine(row, isCursor, isFocused),
+        this.paneEmptyText('sessions'),
+        inner,
+      )
+      lines.push(...this.splitPanes(left, right, inner))
+    }
+    lines.push('')
+    for (const line of hints) lines.push(theme.muted(line))
+    return lines
+  }
+
+  /** Read-only fallback when the composition has no workspace registry. */
+  private renderDegraded(inner: number): string[] {
+    const i18n = this.options.i18n
+    const theme = this.options.theme
+    const hints = this.workspaceHintLines(inner)
+    const maxRows = this.rowBudget()
+    const visible = Number.isFinite(maxRows)
+      ? Math.max(1, maxRows - MODAL_FIXED_ROWS - WORKSPACE_HEADER_ROWS - hints.length)
+      : Math.min(this.rowWindow(), 12)
+    const windowSize = Math.min(this.rowWindow(), visible)
+    const workspaces = this.visibleWorkspaces()
+    const lines: string[] = [
+      pad(theme.muted(fit(i18n.t('modal.bg.workspaces.header', { count: workspaces.length }), inner)), inner),
+    ]
+    lines.push(
+      ...this.paneLines(
+        workspaces,
+        this.workspaceCursor,
+        windowSize,
+        true,
+        (row, isCursor, isFocused) => this.workspaceLine(row, isCursor, isFocused),
+        this.paneEmptyText('workspaces'),
+        inner,
+      ),
     )
-    const right = this.paneLines(
-      sessions,
-      this.sessionCursor,
-      windowSize,
-      this.pane === 'sessions',
-      (row, cursor) => this.sessionLine(row, cursor),
-      i18n.t('modal.bg.sessions.empty'),
-      inner,
-    )
-    lines.push(...this.splitPanes(left, right, inner))
     lines.push('')
     for (const line of hints) lines.push(theme.muted(line))
     return lines
@@ -365,19 +425,19 @@ export class BackgroundModal implements Component, Focusable {
     cursor: number,
     windowSize: number,
     focusedPane: boolean,
-    format: (row: T, focused: boolean) => string,
+    format: (row: T, cursor: boolean, focused: boolean) => string,
     emptyText: string,
     inner: number,
-  ): (string | undefined)[] {
+  ): string[] {
     if (rows.length === 0) return [this.options.theme.muted(fit(emptyText, inner))]
     const count = rows.length
     const start = Math.max(0, Math.min(cursor - Math.floor(windowSize / 2), count - windowSize))
     const end = Math.min(start + windowSize, count)
-    const lines: (string | undefined)[] = []
+    const lines: string[] = []
     for (let index = start; index < end; index += 1) {
       const row = rows[index]
       if (row === undefined) continue
-      lines.push(format(row, focusedPane && index === cursor))
+      lines.push(format(row, index === cursor, focusedPane && index === cursor))
     }
     return lines
   }
@@ -386,15 +446,21 @@ export class BackgroundModal implements Component, Focusable {
     const theme = this.options.theme
     const i18n = this.options.i18n
     const workspace = this.selectedWorkspace()
+    const title = sanitizeLine(workspace?.title ?? '—')
+    const path = sanitizeLine(workspace?.path ?? '—')
+    if (inner < 50) {
+      const header = this.pane === 'workspaces'
+        ? i18n.t('modal.bg.workspaces.header', { count: workspaceCount })
+        : `${i18n.t('modal.bg.sessions.header', { title, path })}  ·  ${sessionCount}`
+      return theme.muted(fit(header, inner))
+    }
     const leftWidth = this.leftWidth(inner)
     const rightWidth = Math.max(1, inner - leftWidth - 3)
     const left = pad(
       theme.muted(fit(i18n.t('modal.bg.workspaces.header', { count: workspaceCount }), leftWidth)),
       leftWidth,
     )
-    const header = workspace === undefined
-      ? i18n.t('modal.bg.sessions.header', { title: '—', path: '—' })
-      : i18n.t('modal.bg.sessions.header', { title: workspace.title, path: workspace.path })
+    const header = i18n.t('modal.bg.sessions.header', { title, path })
     const right = fit(`${header}  ·  ${sessionCount}`, rightWidth)
     return `${left}${theme.muted(' │ ')}${theme.muted(pad(right, rightWidth))}`
   }
@@ -405,6 +471,10 @@ export class BackgroundModal implements Component, Focusable {
     inner: number,
   ): string[] {
     const theme = this.options.theme
+    if (inner < 50) {
+      const focused = this.pane === 'workspaces' ? left : right
+      return focused.map((line) => pad(fit(line ?? '', inner), inner))
+    }
     const leftWidth = this.leftWidth(inner)
     const rightWidth = Math.max(1, inner - leftWidth - 3)
     const count = Math.max(left.length, right.length)
@@ -418,22 +488,30 @@ export class BackgroundModal implements Component, Focusable {
   }
 
   private leftWidth(inner: number): number {
-    if (inner < 50) return inner
     return Math.max(20, Math.floor((inner - 3) * 0.42))
   }
 
-  private workspaceLine(row: WorkspaceRow, focused: boolean): string {
+  private paneEmptyText(pane: Pane = this.pane): string {
     const i18n = this.options.i18n
-    const pointer = focused ? '❯ ' : '  '
-    const mark = row.current ? '● ' : row.synthetic ? '○ ' : '  '
-    const suffix = row.synthetic ? `  ${i18n.t('modal.bg.workspace.synthetic')}` : ''
-    const text = sanitizeLine(`${pointer}${mark}${row.title}  ·  ${row.sessionCount}${suffix}`)
-    return focused ? this.options.theme.selected(text) : text
+    if (this.input.getValue().trim() !== '') return i18n.t('modal.bg.noMatch')
+    return i18n.t(pane === 'workspaces' ? 'modal.bg.workspaces.empty' : 'modal.bg.sessions.empty')
   }
 
-  private sessionLine(row: WorkspaceSessionRow, focused: boolean): string {
+  private workspaceLine(row: WorkspaceRow, cursor: boolean, focused: boolean): string {
     const i18n = this.options.i18n
-    const pointer = focused ? '❯ ' : '  '
+    const pointer = cursor ? '❯ ' : '  '
+    const mark = row.current ? '● ' : row.synthetic ? '○ ' : '  '
+    const suffix = row.synthetic ? `  ${i18n.t('modal.bg.workspace.synthetic')}` : ''
+    const path = workspaceLabel(row.path, this.options.home ?? process.env.HOME)
+    const text = sanitizeLine(
+      `${pointer}${mark}${row.title}  ·  ${row.sessionCount}  ·  ${path}${suffix}`,
+    )
+    return focused && cursor ? this.options.theme.selected(text) : text
+  }
+
+  private sessionLine(row: WorkspaceSessionRow, cursor: boolean, focused: boolean): string {
+    const i18n = this.options.i18n
+    const pointer = cursor ? '❯ ' : '  '
     const star = row.pinned ? '★ ' : '  '
     const title = row.title ?? i18n.t('modal.bg.workspace.untitled')
     const now = this.options.now?.() ?? Date.now()
@@ -447,12 +525,15 @@ export class BackgroundModal implements Component, Focusable {
     const text = sanitizeLine(
       `${pointer}${star}${title}  ·  ${time}${marks === '' ? '' : `  ${marks}`}`,
     )
-    if (focused) return this.options.theme.selected(text)
+    if (focused && cursor) return this.options.theme.selected(text)
     return row.archived ? this.options.theme.muted(text) : text
   }
 
   private workspaceHintLines(inner: number): string[] {
-    const hints = wrap(this.options.i18n.t('modal.bg.workspace.hint'), inner)
+    const key = this.board?.managed === false
+      ? 'modal.bg.workspace.degradedHint'
+      : 'modal.bg.workspace.hint'
+    const hints = wrap(this.options.i18n.t(key), inner)
     const maxRows = this.rowBudget()
     if (!Number.isFinite(maxRows)) return hints.slice(0, 2)
     const allowed = Math.max(0, maxRows - MODAL_FIXED_ROWS - WORKSPACE_HEADER_ROWS - 1)
@@ -523,10 +604,14 @@ export class BackgroundModal implements Component, Focusable {
     return false
   }
 
-  private runAction(action: (() => Promise<void> | void) | undefined): void {
+  private runAction(action: (() => Promise<unknown> | unknown) | undefined): void {
     if (action === undefined) return
     void Promise.resolve()
       .then(() => action())
+      .then((result) => {
+        // A create action names the row to select after the reload.
+        if (typeof result === 'string') this.selectAfterReload = result
+      })
       .catch(() => {
         // The App turns failures into notices; never surface them as rejections.
       })
@@ -593,7 +678,11 @@ export class BackgroundModal implements Component, Focusable {
     this.board = data?.kind === 'workspace' ? data.board : undefined
     this.rows =
       data !== undefined && data.kind !== 'workspace' ? this.formatRows(data) : []
-    if (this.board !== undefined) this.restoreWorkspaceCursor()
+    if (this.board !== undefined) {
+      // The degraded list has no session pane; keep the cursor on workspaces.
+      if (!this.board.managed) this.pane = 'workspaces'
+      this.restoreWorkspaceCursor()
+    }
     this.recompute()
     this.options.onChange?.()
   }
@@ -607,6 +696,14 @@ export class BackgroundModal implements Component, Focusable {
     if (this.selectedWorkspaceKey !== undefined) {
       const index = workspaces.findIndex((row) => workspaceKey(row) === this.selectedWorkspaceKey)
       if (index >= 0) this.workspaceCursor = index
+    }
+    if (this.selectAfterReload !== undefined) {
+      const index = workspaces.findIndex((row) => workspaceKey(row) === this.selectAfterReload)
+      if (index >= 0) {
+        this.workspaceCursor = index
+        this.selectedWorkspaceKey = this.selectAfterReload
+      }
+      this.selectAfterReload = undefined
     }
     if (this.selectedSessionId !== undefined) {
       const index = this.visibleSessions().findIndex((row) => row.id === this.selectedSessionId)

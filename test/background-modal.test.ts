@@ -94,6 +94,7 @@ function harness(options: {
     tab: options.tab ?? 'workspace',
     i18n,
     theme,
+    home: '/home/me',
     now: () => 3000,
     ...(options.maxRows === undefined ? {} : { maxRows: options.maxRows }),
     ...(options.maxVisible === undefined ? {} : { maxVisible: options.maxVisible }),
@@ -268,6 +269,125 @@ test('archived rows can be shown and unarchived', async () => {
   h.modal.handleInput('\u0004') // ctrl+d on the archived row
   await tick()
   assert.equal(h.actions.at(-1), 'unarchiveSession:s4')
+})
+
+test('workspace headers and rows sanitize registry text and show the path', async () => {
+  const h = harness({
+    data: {
+      workspace: {
+        kind: 'workspace',
+        board: {
+          workspaces: [{
+            id: 'w1',
+            path: '/home/me/project\u001b[2J',
+            title: 'A\nB\u001b[2JC',
+            sessionCount: 1,
+            current: true,
+            synthetic: false,
+          }],
+          sessions: new Map([
+            ['id:w1', [{ id: 's1', title: 'One', createdAt: 1, current: true, archived: false, pinned: false }]],
+          ]),
+          managed: true,
+        },
+      },
+    },
+  })
+  await tick()
+  const lines = h.modal.render(120)
+  for (const line of lines) {
+    assert.ok(!line.includes('\u001b[2J'), 'erase sequences are stripped')
+    assert.ok(!line.includes('\n'), 'one physical row per rendered line')
+  }
+  const text = screen(h.modal)
+  assert.match(text, /A BC/u)
+  assert.match(text, /~\/project/u)
+})
+
+test('the non-focused pane keeps its pointer without the highlight', async () => {
+  const h = harness()
+  await tick()
+  const text = screen(h.modal)
+  const sessionLine = text.split('\n').find((line) => line.includes('Fix login page'))
+  assert.ok(sessionLine !== undefined)
+  assert.match(sessionLine, /❯ ★ Fix login page/u)
+  assert.ok(!sessionLine.includes(theme.selected('❯')))
+})
+
+test('a degraded board renders one read-only column and Enter is inert', async () => {
+  const h = harness({
+    data: {
+      workspace: {
+        kind: 'workspace',
+        board: {
+          workspaces: [
+            { path: '/a', title: 'a', sessionCount: 1, current: true, synthetic: false },
+          ],
+          sessions: new Map([
+            ['cwd:/a', [{ id: 's1', title: 'One', createdAt: 1, current: true, archived: false, pinned: false }]],
+          ]),
+          managed: false,
+        },
+      },
+    },
+  })
+  await tick()
+  const text = screen(h.modal)
+  assert.doesNotMatch(text, /│/u)
+  assert.match(text, /Read-only/u)
+  assert.match(text, /a\s+·\s+1/u)
+  h.modal.handleInput('\u001b[C')
+  h.modal.handleInput('\r')
+  await tick()
+  assert.deepEqual(h.actions, [])
+  assert.deepEqual(h.calls, ['workspace'])
+})
+
+test('below 50 columns only the focused pane is rendered', async () => {
+  const h = harness()
+  await tick()
+  h.modal.handleInput('\u001b[C')
+  await tick()
+  const text = screen(h.modal, 40)
+  assert.doesNotMatch(text, /│/u)
+  assert.match(text, /Fix login page/u)
+  for (const line of h.modal.render(40)) {
+    assert.ok(
+      visibleWidth(stripTerminalSequences(line)) <= 40,
+      `line exceeds 40: ${stripTerminalSequences(line)}`,
+    )
+  }
+})
+
+test('a created workspace becomes the selected row after the reload', async () => {
+  let board = fixture.workspace
+  if (board.kind !== 'workspace') throw new Error('fixture')
+  const original = board.board
+  const h = harness({
+    load: async (tab) => (tab === 'workspace' ? board : fixture[tab]),
+    actions: {
+      createWorkspace: () => {
+        board = {
+          kind: 'workspace',
+          board: {
+            workspaces: [
+              { id: 'w9', path: '/tmp/new', title: 'new', sessionCount: 0, current: false, synthetic: false },
+              ...original.workspaces,
+            ],
+            sessions: new Map(original.sessions),
+            managed: true,
+          },
+        }
+        return 'id:w9'
+      },
+    },
+  })
+  await tick()
+  h.modal.handleInput('\u001bn')
+  await tick()
+  const text = screen(h.modal)
+  const selected = text.split('\n').find((line) => line.includes('❯'))
+  assert.ok(selected?.includes('new') ?? false, `new workspace selected: ${selected}`)
 })
 
 test('a degraded board refuses registry actions with one notice', async () => {

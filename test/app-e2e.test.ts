@@ -1886,7 +1886,7 @@ test('/tasks and /subagents report an empty draft without calling the services',
   terminal.input('\r')
   await settle()
   tui.renderNow(true)
-  assert.match(screen(), /No sessions found\./u)
+  assert.match(screen(), /No workspaces match\./u)
 
   assert.deepEqual(teamCalls, [])
   assert.deepEqual(rosterCalls, [])
@@ -1923,7 +1923,7 @@ test('/bg degrades every tab when the host services are missing', async () => {
   terminal.input('\r')
   await settle()
   tui.renderNow(true)
-  assert.match(screen(), /No sessions found\./u)
+  assert.match(screen(), /No workspaces match\./u)
 
   terminal.input('\t')
   await settle()
@@ -2026,6 +2026,7 @@ function fakeWorkspaceRegistry(options: {
     list: () => entities,
     create: async (path, title) => {
       state.creates.push({ path, ...(title === undefined ? {} : { title }) })
+      if (path === '/nope') throw new Error('invalid path')
       const existing = entities.find((entity) => entity.path === path)
       if (existing !== undefined) return existing
       const created = {
@@ -2038,7 +2039,7 @@ function fakeWorkspaceRegistry(options: {
           created.title = next
         },
       }
-      entities.push(created)
+      entities.unshift(created)
       return created
     },
     delete: async (id) => {
@@ -2051,6 +2052,8 @@ function fakeWorkspaceRegistry(options: {
     archiveSession: async (id) => {
       state.archivedCalls.push(id)
       if (!archived.includes(id)) archived.push(id)
+      // The real registry drops the pin in the same durable write.
+      pinned = pinned.filter((value) => value !== id)
     },
     unarchiveSession: async (id) => {
       state.unarchivedCalls.push(id)
@@ -2136,11 +2139,10 @@ test('workspace tab renames, creates and removes registrations', async () => {
   await settle()
   tui.renderNow(true)
   assert.deepEqual(workspaces.state.creates, [{ path: '/tmp/newdir' }])
-  assert.match(screen(), /newdir/u)
+  const selected = screen().split('\n').find((line) => line.includes('❯'))
+  assert.ok(selected?.includes('newdir') ?? false, `new workspace selected: ${selected}`)
 
   // Remove the new registration (the current workspace is refused).
-  terminal.input('\u001b[B')
-  await settle()
   terminal.input('\u001bw')
   await settle()
   terminal.input('\u001b[B')
@@ -2223,6 +2225,7 @@ test('workspace sessions archive, pin and open, and new sessions use the workspa
   terminal.input('\u0004')
   await settle()
   terminal.input('\u001b[B')
+  await settle()
   terminal.input('\r')
   await settle()
   tui.renderNow(true)
@@ -2234,6 +2237,8 @@ test('workspace sessions archive, pin and open, and new sessions use the workspa
   await settle()
   tui.renderNow(true)
   assert.match(screen(), /\[archived\]/u)
+  terminal.input('\u001b[B')
+  await settle()
   terminal.input('\u0004')
   await settle()
   assert.deepEqual(workspaces.state.unarchivedCalls, ['s2'])
@@ -2295,5 +2300,119 @@ test('/bg reports a missing workspace service for registry actions', async () =>
   await settle()
   tui.renderNow(true)
   assert.match(screen(), /workspace service is not available/u)
+  await app.quit(0)
+})
+
+test('workspace guards, cancelled confirmations and failures stay non-destructive', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  terminal.columns = 120
+  terminal.rows = 40
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const registry = new Registry()
+  const records = [
+    sessionRecord('session-test', '/tmp/project', 5),
+    sessionRecord('s1', '/tmp/project', 2),
+  ]
+  const workspaces = fakeWorkspaceRegistry({
+    workspaces: [{
+      id: 'w1',
+      path: '/tmp/project',
+      title: 'Project A',
+      sessionIds: ['session-test', 's1'],
+    }],
+  })
+  const runtime = new DshRuntime({
+    agents: registry,
+    sessionQuery: { ...fakeQuery(), listSessions: async () => records } as unknown as SessionQueryEngine,
+    sessionProjectionCache: fakeCache({ s1: 'Other session' }),
+    workspaceRegistry: workspaces.registry,
+    cwd: '/tmp/project',
+  })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+  })
+  const settle = async (): Promise<void> => {
+    for (let step = 0; step < 4; step += 1) await tick()
+  }
+  const screen = (): string => stripTerminalSequences(tui.getScreenLines().join('\n'))
+
+  await app.start()
+  await startLive(terminal, registry)
+  terminal.input('/bg')
+  terminal.input('\r')
+  await settle()
+
+  // The current workspace registration cannot be removed.
+  terminal.input('\u001bw')
+  await settle()
+  tui.renderNow(true)
+  assert.match(screen(), /Switch to a session in another workspace/u)
+  assert.deepEqual(workspaces.state.deletes, [])
+
+  // The current session cannot be archived.
+  terminal.input('\u001b[C')
+  await settle()
+  terminal.input('\u0004')
+  await settle()
+  tui.renderNow(true)
+  assert.match(screen(), /Switch to another session before archiving/u)
+  assert.deepEqual(workspaces.state.archivedCalls, [])
+
+  // Cancelling the confirmation archives nothing.
+  terminal.input('\u001b[B')
+  await settle()
+  terminal.input('\u0004')
+  await settle()
+  terminal.input('\u001b')
+  await settle()
+  assert.deepEqual(workspaces.state.archivedCalls, [])
+
+  // A registry failure becomes one notice, not a crash.
+  terminal.input('\u001b[D')
+  await settle()
+  terminal.input('\u001bn')
+  await settle()
+  terminal.input('/nope')
+  terminal.input('\r')
+  await settle()
+  tui.renderNow(true)
+  assert.match(screen(), /Could not update the workspace: invalid path/u)
+  assert.equal(workspaces.entities.length, 1)
+
+  // Registering an existing directory reports that it already exists.
+  terminal.input('\u001bn')
+  await settle()
+  terminal.input('/tmp/project')
+  terminal.input('\r')
+  await settle()
+  tui.renderNow(true)
+  assert.match(screen(), /Workspace already registered: Project A/u)
+
+  // The rename prompt still works at 80×24.
+  terminal.resize(80, 24)
+  terminal.input('\u0012')
+  await settle()
+  tui.renderNow(true)
+  assert.match(screen(), /Rename workspace/u)
+  terminal.input(' renamed')
+  terminal.input('\r')
+  await settle()
+  tui.renderNow(true)
+  assert.match(screen(), /Project A renamed/u)
+  for (const line of tui.getScreenLines()) {
+    assert.ok(
+      visibleWidth(stripTerminalSequences(line)) <= 80,
+      `line exceeds 80: ${stripTerminalSequences(line)}`,
+    )
+  }
+
+  terminal.input('\u001b')
+  await settle()
   await app.quit(0)
 })

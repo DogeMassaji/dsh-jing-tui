@@ -41,7 +41,7 @@ import { ResumeModal } from './resume-modal.js'
 import { SettingsModal } from './settings-modal.js'
 import { StatusBar, type StatusBarData } from './status-bar.js'
 import { TextPromptModal } from './text-prompt-modal.js'
-import type { WorkspaceRow, WorkspaceSessionRow } from '../dsh/workspaces.js'
+import { workspaceKey, type WorkspaceRow, type WorkspaceSessionRow } from '../dsh/workspaces.js'
 import type { StartupBannerData } from './startup-banner.js'
 import type { Theme } from './theme.js'
 import { TranscriptView } from './transcript-view.js'
@@ -1348,6 +1348,7 @@ export class App {
       tab,
       i18n: this.i18n,
       theme: this.theme,
+      home: process.env.HOME,
       maxVisible: () => this.dockWindowSize(),
       maxRows: () => this.modalMaxRows(),
       load: (next, signal) =>
@@ -1402,6 +1403,11 @@ export class App {
       value: row.title,
     })
     if (title === undefined) return
+    const validation = validateSessionTitle(title)
+    if (!validation.ok) {
+      this.pushNotice('warn', validation.messageKey)
+      return
+    }
     const registry = this.options.runtime.workspaceRegistry
     if (registry === undefined) {
       this.pushNotice('warn', 'command.bg.serviceMissing')
@@ -1409,19 +1415,22 @@ export class App {
     }
     try {
       if (row.synthetic || row.id === undefined) {
-        await registry.create(row.path, title)
+        // `create` reuses a concurrent registration but never retitles it; make
+        // sure the name the user just typed wins either way.
+        const entity = await registry.create(row.path, validation.title)
+        if (entity.title !== validation.title) await entity.setTitle(validation.title)
       } else {
         const entity = registry.list().find((candidate) => String(candidate.id) === row.id)
         if (entity === undefined) throw new Error(this.i18n.t('command.bg.workspaceGone'))
-        await entity.setTitle(title)
+        await entity.setTitle(validation.title)
       }
-      this.pushNotice('info', 'notice.workspace.renamed', { title })
+      this.pushNotice('info', 'notice.workspace.renamed', { title: validation.title })
     } catch (error) {
       this.pushNotice('error', 'command.bg.failed', { reason: errorMessage(error) })
     }
   }
 
-  private async createWorkspacePrompt(): Promise<void> {
+  private async createWorkspacePrompt(): Promise<string | undefined> {
     const path = await this.askText({
       titleKey: 'modal.prompt.newWorkspace.title',
       hintKey: 'modal.prompt.newWorkspace.hint',
@@ -1434,10 +1443,18 @@ export class App {
       return
     }
     try {
+      const before = new Set(registry.list().map((entity) => String(entity.id)))
       const workspace = await registry.create(path)
-      this.pushNotice('info', 'notice.workspace.created', { path: workspace.path })
+      const created = !before.has(String(workspace.id))
+      this.pushNotice(
+        'info',
+        created ? 'notice.workspace.created' : 'notice.workspace.exists',
+        created ? { path: workspace.path } : { title: workspace.title },
+      )
+      return workspaceKey({ id: String(workspace.id), path: workspace.path })
     } catch (error) {
       this.pushNotice('error', 'command.bg.failed', { reason: errorMessage(error) })
+      return undefined
     }
   }
 

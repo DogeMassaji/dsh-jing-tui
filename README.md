@@ -112,7 +112,7 @@ fullscreen 期间宿主写入 stderr 的日志会改道到 `$DSH_HOME/logs/dsh-j
 
 `/new`、`/resume`、`/model`、`/provider`、`/effort`、`/bg`、`/tasks`、`/subagents`、`/permission`、`/preset`、`/settings`、`/rename <title>`、`/compact`、`/help`、`/quit`。`/compact` 与未知命令交给 DSH 命令服务；本地命令优先。草稿态下 `/compact` 及其他需要 DSH 会话的命令只会提示先发送一条消息；`/new` 会丢弃当前草稿并重置为全局默认。`/permission` 与 `/preset` 无参时打开 dock 列表，输入可过滤，方向键选择、Enter 应用到当前会话、Esc 取消；带参时直接切换。`/settings` 打开设置列表：输入检索，`↑`/`↓` 选项，`←`/`→` 直接改 `thinking view` / `tools view` 并立即持久化，提示区解释当前项与取值；`Ctrl+T` / `Ctrl+O` 的会话内切换也会写入同一份设置。
 
-`/provider` 先选 provider、再选该 provider 下的模型与 effort，选择结果同时写入全局默认；`/effort` 只改当前模型的推理强度，并持久化为全局默认。`/bg` 打开只读后台视图：workspace 标签是「左工作区 / 右会话」双栏，接入 DSH 原生工作区注册表（与 web 共用同一份数据），支持工作区重命名、登记已有目录、移除登记，以及会话打开、在选中工作区新建会话、归档 / 取消归档、置顶 / 取消置顶；`/tasks` 与 `/subagents` 复用同一视图并直接落在对应标签。归档只把会话从列表隐藏，不删除日志；物理删除会话与跨工作区移动会话不提供。
+`/provider` 先选 provider、再选该 provider 下的模型与 effort，选择结果同时写入全局默认；`/effort` 只改当前模型的推理强度，并持久化为全局默认。`/bg` 打开后台视图（workspace 可写，tasks / subagents 只读）：workspace 标签是「左工作区 / 右会话」双栏，接入 DSH 原生工作区注册表（与 web 共用同一份数据），支持工作区重命名、登记已有目录、移除登记，以及会话打开、在选中工作区新建会话、归档 / 取消归档、置顶 / 取消置顶；`/tasks` 与 `/subagents` 复用同一视图并直接落在对应标签。归档只把会话从列表隐藏，不删除日志；物理删除会话与跨工作区移动会话不提供。
 
 `/model` 同时选择模型与推理强度（effort）；有推理等级的模型必须选一个具体 effort，不再提供 `default` 选项。model 的全局默认**没有初始值**：首次使用时仍按部署默认模型运行，选择一次 model+effort 后才写入全局默认并标记 `(default)`。状态栏右上是 `model · effort · preset`；effort 显示实际生效值（用户未固定时取模型 adapter 的默认值，仅用于显示，不写成默认）。
 

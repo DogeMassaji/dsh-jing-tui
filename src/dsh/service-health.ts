@@ -35,8 +35,9 @@ export const HARD_SERVICES = [
  *
  * They never block input: `workspaceFiles` softens `@` completion,
  * `jingTuiAgentPresets` softens preset labels, `permissionPresets` softens
- * `/permission`. The preset service is registered under its real injection
- * name, not the UI's logical `agentPresets` label.
+ * `/permission`, and `workspaceRegistry` softens the `/bg` workspace tab into
+ * a read-only cwd list. The preset service is registered under its real
+ * injection name, not the UI's logical `agentPresets` label.
  */
 export const SOFT_SERVICES = [
   'workspaceFiles',
