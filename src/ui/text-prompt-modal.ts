@@ -8,6 +8,7 @@ import {
 } from '@earendil-works/pi-tui'
 import type { I18n } from '../i18n/index.js'
 import { modalRows } from './modal.js'
+import { sanitizeLine } from './sanitize.js'
 import type { Theme } from './theme.js'
 
 export interface TextPromptModalOptions {
@@ -39,10 +40,13 @@ export class TextPromptModal implements Component, Focusable {
       ...(options.placeholder === undefined ? {} : { placeholder: options.placeholder }),
       placeholderStyle: options.theme.muted,
     })
-    this.input.setValue(options.value ?? '')
+    // A prefilled value can come from a registry title, so strip terminal
+    // control bytes before it ever reaches the input buffer.
+    const initial = options.value === undefined ? '' : sanitizeLine(options.value)
+    this.input.setValue(initial)
     // setValue leaves the cursor at the start; a prefilled rename should type
     // at the end, so move it there once (ctrl+e is the Input line-end key).
-    if ((options.value ?? '') !== '') this.input.handleInput('\u0005')
+    if (initial !== '') this.input.handleInput('\u0005')
     this.input.focused = true
   }
 
@@ -65,7 +69,7 @@ export class TextPromptModal implements Component, Focusable {
       return
     }
     if (matchesKey(data, 'enter')) {
-      const value = this.input.getValue().trim()
+      const value = sanitizeLine(this.input.getValue()).trim()
       if (value !== '') this.options.onSubmit(value)
       return
     }

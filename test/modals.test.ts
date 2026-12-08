@@ -920,6 +920,24 @@ test('text prompt submits the trimmed value and cancels on escape', () => {
   assert.equal(cancels, 1)
 })
 
+test('text prompt strips control bytes from a prefilled value', () => {
+  const submitted: string[] = []
+  const modal = new TextPromptModal({
+    title: 'Rename',
+    hint: 'Enter save · Esc cancel',
+    value: 'A\nB\u001b[2JC',
+    i18n,
+    theme,
+    onSubmit: (value) => { submitted.push(value) },
+    onCancel: () => {},
+  })
+  const text = stripTerminalSequences(modal.render(80).join('\n'))
+  assert.doesNotMatch(text, /\u001b\[2J/u)
+  modal.handleInput('!')
+  modal.handleInput('\r')
+  assert.deepEqual(submitted, ['A BC!'])
+})
+
 test('text prompt stays inside 80/120 columns and the dock row budget', () => {
   const modal = new TextPromptModal({
     title: i18n.t('modal.prompt.newWorkspace.title'),
