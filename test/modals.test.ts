@@ -823,3 +823,31 @@ test('choice modal tab does not edit the query and rows stay inside the dock bud
   const at120 = wide.render(120)
   assert.ok(at120.length <= 20, `120-col modal is ${at120.length} rows`)
 })
+
+test('choice modal trades item rows for wrapped hints under a row budget', () => {
+  const description =
+    'A very long explanation that wraps across several lines on an eighty column terminal and must never push the modal past its dock budget.'
+  const items = Array.from({ length: 30 }, (_, index) => ({
+    id: `i${index}`,
+    label: `Item ${index}`,
+    ...(index === 0 ? { description } : {}),
+  }))
+  const hint = '↑/↓ select · Enter apply · Shift+Enter default · Esc cancel'
+
+  const at80 = new ChoiceModal(i18n, theme, 'Choice', items, hint, () => {}, () => {}, {
+    maxVisible: 3,
+    maxRows: () => 12,
+  })
+  const rows80 = at80.render(80)
+  assert.ok(rows80.length <= 12, `80x24 modal is ${rows80.length} rows`)
+  assert.match(plainText(rows80), /Item 0/u)
+  assert.match(plainText(rows80), /↑\/↓ select/u)
+
+  const at120 = new ChoiceModal(i18n, theme, 'Choice', items, hint, () => {}, () => {}, {
+    maxVisible: 11,
+    maxRows: () => 20,
+  })
+  const rows120 = at120.render(120)
+  assert.ok(rows120.length <= 20, `120x40 modal is ${rows120.length} rows`)
+  assert.match(plainText(rows120), /Shift\+Enter default/u)
+})

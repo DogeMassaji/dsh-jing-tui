@@ -1095,6 +1095,7 @@ export class App {
         () => finish(undefined),
         {
           maxVisible: () => this.dockWindowSize(),
+          maxRows: () => this.modalMaxRows(),
           ...(request.emptyText === undefined ? {} : { emptyText: request.emptyText }),
           ...(request.onDefault === undefined
             ? {}

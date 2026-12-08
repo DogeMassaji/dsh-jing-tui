@@ -11,6 +11,9 @@ import type { I18n } from '../i18n/index.js'
 import { modalRows } from './modal.js'
 import type { Theme } from './theme.js'
 
+/** Rule + title + blank, search, blank, blank and the pager row. */
+const MODAL_FIXED_ROWS = 7
+
 export interface ChoiceItem {
   id: string
   label: string
@@ -27,6 +30,8 @@ export interface ChoiceItem {
 export interface ChoiceModalOptions {
   /** Items rendered at once (one row each); a function lets the dock reflow. */
   maxVisible?: number | (() => number)
+  /** Total dock rows allowed; lets the modal trade item rows for wrapped hints. */
+  maxRows?: () => number
   /** Shown instead of the default empty message when the list has no items. */
   emptyText?: string
   /** Hint-bar rows kept on screen; longer copy is cut with an ellipsis. */
@@ -39,6 +44,7 @@ export class ChoiceModal implements Component, Focusable {
   private _focused = false
   private selected = 0
   private readonly maxVisible: number | (() => number)
+  private readonly maxRows: (() => number) | undefined
   private readonly emptyText: string | undefined
   private readonly maxHintLines: number
   private readonly onDefault: ((item: ChoiceItem) => boolean) | undefined
@@ -57,6 +63,7 @@ export class ChoiceModal implements Component, Focusable {
     options: ChoiceModalOptions = {},
   ) {
     this.maxVisible = options.maxVisible ?? 8
+    this.maxRows = options.maxRows
     this.emptyText = options.emptyText
     this.maxHintLines = Math.max(1, Math.floor(options.maxHintLines ?? 4))
     this.onDefault = options.onDefault
@@ -86,6 +93,12 @@ export class ChoiceModal implements Component, Focusable {
   private rowWindow(): number {
     const value = typeof this.maxVisible === 'function' ? this.maxVisible() : this.maxVisible
     return Math.max(1, Math.floor(value))
+  }
+
+  /** Dock rows available to the whole modal; Infinity when unconstrained. */
+  private rowBudget(): number {
+    const value = this.maxRows?.() ?? Number.POSITIVE_INFINITY
+    return Number.isFinite(value) ? Math.max(1, Math.floor(value)) : Number.POSITIVE_INFINITY
   }
 
   handleInput(data: string): void {
@@ -150,16 +163,22 @@ export class ChoiceModal implements Component, Focusable {
     body.push(this.theme.muted(truncateToWidth(this.input.render(inner).join(' '), inner, '…')))
     body.push('')
 
+    const maxRows = this.rowBudget()
+    const hints = this.fitHints(inner, maxRows)
+
     if (this.filtered.length === 0) {
       body.push(this.theme.muted(truncateToWidth(this.i18n.t('modal.choice.noMatch'), inner, '…')))
       body.push('')
-      for (const line of this.hintRows(inner)) body.push(this.theme.muted(line))
+      for (const line of hints) body.push(this.theme.muted(line))
       return modalRows(this.title, body, width, this.theme)
     }
 
     // One row per item: the prototype forbids a second explanation row, so a
     // focused item's description moves to the hint bar instead.
-    const { start, end } = this.window()
+    const available = Number.isFinite(maxRows)
+      ? Math.max(1, maxRows - MODAL_FIXED_ROWS - hints.length)
+      : this.rowWindow()
+    const { start, end } = this.window(Math.min(this.rowWindow(), available))
 
     for (let index = start; index < end; index += 1) {
       const item = this.filtered[index]
@@ -178,21 +197,22 @@ export class ChoiceModal implements Component, Focusable {
       body.push(this.theme.muted(`  (${this.selected + 1}/${this.filtered.length})`))
     }
     body.push('')
-    for (const line of this.hintRows(inner)) body.push(this.theme.muted(line))
+    for (const line of hints) body.push(this.theme.muted(line))
     const safeBody = body.map((line) => (visibleWidth(line) > inner ? truncateToWidth(line, inner, '…') : line))
     return modalRows(this.title, safeBody, width, this.theme)
   }
 
   /**
    * Hint bar: the focused row's explanation first, then the static key
-   * guidance. Both share the row cap so a long reason cannot push the modal
-   * past its dock budget; the guidance lines keep priority when space is short.
+   * guidance. Guidance keeps priority when rows run out, so a long description
+   * can never hide every shortcut.
    */
-  private hintRows(inner: number): string[] {
+  private hintRows(inner: number, maxLines = this.maxHintLines): string[] {
+    if (maxLines <= 0) return []
     const guidance = wrapTextWithAnsi(this.hint, inner)
       .map((line) => line.replace(/\s+$/u, ''))
-      .slice(0, this.maxHintLines)
-    const budget = this.maxHintLines - guidance.length
+      .slice(0, maxLines)
+    const budget = maxLines - guidance.length
     const focused = this.filtered[this.selected]
     const description =
       focused?.description === undefined
@@ -200,6 +220,13 @@ export class ChoiceModal implements Component, Focusable {
         : wrapTextWithAnsi(focused.description, inner).map((line) => line.replace(/\s+$/u, ''))
     if (budget <= 0) return guidance
     return [...this.capLines(description, budget, inner), ...guidance]
+  }
+
+  /** Hints allowed by the dock budget; one row is always kept for the list. */
+  private fitHints(inner: number, maxRows: number): string[] {
+    if (!Number.isFinite(maxRows)) return this.hintRows(inner)
+    const allowed = Math.max(0, maxRows - MODAL_FIXED_ROWS - 1)
+    return this.hintRows(inner, Math.min(this.maxHintLines, allowed))
   }
 
   /** Keep at most `max` lines, marking a cut with a trailing ellipsis. */
@@ -212,10 +239,10 @@ export class ChoiceModal implements Component, Focusable {
   }
 
   /** Window of one-row items around the selection. */
-  private window(): { start: number; end: number } {
+  private window(requested: number): { start: number; end: number } {
     const count = this.filtered.length
     if (count === 0) return { start: 0, end: 0 }
-    const size = Math.min(this.rowWindow(), count)
+    const size = Math.min(requested, count)
     const start = Math.max(0, Math.min(this.selected - Math.floor(size / 2), count - size))
     return { start, end: Math.min(start + size, count) }
   }
