@@ -254,7 +254,10 @@ test('working label shows a transient startup notice and yields to a running tur
 
   // A running turn owns the row; the transient notice waits behind it.
   label.setVisible(true)
-  assert.deepEqual(label.render(40), [` ${theme.success('Working…')}`])
+  const runningRow = label.render(40)[0] ?? ''
+  assert.match(plain(runningRow), /^ Working…/u)
+  assert.match(plain(runningRow), /ctrl\+o tools/u)
+  assert.ok(visibleWidth(runningRow) <= 40)
 
   label.setVisible(false)
   label.setTransient('DSH started.', 'success')
@@ -262,4 +265,19 @@ test('working label shows a transient startup notice and yields to a running tur
 
   label.setTransient(undefined)
   assert.deepEqual(label.render(40), [])
+})
+
+test('working label shows the running shortcuts right-aligned within the dock width', () => {
+  const label = new WorkingLabel(i18n, theme)
+  label.setVisible(true)
+  for (const width of [80, 120]) {
+    const line = label.render(width)[0] ?? ''
+    assert.match(plain(line), /^ Working…/u)
+    assert.match(plain(line), /ctrl\+o tools · ctrl\+t thinking · ctrl\+c interrupt/u)
+    assert.equal(visibleWidth(line), width)
+  }
+
+  // Idle renders no row at all, so the dock keeps its height between turns.
+  label.setVisible(false)
+  assert.deepEqual(label.render(80), [])
 })

@@ -1,5 +1,6 @@
 import { truncateToWidth, type Component } from '@earendil-works/pi-tui'
 import type { I18n } from '../i18n/index.js'
+import { alignStatusRow } from './status-bar.js'
 import type { Theme } from './theme.js'
 
 /**
@@ -45,7 +46,10 @@ export class WorkingLabel implements Component {
     if (this.visible) {
       if (width === 1) return ['…']
       const label = truncateToWidth(this.i18n.t('status.working'), width - 1, '…')
-      return [` ${this.theme.success(label)}`]
+      // Shortcuts available right now sit on the same row, right-aligned; the
+      // shared status-row aligner truncates the hint first on narrow terminals.
+      const hint = this.theme.muted(this.i18n.t('status.workingHints'))
+      return [alignStatusRow(` ${this.theme.success(label)}`, hint, width)]
     }
     if (this.transient === undefined) return []
     if (width === 1) return ['…']
