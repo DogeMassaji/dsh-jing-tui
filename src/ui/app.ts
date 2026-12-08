@@ -1225,7 +1225,7 @@ export class App {
       },
       onCancel: done,
     })
-    entry = this.openDockModal(modal, () => modal.handleInput('\u001b'), 'picker')
+    entry = this.openDockModal(modal, () => modal.cancel(), 'picker')
   }
 
   private async renameSession(rawTitle: string): Promise<void> {

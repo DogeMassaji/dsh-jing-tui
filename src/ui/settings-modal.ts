@@ -37,6 +37,11 @@ export class SettingsModal implements Component, Focusable {
 
   invalidate(): void {}
 
+  /** Close from either step; ctrl+c uses this instead of the Esc step-back. */
+  cancel(): void {
+    this.options.onCancel()
+  }
+
   handleInput(data: string): void {
     if (matchesKey(data, 'escape')) {
       if (this.step === 'value') {

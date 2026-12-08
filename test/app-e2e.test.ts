@@ -931,16 +931,40 @@ test('/settings persists a view preference and restores it on startup', async ()
     assert.match(first.screen(), /❯ thinking view {2}fold/u)
     assert.match(first.screen(), / {2}tools view {2}fold/u)
 
-    // Enter opens the value step; move fold → expand and apply.
+    // Enter opens the value step; ctrl+c there closes the modal entirely
+    // instead of only stepping back to the list.
     first.terminal.input('\r')
     await settle()
     first.tui.renderNow(true)
     assert.match(first.screen(), /Settings · thinking view/u)
+    first.terminal.input('\u0003')
+    await settle()
+    first.tui.renderNow(true)
+    assert.doesNotMatch(first.screen(), /Settings/u)
+
+    // Reopen, apply fold → expand, then close with Esc.
+    first.terminal.input('/settings')
+    first.terminal.input('\r')
+    await settle()
+    first.terminal.input('\r')
+    await settle()
     first.terminal.input('\u001b[B')
     first.terminal.input('\r')
     await settle()
     first.tui.renderNow(true)
     assert.match(first.screen(), /❯ thinking view {2}expand/u)
+    first.terminal.input('\u001b')
+    await settle()
+
+    // Reopening seeds from the live TranscriptView: the change applied at once,
+    // not only when the next app starts.
+    first.terminal.input('/settings')
+    first.terminal.input('\r')
+    await settle()
+    first.tui.renderNow(true)
+    assert.match(first.screen(), /❯ thinking view {2}expand/u)
+    first.terminal.input('\u001b')
+    await settle()
 
     const saved = JSON.parse(readFileSync(path, 'utf8')) as {
       preset: string
