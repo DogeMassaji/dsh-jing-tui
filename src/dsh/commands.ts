@@ -1,6 +1,7 @@
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { CommandDescriptor, CommandRuntime } from '@deepseek-ai/dsh-commands'
 import type { I18n } from '../i18n/index.js'
+import type { BackgroundTab } from './background.js'
 import { DEFAULT_AGENT_PRESET, DEFAULT_PERMISSION_PRESET } from './defaults.js'
 import type {
   AgentPresetSummary,
@@ -58,6 +59,8 @@ export interface CommandHost {
   chooseProvider(): Promise<void>
   /** Change only the reasoning effort of the current model. */
   chooseEffort(): Promise<void>
+  /** Open the read-only background view on one of its tabs. */
+  background(tab: BackgroundTab): Promise<void>
   /** Show a picker; resolves the chosen id, or undefined when cancelled. */
   choose(choice: CommandChoice): Promise<string | undefined>
   renameSession(title: string): Promise<void>
@@ -114,6 +117,9 @@ const LOCAL = new Set([
   'preset',
   'permission',
   'settings',
+  'bg',
+  'tasks',
+  'subagents',
 ])
 
 export function parseSlashCommand(line: string): ParsedSlashCommand | undefined {
@@ -166,6 +172,9 @@ export class CommandController {
         inputHint: this.i18n.t('command.preset.hint'),
       },
       { name: 'settings', description: this.i18n.t('command.settings.description') },
+      { name: 'bg', description: this.i18n.t('command.bg.description') },
+      { name: 'tasks', description: this.i18n.t('command.tasks.description') },
+      { name: 'subagents', description: this.i18n.t('command.subagents.description') },
       {
         name: 'rename',
         description: this.i18n.t('command.rename.description'),
@@ -216,6 +225,15 @@ export class CommandController {
         return true
       case 'settings':
         await this.host.settings()
+        return true
+      case 'bg':
+        await this.host.background('workspace')
+        return true
+      case 'tasks':
+        await this.host.background('tasks')
+        return true
+      case 'subagents':
+        await this.host.background('subagents')
         return true
       case 'help':
         // Built from the same list the composer completes, so a new command

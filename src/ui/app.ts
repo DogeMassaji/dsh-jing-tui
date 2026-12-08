@@ -23,12 +23,14 @@ import type { StatusSnapshot } from '../dsh/status-projector.js'
 import type { TranscriptEntry, TranscriptState } from '../dsh/types.js'
 import { workspaceLabel, SessionBrowser, type SessionRow } from '../dsh/session-browser.js'
 import { FileCompletionProvider } from '../dsh/file-completion.js'
+import { loadBackgroundData, type BackgroundTab } from '../dsh/background.js'
 import { ModelCatalog, applyModelSelection, currentSelection } from '../dsh/model-catalog.js'
 import type { ModelChoice, ModelSelectionChoice } from '../dsh/model-catalog.js'
 import type { LlmReasoningEffortLike } from '../dsh/services.js'
 import { validateSessionTitle } from '../dsh/session-title.js'
 import type { I18n } from '../i18n/index.js'
 import { SlashCommandProvider, TuiAutocompleteProvider } from './autocomplete.js'
+import { BackgroundModal } from './background-modal.js'
 import { ChoiceModal } from './choice-modal.js'
 import { EditorPane } from './editor-pane.js'
 import { createLayout } from './layout.js'
@@ -620,6 +622,7 @@ export class App {
         chooseModel: () => this.showModel(),
         chooseProvider: () => this.showProvider(),
         chooseEffort: () => this.showEffort(),
+        background: async (tab) => this.showBackground(tab),
         settings: async () => this.showSettings(),
         choose: (choice) => this.choose(choice),
         renameSession: (title) => this.renameSession(title),
@@ -1320,6 +1323,43 @@ export class App {
     } catch (error) {
       this.pushNotice('warn', 'command.settings.failed', { reason: errorMessage(error) })
     }
+  }
+
+  /**
+   * `/bg`, `/tasks`, `/subagents`: one read-only modal, opened on the requested
+   * tab. Each tab is loaded by the modal when it is opened or first shown, and
+   * the live agent/session is captured at open time; a session switch closes
+   * every dock modal, so a stale view never outlives its session.
+   */
+  private showBackground(tab: BackgroundTab): void {
+    const runtime = this.options.runtime
+    const adapter = this.adapter
+    let entry: ActiveDockModal | undefined
+    const modal = new BackgroundModal({
+      tab,
+      i18n: this.i18n,
+      theme: this.theme,
+      maxVisible: () => this.dockWindowSize(),
+      maxRows: () => this.modalMaxRows(),
+      load: (next) =>
+        loadBackgroundData({
+          tab: next,
+          ...(runtime.sessionQuery === undefined ? {} : { query: runtime.sessionQuery }),
+          ...(runtime.sessionProjectionCache === undefined
+            ? {}
+            : { cache: runtime.sessionProjectionCache }),
+          ...(runtime.agentTeams === undefined ? {} : { agentTeams: runtime.agentTeams }),
+          ...(runtime.subagents === undefined ? {} : { subagents: runtime.subagents }),
+          ...(adapter === undefined
+            ? {}
+            : { agent: adapter.agent, sessionId: adapter.sessionId }),
+        }),
+      onChange: () => this.tui.requestRender(),
+      onCancel: () => {
+        if (entry !== undefined) this.finishDockModal(entry)
+      },
+    })
+    entry = this.openDockModal(modal, () => modal.handleInput('\u001b'), 'picker')
   }
 
   /** `/settings`: two persisted view toggles, applied and saved on change. */

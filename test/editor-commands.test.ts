@@ -49,6 +49,7 @@ function createHost(): CommandHost & {
     },
     renameSession: async (title) => { calls.push(`rename:${title}`) },
     settings: async () => { calls.push('settings') },
+    background: async (tab) => { calls.push(`background:${tab}`) },
     quit: () => { calls.push('quit') },
     notice: (level, messageKey, params) => {
       notices.push({ key: messageKey, level, ...(params === undefined ? {} : { params }) })
@@ -127,14 +128,29 @@ test('dispatches local commands and lists remote descriptors', async () => {
   assert.equal(await controller.execute('/model', new AbortController().signal), true)
   assert.equal(await controller.execute('/provider', new AbortController().signal), true)
   assert.equal(await controller.execute('/effort high', new AbortController().signal), true)
+  assert.equal(await controller.execute('/bg', new AbortController().signal), true)
+  assert.equal(await controller.execute('/tasks now', new AbortController().signal), true)
+  assert.equal(await controller.execute('/subagents', new AbortController().signal), true)
   assert.equal(await controller.execute('/rename New title', new AbortController().signal), true)
   assert.equal(await controller.execute('/help', new AbortController().signal), true)
   assert.equal(await controller.execute('/quit', new AbortController().signal), true)
-  assert.deepEqual(host.calls, ['new', 'resume', 'model', 'provider', 'effort', 'rename:New title', 'quit'])
+  assert.deepEqual(host.calls, [
+    'new',
+    'resume',
+    'model',
+    'provider',
+    'effort',
+    'background:workspace',
+    'background:tasks',
+    'background:subagents',
+    'rename:New title',
+    'quit',
+  ])
   const help = host.notices.find((notice) => notice.key === 'command.help.body')
   assert.ok(help !== undefined)
   const helpBody = String(help.params?.commands ?? '')
   assert.match(helpBody, /\/model .*\/effort .*\/provider .*\/permission/u)
+  assert.match(helpBody, /\/bg .*\/tasks .*\/subagents/u)
   assert.match(helpBody, /\/goal /u)
   assert.deepEqual(controller.list().map((item) => item.name), [
     'new',
@@ -145,6 +161,9 @@ test('dispatches local commands and lists remote descriptors', async () => {
     'permission',
     'preset',
     'settings',
+    'bg',
+    'tasks',
+    'subagents',
     'rename',
     'compact',
     'help',
