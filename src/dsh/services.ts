@@ -200,6 +200,35 @@ export interface SubagentsLike {
   ): Promise<readonly SubagentDescendantLike[]>
 }
 
+/** One durable DSH workspace; only the fields the TUI renders and mutates. */
+export interface WorkspaceEntityLike {
+  readonly id: string
+  readonly path: string
+  readonly title: string
+  readonly sessionIds: readonly string[]
+  setTitle(title: string): Promise<void>
+}
+
+/**
+ * Durable workspace registry (`ctx.workspaceRegistry`).
+ *
+ * The bundle mounts the concrete service but this package stays free of its
+ * imports: the TUI needs list/create/delete plus the archive and pin sets, and
+ * a composition that yields the row to another bundle can also omit it.
+ */
+export interface WorkspaceRegistryLike {
+  list(): WorkspaceEntityLike[]
+  create(path: string, title?: string): Promise<WorkspaceEntityLike>
+  delete(id: string): Promise<boolean>
+  resolveByPath(path: string): Promise<WorkspaceEntityLike | undefined>
+  archiveSession(sessionId: string, options?: { readonly stopActivity?: boolean }): Promise<void>
+  unarchiveSession(sessionId: string): Promise<void>
+  readonly archivedSessionIds: readonly string[]
+  pinSession(sessionId: string): Promise<void>
+  unpinSession(sessionId: string): Promise<void>
+  readonly pinnedSessionIds: readonly string[]
+}
+
 /** Log-backed session title service. */
 export interface SessionTitleLike {
   /**

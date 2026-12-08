@@ -14,6 +14,7 @@ import type {
   SessionTitleLike,
   SubagentsLike,
   WorkspaceFilesLike,
+  WorkspaceRegistryLike,
 } from './services.js'
 import type { ToolRegistryLike } from './tool-presenters.js'
 
@@ -68,6 +69,8 @@ export interface RuntimeServices {
   agentTeams?: AgentTeamsLike
   /** Subagent roster; absent when the composition mounts no subagent service. */
   subagents?: SubagentsLike
+  /** Durable workspace registry; absent when the composition mounts no workspace row. */
+  workspaceRegistry?: WorkspaceRegistryLike
   /** Persisted defaults for future sessions (agent preset and permission). */
   defaults?: DefaultsStore
   cwd?: string
@@ -200,6 +203,10 @@ export class DshRuntime {
 
   get subagents(): SubagentsLike | undefined {
     return this.services.subagents
+  }
+
+  get workspaceRegistry(): WorkspaceRegistryLike | undefined {
+    return this.services.workspaceRegistry
   }
 
   get defaults(): DefaultsStore | undefined {

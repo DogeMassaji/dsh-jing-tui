@@ -177,6 +177,9 @@ export function runtimeServices(ctx: Context, cwd: string): RuntimeServices {
     get subagents(): RuntimeServices['subagents'] {
       return ctx.get('subagents') as RuntimeServices['subagents']
     },
+    get workspaceRegistry(): RuntimeServices['workspaceRegistry'] {
+      return ctx.get('workspaceRegistry') as RuntimeServices['workspaceRegistry']
+    },
     permissionPresets,
     defaults,
     cwd,
