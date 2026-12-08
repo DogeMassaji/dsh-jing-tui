@@ -10,6 +10,7 @@ import { en } from '../src/i18n/en.js'
 import { ApprovalModal, QuestionModal } from '../src/ui/modal.js'
 import type { SessionRow } from '../src/dsh/session-browser.js'
 import { ChoiceModal } from '../src/ui/choice-modal.js'
+import { SettingsModal } from '../src/ui/settings-modal.js'
 import { ModelModal } from '../src/ui/model-modal.js'
 import { ResumeModal } from '../src/ui/resume-modal.js'
 import { createTheme } from '../src/ui/theme.js'
@@ -639,4 +640,62 @@ test('long question and approval content stay inside the row budget', () => {
   assert.ok(lines.length <= 12, `question is ${lines.length} rows`)
   assert.match(plainText(lines), /❯ O1/)
   assert.match(plainText(lines), /Type a custom answer/)
+})
+
+test('settings modal lists current values and applies a chosen value', () => {
+  const changes: Array<Partial<{ thinkingView: 'fold' | 'expand'; toolsView: 'fold' | 'expand' }>> = []
+  let cancelled = false
+  const modal = new SettingsModal({
+    values: { thinkingView: 'expand', toolsView: 'fold' },
+    i18n,
+    theme,
+    onChange: (next) => changes.push(next),
+    onCancel: () => {
+      cancelled = true
+    },
+  })
+  const text = (): string => plainText(modal.render(80))
+
+  assert.match(text(), /Settings/u)
+  assert.match(text(), /❯ thinking view {2}expand/u)
+  assert.match(text(), / {2}tools view {2}fold/u)
+  assert.match(text(), /↑\/↓ select · Enter change · Esc cancel/u)
+
+  // Enter on thinking view opens the value step with the current value under the cursor.
+  modal.handleInput('\r')
+  assert.match(text(), /Settings · thinking view/u)
+  assert.match(text(), /❯ expand/u)
+  assert.match(text(), / {2}fold/u)
+  assert.match(text(), /↑\/↓ value · Enter apply · Esc back/u)
+
+  // Wrap down from expand to fold, then apply.
+  modal.handleInput('\u001b[B')
+  modal.handleInput('\r')
+  assert.deepEqual(changes, [{ thinkingView: 'fold' }])
+  assert.match(text(), /❯ thinking view {2}fold/u)
+  assert.equal(cancelled, false)
+
+  // Esc in the value step returns to the list; Esc on the list closes the modal.
+  modal.handleInput('\r')
+  modal.handleInput('\u001b')
+  assert.match(text(), /❯ thinking view {2}fold/u)
+  modal.handleInput('\u001b')
+  assert.equal(cancelled, true)
+})
+
+test('settings modal moves between both rows and keeps width on narrow docks', () => {
+  const modal = new SettingsModal({
+    values: { thinkingView: 'fold', toolsView: 'fold' },
+    i18n,
+    theme,
+    onChange: () => {},
+    onCancel: () => {},
+  })
+  modal.handleInput('\u001b[B')
+  modal.handleInput('\r')
+  assert.match(plainText(modal.render(80)), /Settings · tools view/u)
+  const narrow = modal.render(30)
+  for (const line of narrow) {
+    assert.ok(visibleWidth(line) <= 30, `line wider than 30: ${JSON.stringify(line)}`)
+  }
 })

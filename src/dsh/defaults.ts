@@ -19,6 +19,9 @@ export interface GlobalSettings {
 /** Defaults for a missing or malformed `settings` object. */
 export const DEFAULT_SETTINGS: GlobalSettings = { thinkingView: 'fold', toolsView: 'fold' }
 
+/** A persisted setting key; each one holds a {@link ToggleSetting}. */
+export type SettingsKey = keyof GlobalSettings
+
 /** jing-tui's persisted choices for future sessions (model/effort live in DSH). */
 export interface GlobalDefaults {
   /** Agent preset for newly created sessions. */
