@@ -1181,3 +1181,98 @@ test('shift+tab reports unavailable efforts instead of inserting a tab', async (
   assert.match(screen(), /Reasoning effort is unavailable for the current model\./u)
   await app.quit(0)
 })
+
+test('two quick shift+tab presses advance two effort levels', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const registry = new Registry()
+  const runtime = new DshRuntime({
+    agents: registry,
+    sessionQuery: fakeQuery(),
+    llm: {
+      listProviders: () => [],
+      listModels: async () => [],
+      resolveModelInfo: async () => ({
+        provider: 'fake',
+        id: 'fake-model',
+        name: 'Fake',
+        reasoning: {
+          efforts: [
+            { id: 'low', name: 'Low' },
+            { id: 'high', name: 'High' },
+          ],
+          defaultEffort: 'high',
+        },
+      }),
+    },
+    cwd: '/tmp/project',
+  })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+  })
+
+  await app.start()
+  const agent = await startLive(terminal, registry)
+  await tick()
+  terminal.input('\u001b[Z')
+  terminal.input('\u001b[Z')
+  for (let step = 0; step < 4; step += 1) await tick()
+  assert.deepEqual(agent.selections, [
+    { provider: 'fake', model: 'fake-model', reasoningEffort: 'low' },
+    { provider: 'fake', model: 'fake-model', reasoningEffort: 'high' },
+  ])
+  await app.quit(0)
+})
+
+test('shift+tab falls back to the model default when the recorded effort is unknown', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const registry = new Registry()
+  const runtime = new DshRuntime({
+    agents: registry,
+    sessionQuery: fakeQuery(),
+    llm: {
+      listProviders: () => [],
+      listModels: async () => [],
+      resolveModelInfo: async () => ({
+        provider: 'fake',
+        id: 'fake-model',
+        name: 'Fake',
+        reasoning: {
+          efforts: [
+            { id: 'high', name: 'High' },
+            { id: 'low', name: 'Low' },
+          ],
+          defaultEffort: 'high',
+        },
+      }),
+    },
+    cwd: '/tmp/project',
+  })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+  })
+
+  await app.start()
+  const agent = await startLive(terminal, registry)
+  agent.currentModel = { provider: 'fake', model: 'fake-model', reasoningEffort: 'bogus' }
+  await tick()
+  terminal.input('\u001b[Z')
+  for (let step = 0; step < 3; step += 1) await tick()
+  // Recorded "bogus" is stale: start from defaultEffort "high", so the next
+  // advertised level is "low" instead of the first entry ("high").
+  assert.deepEqual(agent.selections.at(-1), { provider: 'fake', model: 'fake-model', reasoningEffort: 'low' })
+  await app.quit(0)
+})
