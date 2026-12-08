@@ -36,8 +36,8 @@ const fixture: Fixture = {
   subagents: {
     kind: 'subagents',
     items: [
-      { id: 'c1', path: 'reviewer/checker', mode: 'continuable', activity: 'running' },
-      { id: 'c2', reason: 'corrupt' },
+      { kind: 'child', id: 'c1', path: 'reviewer/checker', mode: 'continuable', activity: 'running' },
+      { kind: 'diagnostic', id: 'c2', reason: 'corrupt' },
     ],
   },
 }

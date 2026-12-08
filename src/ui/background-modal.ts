@@ -287,7 +287,7 @@ export class BackgroundModal implements Component, Focusable {
         return data.items.map((item) => ({
           id: item.id,
           text: this.subagentText(item),
-          ...(item.reason === undefined ? {} : { muted: true }),
+          ...(item.kind === 'diagnostic' ? { muted: true } : {}),
         }))
       case 'unavailable':
         return []
@@ -315,8 +315,8 @@ export class BackgroundModal implements Component, Focusable {
   private subagentText(item: SubagentSummary): string {
     const i18n = this.options.i18n
     const name = item.path ?? item.name ?? item.label ?? item.id
-    if (item.reason !== undefined) {
-      return sanitizeLine(`${i18n.t('modal.bg.diagnostic', { name })}  ·  ${item.reason}`)
+    if (item.kind === 'diagnostic') {
+      return sanitizeLine(`${i18n.t('modal.bg.diagnostic', { name })}  ·  ${item.reason ?? i18n.t('modal.bg.unknown')}`)
     }
     const mode = item.mode ?? i18n.t('modal.bg.unknown')
     const activity = item.activity === undefined

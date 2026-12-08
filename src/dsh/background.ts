@@ -43,6 +43,7 @@ export interface TaskSummary {
 
 /** One recursive subagent row; a diagnostic row carries `reason` instead. */
 export interface SubagentSummary {
+  kind: 'child' | 'diagnostic'
   id: string
   path?: string
   name?: string
@@ -154,7 +155,7 @@ export function summarizeTasks(tasks: readonly TeamTaskLike[]): TaskSummary[] {
 /** Keep the fields the subagents tab renders, diagnostics included. */
 export function summarizeSubagents(rows: readonly SubagentDescendantLike[]): SubagentSummary[] {
   return rows.map((row) => {
-    const summary: SubagentSummary = { id: row.id }
+    const summary: SubagentSummary = { kind: row.kind, id: row.id }
     if (row.path !== undefined) summary.path = row.path
     if (row.name !== undefined) summary.name = row.name
     if (row.label !== undefined) summary.label = row.label

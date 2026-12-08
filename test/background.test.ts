@@ -117,8 +117,8 @@ test('subagents keep child fields and diagnostic reasons', () => {
       { kind: 'diagnostic', id: 'c2', reason: 'corrupt' },
     ]),
     [
-      { id: 'c1', path: 'reviewer', name: 'reviewer', mode: 'continuable', activity: 'running' },
-      { id: 'c2', reason: 'corrupt' },
+      { kind: 'child', id: 'c1', path: 'reviewer', name: 'reviewer', mode: 'continuable', activity: 'running' },
+      { kind: 'diagnostic', id: 'c2', reason: 'corrupt' },
     ],
   )
 })
@@ -200,7 +200,7 @@ test('subagents walk the catalog from the live session id', async () => {
   const signal = new AbortController().signal
   assert.deepEqual(await loadBackgroundData({ tab: 'subagents', subagents, sessionId: 's1', signal }), {
     kind: 'subagents',
-    items: [{ id: 'c1', path: 'reviewer', mode: 'one-shot', activity: 'inactive' }],
+    items: [{ kind: 'child', id: 'c1', path: 'reviewer', mode: 'one-shot', activity: 'inactive' }],
   })
   assert.deepEqual(calls, [{ root: 's1', signal }])
 
