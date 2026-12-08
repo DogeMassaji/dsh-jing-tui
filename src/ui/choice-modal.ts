@@ -38,6 +38,8 @@ export interface ChoiceModalOptions {
   maxHintLines?: number
   /** Called by Shift+Enter; false leaves the existing marker in place. */
   onDefault?: (item: ChoiceItem) => boolean
+  /** Item id the cursor starts on; falls back to the first row. */
+  initialId?: string
 }
 
 export class ChoiceModal implements Component, Focusable {
@@ -74,6 +76,10 @@ export class ChoiceModal implements Component, Focusable {
     })
     this.input.focused = true
     this.filtered.push(...this.items)
+    const initial = options.initialId === undefined
+      ? -1
+      : this.filtered.findIndex((item) => item.id === options.initialId)
+    if (initial >= 0) this.selected = initial
   }
 
   get focused(): boolean {

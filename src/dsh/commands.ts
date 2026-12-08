@@ -38,6 +38,8 @@ export interface CommandChoice {
   emptyText?: string
   /** Shift+Enter: persist a default; false rejects it (marker stays put). */
   onDefault?: (id: string) => boolean
+  /** Item id the picker's cursor starts on; defaults to the first row. */
+  initialId?: string
 }
 
 /** Persisted choices for future sessions, owned by the App. */

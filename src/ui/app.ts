@@ -1062,6 +1062,7 @@ export class App {
           maxVisible: () => this.dockWindowSize(),
           maxRows: () => this.modalMaxRows(),
           ...(request.emptyText === undefined ? {} : { emptyText: request.emptyText }),
+          ...(request.initialId === undefined ? {} : { initialId: request.initialId }),
           ...(request.onDefault === undefined
             ? {}
             : {
@@ -1078,90 +1079,152 @@ export class App {
   }
 
   private async showModel(): Promise<void> {
+    await this.openModelPicker()
+  }
+
+  /**
+   * Dock model picker. `provider` narrows the catalog to one provider (used by
+   * `/provider`); `backOnCancel` turns Esc into `'back'` so the caller can
+   * reopen the provider list instead of closing the whole flow.
+   */
+  private openModelPicker(
+    options: { provider?: string; backOnCancel?: boolean } = {},
+  ): Promise<'applied' | 'back' | 'cancelled'> {
+    return new Promise((resolve) => {
+      const llm = this.options.runtime.llm
+      if (llm === undefined) {
+        this.pushNotice('warn', 'error.modelCatalog')
+        resolve('cancelled')
+        return
+      }
+      // Built on first use for the same late-init reason as the session browser.
+      this.modelCatalog ??= new ModelCatalog({ llm, now: this.clock })
+      const catalog = this.modelCatalog
+      const adapter = this.adapter
+      if (adapter === undefined && this.sessionDraft === undefined) {
+        resolve('cancelled')
+        return
+      }
+      let done = false
+      let entry: ActiveDockModal | undefined
+      const settle = (outcome: 'applied' | 'back' | 'cancelled'): void => {
+        if (done) return
+        done = true
+        if (entry !== undefined) this.finishDockModal(entry)
+        resolve(outcome)
+      }
+      const finish = (choice: ModelChoice, selection: ModelSelectionChoice): void => {
+        if (done) return
+        done = true
+        if (entry !== undefined) this.finishDockModal(entry)
+        try {
+          if (adapter !== undefined) {
+            applyModelSelection(adapter.agent, selection)
+            adapter.modelChanged(choice.model, this.isRunning())
+          } else if (this.sessionDraft !== undefined) {
+            // Applied when the first message creates the session.
+            this.sessionDraft.model = selection
+          }
+          this.resolveEffectiveEffort()
+          this.refreshStatus()
+          // Choosing model+effort is the explicit default-setting action; the
+          // store stays empty until the user does this once.
+          const defaults = this.options.runtime.agentDefaultModel
+          if (defaults !== undefined) {
+            const saved = {
+              provider: selection.provider,
+              model: selection.model,
+              ...(selection.reasoningEffort === undefined
+                ? {}
+                : { reasoningEffort: selection.reasoningEffort as never }),
+            }
+            void defaults.saveSelection(saved).catch((error: unknown) => {
+              this.pushNotice('warn', 'modal.model.saveFailed', { reason: errorMessage(error) })
+            })
+          }
+        } catch (error) {
+          this.pushNotice('error', 'modal.model.applyFailed', { reason: errorMessage(error) })
+        }
+        resolve('applied')
+      }
+      const cancel = (): void => settle(options.backOnCancel === true ? 'back' : 'cancelled')
+      const current = adapter === undefined ? this.currentDraftSelection() : currentSelection(adapter.agent)
+      // No default until the user has picked model+effort at least once.
+      const global = this.defaultModelSelection()
+      const defaultSelection =
+        global?.reasoningEffort === undefined ? undefined : global
+      const modal = new ModelModal({
+        rows: [],
+        ...(current === undefined ? {} : { current }),
+        ...(defaultSelection === undefined ? {} : { defaultSelection }),
+        i18n: this.i18n,
+        theme: this.theme,
+        available: true,
+        maxVisible: () => this.dockWindowSize(),
+        onApply: finish,
+        onCancel: cancel,
+      })
+      entry = this.openDockModal(modal, () => modal.handleInput('\u001b'), 'picker')
+      void catalog
+        .list()
+        .then((rows) => {
+          if (done || this.quitting) return
+          const visible =
+            options.provider === undefined
+              ? rows
+              : rows.filter((row) => row.provider === options.provider)
+          modal.setRows(visible)
+          this.tui.requestRender()
+        })
+        .catch((error: unknown) => {
+          if (done || this.quitting) return
+          modal.setError(this.i18n.t('error.modelCatalog'))
+          this.pushNotice('warn', 'error.modelCatalog', { reason: errorMessage(error) })
+          this.tui.requestRender()
+        })
+    })
+  }
+
+  /** `/provider`: provider → models of that provider → effort. */
+  private async showProvider(): Promise<void> {
     const llm = this.options.runtime.llm
     if (llm === undefined) {
       this.pushNotice('warn', 'error.modelCatalog')
       return
     }
-    // Built on first use for the same late-init reason as the session browser.
-    this.modelCatalog ??= new ModelCatalog({ llm, now: this.clock })
-    const catalog = this.modelCatalog
-    const adapter = this.adapter
-    if (adapter === undefined && this.sessionDraft === undefined) return
-    let done = false
-    let entry: ActiveDockModal | undefined
-    const finish = (choice: ModelChoice, selection: ModelSelectionChoice): void => {
-      if (done) return
-      done = true
-      if (entry !== undefined) this.finishDockModal(entry)
-      try {
-        if (adapter !== undefined) {
-          applyModelSelection(adapter.agent, selection)
-          adapter.modelChanged(choice.model, this.isRunning())
-        } else if (this.sessionDraft !== undefined) {
-          // Applied when the first message creates the session.
-          this.sessionDraft.model = selection
-        }
-        this.resolveEffectiveEffort()
-        this.refreshStatus()
-        // Choosing model+effort is the explicit default-setting action; the
-        // store stays empty until the user does this once.
-        const defaults = this.options.runtime.agentDefaultModel
-        if (defaults !== undefined) {
-          const saved = {
-            provider: selection.provider,
-            model: selection.model,
-            ...(selection.reasoningEffort === undefined
-              ? {}
-              : { reasoningEffort: selection.reasoningEffort as never }),
-          }
-          void defaults.saveSelection(saved).catch((error: unknown) => {
-            this.pushNotice('warn', 'modal.model.saveFailed', { reason: errorMessage(error) })
-          })
-        }
-      } catch (error) {
-        this.pushNotice('error', 'modal.model.applyFailed', { reason: errorMessage(error) })
-      }
+    let providers: ReturnType<typeof llm.listProviders>
+    try {
+      providers = llm.listProviders()
+    } catch {
+      this.pushNotice('warn', 'error.modelCatalog')
+      return
     }
-    const cancel = (): void => {
-      if (done) return
-      done = true
-      if (entry !== undefined) this.finishDockModal(entry)
+    if (providers.length === 0) {
+      this.pushNotice('info', 'command.provider.empty')
+      return
     }
-    const current = adapter === undefined ? this.currentDraftSelection() : currentSelection(adapter.agent)
-    // No default until the user has picked model+effort at least once.
+    const current = this.currentModelSelection()
     const global = this.defaultModelSelection()
-    const defaultSelection =
-      global?.reasoningEffort === undefined ? undefined : global
-    const modal = new ModelModal({
-      rows: [],
-      ...(current === undefined ? {} : { current }),
-      ...(defaultSelection === undefined ? {} : { defaultSelection }),
-      i18n: this.i18n,
-      theme: this.theme,
-      available: true,
-      maxVisible: () => this.dockWindowSize(),
-      onApply: finish,
-      onCancel: cancel,
-    })
-    entry = this.openDockModal(modal, () => modal.handleInput('\u001b'), 'picker')
-    void catalog
-      .list()
-      .then((rows) => {
-        if (done || this.quitting) return
-        modal.setRows(rows)
-        this.tui.requestRender()
+    const items = providers.map((provider) => ({
+      id: provider.id,
+      label: provider.name === provider.id ? provider.id : `${provider.id} — ${provider.name}`,
+      ...(provider.id === current?.provider ? { active: true } : {}),
+      ...(provider.id === global?.provider ? { default: true } : {}),
+    }))
+    // Esc on the model step returns here; Esc on the provider list ends the
+    // whole flow, so the picker can be reopened without re-entering /provider.
+    while (!this.quitting && !this.switching) {
+      const provider = await this.choose({
+        title: this.i18n.t('modal.provider.title'),
+        hint: this.i18n.t('modal.provider.hint'),
+        items,
       })
-      .catch((error: unknown) => {
-        if (done || this.quitting) return
-        modal.setError(this.i18n.t('error.modelCatalog'))
-        this.pushNotice('warn', 'error.modelCatalog', { reason: errorMessage(error) })
-        this.tui.requestRender()
-      })
+      if (provider === undefined) return
+      const outcome = await this.openModelPicker({ provider, backOnCancel: true })
+      if (outcome !== 'back') return
+      this.tui.requestRender(true)
+    }
   }
-
-  /** `/provider`: provider → models of that provider → effort. */
-  private async showProvider(): Promise<void> {}
 
   /** `/effort`: change the current model's reasoning effort and persist it. */
   private async showEffort(): Promise<void> {
@@ -1191,6 +1254,7 @@ export class App {
     const selected = await this.choose({
       title: this.i18n.t('modal.effort.title'),
       hint: this.i18n.t('modal.effort.hint'),
+      ...(current === undefined ? {} : { initialId: current }),
       items: efforts.map((effort) => ({
         id: effort.id,
         label: effort.name === effort.id ? effort.id : `${effort.id} — ${effort.name}`,
