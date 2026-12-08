@@ -34,6 +34,7 @@ import { createLayout } from './layout.js'
 import { ApprovalModal, QuestionModal } from './modal.js'
 import { ModelModal } from './model-modal.js'
 import { ResumeModal } from './resume-modal.js'
+import { SettingsModal } from './settings-modal.js'
 import { StatusBar, type StatusBarData } from './status-bar.js'
 import type { StartupBannerData } from './startup-banner.js'
 import type { Theme } from './theme.js'
@@ -154,6 +155,9 @@ export class App {
     this.currentCwd = options.runtime.cwd
 
     this.transcriptView = new TranscriptView(this.i18n, this.theme, this.clock)
+    const persistedSettings = this.options.runtime.defaults?.settings()
+    this.transcriptView.setThinkingExpanded(persistedSettings?.thinkingView === 'expand')
+    this.transcriptView.setToolsExpanded(persistedSettings?.toolsView === 'expand')
     if (options.banner !== undefined) this.transcriptView.setBanner(options.banner)
     this.statusBar = new StatusBar(this.i18n, this.theme, {
       workspace: workspaceLabel(this.currentCwd),
@@ -613,6 +617,7 @@ export class App {
         newSession: () => this.requestNewSession(),
         resumeSession: () => this.showResume(),
         chooseModel: () => this.showModel(),
+        settings: async () => this.showSettings(),
         choose: (choice) => this.choose(choice),
         renameSession: (title) => this.renameSession(title),
         quit: () => {
@@ -709,6 +714,11 @@ export class App {
       return undefined
     }
 
+    if (matchesKey(data, 'shift+tab')) {
+      // Always consume: a stray tab must not reach the editor or its completion.
+      if (!this.switching && !this.quitting) this.cycleEffort()
+      return { consume: true }
+    }
     if (matchesKey(data, 'alt+h')) {
       const hidden = this.fileCompletion.toggleHidden()
       this.pushNotice('info', hidden ? 'completion.file.hiddenOn' : 'completion.file.hiddenOff')
@@ -735,10 +745,62 @@ export class App {
         }
         return { consume: true }
       }
+      // Idle: clear a pending draft first, quit only when there is nothing to lose.
+      if (this.editor.text !== '') {
+        this.editor.clear()
+        this.tui.requestRender()
+        return { consume: true }
+      }
+      void this.quit(0)
+      return { consume: true }
+    }
+    if (matchesKey(data, 'ctrl+d')) {
+      // Leave the key to pi-tui's delete-char whenever the editor owns text or a
+      // turn is running; only an idle, empty prompt turns it into an exit.
+      if (this.isRunning() || this.switching || this.quitting || this.editor.text !== '') return undefined
       void this.quit(0)
       return { consume: true }
     }
     return undefined
+  }
+
+  /**
+   * `shift+tab`: apply the next advertised reasoning effort to the live
+   * session. The global default stays untouched — only `/model` persists one.
+   */
+  private cycleEffort(): void {
+    const adapter = this.adapter
+    const agent = adapter?.agent
+    const selection = agent === undefined ? undefined : currentSelection(agent)
+    const provider = selection?.provider
+    const model = selection?.model
+    const llm = this.options.runtime.llm
+    if (adapter === undefined || agent === undefined || provider === undefined || model === undefined || llm === undefined) {
+      this.pushNotice('warn', 'shortcut.effortUnavailable')
+      return
+    }
+    const sessionId = adapter.sessionId
+    const unchanged = (): boolean => this.adapter !== adapter || adapter.sessionId !== sessionId
+    void Promise.resolve()
+      .then(() => llm.resolveModelInfo(provider, model))
+      .then((info) => {
+        if (this.quitting || this.switching || unchanged()) return
+        const efforts = info.reasoning?.efforts ?? []
+        const currentId = selection?.reasoningEffort ?? info.reasoning?.defaultEffort
+        const next =
+          efforts.length === 0
+            ? undefined
+            : efforts[(efforts.findIndex((effort) => effort.id === currentId) + 1) % efforts.length]
+        if (next === undefined) {
+          this.pushNotice('warn', 'shortcut.effortUnavailable')
+          return
+        }
+        applyModelSelection(agent, { provider, model, reasoningEffort: next.id })
+        this.effectiveEffort = undefined
+        this.refreshStatus()
+        this.tui.requestRender()
+      })
+      .catch(() => this.pushNotice('warn', 'shortcut.effortUnavailable'))
   }
 
   private approvalHost(owner: object): ApprovalHost {
@@ -1130,6 +1192,39 @@ export class App {
         this.pushNotice('warn', 'error.modelCatalog', { reason: errorMessage(error) })
         this.tui.requestRender()
       })
+  }
+
+  /** `/settings`: two persisted view toggles, applied and saved on change. */
+  private showSettings(): void {
+    const defaults = this.options.runtime.defaults
+    let entry: ActiveDockModal | undefined
+    const done = (): void => {
+      if (entry !== undefined) this.finishDockModal(entry)
+    }
+    const modal = new SettingsModal({
+      values: {
+        thinkingView: this.transcriptView.isThinkingExpanded ? 'expand' : 'fold',
+        toolsView: this.transcriptView.isToolsExpanded ? 'expand' : 'fold',
+      },
+      i18n: this.i18n,
+      theme: this.theme,
+      onChange: (next) => {
+        if (next.thinkingView !== undefined) {
+          this.transcriptView.setThinkingExpanded(next.thinkingView === 'expand')
+        }
+        if (next.toolsView !== undefined) {
+          this.transcriptView.setToolsExpanded(next.toolsView === 'expand')
+        }
+        try {
+          defaults?.setSettings(next)
+        } catch (error) {
+          this.pushNotice('warn', 'command.settings.failed', { reason: errorMessage(error) })
+        }
+        this.tui.requestRender(true)
+      },
+      onCancel: done,
+    })
+    entry = this.openDockModal(modal, () => modal.handleInput('\u001b'), 'picker')
   }
 
   private async renameSession(rawTitle: string): Promise<void> {

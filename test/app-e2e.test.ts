@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -10,6 +10,7 @@ import type { CommandChoice } from '../src/dsh/commands.js'
 import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import type { ApprovalRequest } from '@deepseek-ai/dsh-user-approval'
 import type { AgentPresetsLike } from '../src/dsh/services.js'
+import { DefaultsStore } from '../src/dsh/defaults.js'
 import { DshRuntime, type AgentRegistryLike } from '../src/dsh/runtime.js'
 import { I18n } from '../src/i18n/index.js'
 import { en } from '../src/i18n/en.js'
@@ -886,4 +887,259 @@ test('the startup banner adds no session events and observes the same live cut',
   assert.match(withoutBanner.screen, /history/u)
   assert.match(withBanner.screen, /history/u)
   assert.match(withBanner.screen, /old answer/u)
+})
+
+test('/settings persists a view preference and restores it on startup', async () => {
+  resetFixtureSeq()
+  const dir = mkdtempSync(join(tmpdir(), 'jing-settings-'))
+  const path = join(dir, 'defaults.json')
+  const settle = async (): Promise<void> => {
+    for (let step = 0; step < 4; step += 1) await tick()
+  }
+  const boot = (): {
+    app: App
+    terminal: FakeTerminal
+    tui: TuiAltScreen
+    screen: () => string
+  } => {
+    const terminal = new FakeTerminal()
+    const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+    const runtime = new DshRuntime({
+      agents: new Registry(),
+      sessionQuery: fakeQuery(),
+      defaults: new DefaultsStore({ path }),
+      cwd: '/tmp/project',
+    })
+    const app = new App({
+      tui,
+      terminal,
+      runtime,
+      i18n: new I18n(en),
+      theme: createTheme('256color'),
+      onExit: () => {},
+    })
+    return { app, terminal, tui, screen: () => stripTerminalSequences(tui.getScreenLines().join('\n')) }
+  }
+  try {
+    const first = boot()
+    await first.app.start()
+    first.terminal.input('/settings')
+    first.terminal.input('\r')
+    await settle()
+    first.tui.renderNow(true)
+    assert.match(first.screen(), /Settings/u)
+    assert.match(first.screen(), /❯ thinking view {2}fold/u)
+    assert.match(first.screen(), / {2}tools view {2}fold/u)
+
+    // Enter opens the value step; move fold → expand and apply.
+    first.terminal.input('\r')
+    await settle()
+    first.tui.renderNow(true)
+    assert.match(first.screen(), /Settings · thinking view/u)
+    first.terminal.input('\u001b[B')
+    first.terminal.input('\r')
+    await settle()
+    first.tui.renderNow(true)
+    assert.match(first.screen(), /❯ thinking view {2}expand/u)
+
+    const saved = JSON.parse(readFileSync(path, 'utf8')) as {
+      preset: string
+      settings: { thinkingView: string; toolsView: string }
+    }
+    assert.equal(saved.settings.thinkingView, 'expand')
+    assert.equal(saved.settings.toolsView, 'fold')
+    assert.equal(saved.preset, 'standard', 'existing fields stay intact')
+    await first.app.quit(0)
+
+    // A fresh app applies the persisted settings before the modal is opened.
+    const second = boot()
+    await second.app.start()
+    second.terminal.input('/settings')
+    second.terminal.input('\r')
+    await settle()
+    second.tui.renderNow(true)
+    assert.match(second.screen(), /❯ thinking view {2}expand/u)
+    assert.match(second.screen(), / {2}tools view {2}fold/u)
+    second.terminal.input('\u001b')
+    await second.app.quit(0)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('ctrl+c clears an idle draft before quitting and ctrl+d exits only when empty', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const registry = new Registry()
+  const runtime = new DshRuntime({
+    agents: registry,
+    sessionQuery: fakeQuery(),
+    cwd: '/tmp/project',
+  })
+  let exitCode: number | undefined
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: (code) => {
+      exitCode = code
+    },
+  })
+  const screen = (): string => stripTerminalSequences(tui.getScreenLines().join('\n'))
+
+  await app.start()
+  terminal.input('draft text')
+  tui.renderNow(true)
+  assert.match(screen(), /draft text/u)
+
+  // Idle with text: ctrl+c clears the prompt and keeps the TUI alive.
+  terminal.input('\u0003')
+  tui.renderNow(true)
+  assert.doesNotMatch(screen(), /draft text/u)
+  assert.equal(exitCode, undefined)
+
+  // ctrl+d with text is left to the editor, not treated as an exit.
+  terminal.input('abc')
+  terminal.input('\u0004')
+  tui.renderNow(true)
+  assert.equal(exitCode, undefined)
+
+  // Idle and empty: ctrl+c exits.
+  terminal.input('\u0003')
+  terminal.input('\u0003')
+  await tick()
+  assert.equal(exitCode, 0)
+})
+
+test('ctrl+c interrupts a running turn instead of quitting', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const registry = new Registry()
+  const runtime = new DshRuntime({
+    agents: registry,
+    sessionQuery: fakeQuery(),
+    cwd: '/tmp/project',
+  })
+  let exitCode: number | undefined
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: (code) => {
+      exitCode = code
+    },
+  })
+
+  await app.start()
+  const agent = await startLive(terminal, registry)
+  agent.emitStatus('running')
+  await tick()
+  terminal.input('\u0003')
+  await tick()
+  assert.equal(agent.cancels.length, 1)
+  assert.equal(exitCode, undefined)
+  agent.emitStatus('idle')
+  await app.quit(0)
+  assert.equal(exitCode, 0)
+})
+
+test('shift+tab cycles the session effort without saving a global default', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  terminal.columns = 120
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const registry = new Registry()
+  const saved: unknown[] = []
+  const runtime = new DshRuntime({
+    agents: registry,
+    sessionQuery: fakeQuery(),
+    llm: {
+      listProviders: () => [],
+      listModels: async () => [],
+      resolveModelInfo: async () => ({
+        provider: 'fake',
+        id: 'fake-model',
+        name: 'Fake',
+        reasoning: {
+          efforts: [
+            { id: 'low', name: 'Low' },
+            { id: 'high', name: 'High' },
+          ],
+          defaultEffort: 'high',
+        },
+      }),
+    },
+    agentDefaultModel: {
+      currentSelection: () => undefined,
+      saveSelection: async (next) => {
+        saved.push(next)
+      },
+    },
+    cwd: '/tmp/project',
+  })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+  })
+  const screen = (): string => stripTerminalSequences(tui.getScreenLines().join('\n'))
+
+  await app.start()
+  const agent = await startLive(terminal, registry)
+  await tick()
+  // No recorded effort: the model default (high) is the current value, so the
+  // first press wraps to low and the second returns to high.
+  terminal.input('\u001b[Z')
+  await tick()
+  await tick()
+  tui.renderNow(true)
+  assert.deepEqual(agent.selections.at(-1), { provider: 'fake', model: 'fake-model', reasoningEffort: 'low' })
+  assert.match(screen(), /fake-model · low/u)
+
+  terminal.input('\u001b[Z')
+  await tick()
+  await tick()
+  assert.deepEqual(agent.selections.at(-1), { provider: 'fake', model: 'fake-model', reasoningEffort: 'high' })
+  assert.deepEqual(saved, [], 'shift+tab never writes the global default')
+  await app.quit(0)
+})
+
+test('shift+tab reports unavailable efforts instead of inserting a tab', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const registry = new Registry()
+  const runtime = new DshRuntime({
+    agents: registry,
+    sessionQuery: fakeQuery(),
+    cwd: '/tmp/project',
+  })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+  })
+  const screen = (): string => stripTerminalSequences(tui.getScreenLines().join('\n'))
+
+  await app.start()
+  await startLive(terminal, registry)
+  await tick()
+  terminal.input('\u001b[Z')
+  await tick()
+  await tick()
+  tui.renderNow(true)
+  assert.match(screen(), /Reasoning effort is unavailable for the current model\./u)
+  await app.quit(0)
 })
