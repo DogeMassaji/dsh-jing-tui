@@ -70,6 +70,11 @@ export interface PruneScanOptions {
   cwd?: string
   all?: boolean
   /**
+   * Inspect only this session id. Other directory entries are skipped before
+   * their logs are read, which keeps a single-session reclaim cheap.
+   */
+  sessionId?: string
+  /**
    * Writer-lock probe: true means held, false free, undefined cannot tell.
    * Defaults to a POSIX `flock(1)` probe.
    */
@@ -144,6 +149,7 @@ export async function findEmptySessions(options: PruneScanOptions): Promise<Prun
     for (const entry of entries) {
       if (!entry.isDirectory()) continue
       const id = entry.name
+      if (options.sessionId !== undefined && id !== options.sessionId) continue
       const dir = join(workspaceDir, id)
       const files = await readdir(dir).catch(() => [])
       const logName = files.find((name) => name === SESSION_LOG_ZSTD || name === SESSION_LOG_PLAIN)
