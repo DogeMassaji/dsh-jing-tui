@@ -4,6 +4,8 @@ export interface LayoutParts {
   transcript: Component
   /** One-row `Working…` label above the editor; renders nothing while idle. */
   working: Component
+  /** Pending image chips between the working label and the editor. */
+  attachments?: Component
   editor: Component
   statusBar: Component
 }
@@ -61,6 +63,15 @@ export class AppLayout extends VStack {
         shrink: 0,
         visible: () => host.active === undefined,
       },
+      ...(parts.attachments === undefined
+        ? []
+        : [{
+            component: parts.attachments,
+            basis: 'auto' as const,
+            grow: 0,
+            shrink: 0,
+            visible: () => host.active === undefined,
+          }]),
       {
         component: parts.editor,
         basis: 'auto',

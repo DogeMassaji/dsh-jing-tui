@@ -1,6 +1,6 @@
 import type { ToolCallView } from '@deepseek-ai/dsh-tools'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
-import { contentText, parseToolArguments, reasoningText } from './messages.js'
+import { contentImages, contentText, parseToolArguments, reasoningText } from './messages.js'
 import { MAX_SUB_CALL_DEPTH } from './types.js'
 import type {
   SessionEvent,
@@ -161,10 +161,12 @@ function settledPatch(
   )
   const errorText =
     data.error?.reason ?? (code === undefined ? undefined : `${data.error?.name ?? 'ToolError'} (${code})`)
+  const images = contentImages(data.content)
   return {
     status: failureStatus(code, isError),
     endedAt: time,
     resultText: contentText(data.content),
+    ...(images.length === 0 ? {} : { images }),
     ...(errorText === undefined ? {} : { error: errorText }),
     ...(resultView === undefined ? {} : { resultView }),
   }
@@ -314,12 +316,14 @@ function foldOne(state: TranscriptState, event: SessionEvent, resolvers: ToolRes
       case 'user/message': {
         if (event.data.source.kind !== 'user') break
         const text = contentText(event.data.content)
-        if (text === '') break
+        const images = contentImages(event.data.content)
+        if (text === '' && images.length === 0) break
         entries.push({
           kind: 'user',
           key: `user:${event.data.id}`,
           seq: event.seq,
           text,
+          ...(images.length === 0 ? {} : { images }),
         })
         break
       }
@@ -364,6 +368,7 @@ function foldOne(state: TranscriptState, event: SessionEvent, resolvers: ToolRes
         const isError = event.data.message.isError === true || event.data.error !== undefined
         const status = failureStatus(errorCode, isError)
         const resultText = contentText(event.data.message.content)
+        const images = contentImages(event.data.message.content)
         const errorText =
           event.data.error?.reason ??
           (errorCode === undefined ? undefined : `${event.data.error?.name ?? 'ToolError'} (${errorCode})`)
@@ -383,6 +388,7 @@ function foldOne(state: TranscriptState, event: SessionEvent, resolvers: ToolRes
             status,
             endedAt: event.time,
             resultText,
+            ...(images.length === 0 ? {} : { images }),
             ...(errorText === undefined ? {} : { error: errorText }),
             ...(resultView === undefined ? {} : { resultView }),
           })

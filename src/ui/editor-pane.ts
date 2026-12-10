@@ -86,6 +86,8 @@ export interface EditorPaneOptions {
   commands: () => readonly CommandItem[]
   autocomplete?: AutocompleteProvider
   onFocusChange?: (focused: boolean) => void
+  /** Whether the composer has attachments, which makes an empty prompt submittable. */
+  hasAttachments?: () => boolean
   onSubmit: (text: string) => Promise<void>
   onError?: (error: unknown) => void
 }
@@ -167,6 +169,11 @@ export class EditorPane {
     return this.editor.getExpandedText()
   }
 
+  /** Insert at the caret as one undoable edit (clipboard text or a pasted image path). */
+  insertText(text: string): void {
+    this.editor.insertTextAtCursor(text)
+  }
+
   setText(text: string): void {
     this.editor.setText(text)
   }
@@ -187,11 +194,11 @@ export class EditorPane {
   async submit(text: string): Promise<void> {
     if (this.submitting) return
     const value = text.trim()
-    if (value === '') return
+    if (value === '' && this.options.hasAttachments?.() !== true) return
     this.submitting = true
     try {
       await this.options.onSubmit(value)
-      this.editor.addToHistory(value)
+      if (value !== '') this.editor.addToHistory(value)
       this.editor.setText('')
     } catch (error) {
       this.editor.setText(text)

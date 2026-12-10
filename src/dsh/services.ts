@@ -8,6 +8,12 @@
  * a build or runtime failure.
  */
 
+import type {
+  AdmittedPromptContentPart,
+  AttachmentAdmissionPart,
+  ImageAttachmentRef,
+  StoredImageAttachment,
+} from '@deepseek-ai/dsh-attachment'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { SessionHeader } from '@deepseek-ai/dsh-session'
 
@@ -261,10 +267,20 @@ export interface LlmReasoningEffortLike {
 
 export interface LlmResolvedModelLike extends LlmModelLike {
   context?: { contextWindow: number }
+  /** Provider-declared input modalities; absent means the route did not say. */
+  inputModalities?: readonly string[]
   reasoning?: {
     efforts: readonly LlmReasoningEffortLike[]
     defaultEffort?: string
   }
+}
+
+/** Read and admission faces of the durable attachment store. */
+export interface AttachmentsLike {
+  readImage(ref: ImageAttachmentRef, signal?: AbortSignal): Promise<StoredImageAttachment>
+  admitPromptContent(
+    content: readonly AttachmentAdmissionPart[],
+  ): Promise<readonly AdmittedPromptContentPart[]>
 }
 
 /** LLM adapter registry: the only source of the model catalog. */

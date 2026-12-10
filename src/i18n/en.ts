@@ -31,6 +31,7 @@ export const en = {
   'notice.command': 'Command: /{name}',
   'notice.orphanToolResult': 'Tool result arrived without a matching call.',
   'notice.turnError': 'Turn failed: {reason}',
+  'notice.imageKept': 'Images stay attached for the next message.',
 
   'tool.running': 'running',
   'tool.ok': 'ok',
@@ -45,6 +46,10 @@ export const en = {
   'tool.matches': '{count} matches',
   'tool.sources': '{count} sources',
   'tool.result': 'result',
+
+  'attachment.stripOne': '🖼 1 image · {images}',
+  'attachment.stripMany': '🖼 {count} images · {images}',
+  'attachment.removeHint': 'Backspace on an empty prompt removes the last',
 
   'modal.approval.title': 'Confirmation needed',
   'modal.approval.reason': 'Reason: {reason}',
@@ -154,6 +159,11 @@ export const en = {
   'error.session': 'Could not open session: {reason}',
   'error.interrupt': 'Could not interrupt the current turn: {reason}',
   'error.submit': 'Could not submit: {reason}',
+  'error.clipboard': 'Could not paste from the clipboard: {reason}',
+  'error.imageUnsupported': 'The current model does not support image input.',
+  'error.imageUnavailable': 'Image attachments are unavailable in this profile.',
+  'error.imageRejected': 'Image rejected: {reason}',
+  'error.imageLimit': 'At most {count} images can be attached to one message.',
   'error.create': 'Could not create the session: {reason}',
   'error.agent': 'Agent error: {reason}',
   'error.render': 'Render error: {reason}',

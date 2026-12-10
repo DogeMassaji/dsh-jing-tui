@@ -4,6 +4,7 @@ import type { StreamDraft } from '../dsh/stream-draft.js'
 import { hasVisibleDraft } from '../dsh/stream-draft.js'
 import type { TranscriptEntry, TranscriptState } from '../dsh/types.js'
 import { renderAssistantBlock, renderNoticeEntry, renderTurnEntry, renderUserEntry, type CachedMarkdown } from './message-view.js'
+import type { ImageBlockRenderer } from './image-render.js'
 import { renderToolCard } from './tool-card-view.js'
 import { sanitizeLines } from './sanitize.js'
 import { renderStartupBanner, type StartupBannerData } from './startup-banner.js'
@@ -39,7 +40,9 @@ const DRAFT_SOURCE = 'draft' as const
  * padding rows between them and read as one block, so they keep the separator.
  */
 function noSeparatorBefore(source: TranscriptEntry | typeof DRAFT_SOURCE): boolean {
-  return source !== DRAFT_SOURCE && source.kind === 'user'
+  // A text-only user message is a band with its own padding. An image-only
+  // message has no band, so it keeps the normal separator.
+  return source !== DRAFT_SOURCE && source.kind === 'user' && (source.images?.length ?? 0) === 0
 }
 const TIME_BUCKET_MS = 1_000
 const MAX_MARKDOWN_CACHE = 512
@@ -67,7 +70,7 @@ export class TranscriptView implements Component {
   private startupBanner: StartupBannerData | undefined
   private bannerCache: { width: number; lines: readonly string[] } | undefined
   private readonly markdownCache = new Map<string, CachedMarkdown>()
-  private readonly blockCache = new WeakMap<TranscriptEntry, CachedBlock>()
+  private blockCache = new WeakMap<TranscriptEntry, CachedBlock>()
   private draftBlock: CachedBlock | undefined
   private blocks: RenderedBlock[] = []
   private flat: string[] = []
@@ -85,6 +88,7 @@ export class TranscriptView implements Component {
     private readonly i18n: I18n,
     private readonly theme: Theme,
     private readonly now: () => number = Date.now,
+    private readonly images?: ImageBlockRenderer,
   ) {}
 
   setState(state: TranscriptState, draft: StreamDraft | undefined): void {
@@ -133,6 +137,7 @@ export class TranscriptView implements Component {
     this.blocks = []
     this.flat = []
     this.blockEnds = []
+    this.blockCache = new WeakMap()
     this.layoutWidth = -1
   }
 
@@ -264,7 +269,7 @@ export class TranscriptView implements Component {
 
     let lines: readonly string[]
     if (entry.kind === 'user') {
-      lines = renderUserEntry(entry, width, this.theme, this.markdownCache)
+      lines = renderUserEntry(entry, width, this.theme, this.markdownCache, this.images)
     } else if (entry.kind === 'assistant') {
       lines = renderAssistantBlock({
         key: entry.key,
@@ -278,7 +283,7 @@ export class TranscriptView implements Component {
         cache: this.markdownCache,
       })
     } else if (entry.kind === 'tool') {
-      lines = renderToolCard(entry.tool, width, this.i18n, this.theme, this.now(), this.toolsExpanded)
+      lines = renderToolCard(entry.tool, width, this.i18n, this.theme, this.now(), this.toolsExpanded, 0, this.images)
     } else if (entry.kind === 'turn') {
       lines = renderTurnEntry(entry, width, this.i18n, this.theme)
     } else {

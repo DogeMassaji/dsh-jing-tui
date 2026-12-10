@@ -1,3 +1,4 @@
+import { tmpdir } from 'node:os'
 import {
   isKeyRelease,
   matchesKey,
@@ -14,6 +15,13 @@ import type { QuestionHost, QuestionPrompt } from '../dsh/question-broker.js'
 import { QuestionBroker } from '../dsh/question-broker.js'
 import { CommandController } from '../dsh/commands.js'
 import type { CommandChoice, DraftCommandState } from '../dsh/commands.js'
+import {
+  ImageAttachmentsUnavailableError,
+  ImageRejectedError,
+  ImageUnsupportedError,
+  MAX_PENDING_IMAGES,
+  type PendingImage,
+} from '../dsh/image-attachments.js'
 import { emptyTranscriptState, mergeLocalEntries, type LocalTranscriptEntry } from '../dsh/transcript-fold.js'
 import { readGitBranch } from '../dsh/git-branch.js'
 import { DshRuntime } from '../dsh/runtime.js'
@@ -33,7 +41,20 @@ import { SlashCommandProvider, TuiAutocompleteProvider } from './autocomplete.js
 import { BackgroundModal } from './background-modal.js'
 import type { BackgroundWorkspaceActions } from './background-modal.js'
 import { ChoiceModal } from './choice-modal.js'
+import { AttachmentStrip } from './attachment-strip.js'
+import {
+  createSystemClipboardPaste,
+  extensionForImageMimeType,
+  hasUnsafePathCharacters,
+  writeClipboardImage,
+  type ClipboardPasteSource,
+} from './clipboard-image.js'
 import { EditorPane } from './editor-pane.js'
+import {
+  AttachmentImageCache,
+  createImageBlockRenderer,
+  type ImageBlockRenderer,
+} from './image-render.js'
 import { createLayout } from './layout.js'
 import { ApprovalModal, QuestionModal } from './modal.js'
 import { ModelModal } from './model-modal.js'
@@ -63,6 +84,10 @@ export interface AppOptions {
   yieldToLoop?: () => Promise<void>
   /** How long `DSH started.` stays in the dock; defaults to 2000 ms. */
   startupHintMs?: number
+  /** Test seam: clipboard backend; defaults to the system clipboard. */
+  clipboard?: ClipboardPasteSource
+  /** Where Ctrl+V writes an image before inserting its path; defaults to `os.tmpdir()`. */
+  pasteDirectory?: string
 }
 
 type DockModalKind = 'picker' | 'approval' | 'question'
@@ -118,8 +143,17 @@ export class App {
   private readonly statusBar: StatusBar
   private readonly workingLabel: WorkingLabel
   private readonly editor: EditorPane
+  private readonly attachmentStrip: AttachmentStrip
+  private readonly clipboard: ClipboardPasteSource
+  private readonly pasteDirectory: string
+  private readonly imageCache: AttachmentImageCache
+  private readonly imageRenderer: ImageBlockRenderer
   private readonly root: ReturnType<typeof createLayout>
   private readonly removeInputListener: () => void
+  private pasteGeneration = 0
+  private pasteAbort: AbortController | undefined
+  private pendingImages: PendingImage[] = []
+  private imageCounter = 0
   private sessionBrowser: SessionBrowser | undefined
   private readonly fileCompletion: FileCompletionProvider
   private modelCatalog: ModelCatalog | undefined
@@ -161,8 +195,18 @@ export class App {
     this.theme = options.theme
     this.clock = options.clock ?? Date.now
     this.currentCwd = options.runtime.cwd
+    this.clipboard = options.clipboard ?? createSystemClipboardPaste()
+    this.pasteDirectory = options.pasteDirectory ?? tmpdir()
 
-    this.transcriptView = new TranscriptView(this.i18n, this.theme, this.clock)
+    this.imageCache = new AttachmentImageCache(
+      () => this.options.runtime.attachments,
+      () => {
+        this.transcriptView.invalidate()
+        if (this.mounted && !this.quitting) this.tui.requestRender()
+      },
+    )
+    this.imageRenderer = createImageBlockRenderer(this.imageCache, this.theme)
+    this.transcriptView = new TranscriptView(this.i18n, this.theme, this.clock, this.imageRenderer)
     const persistedSettings = this.options.runtime.defaults?.settings()
     this.transcriptView.setThinkingExpanded(persistedSettings?.thinkingView === 'expand')
     this.transcriptView.setToolsExpanded(persistedSettings?.toolsView === 'expand')
@@ -171,6 +215,7 @@ export class App {
       workspace: workspaceLabel(this.currentCwd),
     })
     this.workingLabel = new WorkingLabel(this.i18n, this.theme)
+    this.attachmentStrip = new AttachmentStrip(this.i18n, this.theme)
 
     this.fileCompletion = new FileCompletionProvider({
       ...(options.runtime.workspaceFiles === undefined ? {} : { files: options.runtime.workspaceFiles }),
@@ -188,17 +233,15 @@ export class App {
         new SlashCommandProvider(() => this.commands?.list() ?? []),
         this.fileCompletion,
       ),
+      hasAttachments: () => this.pendingImages.length > 0,
       onSubmit: (text) => this.submit(text),
-      onError: (error) => this.pushNotice(
-        'error',
-        error instanceof SessionCreateError ? 'error.create' : 'error.submit',
-        { reason: errorMessage(error) },
-      ),
+      onError: (error) => this.reportSubmitError(error),
     })
 
     this.root = createLayout({
       transcript: this.transcriptView,
       working: this.workingLabel,
+      attachments: this.attachmentStrip,
       editor: this.editor.component,
       statusBar: this.statusBar,
     })
@@ -324,6 +367,8 @@ export class App {
   async quit(code = 0): Promise<void> {
     if (this.quitting) return
     this.quitting = true
+    this.pasteGeneration += 1
+    this.pasteAbort?.abort()
     this.stopStatusTimer()
     this.clearStartupHint()
     this.cancelDockModals()
@@ -348,6 +393,8 @@ export class App {
   async dispose(): Promise<void> {
     if (this.quitting) return
     this.quitting = true
+    this.pasteGeneration += 1
+    this.pasteAbort?.abort()
     this.stopStatusTimer()
     this.clearStartupHint()
     this.cancelDockModals()
@@ -394,6 +441,8 @@ export class App {
           ? {}
           : { sessionQuery: this.options.runtime.sessionQuery }),
         ...(this.options.runtime.tokenMeter === undefined ? {} : { tokenMeter: this.options.runtime.tokenMeter }),
+        attachments: () => this.options.runtime.attachments,
+        llm: () => this.options.runtime.llm,
         ...(this.options.runtime.defaultModel === undefined ? {} : { defaultModel: this.options.runtime.defaultModel() }),
         ...(this.options.loadChunkSize === undefined ? {} : { loadChunkSize: this.options.loadChunkSize }),
         ...(this.options.yieldToLoop === undefined ? {} : { yieldToLoop: this.options.yieldToLoop }),
@@ -663,6 +712,7 @@ export class App {
     // settle it instead of leaving an orphan modal over the new session.
     this.cancelDockModals()
     this.switching = true
+    this.setPendingImages([])
     this.editor.setDisabled(true)
     try {
       if (sessionId === undefined) await this.enterDraft(cwd)
@@ -689,12 +739,14 @@ export class App {
 
   private async submit(text: string): Promise<void> {
     if (this.quitting || this.switching) throw new Error('TUI is busy')
+    const images = [...this.pendingImages]
     if (text.startsWith('/')) {
       const handled = await this.commands?.execute(text, new AbortController().signal)
       if (handled === true) {
         // /permission, /preset and /model change what the status bar reports;
         // their domain events may settle after this turn, so refresh once here.
         this.refreshStatus()
+        if (images.length > 0) this.pushNotice('info', 'notice.imageKept')
         return
       }
     }
@@ -711,15 +763,130 @@ export class App {
     if (this.quitting) return
     const adapter = this.adapter
     if (adapter === undefined) throw new Error('No live session')
-    adapter.send(text)
+    await adapter.send(text, images)
+    if (images.length > 0) {
+      // Remove only the snapshot that was sent; an image pasted while admission
+      // was in flight belongs to the next message.
+      this.setPendingImages(this.pendingImages.filter((image) => !images.includes(image)))
+    }
     this.refreshStatus()
     this.tui.requestRender()
+  }
+
+  private reportSubmitError(error: unknown): void {
+    if (error instanceof ImageUnsupportedError) {
+      this.pushNotice('error', 'error.imageUnsupported')
+      return
+    }
+    if (error instanceof ImageAttachmentsUnavailableError) {
+      this.pushNotice('error', 'error.imageUnavailable')
+      return
+    }
+    if (error instanceof ImageRejectedError) {
+      this.pushNotice('error', 'error.imageRejected', { reason: error.reason })
+      return
+    }
+    this.pushNotice(
+      'error',
+      error instanceof SessionCreateError ? 'error.create' : 'error.submit',
+      { reason: errorMessage(error) },
+    )
+  }
+
+  private setPendingImages(images: PendingImage[]): void {
+    this.pendingImages = images
+    this.attachmentStrip.setImages(images)
+    this.tui.requestRender()
+  }
+
+  /**
+   * Ctrl+V: clipboard files and text remain editor text; an image becomes a
+   * pending attachment that is admitted with the next message. When the
+   * profile has no attachment store, fall back to pi's temp-file path so the
+   * model can still read the image with `read_image`.
+   */
+  private async pasteFromClipboard(): Promise<void> {
+    if (!this.started || this.quitting || this.switching) return
+    const generation = ++this.pasteGeneration
+    this.pasteAbort?.abort()
+    const controller = new AbortController()
+    this.pasteAbort = controller
+    try {
+      const paste = await this.clipboard.read(controller.signal)
+      if (generation !== this.pasteGeneration || this.quitting || this.switching) return
+      if (paste === null) return
+      if (this.activeDockModal !== undefined || !this.editor.editor.focused) return
+      if (paste.kind === 'image' && this.options.runtime.attachments !== undefined) {
+        if (this.pendingImages.length >= MAX_PENDING_IMAGES) {
+          this.pushNotice('warn', 'error.imageLimit', { count: MAX_PENDING_IMAGES })
+          return
+        }
+        const extension = extensionForImageMimeType(paste.image.mediaType) ?? 'png'
+        this.imageCounter += 1
+        this.setPendingImages([
+          ...this.pendingImages,
+          {
+            data: paste.image.data,
+            mediaType: paste.image.mediaType,
+            name: `image-${this.imageCounter}.${extension}`,
+          },
+        ])
+        return
+      }
+      let text: string
+      if (paste.kind === 'files') {
+        const paths = paste.paths.filter((path) => !hasUnsafePathCharacters(path))
+        if (paths.length === 0) throw new Error('clipboard paths contain control characters')
+        text = paths.join('\n')
+      } else if (paste.kind === 'image') {
+        text = await writeClipboardImage(paste.image, this.pasteDirectory)
+      } else {
+        text = paste.text
+      }
+      if (
+        generation !== this.pasteGeneration
+        || this.quitting
+        || this.switching
+        || this.activeDockModal !== undefined
+        || !this.editor.editor.focused
+      ) return
+      this.editor.insertText(text)
+      this.tui.requestRender()
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        this.pushNotice('error', 'error.clipboard', { reason: errorMessage(error) })
+      }
+    } finally {
+      if (this.pasteAbort === controller) this.pasteAbort = undefined
+    }
   }
 
   private handleGlobalInput(data: string): TuiInputListenerResult | undefined {
     // Global listeners run before pi-tui filters Kitty key-release frames, so a
     // release would otherwise toggle shortcuts a second time.
     if (isKeyRelease(data)) return undefined
+
+    if (
+      this.activeDockModal === undefined
+      && this.started
+      && this.editor.editor.focused
+      && (matchesKey(data, 'ctrl+v') || (process.platform === 'win32' && matchesKey(data, 'alt+v')))
+    ) {
+      void this.pasteFromClipboard()
+      return { consume: true }
+    }
+
+    if (
+      this.activeDockModal === undefined
+      && this.started
+      && this.editor.editor.focused
+      && this.pendingImages.length > 0
+      && this.editor.text === ''
+      && matchesKey(data, 'backspace')
+    ) {
+      this.setPendingImages(this.pendingImages.slice(0, -1))
+      return { consume: true }
+    }
 
     if (this.activeDockModal !== undefined) {
       if (matchesKey(data, 'ctrl+c')) {
@@ -767,13 +934,23 @@ export class App {
         this.tui.requestRender()
         return { consume: true }
       }
+      if (this.pendingImages.length > 0) {
+        this.setPendingImages([])
+        return { consume: true }
+      }
       void this.quit(0)
       return { consume: true }
     }
     if (matchesKey(data, 'ctrl+d')) {
       // Leave the key to pi-tui's delete-char whenever the editor owns text or a
       // turn is running; only an idle, empty prompt turns it into an exit.
-      if (this.isRunning() || this.switching || this.quitting || this.editor.text !== '') return undefined
+      if (
+        this.isRunning()
+        || this.switching
+        || this.quitting
+        || this.editor.text !== ''
+        || this.pendingImages.length > 0
+      ) return undefined
       void this.quit(0)
       return { consume: true }
     }

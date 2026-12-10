@@ -1,3 +1,4 @@
+import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 
 export function contentText(content: readonly ContentBlock[] | undefined): string {
@@ -6,6 +7,14 @@ export function contentText(content: readonly ContentBlock[] | undefined): strin
     .filter((block): block is Extract<ContentBlock, { type: 'text' }> => block.type === 'text')
     .map((block) => block.text)
     .join('')
+}
+
+/** Durable image blocks in message order; text and tool blocks are ignored. */
+export function contentImages(content: readonly ContentBlock[] | undefined): ImageAttachmentRef[] {
+  if (content === undefined) return []
+  return content
+    .filter((block): block is Extract<ContentBlock, { type: 'image' }> => block.type === 'image')
+    .map((block) => block.attachment)
 }
 
 export function reasoningText(content: readonly ContentBlock[] | undefined): string {

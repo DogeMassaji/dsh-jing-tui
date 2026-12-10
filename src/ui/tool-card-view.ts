@@ -1,4 +1,5 @@
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from '@earendil-works/pi-tui'
+import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type {
   FileDiff,
   ReadResultView,
@@ -11,7 +12,8 @@ import type { I18n } from '../i18n/index.js'
 import { formatDuration } from '../dsh/messages.js'
 import { MAX_SUB_CALL_DEPTH } from '../dsh/types.js'
 import type { ToolCardData, ToolStatus } from '../dsh/types.js'
-import { sanitizeLine } from './sanitize.js'
+import { renderImageFallback, type ImageBlockRenderer } from './image-render.js'
+import { isMarkedImageLine, sanitizeLine } from './sanitize.js'
 import type { Theme } from './theme.js'
 
 /** Collapsed fallback titles keep at most this many characters of arguments. */
@@ -346,6 +348,22 @@ function callInfoRows(
 }
 
 /**
+ * Render image blocks returned by a tool. The trusted renderer returns marked
+ * pi-tui image rows; when no renderer is wired (tests, headless callers) the
+ * card still explains what was returned instead of dropping it.
+ */
+function renderImageBlocks(
+  images: readonly ImageAttachmentRef[] | undefined,
+  width: number,
+  theme: Theme,
+  renderer: ImageBlockRenderer | undefined,
+): string[] {
+  if (images === undefined || images.length === 0) return []
+  if (renderer !== undefined) return renderer(images, width)
+  return renderImageFallback(images, width, theme)
+}
+
+/**
  * One nested PTC row: the child card rendered two columns narrower, with a
  * muted gutter connecting it to its parent. Fold keeps the children hidden, so
  * only an expanded parent grows the tree.
@@ -358,6 +376,7 @@ function renderSubCalls(
   now: number,
   depth: number,
   band: Band,
+  images: ImageBlockRenderer | undefined,
 ): string[] {
   if (subCalls === undefined || subCalls.length === 0 || depth >= MAX_SUB_CALL_DEPTH) return []
   const childWidth = Math.max(1, width - 2)
@@ -366,8 +385,10 @@ function renderSubCalls(
   const gutter = band(` ${theme.muted('│')}`)
   const rows: string[] = []
   for (const child of subCalls) {
-    for (const row of renderToolCard(child, childWidth, i18n, theme, now, true, depth + 1)) {
-      rows.push(`${gutter}${row}`)
+    for (const row of renderToolCard(child, childWidth, i18n, theme, now, true, depth + 1, images)) {
+      // Image rows are terminal-cell placements, not text; a gutter would both
+      // hide the private marker and shift the image off its own coordinates.
+      rows.push(isMarkedImageLine(row) ? row : `${gutter}${row}`)
     }
   }
   return rows
@@ -394,6 +415,7 @@ export function renderToolCard(
   now = Date.now(),
   expanded = false,
   depth = 0,
+  images?: ImageBlockRenderer,
 ): string[] {
   if (width <= 0) return ['']
   const contentWidth = Math.max(1, width - PADDING_X * 2)
@@ -409,9 +431,16 @@ export function renderToolCard(
 
   if (width < MIN_BAND_WIDTH) return [fit(header, width)]
 
+  const imageRows = renderImageBlocks(tool.images, width, theme, images)
+
   if (!expanded) {
     const title = bandRow(fit(header, contentWidth), width, band, bgOpen)
-    return [paddingRow, title, paddingRow]
+    return [
+      paddingRow,
+      title,
+      ...(imageRows.length === 0 ? [] : ['', ...imageRows]),
+      paddingRow,
+    ]
   }
 
   const rows: string[] = wrap(header, contentWidth)
@@ -432,13 +461,15 @@ export function renderToolCard(
 
   const body = [...callInfoRows(tool, entries, theme), ...output]
   rows.push(...body.flatMap((line) => wrap(line, contentWidth)))
-  const subCallRows = renderSubCalls(tool.subCalls, width, i18n, theme, now, depth, band)
+  const subCallRows = renderSubCalls(tool.subCalls, width, i18n, theme, now, depth, band, images)
   rows.push(...footer.flatMap((line) => wrap(line, contentWidth)))
   // Child cards keep their own status band; the two-column gutter is painted
   // with this card's band so the PTC column never shows the terminal background.
+  // Image rows stay outside the band: they occupy cells, not text columns.
   return [
     paddingRow,
     ...rows.map((row) => bandRow(row, width, band, bgOpen)),
+    ...(imageRows.length === 0 ? [] : ['', ...imageRows]),
     ...subCallRows,
     paddingRow,
   ]

@@ -8,6 +8,7 @@ import type { ContextPressureService } from './session-adapter.js'
 import type {
   AgentPresetsLike,
   AgentTeamsLike,
+  AttachmentsLike,
   LlmLike,
   PermissionPresetsLike,
   SessionProjectionCacheLike,
@@ -61,6 +62,8 @@ export interface RuntimeServices {
   /** Persisted projection cache; gives the picker zero-I/O row metadata. */
   sessionProjectionCache?: SessionProjectionCacheLike
   llm?: LlmLike
+  /** Durable attachment read capability; absent when the profile mounts no store. */
+  attachments?: AttachmentsLike
   /** Preset capability from the bundle's `preset-host` row. */
   agentPresets?: AgentPresetsLike
   /** Permission-preset service from the host layer; absent when uncomposed. */
@@ -189,6 +192,10 @@ export class DshRuntime {
 
   get llm(): LlmLike | undefined {
     return this.services.llm
+  }
+
+  get attachments(): AttachmentsLike | undefined {
+    return this.services.attachments
   }
 
   get agentPresets(): AgentPresetsLike | undefined {

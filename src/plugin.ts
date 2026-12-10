@@ -168,6 +168,9 @@ export function runtimeServices(ctx: Context, cwd: string): RuntimeServices {
     get llm(): RuntimeServices['llm'] {
       return ctx.get('llm') as RuntimeServices['llm']
     },
+    get attachments(): RuntimeServices['attachments'] {
+      return ctx.get('attachments') as RuntimeServices['attachments']
+    },
     get agentPresets(): RuntimeServices['agentPresets'] {
       return ctx.get('jingTuiAgentPresets') as RuntimeServices['agentPresets']
     },

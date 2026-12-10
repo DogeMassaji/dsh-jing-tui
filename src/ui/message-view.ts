@@ -2,6 +2,7 @@ import { Markdown, truncateToWidth, wrapTextWithAnsi } from '@earendil-works/pi-
 import type { I18n } from '../i18n/index.js'
 import type { TranscriptEntry } from '../dsh/types.js'
 import { formatDuration } from '../dsh/messages.js'
+import { renderImageFallback, type ImageBlockRenderer } from './image-render.js'
 import { sanitizeLine } from './sanitize.js'
 import type { Theme } from './theme.js'
 
@@ -44,11 +45,24 @@ export function renderUserEntry(
   width: number,
   theme: Theme,
   cache: Map<string, CachedMarkdown>,
+  images?: ImageBlockRenderer,
 ): string[] {
-  const component = markdown(cache, `u:${entry.key}`, entry.text, width, (text) =>
-    new Markdown(text, 1, 1, theme.markdown, { color: theme.text, bgColor: theme.userBg }, { renderLatex: false }),
-  )
-  return [...component.render(width)]
+  const attached = entry.images ?? []
+  const textLines =
+    entry.text.trim() === '' && attached.length > 0
+      ? []
+      : [...markdown(cache, `u:${entry.key}`, entry.text, width, (text) =>
+          new Markdown(text, 1, 1, theme.markdown, { color: theme.text, bgColor: theme.userBg }, { renderLatex: false }),
+        ).render(width)]
+  let imageLines: string[] = []
+  if (attached.length > 0) {
+    imageLines = images === undefined
+      ? renderImageFallback(attached, width, theme)
+      : [...images(attached, width)]
+  }
+  if (imageLines.length === 0) return textLines
+  if (textLines.length === 0) return imageLines
+  return [...textLines, '', ...imageLines]
 }
 
 /**

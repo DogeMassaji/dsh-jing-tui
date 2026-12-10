@@ -1,3 +1,4 @@
+import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type { ContentBlock, AssistantMessage, ToolResultMessage } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type { ToolCallView, ToolResultView } from '@deepseek-ai/dsh-tools'
@@ -40,6 +41,8 @@ export interface ToolCardData {
   callView?: ToolCallView
   resultView?: ToolResultView
   resultText?: string
+  /** Durable image blocks returned by the tool (for example `read_image`). */
+  images?: readonly ImageAttachmentRef[]
   error?: string
   /** Nested PTC dispatches, in submission order; absent until the first child. */
   subCalls?: ToolCardData[]
@@ -56,7 +59,7 @@ export interface SubCallSlot {
 }
 
 export type TranscriptEntry =
-  | { kind: 'user'; key: string; seq: number; text: string }
+  | { kind: 'user'; key: string; seq: number; text: string; images?: readonly ImageAttachmentRef[] }
   | {
       kind: 'assistant'
       key: string

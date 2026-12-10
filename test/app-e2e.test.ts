@@ -3,7 +3,14 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { stripTerminalSequences, TuiAltScreen, visibleWidth } from '@earendil-works/pi-tui'
+import {
+  resetCapabilitiesCache,
+  setCapabilities,
+  setCellDimensions,
+  stripTerminalSequences,
+  TuiAltScreen,
+  visibleWidth,
+} from '@earendil-works/pi-tui'
 import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
 import type { CommandRuntime } from '@deepseek-ai/dsh-commands'
 import type { CommandChoice } from '../src/dsh/commands.js'
@@ -2415,4 +2422,262 @@ test('workspace guards, cancelled confirmations and failures stay non-destructiv
   terminal.input('\u001b')
   await settle()
   await app.quit(0)
+})
+
+test('Ctrl+V writes a clipboard image to a temp path and submits that path', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const registry = new Registry()
+  const runtime = new DshRuntime({ agents: registry, sessionQuery: fakeQuery(), cwd: '/tmp' })
+  const directory = mkdtempSync(join(tmpdir(), 'jing-paste-'))
+  const imageBytes = new Uint8Array(readFileSync('docs/assets/Jing-logo.png'))
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+    clipboard: {
+      read: async () => ({ kind: 'image', image: { data: imageBytes, mediaType: 'image/png' } }),
+    },
+    pasteDirectory: directory,
+  })
+  try {
+    await app.start()
+    tui.renderNow(true)
+    terminal.input('\u0016')
+    for (let step = 0; step < 10; step += 1) await tick()
+    terminal.input('\r')
+    for (let step = 0; step < 10; step += 1) await tick()
+
+    const agent = registry.agent
+    assert.ok(agent !== undefined)
+    assert.equal(agent.followups.length, 1)
+    const message = agent.followups[0]
+    assert.ok(message !== undefined)
+    const text = message.content
+      .filter((block) => block.type === 'text')
+      .map((block) => block.text)
+      .join('')
+    assert.match(text, /jing-clipboard-[0-9a-f-]+\.png/u)
+    const path = text.trim()
+    assert.deepEqual(new Uint8Array(readFileSync(path)), imageBytes)
+  } finally {
+    await app.quit(0)
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+test('Ctrl+V falls back to clipboard text and reports clipboard failures', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const registry = new Registry()
+  const runtime = new DshRuntime({ agents: registry, sessionQuery: fakeQuery(), cwd: '/tmp' })
+  let fail = false
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+    clipboard: {
+      read: async () => {
+        if (fail) throw new Error('no clipboard tool')
+        return { kind: 'text', text: 'from clipboard' }
+      },
+    },
+  })
+  try {
+    await app.start()
+    tui.renderNow(true)
+    terminal.input('\u0016')
+    for (let step = 0; step < 10; step += 1) await tick()
+    terminal.input('\r')
+    for (let step = 0; step < 10; step += 1) await tick()
+    const agent = registry.agent
+    assert.ok(agent !== undefined)
+    assert.match(
+      agent.followups[0]?.content.filter((block) => block.type === 'text').map((block) => block.text).join('') ?? '',
+      /from clipboard/,
+    )
+
+    fail = true
+    terminal.input('\u0016')
+    await tick()
+    tui.renderNow(true)
+    assert.match(stripTerminalSequences(tui.getScreenLines().join('\n')), /Could not paste from the clipboard/u)
+  } finally {
+    await app.quit(0)
+  }
+})
+
+test('a read_image tool result paints a Kitty image row in the transcript', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const registry = new Registry()
+  const imageBytes = new Uint8Array(readFileSync('docs/assets/Jing-logo.png'))
+  const imageRef = {
+    attachmentId: 'attachment-image',
+    mediaType: 'image/png' as const,
+    bytes: imageBytes.length,
+    width: 16,
+    height: 16,
+    name: 'Jing-logo.png',
+  }
+  const runtime = new DshRuntime({
+    agents: registry,
+    sessionQuery: fakeQuery(),
+    cwd: '/tmp',
+    attachments: {
+      readImage: async (ref) => ({ ref, data: imageBytes }),
+    },
+  })
+  setCellDimensions({ widthPx: 9, heightPx: 18 })
+  setCapabilities({ images: 'kitty', trueColor: true, hyperlinks: true })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+  })
+  try {
+    await app.start()
+    const agent = await startLive(terminal, registry)
+    agent.emitSession(toolCall('call-image', 'read_image', '{"file_path":"/tmp/a.png"}'))
+    agent.emitSession(toolResult('call-image', 'Read image file [image/png]', {
+      images: [{ type: 'image', attachment: imageRef }],
+    }))
+    for (let step = 0; step < 10; step += 1) await tick()
+    tui.renderNow(true)
+    assert.match(terminal.output, /\u001b_G/u)
+  } finally {
+    await app.quit(0)
+    resetCapabilitiesCache()
+  }
+})
+
+test('Ctrl+V attaches an image to the next message instead of inserting a path', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const registry = new Registry()
+  const imageBytes = new Uint8Array(readFileSync('docs/assets/Jing-logo.png'))
+  const runtime = new DshRuntime({
+    agents: registry,
+    sessionQuery: fakeQuery(),
+    cwd: '/tmp',
+    attachments: {
+      readImage: async (ref) => ({ ref, data: imageBytes }),
+      admitPromptContent: async (parts) => parts.map((part, index) => {
+        if (part.type !== 'image') return part
+        return {
+          type: 'image' as const,
+          attachment: {
+            attachmentId: `image-${index}`,
+            mediaType: part.mediaType,
+            bytes: imageBytes.length,
+            width: 16,
+            height: 16,
+            ...(part.name === undefined ? {} : { name: part.name }),
+          },
+        }
+      }),
+    },
+  })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+    clipboard: {
+      read: async () => ({ kind: 'image', image: { data: imageBytes, mediaType: 'image/png' } }),
+    },
+  })
+  try {
+    await app.start()
+    tui.renderNow(true)
+    terminal.input('\u0016')
+    for (let step = 0; step < 10; step += 1) await tick()
+    tui.renderNow(true)
+    assert.match(stripTerminalSequences(tui.getScreenLines().join('\n')), /🖼 1 image/u)
+
+    terminal.input('\r')
+    for (let step = 0; step < 10; step += 1) await tick()
+    const agent = registry.agent
+    assert.ok(agent !== undefined)
+    const message = agent.followups[0]
+    assert.ok(message !== undefined)
+    assert.equal(message.content[0]?.type, 'image')
+    if (message.content[0]?.type === 'image') {
+      assert.equal(message.content[0].attachment.name, 'image-1.png')
+      assert.equal(message.content[0].attachment.mediaType, 'image/png')
+    }
+    tui.renderNow(true)
+    assert.doesNotMatch(stripTerminalSequences(tui.getScreenLines().join('\n')), /🖼 1 image/u)
+  } finally {
+    await app.quit(0)
+  }
+})
+
+test('Backspace on an empty prompt removes the last pending image', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const registry = new Registry()
+  const imageBytes = new Uint8Array(readFileSync('docs/assets/Jing-logo.png'))
+  const runtime = new DshRuntime({
+    agents: registry,
+    sessionQuery: fakeQuery(),
+    cwd: '/tmp',
+    attachments: {
+      readImage: async (ref) => ({ ref, data: imageBytes }),
+      admitPromptContent: async (parts) => parts,
+    },
+  })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+    clipboard: {
+      read: async () => ({ kind: 'image', image: { data: imageBytes, mediaType: 'image/png' } }),
+    },
+  })
+  try {
+    await app.start()
+    tui.renderNow(true)
+    terminal.input('\u0016')
+    for (let step = 0; step < 10; step += 1) await tick()
+    tui.renderNow(true)
+    assert.match(stripTerminalSequences(tui.getScreenLines().join('\n')), /🖼 1 image/u)
+
+    terminal.input('\u007f')
+    for (let step = 0; step < 3; step += 1) await tick()
+    tui.renderNow(true)
+    assert.doesNotMatch(stripTerminalSequences(tui.getScreenLines().join('\n')), /🖼 1 image/u)
+
+    terminal.input('\r')
+    for (let step = 0; step < 3; step += 1) await tick()
+    assert.equal(registry.agent, undefined)
+
+    for (let paste = 0; paste < 5; paste += 1) {
+      terminal.input('\u0016')
+      for (let step = 0; step < 6; step += 1) await tick()
+    }
+    tui.renderNow(true)
+    assert.match(stripTerminalSequences(tui.getScreenLines().join('\n')), /At most 4 images/u)
+  } finally {
+    await app.quit(0)
+  }
 })

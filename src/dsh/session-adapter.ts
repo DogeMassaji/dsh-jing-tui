@@ -1,8 +1,18 @@
 import { randomUUID } from 'node:crypto'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import type { MessageId, UserMessage } from '@deepseek-ai/dsh-llm'
+import { isAttachmentError } from '@deepseek-ai/dsh-attachment'
+import type { ContentBlock, MessageId, UserMessage } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type { SessionQueryEngine, SessionObservation } from '@deepseek-ai/dsh-session-query'
+import {
+  admittedContent,
+  buildPromptParts,
+  ImageAttachmentsUnavailableError,
+  ImageRejectedError,
+  ImageUnsupportedError,
+  type OutgoingImage,
+} from './image-attachments.js'
+import type { AttachmentsLike, LlmLike } from './services.js'
 import { applySessionEvent, applySessionEvents, emptyTranscriptState } from './transcript-fold.js'
 import { createToolResolvers, type ToolRegistryLike } from './tool-presenters.js'
 import {
@@ -57,6 +67,10 @@ export interface SessionAdapterOptions {
   tokenMeter?: ContextPressureService
   interactions?: SessionInteractions
   defaultModel?: string
+  /** Live durable-image admission; DSH services can finish init after the adapter starts. */
+  attachments?: () => AttachmentsLike | undefined
+  /** Live model catalog used to reject images before the route does. */
+  llm?: () => LlmLike | undefined
   clock?: () => number
   /** Events folded before yielding a frame during hydration. */
   loadChunkSize?: number
@@ -90,6 +104,8 @@ export class SessionAdapter {
   private interactions?: SessionInteractions
   private readonly loadChunkSize: number
   private readonly yieldToLoop: () => Promise<void>
+  /** Serializes text/image submissions so an async admission cannot reorder turns. */
+  private sendChain: Promise<void> = Promise.resolve()
 
   constructor(options: SessionAdapterOptions) {
     this.options = options
@@ -194,10 +210,66 @@ export class SessionAdapter {
     this.emit()
   }
 
-  send(text: string): void {
-    const message = createUserMessage(text)
+  /**
+   * Submit one turn. Text-only messages take the fast path; images are admitted
+   * through `ctx.attachments` before the durable UserMessage is created. All
+   * submissions share one chain so a slow image admission cannot overtake a
+   * later text message.
+   */
+  send(text: string, images: readonly OutgoingImage[] = []): Promise<void> {
+    const run = this.sendChain.then(() => this.sendNow(text, images))
+    this.sendChain = run.catch(() => {})
+    return run
+  }
+
+  private async sendNow(text: string, images: readonly OutgoingImage[]): Promise<void> {
+    if (this.stopped) throw new Error('session is closed')
+    if (text === '' && images.length === 0) throw new Error('empty message')
+    if (images.length === 0) {
+      this.deliver(createUserMessage([{ type: 'text', text }]))
+      return
+    }
+
+    await this.assertImageSupport(images)
+    const attachments = this.options.attachments?.()
+    if (attachments === undefined) throw new ImageAttachmentsUnavailableError()
+    let admitted
+    try {
+      admitted = await attachments.admitPromptContent(buildPromptParts(text, images))
+    } catch (error) {
+      if (isAttachmentError(error)) throw new ImageRejectedError(error.message)
+      throw error
+    }
+    this.deliver(createUserMessage(admittedContent(admitted)))
+  }
+
+  private deliver(message: UserMessage): void {
+    if (this.stopped) throw new Error('session is closed')
     if (this.agent.status === 'running') this.agent.steer(message)
     else this.agent.followup(message)
+  }
+
+  private async assertImageSupport(images: readonly OutgoingImage[]): Promise<void> {
+    if (images.length === 0) return
+    const llm = this.options.llm?.()
+    if (llm === undefined) return
+    let selection: { provider?: string; model?: string } | undefined
+    try {
+      selection = this.agent.model.current()
+    } catch {
+      return
+    }
+    if (selection?.provider === undefined || selection.model === undefined) return
+    try {
+      const info = await llm.resolveModelInfo(selection.provider, selection.model)
+      if (info.inputModalities !== undefined && !info.inputModalities.includes('image')) {
+        throw new ImageUnsupportedError(selection.model)
+      }
+    } catch (error) {
+      if (error instanceof ImageUnsupportedError) throw error
+      // A catalog failure must not block a route that may still accept images;
+      // the provider's own request error remains the final authority.
+    }
   }
 
   cancel(): void {
@@ -402,11 +474,11 @@ export class SessionAdapter {
   }
 }
 
-function createUserMessage(text: string): UserMessage {
+function createUserMessage(content: readonly ContentBlock[]): UserMessage {
   return {
     id: `msg-${randomUUID()}` as MessageId,
     role: 'user',
-    content: [{ type: 'text', text }],
+    content: [...content],
     source: { kind: 'user' },
   }
 }

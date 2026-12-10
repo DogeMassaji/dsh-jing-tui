@@ -54,7 +54,13 @@ export function toolCall(callId: string, name: string, args: string): SessionEve
 export function toolResult(
   callId: string,
   text: string,
-  options: { isError?: boolean; code?: string; reason?: string; meta?: unknown } = {},
+  options: {
+    isError?: boolean
+    code?: string
+    reason?: string
+    meta?: unknown
+    images?: readonly unknown[]
+  } = {},
 ): SessionEvent {
   return event('tool/result', {
     turn: 1,
@@ -63,7 +69,7 @@ export function toolResult(
       id: `tool-${nextSeq}`,
       role: 'tool',
       toolCallId: callId,
-      content: [{ type: 'text', text }],
+      content: [{ type: 'text', text }, ...(options.images ?? [])],
       source: { kind: 'tool' },
       isError: options.isError === true,
     },

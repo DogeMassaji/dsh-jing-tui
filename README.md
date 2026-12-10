@@ -97,6 +97,7 @@ fullscreen 期间宿主写入 stderr 的日志会改道到 `$DSH_HOME/logs/dsh-j
 |---|---|
 | `Enter` | 发送 |
 | `Ctrl+J` | 换行 |
+| `Ctrl+V` | 读取系统剪贴板：图片进入待发送附件，文件路径 / 文本插入编辑器 |
 | `↑` / `↓` | 历史 / 模态内选择 |
 | `Ctrl+T` | 展开 / 折叠 thinking（同时写入设置） |
 | `Ctrl+O` | 展开 / 折叠工具输出（同时写入设置） |
@@ -105,6 +106,10 @@ fullscreen 期间宿主写入 stderr 的日志会改道到 `$DSH_HOME/logs/dsh-j
 | `Esc` | 关闭模态 |
 | `PgUp` / `PgDn` | 滚动 transcript |
 | `Alt+H` | `@` 补全时切换隐藏 / ignored 文件 |
+
+`Ctrl+V` 把剪贴板图片放进 editor 上方的待发送附件条（最多 4 张）；Enter 时经 `ctx.attachments` 准入，作为 `ImageBlock` 直接随用户消息发送，模型不需要再调用 `read_image`。图片在支持 Kitty graphics 的终端（Ghostty、Kitty、WezTerm 等）内联显示，用户消息和工具结果都适用。`pi-tui` 在全屏模式下会主动关闭 iTerm2 图片，iTerm2、tmux、screen 与不支持内联图的终端回退为 `[Image: …]` 文本。
+
+如果当前 profile 没有挂载 attachment store，粘贴图片会回退到 pi 的临时路径方案：写入 `os.tmpdir()/jing-clipboard-*.png` 并插入路径，由模型调用 `read_image`。
 
 `/bg` 的 workspace 标签里另有一组键：`←` / `→` 切换工作区栏与会话栏，`↑` / `↓` 移动，`Enter` 进入会话栏或打开会话，`Ctrl+N` 在选中工作区新建会话，`Ctrl+R` 重命名工作区（会话栏里只对当前会话生效），`Ctrl+D` 归档 / 取消归档会话，`Ctrl+P` 置顶 / 取消置顶，`Alt+N` 登记新工作区，`Alt+W` 移除工作区登记，`Alt+A` 显示 / 隐藏归档会话，`Tab` / `Shift+Tab` 仍切换 `workspace` / `tasks` / `subagents` 标签。
 

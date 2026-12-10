@@ -1,12 +1,18 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { SessionAdapter } from '../src/dsh/session-adapter.js'
+import { SessionAdapter, type SessionAdapterOptions } from '../src/dsh/session-adapter.js'
 import { FakeAgent, FakeSessionQuery } from './fake-dsh.js'
 import { resetFixtureSeq, userMessage } from './fixtures/events.js'
 
-function createAdapter(agent: FakeAgent, query?: FakeSessionQuery, interactions?: { close(): void }) {
+function createAdapter(
+  agent: FakeAgent,
+  query?: FakeSessionQuery,
+  interactions?: { close(): void },
+  extra: Partial<SessionAdapterOptions> = {},
+) {
   const calls = { states: 0, drafts: 0, statuses: 0 }
   const adapter = new SessionAdapter({
+    ...extra,
     agent: agent.asAgent(),
     ...(query === undefined ? {} : { sessionQuery: query.asQuery() }),
     ...(interactions === undefined ? {} : { interactions }),
@@ -139,9 +145,9 @@ test('sends followup when idle and steer when running', async () => {
   await loading
 
   agent.status = 'idle'
-  adapter.send('first')
+  await adapter.send('first')
   agent.status = 'running'
-  adapter.send('second')
+  await adapter.send('second')
   assert.equal(agent.followups.length, 1)
   assert.equal(agent.steers.length, 1)
   assert.equal(agent.followups[0]?.content[0]?.type, 'text')
@@ -272,4 +278,108 @@ test('one malformed event is reported and skipped without poisoning the transcri
     assert.equal(adapter.state.entries[1].messageKey, 'notice.badEvent')
   }
   assert.equal(adapter.state.entries[2]?.kind, 'user')
+})
+
+function imageLLM(inputModalities: readonly string[] = ['text', 'image']) {
+  return {
+    listProviders: () => [],
+    listModels: async () => [],
+    resolveModelInfo: async () => ({
+      provider: 'fake',
+      id: 'fake-model',
+      name: 'Fake',
+      inputModalities,
+    }),
+  }
+}
+
+test('admits images and builds an image UserMessage', async () => {
+  const agent = new FakeAgent()
+  const query = new FakeSessionQuery()
+  const admitted: unknown[] = []
+  const attachments = {
+    readImage: async (ref: { attachmentId: string }) => ({ ref, data: new Uint8Array([1]) }),
+    admitPromptContent: async (parts: readonly unknown[]) => {
+      admitted.push(...parts)
+      return parts.map((part, index) => {
+        const value = part as { type: string; mediaType?: string; name?: string }
+        return value.type === 'image'
+          ? {
+              type: 'image',
+              attachment: {
+                attachmentId: `a-${index}`,
+                mediaType: value.mediaType,
+                bytes: 3,
+                width: 1,
+                height: 1,
+                name: value.name,
+              },
+            }
+          : part
+      })
+    },
+  }
+  const { adapter } = createAdapter(agent, query, undefined, { attachments: () => attachments, llm: () => imageLLM() })
+  const loading = adapter.load()
+  query.pending.get('session-test')?.([])
+  await loading
+
+  await adapter.send('look', [{
+    data: new Uint8Array([1, 2, 3]),
+    mediaType: 'image/png',
+    name: 'a.png',
+  }])
+  assert.equal(admitted.length, 2)
+  assert.deepEqual((admitted[0] as { type: string }).type, 'text')
+  assert.deepEqual((admitted[1] as { type: string; mediaType: string }).type, 'image')
+  assert.deepEqual((admitted[1] as { data: string }).data, 'AQID')
+  const content = agent.followups[0]?.content ?? []
+  assert.equal(content[0]?.type, 'text')
+  assert.equal(content[1]?.type, 'image')
+  if (content[1]?.type === 'image') {
+    assert.equal(content[1].attachment.mediaType, 'image/png')
+    assert.equal(content[1].attachment.name, 'a.png')
+  }
+})
+
+test('rejects images for a text-only model or a profile without attachments', async () => {
+  const agent = new FakeAgent()
+  const query = new FakeSessionQuery()
+  const image = { data: new Uint8Array([1]), mediaType: 'image/png' as const }
+  const { adapter } = createAdapter(agent, query, undefined, { llm: () => imageLLM(["text"]) })
+  const loading = adapter.load()
+  query.pending.get('session-test')?.([])
+  await loading
+  await assert.rejects(() => adapter.send('look', [image]), /does not support image input/u)
+  assert.equal(agent.followups.length, 0)
+
+  const { adapter: noStore } = createAdapter(agent, query, undefined, { llm: () => imageLLM() })
+  await assert.rejects(() => noStore.send('look', [image]), /attachments are unavailable/u)
+  assert.equal(agent.followups.length, 0)
+})
+
+test('keeps image submissions in order when admission is slow', async () => {
+  const agent = new FakeAgent()
+  const query = new FakeSessionQuery()
+  let release: (() => void) | undefined
+  const gate = new Promise<void>((resolve) => { release = resolve })
+  const attachments = {
+    readImage: async (ref: { attachmentId: string }) => ({ ref, data: new Uint8Array([1]) }),
+    admitPromptContent: async (parts: readonly unknown[]) => {
+      await gate
+      return parts
+    },
+  }
+  const { adapter } = createAdapter(agent, query, undefined, { attachments: () => attachments, llm: () => imageLLM() })
+  const loading = adapter.load()
+  query.pending.get('session-test')?.([])
+  await loading
+
+  const first = adapter.send('', [{ data: new Uint8Array([1]), mediaType: 'image/png' }])
+  const second = adapter.send('text')
+  release?.()
+  await Promise.all([first, second])
+  assert.equal(agent.followups.length, 2)
+  assert.equal(agent.followups[0]?.content[0]?.type, 'image')
+  assert.equal(agent.followups[1]?.content[0]?.type, 'text')
 })

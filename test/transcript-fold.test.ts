@@ -68,6 +68,32 @@ test('folds tool call and result, and is idempotent by seq', () => {
   }
 })
 
+test('keeps durable image blocks returned by a tool', () => {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, toolCall('call-image', 'read_image', '{"file_path":"/tmp/a.png"}'))
+  state = applySessionEvent(state, toolResult('call-image', 'Read image file [image/png]', {
+    images: [{
+      type: 'image',
+      attachment: {
+        attachmentId: 'attachment-1',
+        mediaType: 'image/png',
+        bytes: 128,
+        width: 16,
+        height: 16,
+        name: 'a.png',
+      },
+    }],
+  }))
+  const entry = state.entries[0]
+  assert.equal(entry.kind, 'tool')
+  if (entry.kind === 'tool') {
+    assert.equal(entry.tool.images?.length, 1)
+    assert.equal(entry.tool.images?.[0]?.attachmentId, 'attachment-1')
+    assert.equal(entry.tool.resultText, 'Read image file [image/png]')
+  }
+})
+
 test('classifies rejected and aborted tool results', () => {
   resetFixtureSeq()
   let state = emptyTranscriptState()
@@ -417,4 +443,33 @@ test('appends UI-owned rows pushed after the newest event and keeps their order'
   ]
   assert.deepEqual(mergeLocalEntries(state.entries, locals).map(label), ['user:only', 'notice:one', 'notice:two'])
   assert.deepEqual(mergeLocalEntries(state.entries, []).map(label), ['user:only'])
+})
+
+test('keeps user image blocks, including an image-only message', () => {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, event('user/message', {
+    id: 'user-image',
+    role: 'user',
+    content: [{
+      type: 'image',
+      attachment: {
+        attachmentId: 'attachment-user',
+        mediaType: 'image/png',
+        bytes: 128,
+        width: 16,
+        height: 16,
+        name: 'a.png',
+      },
+    }],
+    source: { kind: 'user' },
+  }))
+  assert.equal(state.entries.length, 1)
+  const entry = state.entries[0]
+  assert.equal(entry.kind, 'user')
+  if (entry.kind === 'user') {
+    assert.equal(entry.text, '')
+    assert.equal(entry.images?.length, 1)
+    assert.equal(entry.images?.[0]?.attachmentId, 'attachment-user')
+  }
 })
