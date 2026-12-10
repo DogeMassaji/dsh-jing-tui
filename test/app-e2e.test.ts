@@ -2693,3 +2693,90 @@ test('Backspace on an empty prompt removes the last pending image', async () => 
     await app.quit(0)
   }
 })
+
+test('Ctrl+E toggles the latest settled step group only on an empty editor', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const registry = new Registry()
+  const runtime = new DshRuntime({ agents: registry, sessionQuery: fakeQuery(), cwd: '/tmp/project' })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+  })
+  const screen = (): string => stripTerminalSequences(tui.getScreenLines().join('\n'))
+
+  await app.start()
+  const agent = await startLive(terminal, registry)
+  agent.emitSession(userMessage('run tests'))
+  agent.emitSession(turnStart(1_000))
+  agent.emitSession(toolCall('call-e', 'bash', '{"command":"npm test"}'))
+  agent.emitSession(toolResult('call-e', 'ok'))
+  agent.emitSession(turnEnd('completed', 3_000))
+  tui.renderNow(true)
+  assert.match(screen(), /Show steps \(1\) · Ctrl\+E/u)
+  assert.doesNotMatch(screen(), /npm test/u)
+
+  terminal.input('\u0005')
+  tui.renderNow(true)
+  assert.match(screen(), /Hide steps \(1\) · Ctrl\+E/u)
+  assert.match(screen(), /npm test/u)
+
+  terminal.input('\u0005')
+  tui.renderNow(true)
+  assert.match(screen(), /Show steps \(1\)/u)
+
+  terminal.input('typing')
+  terminal.input('\u0005')
+  tui.renderNow(true)
+  assert.match(screen(), /Show steps \(1\)/u, 'Ctrl+E keeps end-of-line while the editor has text')
+  await app.quit(0)
+})
+
+test('/settings steps view applies to the live transcript', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const registry = new Registry()
+  const runtime = new DshRuntime({ agents: registry, sessionQuery: fakeQuery(), cwd: '/tmp/project' })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+  })
+  const screen = (): string => stripTerminalSequences(tui.getScreenLines().join('\n'))
+
+  await app.start()
+  const agent = await startLive(terminal, registry)
+  agent.emitSession(userMessage('run tests'))
+  agent.emitSession(turnStart(1_000))
+  agent.emitSession(toolCall('call-s', 'bash', '{"command":"npm test"}'))
+  agent.emitSession(toolResult('call-s', 'ok'))
+  agent.emitSession(turnEnd('completed', 3_000))
+  tui.renderNow(true)
+  assert.match(screen(), /Show steps \(1\)/u)
+
+  terminal.input('/settings')
+  terminal.input('\r')
+  await tick()
+  tui.renderNow(true)
+  assert.match(screen(), /❯ steps view +after turn/u)
+  terminal.input('\u001b[C')
+  terminal.input('\u001b[C')
+  await tick()
+  tui.renderNow(true)
+  assert.match(screen(), /steps view +always show/u)
+  terminal.input('\u001b')
+  await tick()
+  tui.renderNow(true)
+  assert.match(screen(), /npm test/u)
+  assert.doesNotMatch(screen(), /Show steps/u)
+  await app.quit(0)
+})

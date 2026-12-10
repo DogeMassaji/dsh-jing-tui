@@ -28,6 +28,7 @@ import { skillCatalogForAgent } from '../dsh/skill-catalog.js'
 import { DshRuntime } from '../dsh/runtime.js'
 import { SessionAdapter } from '../dsh/session-adapter.js'
 import type { StreamDraft } from '../dsh/stream-draft.js'
+import type { StepsViewSetting } from '../dsh/defaults.js'
 import type { StatusSnapshot } from '../dsh/status-projector.js'
 import type { TranscriptEntry, TranscriptState } from '../dsh/types.js'
 import { workspaceLabel, SessionBrowser, type SessionRow } from '../dsh/session-browser.js'
@@ -161,6 +162,7 @@ export class App {
   private beginPromise: Promise<void> | undefined
   private startupHintTimer: NodeJS.Timeout | undefined
   private lastTitle: string | undefined
+  private stepsView: StepsViewSetting = 'afterTurn'
 
   constructor(options: AppOptions) {
     this.options = options
@@ -182,6 +184,8 @@ export class App {
     this.imageRenderer = createImageBlockRenderer(this.imageCache, this.theme)
     this.transcriptView = new TranscriptView(this.i18n, this.theme, this.clock, this.imageRenderer)
     const persistedSettings = this.options.runtime.defaults?.settings()
+    this.stepsView = persistedSettings?.stepsView ?? 'afterTurn'
+    this.transcriptView.setStepsView(this.stepsView)
     this.transcriptView.setThinkingExpanded(persistedSettings?.thinkingView === 'expand')
     this.transcriptView.setToolsExpanded(persistedSettings?.toolsView === 'expand')
     if (options.banner !== undefined) this.transcriptView.setBanner(options.banner)
@@ -752,6 +756,15 @@ export class App {
       this.pushNotice('info', hidden ? 'completion.file.hiddenOn' : 'completion.file.hiddenOff')
       this.tui.requestRender()
       return { consume: true }
+    }
+    if (matchesKey(data, 'ctrl+e')) {
+      // Keep pi-tui's editor end-of-line when the prompt owns text.
+      if (this.editor.text !== '') return undefined
+      if (this.transcriptView.toggleLatestSteps()) {
+        this.tui.requestRender()
+        return { consume: true }
+      }
+      return undefined
     }
     if (matchesKey(data, 'ctrl+t')) {
       const expanded = !this.transcriptView.isThinkingExpanded
@@ -1607,7 +1620,7 @@ export class App {
     return selected === 'confirm'
   }
 
-  /** `/settings`: two persisted view toggles, applied and saved on change. */
+  /** `/settings`: persisted view settings, applied and saved on change. */
   private showSettings(): void {
     const defaults = this.options.runtime.defaults
     let entry: ActiveDockModal | undefined
@@ -1616,6 +1629,7 @@ export class App {
     }
     const modal = new SettingsModal({
       values: {
+        stepsView: this.stepsView,
         thinkingView: this.transcriptView.isThinkingExpanded ? 'expand' : 'fold',
         toolsView: this.transcriptView.isToolsExpanded ? 'expand' : 'fold',
       },
@@ -1623,6 +1637,10 @@ export class App {
       theme: this.theme,
       maxRows: () => this.modalMaxRows(),
       onChange: (next) => {
+        if (next.stepsView !== undefined) {
+          this.stepsView = next.stepsView
+          this.transcriptView.setStepsView(next.stepsView)
+        }
         if (next.thinkingView !== undefined) {
           this.transcriptView.setThinkingExpanded(next.thinkingView === 'expand')
         }

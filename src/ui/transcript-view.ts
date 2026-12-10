@@ -1,27 +1,49 @@
 import type { Component } from '@earendil-works/pi-tui'
+import type { StepsViewSetting } from '../dsh/defaults.js'
 import type { I18n } from '../i18n/index.js'
 import type { StreamDraft } from '../dsh/stream-draft.js'
 import { hasVisibleDraft } from '../dsh/stream-draft.js'
 import type { TranscriptEntry, TranscriptState } from '../dsh/types.js'
-import { renderAssistantBlock, renderNoticeEntry, renderTurnEntry, renderUserEntry, type CachedMarkdown } from './message-view.js'
+import {
+  renderAssistantBlockDetailed,
+  renderNoticeEntry,
+  renderStepSummary,
+  renderTurnDivider,
+  renderTurnEntry,
+  renderUserEntry,
+  type CachedMarkdown,
+} from './message-view.js'
 import type { ImageBlockRenderer } from './image-render.js'
-import { renderToolCard } from './tool-card-view.js'
+import { SPINNER_FRAMES, renderToolCard } from './tool-card-view.js'
 import { sanitizeLines } from './sanitize.js'
 import { renderStartupBanner, type StartupBannerData } from './startup-banner.js'
+import { buildStepPlan, type StepPlan } from './step-view.js'
 import type { Theme } from './theme.js'
 
 interface CachedBlock {
   width: number
   thinking: boolean
   tools: boolean
-  /** Coarse time bucket for running tool cards, whose duration keeps ticking. */
+  /** Coarse time bucket for running tool cards / streaming thinking. */
   bucket: number
   lines: readonly string[]
+  thinkingOffset?: number
+  textOffset?: number
 }
 
 interface RenderedBlock {
   source: TranscriptEntry | 'draft'
   lines: readonly string[]
+  /** Line index in `flat` where this block starts (includes its turn divider). */
+  start: number
+  thinkingOffset?: number
+  textOffset?: number
+}
+
+/** A tree jump target: one entry, optionally the thinking/text part of it. */
+export interface TranscriptTarget {
+  entryKey: string
+  part?: 'thinking' | 'text'
 }
 
 /** Render counters used by the performance tests. */
@@ -32,20 +54,26 @@ export interface TranscriptRenderStats {
 }
 
 const DRAFT_SOURCE = 'draft' as const
+const TIME_BUCKET_MS = 80
+const MAX_MARKDOWN_CACHE = 512
+const EMPTY_PLAN: StepPlan = {
+  hiddenTools: new Set(),
+  hiddenThinking: new Set(),
+  summaries: new Map(),
+  signature: 'empty',
+}
 
 /**
  * A user message is the only band that provides its own gap: its padded band
  * already separates it from the block above, so it gets no blank row of its own.
- * Tool cards also pad, but two cards would then touch with only their coloured
- * padding rows between them and read as one block, so they keep the separator.
+ * A block that starts a turn gets an explicit divider and therefore keeps the
+ * normal separator.
  */
-function noSeparatorBefore(source: TranscriptEntry | typeof DRAFT_SOURCE): boolean {
+function noSeparatorBefore(source: TranscriptEntry | typeof DRAFT_SOURCE, hasDivider: boolean): boolean {
   // A text-only user message is a band with its own padding. An image-only
   // message has no band, so it keeps the normal separator.
-  return source !== DRAFT_SOURCE && source.kind === 'user' && (source.images?.length ?? 0) === 0
+  return !hasDivider && source !== DRAFT_SOURCE && source.kind === 'user' && (source.images?.length ?? 0) === 0
 }
-const TIME_BUCKET_MS = 1_000
-const MAX_MARKDOWN_CACHE = 512
 
 function sameBanner(a: StartupBannerData | undefined, b: StartupBannerData | undefined): boolean {
   if (a === b) return true
@@ -61,12 +89,25 @@ function sameBanner(a: StartupBannerData | undefined, b: StartupBannerData | und
  * unchanged entries and only rebuild the tail (or the one changed card). The
  * flat line buffer is truncated at the first changed block, so a streaming
  * append costs one block instead of the whole transcript.
+ *
+ * Step visibility is a pure plan (`buildStepPlan`): when its signature changes,
+ * the block cache is dropped because a settled turn can hide previously visible
+ * tool/thinking blocks.
  */
 export class TranscriptView implements Component {
   private state: TranscriptState | undefined
   private draft: StreamDraft | undefined
   private thinkingExpanded = false
   private toolsExpanded = false
+  private stepsView: StepsViewSetting = 'afterTurn'
+  private readonly revealedTurns = new Set<number>()
+  private readonly revealedTools = new Set<string>()
+  private readonly revealedThinking = new Set<string>()
+  private planCache:
+    | { state: TranscriptState | undefined; stepsView: StepsViewSetting; revealKey: string; plan: StepPlan }
+    | undefined
+  private planSignature = ''
+  private firstEntryTurn = new Map<string, number>()
   private startupBanner: StartupBannerData | undefined
   private bannerCache: { width: number; lines: readonly string[] } | undefined
   private readonly markdownCache = new Map<string, CachedMarkdown>()
@@ -83,6 +124,7 @@ export class TranscriptView implements Component {
   private sourcesEntries: readonly TranscriptEntry[] | undefined
   private sourcesHasDraft = false
   private stats: TranscriptRenderStats = { blocks: 0, renderedBlocks: 0, reusedBlocks: 0 }
+  private draftCacheKey = ''
 
   constructor(
     private readonly i18n: I18n,
@@ -112,6 +154,7 @@ export class TranscriptView implements Component {
   setThinkingExpanded(expanded: boolean): void {
     if (this.thinkingExpanded === expanded) return
     this.thinkingExpanded = expanded
+    this.revealedThinking.clear()
     this.invalidate()
   }
 
@@ -122,11 +165,64 @@ export class TranscriptView implements Component {
   setToolsExpanded(expanded: boolean): void {
     if (this.toolsExpanded === expanded) return
     this.toolsExpanded = expanded
+    this.revealedTools.clear()
     this.invalidate()
   }
 
   get isToolsExpanded(): boolean {
     return this.toolsExpanded
+  }
+
+  setStepsView(view: StepsViewSetting): void {
+    if (this.stepsView === view) return
+    this.stepsView = view
+    this.revealedTurns.clear()
+    this.planCache = undefined
+    this.invalidate()
+  }
+
+  get currentStepsView(): StepsViewSetting {
+    return this.stepsView
+  }
+
+  /** Toggle the newest settled turn that has at least one step. */
+  toggleLatestSteps(): boolean {
+    const plan = this.stepPlan()
+    const latest = [...plan.summaries.values()].find((summary) => summary.latest)
+    if (latest === undefined) return false
+    if (this.revealedTurns.has(latest.turn)) this.revealedTurns.delete(latest.turn)
+    else this.revealedTurns.add(latest.turn)
+    this.planCache = undefined
+    this.invalidate()
+    return true
+  }
+
+  /**
+   * Reveal one target without changing persisted view settings. A tool or
+   * thinking step also opens its turn's step group; the caller still needs to
+   * render and ask for `lineOf`.
+   */
+  reveal(target: TranscriptTarget): boolean {
+    const entry = this.state?.entries.find((candidate) => candidate.key === target.entryKey)
+    if (entry === undefined) return false
+    if (target.part === 'thinking') this.revealedThinking.add(entry.key)
+    if (entry.kind === 'tool') this.revealedTools.add(entry.key)
+    const turn = this.state?.turnIndexByKey.get(entry.key)
+    if (turn !== undefined) this.revealedTurns.add(turn)
+    this.planCache = undefined
+    this.invalidate()
+    return true
+  }
+
+  /** Resolve a target to a 0-based line in the last rendered flat buffer. */
+  lineOf(target: TranscriptTarget): number | undefined {
+    const block = this.blocks.find(
+      (candidate) => candidate.source !== DRAFT_SOURCE && candidate.source.key === target.entryKey,
+    )
+    if (block === undefined) return undefined
+    if (target.part === 'thinking' && block.thinkingOffset !== undefined) return block.start + block.thinkingOffset
+    if (target.part === 'text' && block.textOffset !== undefined) return block.start + block.textOffset
+    return block.start
   }
 
   get renderStats(): TranscriptRenderStats {
@@ -143,11 +239,22 @@ export class TranscriptView implements Component {
 
   reset(): void {
     this.markdownCache.clear()
+    this.revealedTurns.clear()
+    this.revealedTools.clear()
+    this.revealedThinking.clear()
+    this.planCache = undefined
+    this.planSignature = ''
+    this.firstEntryTurn.clear()
     this.invalidate()
   }
 
   render(width: number): readonly string[] {
     if (width <= 0) return ['']
+    const plan = this.stepPlan()
+    if (plan.signature !== this.planSignature) {
+      this.planSignature = plan.signature
+      this.invalidate()
+    }
     if (
       width !== this.layoutWidth ||
       this.thinkingExpanded !== this.layoutThinking ||
@@ -167,11 +274,13 @@ export class TranscriptView implements Component {
       this.sources = hasDraft ? [...entries, DRAFT_SOURCE] : entries
       this.sourcesEntries = entries
       this.sourcesHasDraft = hasDraft
+      this.rebuildFirstEntryTurns()
     }
     const sources = this.sources
 
     const now = this.now()
     const bucket = Math.floor(now / TIME_BUCKET_MS)
+    const frame = SPINNER_FRAMES[bucket % SPINNER_FRAMES.length] ?? SPINNER_FRAMES[0]
     // An empty transcript is still a complete frame: seed it with the banner
     // and return. The append path below only runs once an entry exists, so the
     // banner has exactly one writer per path.
@@ -201,12 +310,13 @@ export class TranscriptView implements Component {
       const running = this.blocks.findIndex(
         (block) => block.source !== DRAFT_SOURCE && block.source.kind === 'tool' && block.source.tool.status === 'running',
       )
-      if (running < 0) {
+      const draftAnimating = this.draftThinkingRunning()
+      if (running < 0 && !draftAnimating) {
         this.lastBucket = bucket
         this.stats = { blocks: sources.length, renderedBlocks: 0, reusedBlocks: sources.length }
         return this.flat
       }
-      first = running
+      first = running >= 0 ? running : sources.length - 1
     }
     this.lastBucket = bucket
 
@@ -221,14 +331,17 @@ export class TranscriptView implements Component {
     let renderedBlocks = 0
     for (let index = first; index < sources.length; index += 1) {
       const source = sources[index]
-      const lines =
+      const block =
         source === DRAFT_SOURCE
-          ? this.renderDraft(width, bucket)
-          : this.renderEntry(source, width, bucket)
+          ? this.renderDraft(width, bucket, frame)
+          : this.renderEntry(source, width, bucket, frame, plan)
       renderedBlocks += 1
-      if (lines.length > 0 && this.flat.length > 0 && !noSeparatorBefore(source)) this.flat.push('')
-      this.flat.push(...lines)
-      this.blocks.push({ source, lines })
+      const hasDivider = source !== DRAFT_SOURCE && this.firstEntryTurn.has(source.key)
+      const separator = block.lines.length > 0 && this.flat.length > 0 && !noSeparatorBefore(source, hasDivider)
+      if (separator) this.flat.push('')
+      const start = this.flat.length
+      this.flat.push(...block.lines)
+      this.blocks.push({ ...block, start })
       this.blockEnds.push(this.flat.length)
     }
 
@@ -246,6 +359,35 @@ export class TranscriptView implements Component {
     return this.flat
   }
 
+  private rebuildFirstEntryTurns(): void {
+    this.firstEntryTurn.clear()
+    const seen = new Set<number>()
+    for (const entry of this.state?.entries ?? []) {
+      if (this.firstEntryTurn.has(entry.key)) continue
+      const turn = this.state?.turnIndexByKey.get(entry.key)
+      if (turn === undefined || seen.has(turn)) continue
+      seen.add(turn)
+      this.firstEntryTurn.set(entry.key, turn)
+    }
+  }
+
+  private stepPlan(): StepPlan {
+    const state = this.state
+    const revealKey = [...this.revealedTurns].sort((a, b) => a - b).join(',')
+    const cache = this.planCache
+    if (
+      cache !== undefined &&
+      cache.state === state &&
+      cache.stepsView === this.stepsView &&
+      cache.revealKey === revealKey
+    ) {
+      return cache.plan
+    }
+    const plan = state === undefined ? EMPTY_PLAN : buildStepPlan(state, this.stepsView, this.revealedTurns)
+    this.planCache = { state, stepsView: this.stepsView, revealKey, plan }
+    return plan
+  }
+
   private bannerLines(width: number): readonly string[] {
     if (this.startupBanner === undefined) return []
     const cached = this.bannerCache
@@ -255,7 +397,23 @@ export class TranscriptView implements Component {
     return lines
   }
 
-  private renderEntry(entry: TranscriptEntry, width: number, bucket: number): readonly string[] {
+  private renderEntry(
+    entry: TranscriptEntry,
+    width: number,
+    bucket: number,
+    frame: string,
+    plan: StepPlan,
+  ): Omit<RenderedBlock, 'start'> {
+    const turn = this.state?.turnIndexByKey.get(entry.key)
+    const divider = turn !== undefined && entry.kind !== 'turn' && this.firstEntryTurn.has(entry.key)
+      ? renderTurnDivider(turn, width, this.i18n, this.theme)
+      : []
+
+    if (entry.kind === 'tool' && plan.hiddenTools.has(entry.key)) {
+      return { source: entry, lines: sanitizeLines(divider) }
+    }
+    const showThinking = entry.kind !== 'assistant' || !plan.hiddenThinking.has(entry.key)
+
     const cacheable = entry.kind !== 'tool' || entry.tool.status !== 'running'
     const cached = this.blockCache.get(entry)
     if (
@@ -264,14 +422,23 @@ export class TranscriptView implements Component {
       cached.thinking === this.thinkingExpanded &&
       cached.tools === this.toolsExpanded
     ) {
-      if (cacheable || cached.bucket === bucket) return cached.lines
+      if (cacheable || cached.bucket === bucket) {
+        return {
+          source: entry,
+          lines: cached.lines,
+          ...(cached.thinkingOffset === undefined ? {} : { thinkingOffset: cached.thinkingOffset }),
+          ...(cached.textOffset === undefined ? {} : { textOffset: cached.textOffset }),
+        }
+      }
     }
 
-    let lines: readonly string[]
+    let lines: readonly string[] = []
+    let thinkingOffset: number | undefined
+    let textOffset: number | undefined
     if (entry.kind === 'user') {
-      lines = renderUserEntry(entry, width, this.theme, this.markdownCache, this.images)
+      lines = [...divider, ...renderUserEntry(entry, width, this.theme, this.markdownCache, this.images)]
     } else if (entry.kind === 'assistant') {
-      lines = renderAssistantBlock({
+      const detailed = renderAssistantBlockDetailed({
         key: entry.key,
         text: entry.text,
         thinking: entry.thinking,
@@ -279,15 +446,42 @@ export class TranscriptView implements Component {
         width,
         i18n: this.i18n,
         theme: this.theme,
-        thinkingExpanded: this.thinkingExpanded,
+        thinkingExpanded: this.thinkingExpanded || this.revealedThinking.has(entry.key),
         cache: this.markdownCache,
+        showThinking,
       })
+      const dividerWidth = divider.length
+      thinkingOffset = detailed.thinkingOffset === undefined ? undefined : detailed.thinkingOffset + dividerWidth
+      textOffset = detailed.textOffset === undefined ? undefined : detailed.textOffset + dividerWidth
+      lines = [...divider, ...detailed.lines]
     } else if (entry.kind === 'tool') {
-      lines = renderToolCard(entry.tool, width, this.i18n, this.theme, this.now(), this.toolsExpanded, 0, this.images)
+      const toolLines = renderToolCard(
+        entry.tool,
+        width,
+        this.i18n,
+        this.theme,
+        this.now(),
+        this.toolsExpanded || this.revealedTools.has(entry.key),
+        0,
+        this.images,
+        frame,
+      )
+      lines = [...divider, ...toolLines]
     } else if (entry.kind === 'turn') {
-      lines = renderTurnEntry(entry, width, this.i18n, this.theme)
+      const summary = turn === undefined ? undefined : plan.summaries.get(turn)
+      const summaryLines = summary === undefined
+        ? []
+        : renderStepSummary({
+            count: summary.count,
+            expanded: summary.expanded,
+            hint: summary.latest,
+            width,
+            i18n: this.i18n,
+            theme: this.theme,
+          })
+      lines = [...divider, ...summaryLines, ...renderTurnEntry(entry, width, this.i18n, this.theme)]
     } else {
-      lines = renderNoticeEntry(entry, width, this.i18n, this.theme)
+      lines = [...divider, ...renderNoticeEntry(entry, width, this.i18n, this.theme)]
     }
     // Never let a block emit cursor-moving bytes: a stray newline or escape
     // writes into the rows below, which the frame diff skips when unchanged.
@@ -298,13 +492,25 @@ export class TranscriptView implements Component {
       tools: this.toolsExpanded,
       bucket,
       lines: safe,
+      ...(thinkingOffset === undefined ? {} : { thinkingOffset }),
+      ...(textOffset === undefined ? {} : { textOffset }),
     })
-    return safe
+    return {
+      source: entry,
+      lines: safe,
+      ...(thinkingOffset === undefined ? {} : { thinkingOffset }),
+      ...(textOffset === undefined ? {} : { textOffset }),
+    }
   }
 
-  private renderDraft(width: number, bucket: number): readonly string[] {
+  private draftThinkingRunning(): boolean {
     const draft = this.draft
-    if (draft === undefined) return []
+    return draft !== undefined && draft.thinking.trim() !== '' && draft.text.trim() === ''
+  }
+
+  private renderDraft(width: number, bucket: number, frame: string): Omit<RenderedBlock, 'start'> {
+    const draft = this.draft
+    if (draft === undefined) return { source: DRAFT_SOURCE, lines: [] }
     const cached = this.draftBlock
     if (
       cached !== undefined &&
@@ -313,9 +519,9 @@ export class TranscriptView implements Component {
       cached.bucket === bucket &&
       this.draftCacheKey === `${draft.text}\u0000${draft.thinking}`
     ) {
-      return cached.lines
+      return { source: DRAFT_SOURCE, lines: cached.lines }
     }
-    const lines = renderAssistantBlock({
+    const detailed = renderAssistantBlockDetailed({
       key: '__draft__',
       text: draft.text,
       thinking: draft.thinking,
@@ -325,14 +531,20 @@ export class TranscriptView implements Component {
       theme: this.theme,
       thinkingExpanded: this.thinkingExpanded,
       cache: this.markdownCache,
+      thinkingRunning: this.draftThinkingRunning(),
+      thinkingFrame: frame,
     })
     this.draftCacheKey = `${draft.text}\u0000${draft.thinking}`
-    const safe = sanitizeLines(lines)
-    this.draftBlock = { width, thinking: this.thinkingExpanded, tools: this.toolsExpanded, bucket, lines: safe }
-    return safe
+    const safe = sanitizeLines(detailed.lines)
+    this.draftBlock = {
+      width,
+      thinking: this.thinkingExpanded,
+      tools: this.toolsExpanded,
+      bucket,
+      lines: safe,
+    }
+    return { source: DRAFT_SOURCE, lines: safe }
   }
-
-  private draftCacheKey = ''
 
   private draftMatches(): boolean {
     return this.draftBlock !== undefined && this.draftCacheKey === `${this.draft?.text ?? ''}\u0000${this.draft?.thinking ?? ''}`

@@ -1,0 +1,116 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { stripTerminalSequences } from '@earendil-works/pi-tui'
+import { applySessionEvent, emptyTranscriptState } from '../src/dsh/transcript-fold.js'
+import { I18n } from '../src/i18n/index.js'
+import { en } from '../src/i18n/en.js'
+import { buildStepPlan } from '../src/ui/step-view.js'
+import { TranscriptView } from '../src/ui/transcript-view.js'
+import { createTheme } from '../src/ui/theme.js'
+import {
+  assistantMessage,
+  resetFixtureSeq,
+  toolCall,
+  toolResult,
+  turnEnd,
+  turnStart,
+  userMessage,
+} from './fixtures/events.js'
+
+const i18n = new I18n(en)
+const theme = createTheme('256color')
+const plain = (lines: readonly string[]): string => lines.map((line) => stripTerminalSequences(line)).join('\n')
+
+function settledTurn() {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, userMessage('run tests'))
+  state = applySessionEvent(state, turnStart(1_000))
+  state = applySessionEvent(state, assistantMessage('', 'reasoning'))
+  state = applySessionEvent(state, toolCall('call-1', 'bash', '{"command":"npm test"}'))
+  state = applySessionEvent(state, toolResult('call-1', 'ok'))
+  state = applySessionEvent(state, assistantMessage('done'))
+  state = applySessionEvent(state, turnEnd('completed', 3_000))
+  return state
+}
+
+function runningTurn() {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, userMessage('run tests'))
+  state = applySessionEvent(state, turnStart(1_000))
+  state = applySessionEvent(state, toolCall('call-1', 'bash', '{"command":"one"}'))
+  state = applySessionEvent(state, toolResult('call-1', 'done one'))
+  state = applySessionEvent(state, toolCall('call-2', 'grep', '{"pattern":"two"}'))
+  return state
+}
+
+test('builds afterTurn, fold and expand step plans', () => {
+  const settled = settledTurn()
+  const closed = buildStepPlan(settled, 'afterTurn', new Set())
+  assert.equal(closed.hiddenTools.size, 1)
+  assert.equal(closed.hiddenThinking.size, 1)
+  assert.deepEqual(closed.summaries.get(1), { turn: 1, count: 2, expanded: false, latest: true })
+
+  const opened = buildStepPlan(settled, 'afterTurn', new Set([1]))
+  assert.equal(opened.hiddenTools.size, 0)
+  assert.equal(opened.hiddenThinking.size, 0)
+  assert.equal(opened.summaries.get(1)?.expanded, true)
+
+  const always = buildStepPlan(settled, 'expand', new Set())
+  assert.equal(always.hiddenTools.size, 0)
+  assert.equal(always.summaries.size, 0)
+
+  const running = runningTurn()
+  const fold = buildStepPlan(running, 'fold', new Set())
+  assert.equal(fold.hiddenTools.size, 1, 'older tool is hidden in fold')
+  assert.equal(fold.hiddenTools.has('tool:call-2'), false, 'the newest tool stays visible')
+})
+
+test('afterTurn keeps running steps and collapses them at turn end', () => {
+  const running = runningTurn()
+  const view = new TranscriptView(i18n, theme)
+  view.setState(running, undefined)
+  const during = plain(view.render(80))
+  assert.match(during, /one/)
+  assert.match(during, /grep/)
+  assert.doesNotMatch(during, /Show steps/)
+
+  const settled = settledTurn()
+  view.setState(settled, undefined)
+  const after = plain(view.render(80))
+  assert.doesNotMatch(after, /npm test/)
+  assert.doesNotMatch(after, /reasoning/)
+  assert.match(after, /Show steps \(2\) · Ctrl\+E/)
+  assert.match(after, /Completed in 2\.0s/)
+})
+
+test('fold shows only the live step and expand keeps every step', () => {
+  const running = runningTurn()
+  const view = new TranscriptView(i18n, theme)
+  view.setStepsView('fold')
+  view.setState(running, undefined)
+  const folded = plain(view.render(80))
+  assert.doesNotMatch(folded, /one/)
+  assert.match(folded, /grep/)
+
+  const settled = settledTurn()
+  view.setStepsView('expand')
+  view.setState(settled, undefined)
+  const expanded = plain(view.render(80))
+  assert.match(expanded, /npm test/)
+  assert.match(expanded, /Thinking\.\.\./)
+  assert.doesNotMatch(expanded, /Show steps/)
+})
+
+test('toggleLatestSteps opens and closes the newest settled turn', () => {
+  const view = new TranscriptView(i18n, theme)
+  view.setState(settledTurn(), undefined)
+  assert.match(plain(view.render(80)), /Show steps \(2\)/)
+  assert.equal(view.toggleLatestSteps(), true)
+  const opened = plain(view.render(80))
+  assert.match(opened, /Hide steps \(2\)/)
+  assert.match(opened, /npm test/)
+  assert.equal(view.toggleLatestSteps(), true)
+  assert.match(plain(view.render(80)), /Show steps \(2\)/)
+})
