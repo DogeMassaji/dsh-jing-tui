@@ -1,7 +1,10 @@
-import { Container, ScrollView, VStack, type Component } from '@earendil-works/pi-tui'
+import { Container, VStack, type Component } from '@earendil-works/pi-tui'
+import { TranscriptScrollView } from './transcript-scroll.js'
 
 export interface LayoutParts {
   transcript: Component
+  /** Painted one-line hint shown when the transcript leaves the end. */
+  jumpToLatestHint?: string
   /** One-row `Working…` label above the editor; renders nothing while idle. */
   working: Component
   /** Pending image chips between the working label and the editor. */
@@ -38,15 +41,20 @@ class DockModalHost extends Container {
  */
 export class AppLayout extends VStack {
   private readonly modalHost: DockModalHost
+  private readonly transcriptScroll: TranscriptScrollView
 
   constructor(parts: LayoutParts) {
     const host = new DockModalHost()
-    const transcript = new ScrollView(parts.transcript, {
-      follow: 'end',
-      primary: true,
-      overscroll: 'chain',
-      scrollbar: 'hidden',
-    })
+    const transcript = new TranscriptScrollView(
+      parts.transcript,
+      {
+        follow: 'end',
+        primary: true,
+        overscroll: 'chain',
+        scrollbar: 'hidden',
+      },
+      parts.jumpToLatestHint ?? '',
+    )
     const composer = new VStack([
       {
         component: host,
@@ -93,6 +101,7 @@ export class AppLayout extends VStack {
       { component: composer, basis: 'auto', grow: 0, shrink: 1, minSize: 1 },
     ])
     this.modalHost = host
+    this.transcriptScroll = transcript
   }
 
   get modal(): Component | undefined {
@@ -102,6 +111,24 @@ export class AppLayout extends VStack {
   /** Replace the composer with `modal`, or restore the editor with `undefined`. */
   setModal(modal: Component | undefined): void {
     this.modalHost.set(modal)
+  }
+
+  /** Whether the transcript is pinned to its newest line. */
+  get isFollowingEnd(): boolean {
+    return this.transcriptScroll.isFollowingEnd
+  }
+
+  /** Scroll so `line` is near the top, keeping one row of context when possible. */
+  scrollTranscriptToLine(line: number): void {
+    this.transcriptScroll.scrollTo(Math.max(0, Math.floor(line) - 1))
+  }
+
+  scrollTranscriptToEnd(): void {
+    this.transcriptScroll.scrollToEnd()
+  }
+
+  setJumpToLatestHint(hint: string): void {
+    this.transcriptScroll.setJumpToLatestHint(hint)
   }
 }
 

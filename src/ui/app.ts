@@ -68,6 +68,7 @@ import { workspaceKey, type WorkspaceRow, type WorkspaceSessionRow } from '../ds
 import type { StartupBannerData } from './startup-banner.js'
 import type { Theme } from './theme.js'
 import { TranscriptView } from './transcript-view.js'
+import { renderJumpToLatestHint } from './transcript-scroll.js'
 import { WorkingLabel } from './working-label.js'
 
 export interface AppOptions {
@@ -221,6 +222,7 @@ export class App {
 
     this.root = createLayout({
       transcript: this.transcriptView,
+      jumpToLatestHint: renderJumpToLatestHint(this.i18n, this.theme),
       working: this.workingLabel,
       attachments: this.attachmentStrip,
       editor: this.editor.component,

@@ -23,6 +23,8 @@ export const en = {
   'transcript.stepsCollapse': 'Hide steps',
   'transcript.stepsCount': '({count})',
   'transcript.stepsToggleKey': 'Ctrl+E',
+  'transcript.jumpToLatest': 'Jump to latest',
+  'transcript.jumpToLatestKey': 'Ctrl+End',
   'transcript.interrupted': 'interrupted',
   'transcript.notice': 'Notice',
   'transcript.error': 'Error',
