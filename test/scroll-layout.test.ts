@@ -46,8 +46,9 @@ test('the real alt-screen layout shows the jump hint after scrolling up', () => 
   assert.match(scrolled, /↓ Jump to latest · Ctrl\+End/u)
   assert.equal(layout.isFollowingEnd, false)
 
-  layout.scrollTranscriptToEnd()
+  terminal.input('\u001b[8^')
   tui.renderNow(true)
   assert.doesNotMatch(stripTerminalSequences(tui.getScreenLines().join('\n')), /Jump to latest/u)
+  assert.equal(layout.isFollowingEnd, true)
   tui.stop()
 })

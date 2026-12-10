@@ -3,7 +3,6 @@ import test from 'node:test'
 import { stripTerminalSequences, visibleWidth, type Component } from '@earendil-works/pi-tui'
 import { I18n } from '../src/i18n/index.js'
 import { en } from '../src/i18n/en.js'
-import { markImageLine } from '../src/ui/sanitize.js'
 import { TranscriptScrollView, renderJumpToLatestHint } from '../src/ui/transcript-scroll.js'
 import { createTheme } from '../src/ui/theme.js'
 
@@ -52,7 +51,7 @@ test('jump hint is readable with colours disabled and stays width-bounded', () =
 test('does not composite over a terminal image row', () => {
   const image = {
     render: () => Array.from({ length: 12 }, (_, index) =>
-      index === 10 ? markImageLine('\u001b_Ga=T,f=100,q=2;AAAA\u001b\\') : `row ${index + 1}`,
+      index === 10 ? '\u001b_Ga=T,f=100,q=2;AAAA\u001b\\' : `row ${index + 1}`,
     ),
     invalidate: () => {},
   }
