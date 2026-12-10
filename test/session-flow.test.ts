@@ -27,6 +27,8 @@ class Registry implements AgentRegistryLike {
   readonly resumed: string[] = []
   readonly disposed: string[] = []
   agents: FakeAgent[] = []
+  /** Service bag installed on every FakeAgent's ctx. */
+  services: ReadonlyMap<string, unknown> = new Map()
   failCreate: Error | undefined
   /** Make releasing a live handle throw, to test a failed switch. */
   failDispose: Error | undefined
@@ -52,6 +54,7 @@ class Registry implements AgentRegistryLike {
       await gate
     }
     const agent = new FakeAgent(String(options.sessionId))
+    for (const [name, service] of this.services) agent.services.set(name, service)
     this.agents.push(agent)
     this.created.push(options)
     await options.setup?.(agent.ctx, agent.asAgent())
@@ -66,6 +69,7 @@ class Registry implements AgentRegistryLike {
 
   async resume(options: { resumeSessionId: string }): Promise<AgentHandle> {
     const agent = new FakeAgent(String(options.resumeSessionId))
+    for (const [name, service] of this.services) agent.services.set(name, service)
     this.agents.push(agent)
     this.resumed.push(String(options.resumeSessionId))
     return {
@@ -122,7 +126,9 @@ interface HarnessOptions {
   permissionFailure?: Error
   /** Start without opening the initial surface. */
   mountOnly?: boolean
-  reclaim?: (sessionId: string) => Promise<'removed' | 'kept' | 'failed'>
+  /** Extra ctx services installed on every fake agent. */
+  services?: ReadonlyMap<string, unknown>
+  reclaim?: (sessionId: string) => Promise<{ status: 'removed' | 'kept' | 'failed'; reason?: string }>
 }
 
 interface Harness {
@@ -157,6 +163,7 @@ async function harness(options: HarnessOptions = {}): Promise<Harness> {
   const permissions: string[] = []
   const reclaimed: string[] = []
   const renamed: Array<{ session: unknown; title: string }> = []
+  registry.services = options.services ?? new Map()
   let composed = 'standard'
 
   const presets: AgentPresetsLike = {
@@ -229,7 +236,7 @@ async function harness(options: HarnessOptions = {}): Promise<Harness> {
   }, {
     reclaim: options.reclaim ?? (async (sessionId) => {
       reclaimed.push(sessionId)
-      return 'removed'
+      return { status: 'removed' }
     }),
   })
 
@@ -462,6 +469,30 @@ test('a failing release reports the error and keeps the old session bound', asyn
     const bound = h.registry.agents.find((agent) => agent.id === 'saved-session')
     assert.equal(bound?.followups.length, 1)
     assert.equal(textOf(bound?.followups[0]), 'go')
+  } finally {
+    h.dispose()
+  }
+})
+
+test('the slash menu offers user-invocable skills once the session exists', async () => {
+  const h = await harness({
+    services: new Map([
+      ['skills', {
+        list: async () => [
+          { name: 'dev', description: 'Engineering workflow', invocation: { userInvocable: true } },
+          { name: 'internal', description: 'Model only', invocation: { userInvocable: false } },
+        ],
+      }],
+    ]),
+  })
+  try {
+    assert.equal(h.registry.created.length, 1)
+    h.terminal.input('/d')
+    await tick(60)
+    h.tui.renderNow(true)
+    const screen = h.screen()
+    assert.match(screen, /\/dev/u)
+    assert.doesNotMatch(screen, /\/internal/u)
   } finally {
     h.dispose()
   }

@@ -41,7 +41,10 @@ export class FakeAgent {
     this.session = { id, seq: 0 }
   }
 
+  readonly services = new Map<string, unknown>()
+
   readonly ctx = {
+    get: (name: string) => this.services.get(name),
     on: (name: string, listener: Listener) => {
       const set = this.listeners.get(name) ?? new Set<Listener>()
       set.add(listener)
