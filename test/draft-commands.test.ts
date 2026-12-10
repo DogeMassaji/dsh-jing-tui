@@ -185,7 +185,7 @@ test('the draft permission picker marks the draft choice', async () => {
   assert.deepEqual(draft.permissionCalls, ['workspace-write'])
 })
 
-test('session-bound remote commands only explain that a message is needed', async () => {
+test('draft /compact explains that a message is needed; unknown slash lines fall through', async () => {
   const host = createHost()
   const draft = createDraft()
   const executed: string[] = []
@@ -200,12 +200,13 @@ test('session-bound remote commands only explain that a message is needed', asyn
   const controller = new CommandController({ draft, commands: runtime, i18n, host })
 
   assert.equal(await controller.execute('/compact', new AbortController().signal), true)
-  assert.equal(await controller.execute('/goal ship it', new AbortController().signal), true)
+  // Without an agent no remote descriptor can be resolved, so a skill name
+  // (or any other unknown `/text`) must stay a prompt instead of being
+  // swallowed as an unknown command.
+  assert.equal(await controller.execute('/goal ship it', new AbortController().signal), false)
+  assert.equal(await controller.execute('/dev fix it', new AbortController().signal), false)
   assert.deepEqual(executed, [])
-  assert.deepEqual(host.notices.map((notice) => notice.key), [
-    'command.needSession',
-    'command.needSession',
-  ])
+  assert.deepEqual(host.notices.map((notice) => notice.key), ['command.needSession'])
   // Draft autocomplete keeps the local surface only; remote descriptors need an agent.
   assert.deepEqual(controller.list().map((item) => item.name), [
     'new',

@@ -248,11 +248,14 @@ export class CommandController {
         this.host.quit()
         return true
       case 'compact':
-        await this.executeRemote(line, signal)
-        return true
+        return this.executeRemote(line, signal)
       default:
-        await this.executeRemote(line, signal)
-        return true
+        // A draft has no agent, so no remote descriptor can be resolved: an
+        // unknown name is either a user-invocable skill (`/dev`, `/rush`) or
+        // plain text. Both must reach the model as a prompt — the skill
+        // gesture is a pre-step listener on the user message, not a command.
+        if (this.draft !== undefined) return false
+        return this.executeRemote(line, signal)
     }
   }
 
@@ -529,29 +532,31 @@ export class CommandController {
     }
   }
 
-  private async executeRemote(line: string, signal: AbortSignal): Promise<void> {
+  /**
+   * Run a remote command. Returns false when the line is not a registered
+   * command, so the caller can fall back to sending it as a prompt.
+   */
+  private async executeRemote(line: string, signal: AbortSignal): Promise<boolean> {
     const parsed = parseSlashCommand(line)
-    if (parsed === undefined) return
+    if (parsed === undefined) return false
     if (this.draft !== undefined) {
-      // Remote commands need a live DSH session; the draft has none yet.
+      // Only a locally-known command (`/compact`) reaches this branch while
+      // drafting: it needs a live DSH session, and the draft has none yet.
       this.host.notice('warn', 'command.needSession')
-      return
+      return true
     }
-    if (this.commands === undefined) {
-      this.host.notice('warn', 'error.noCommands')
-      return
-    }
+    const commands = this.commands
+    if (commands === undefined) return false
     const agent = this.agent
-    if (agent === undefined) return
+    if (agent === undefined) return false
     if (!this.remoteDescriptors().some((descriptor) => descriptor.name === parsed.name)) {
-      this.host.notice('warn', 'command.unknown', { name: parsed.name })
-      return
+      return false
     }
     try {
-      const execution = await this.commands.execute(agent, line, [], signal)
+      const execution = await commands.execute(agent, line, [], signal)
       if (execution === undefined) {
         this.host.notice('warn', 'command.unknown', { name: parsed.name })
-        return
+        return true
       }
       if (execution.result.kind === 'error') {
         this.host.notice('error', 'command.failed', { reason: execution.result.text })
@@ -561,6 +566,7 @@ export class CommandController {
     } catch (error) {
       this.host.notice('error', 'command.failed', { reason: errorMessage(error) })
     }
+    return true
   }
 
   private remoteDescriptors(): readonly CommandDescriptor[] {

@@ -249,6 +249,14 @@ async function sendLine(h: Harness, text: string): Promise<void> {
   h.tui.renderNow(true)
 }
 
+function textOf(message: { content: readonly { type: string; text?: string }[] } | undefined): string {
+  if (message === undefined) return ''
+  return message.content
+    .filter((block) => block.type === 'text')
+    .map((block) => block.text ?? '')
+    .join('')
+}
+
 test('startup lands in a draft: no session file and defaults in the status bar', async () => {
   const h = await harness()
   try {
@@ -257,6 +265,26 @@ test('startup lands in a draft: no session file and defaults in the status bar',
     assert.match(screen, /workspace-write/)
     assert.match(screen, /fake-model/)
     assert.match(screen, /standard/)
+  } finally {
+    h.dispose()
+  }
+})
+
+test('a skill slash line reaches the agent as a prompt, in the draft and live', async () => {
+  const h = await harness()
+  try {
+    // Draft: `/dev` is not a command, so it opens the session like any other
+    // first message and keeps the raw line for dsh-tool-skill's gesture.
+    await sendLine(h, '/dev fix the bug')
+    assert.equal(h.registry.created.length, 1)
+    const agent = h.registry.latest
+    assert.ok(agent !== undefined)
+    assert.equal(textOf(agent.followups[0]), '/dev fix the bug')
+
+    // Live: the same pass-through holds once the command plane is available
+    // and does not list the skill name.
+    await sendLine(h, '/rush now')
+    assert.equal(textOf(agent.followups[1]), '/rush now')
   } finally {
     h.dispose()
   }

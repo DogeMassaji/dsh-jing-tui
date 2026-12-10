@@ -172,7 +172,7 @@ test('dispatches local commands and lists remote descriptors', async () => {
   ])
 })
 
-test('delegates remote commands and reports failures/unknown commands', async () => {
+test('delegates remote commands and lets unknown slash lines fall through as prompts', async () => {
   const host = createHost()
   const agent = new FakeAgent()
   const executed: string[] = []
@@ -188,12 +188,17 @@ test('delegates remote commands and reports failures/unknown commands', async ()
   } as unknown as CommandRuntime
   const controller = new CommandController({ agent: agent.asAgent(), commands: runtime, i18n, host })
 
-  await controller.execute('/compact', new AbortController().signal)
+  assert.equal(await controller.execute('/compact', new AbortController().signal), true)
   assert.deepEqual(executed, ['/compact'])
   assert.deepEqual(host.outputs, ['done'])
 
-  await controller.execute('/missing', new AbortController().signal)
-  assert.equal(host.notices.some((notice) => notice.key === 'command.unknown'), true)
+  // A user-invocable skill (`/dev`, `/rush`) is not a command: returning
+  // false lets App send the raw line to the agent, where dsh-tool-skill's
+  // pre-step gesture injects the skill body.
+  assert.equal(await controller.execute('/dev fix it', new AbortController().signal), false)
+  assert.equal(await controller.execute('/missing', new AbortController().signal), false)
+  assert.deepEqual(executed, ['/compact'])
+  assert.equal(host.notices.some((notice) => notice.key === 'command.unknown'), false)
 })
 
 test('slash provider only suggests commands', async () => {
