@@ -7,18 +7,18 @@ import {
   type Component,
   type Focusable,
 } from '@earendil-works/pi-tui'
-import type { GlobalSettings, SettingsKey, ToggleSetting } from '../dsh/defaults.js'
+import type { GlobalSettings, SettingsKey, StepsViewSetting, ToggleSetting } from '../dsh/defaults.js'
 import { DEFAULT_SETTINGS } from '../dsh/defaults.js'
 import type { I18n } from '../i18n/index.js'
 import { modalRows, MODAL_CHROME_ROWS } from './modal.js'
 import type { Theme } from './theme.js'
 
-/** Rows in order; both settings are two-state, so one horizontal step toggles. */
-const SETTINGS_ROWS: readonly SettingsKey[] = ['thinkingView', 'toolsView']
+/** Group-level step display first, then the two body-level view toggles. */
+const SETTINGS_ROWS: readonly SettingsKey[] = ['stepsView', 'thinkingView', 'toolsView']
 
 export interface SettingsModalOptions {
-  /** Current values; the modal owns a copy and updates it after each apply. */
-  values: GlobalSettings
+  /** Current values; missing keys fall back to defaults inside the modal. */
+  values: Partial<GlobalSettings>
   i18n: I18n
   theme: Theme
   /** Total dock rows allowed; long explanations are capped to fit. */
@@ -30,8 +30,8 @@ export interface SettingsModalOptions {
 
 /**
  * Searchable settings picker: typing filters the rows, ↑/↓ picks one and ←/→
- * flips its value in place. Every change applies immediately; the hint bar
- * explains the focused setting, both values and the keys.
+ * steps its value in place. Every change applies immediately; the hint bar
+ * explains the focused setting, its values and the keys.
  */
 export class SettingsModal implements Component, Focusable {
   private _focused = false
@@ -133,9 +133,10 @@ export class SettingsModal implements Component, Focusable {
     const i18n = this.options.i18n
     const key = this.filtered[this.rowIndex]
     const description = key === undefined ? [] : wrap(i18n.t(`modal.settings.${key}.description`), inner)
+    const valuesKey = key === 'stepsView' ? 'modal.settings.stepsValues' : 'modal.settings.values'
     const lines = [
       ...description,
-      ...wrap(i18n.t('modal.settings.values'), inner),
+      ...wrap(i18n.t(valuesKey), inner),
       ...wrap(i18n.t('modal.settings.hint'), inner),
     ]
     const maxRows = this.options.maxRows?.() ?? Number.POSITIVE_INFINITY
@@ -148,6 +149,11 @@ export class SettingsModal implements Component, Focusable {
   }
 
   private valueLabel(key: SettingsKey): string {
+    if (key === 'stepsView') {
+      const value = this.values.stepsView
+      const label = value === 'afterTurn' ? 'afterTurn' : value === 'fold' ? 'alwaysFold' : 'alwaysShow'
+      return this.options.i18n.t(`modal.settings.${label}`)
+    }
     return this.options.i18n.t(`modal.settings.${this.values[key]}`)
   }
 
@@ -160,6 +166,12 @@ export class SettingsModal implements Component, Focusable {
   private toggleValue(): void {
     const key = this.filtered[this.rowIndex]
     if (key === undefined) return
+    if (key === 'stepsView') {
+      const next = nextStepsView(this.values.stepsView)
+      this.values.stepsView = next
+      this.options.onChange({ stepsView: next })
+      return
+    }
     const next: ToggleSetting = this.values[key] === 'fold' ? 'expand' : 'fold'
     this.values[key] = next
     this.options.onChange({ [key]: next })
@@ -184,6 +196,17 @@ export class SettingsModal implements Component, Focusable {
 
 function fit(value: string, width: number): string {
   return truncateToWidth(value, Math.max(1, width), '…')
+}
+
+function nextStepsView(value: StepsViewSetting): StepsViewSetting {
+  switch (value) {
+    case 'afterTurn':
+      return 'fold'
+    case 'fold':
+      return 'expand'
+    case 'expand':
+      return 'afterTurn'
+  }
 }
 
 function wrap(value: string, width: number): string[] {

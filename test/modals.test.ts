@@ -10,6 +10,7 @@ import { en } from '../src/i18n/en.js'
 import { ApprovalModal, QuestionModal } from '../src/ui/modal.js'
 import type { SessionRow } from '../src/dsh/session-browser.js'
 import { ChoiceModal } from '../src/ui/choice-modal.js'
+import type { GlobalSettings } from '../src/dsh/defaults.js'
 import { SettingsModal } from '../src/ui/settings-modal.js'
 import { TextPromptModal } from '../src/ui/text-prompt-modal.js'
 import { ModelModal } from '../src/ui/model-modal.js'
@@ -669,10 +670,10 @@ test('long question and approval content stay inside the row budget', () => {
 })
 
 test('settings modal filters by typing, keeps a key/value column and explains the row', () => {
-  const changes: Array<Partial<{ thinkingView: 'fold' | 'expand'; toolsView: 'fold' | 'expand' }>> = []
+  const changes: Array<Partial<GlobalSettings>> = []
   let cancelled = false
   const modal = new SettingsModal({
-    values: { thinkingView: 'expand', toolsView: 'fold' },
+    values: { stepsView: 'afterTurn', thinkingView: 'expand', toolsView: 'fold' },
     i18n,
     theme,
     maxRows: () => 12,
@@ -685,16 +686,21 @@ test('settings modal filters by typing, keeps a key/value column and explains th
 
   assert.match(text(), /Search settings/u)
   const lines = text().split('\n')
+  const stepsRow = lines.find((line) => line.includes('steps view')) ?? ''
   const thinkingRow = lines.find((line) => line.includes('thinking view')) ?? ''
   const toolsRow = lines.find((line) => line.includes('tools view')) ?? ''
-  // Key/value columns line up: both values start at the same column.
+  // Key/value columns line up: all values start at the same column.
+  assert.equal(stepsRow.indexOf('after turn'), thinkingRow.indexOf('expand'))
   assert.equal(thinkingRow.indexOf('expand'), toolsRow.indexOf('fold'))
+
+  // The group-level step setting is first; move to thinking to read its hint.
+  modal.handleInput('\u001b[B')
   assert.match(text(), /Thinking blocks in the transcript/u)
   assert.match(text(), /fold: collapsed by default · expand: shown by default/u)
   assert.match(text(), /←\/→ change · ↑\/↓ select · Esc close/u)
 
   // Typing filters the rows; the hint follows the only remaining setting.
-  for (const char of 'tool') modal.handleInput(char)
+  for (const char of 'tools') modal.handleInput(char)
   const filtered = text()
   assert.match(filtered, /tool/, 'search row keeps the query')
   assert.doesNotMatch(filtered, /thinking view/u)
@@ -706,9 +712,10 @@ test('settings modal filters by typing, keeps a key/value column and explains th
   assert.deepEqual(changes, [{ toolsView: 'expand' }])
   assert.match(text(), /tools view +expand/u)
 
-  // Clearing the query restores both aligned rows; right flips thinking back.
-  for (let step = 0; step < 4; step += 1) modal.handleInput('\u007f')
+  // Clearing the query restores all aligned rows; move to thinking and flip it back.
+  for (let step = 0; step < 5; step += 1) modal.handleInput('\u007f')
   assert.match(text(), /thinking view/u)
+  modal.handleInput('\u001b[B')
   modal.handleInput('\u001b[C')
   assert.deepEqual(changes, [{ toolsView: 'expand' }, { thinkingView: 'fold' }])
 
@@ -720,9 +727,36 @@ test('settings modal filters by typing, keeps a key/value column and explains th
   assert.equal(cancelled, true)
 })
 
+test('settings modal cycles steps view through three states', () => {
+  const changes: Array<Partial<GlobalSettings>> = []
+  const modal = new SettingsModal({
+    values: { stepsView: 'afterTurn', thinkingView: 'fold', toolsView: 'fold' },
+    i18n,
+    theme,
+    maxRows: () => 14,
+    onChange: (next) => changes.push(next),
+    onCancel: () => {},
+  })
+  const text = (): string => stripTerminalSequences(plainText(modal.render(80)))
+  assert.match(text(), /❯ steps view +after turn/u)
+  assert.match(text(), /after turn: collapse at turn end/u)
+
+  modal.handleInput('\u001b[C')
+  assert.match(text(), /steps view +always fold/u)
+  modal.handleInput('\u001b[C')
+  assert.match(text(), /steps view +always show/u)
+  modal.handleInput('\u001b[C')
+  assert.match(text(), /steps view +after turn/u)
+  assert.deepEqual(changes, [
+    { stepsView: 'fold' },
+    { stepsView: 'expand' },
+    { stepsView: 'afterTurn' },
+  ])
+})
+
 test('settings modal reports no match and stays inside its row budget', () => {
   const modal = new SettingsModal({
-    values: { thinkingView: 'fold', toolsView: 'fold' },
+    values: { stepsView: 'afterTurn', thinkingView: 'fold', toolsView: 'fold' },
     i18n,
     theme,
     maxRows: () => 12,

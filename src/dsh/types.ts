@@ -94,6 +94,12 @@ export interface TranscriptState {
   toolIndex: ReadonlyMap<string, number>
   /** PTC sub-calls by id; root calls stay in `toolIndex`. */
   subCallIndex: ReadonlyMap<string, SubCallSlot>
+  /** 1-based count of turns opened by the fold; view-only, never persisted. */
+  turnCount: number
+  /** True between a user/turn-start and its turn/end, including user-first order. */
+  turnOpen: boolean
+  /** Entry key -> 1-based turn number; notices outside a turn are absent. */
+  turnIndexByKey: ReadonlyMap<string, number>
   turnStartedAt?: number
   lastTurnDurationMs?: number
   title?: string

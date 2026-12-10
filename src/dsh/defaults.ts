@@ -10,16 +10,25 @@ export const DEFAULT_PERMISSION_PRESET = 'workspace-write'
 /** A fold/expand preference; any other stored value falls back to the default. */
 export type ToggleSetting = 'fold' | 'expand'
 
+/** How work steps (tool cards + thinking blocks) are shown across turns. */
+export type StepsViewSetting = 'afterTurn' | 'fold' | 'expand'
+
 /** Rendering preferences persisted by `/settings`. */
 export interface GlobalSettings {
+  /** afterTurn collapses a turn's steps when it ends; fold keeps one live line. */
+  stepsView: StepsViewSetting
   thinkingView: ToggleSetting
   toolsView: ToggleSetting
 }
 
 /** Defaults for a missing or malformed `settings` object. */
-export const DEFAULT_SETTINGS: GlobalSettings = { thinkingView: 'fold', toolsView: 'fold' }
+export const DEFAULT_SETTINGS: GlobalSettings = {
+  stepsView: 'afterTurn',
+  thinkingView: 'fold',
+  toolsView: 'fold',
+}
 
-/** A persisted setting key; each one holds a {@link ToggleSetting}. */
+/** A persisted setting key; values are validated per key by the store. */
 export type SettingsKey = keyof GlobalSettings
 
 /** jing-tui's persisted choices for future sessions (model/effort live in DSH). */
@@ -115,6 +124,7 @@ export class DefaultsStore {
     const record = raw as Record<string, unknown>
     return {
       settings: {
+        stepsView: readStepsView(record['stepsView']) ?? DEFAULT_SETTINGS.stepsView,
         thinkingView: readToggle(record['thinkingView']) ?? DEFAULT_SETTINGS.thinkingView,
         toolsView: readToggle(record['toolsView']) ?? DEFAULT_SETTINGS.toolsView,
       },
@@ -143,6 +153,10 @@ function readId(value: unknown, key: keyof GlobalDefaults): string | undefined {
 
 function readToggle(value: unknown): ToggleSetting | undefined {
   return value === 'fold' || value === 'expand' ? value : undefined
+}
+
+function readStepsView(value: unknown): StepsViewSetting | undefined {
+  return value === 'afterTurn' || value === 'fold' || value === 'expand' ? value : undefined
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

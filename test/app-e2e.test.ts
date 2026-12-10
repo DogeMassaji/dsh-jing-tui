@@ -950,12 +950,16 @@ test('/settings persists a view preference and restores it on startup', async ()
     first.tui.renderNow(true)
     assert.match(first.screen(), /Settings/u)
     assert.match(first.screen(), /Search settings/u)
-    assert.match(first.screen(), /❯ thinking view {2}fold/u)
+    assert.match(first.screen(), /❯ steps view +after turn/u)
+    assert.match(first.screen(), / {2}thinking view {2}fold/u)
     assert.match(first.screen(), / {2}tools view +fold/u)
-    assert.match(first.screen(), /Thinking blocks in the transcript/u)
 
-    // Typing filters the rows; ←/→ then flips the filtered row in place.
-    for (const char of 'tool') first.terminal.input(char)
+    // Move to thinking to read its hint, then filter to tools.
+    first.terminal.input('\u001b[B')
+    await settle()
+    first.tui.renderNow(true)
+    assert.match(first.screen(), /Thinking blocks in the transcript/u)
+    for (const char of 'tools') first.terminal.input(char)
     await settle()
     first.tui.renderNow(true)
     assert.doesNotMatch(first.screen(), /thinking view/u)
@@ -966,8 +970,9 @@ test('/settings persists a view preference and restores it on startup', async ()
     first.tui.renderNow(true)
     assert.match(first.screen(), /❯ tools view +expand/u)
 
-    // Clearing the query restores both rows; thinking starts from fold again.
-    for (let step = 0; step < 4; step += 1) first.terminal.input('\u007f')
+    // Clearing the query restores all rows; move to thinking and flip it.
+    for (let step = 0; step < 5; step += 1) first.terminal.input('\u007f')
+    first.terminal.input('\u001b[B')
     first.terminal.input('\u001b[C')
     await settle()
     first.tui.renderNow(true)
@@ -985,6 +990,9 @@ test('/settings persists a view preference and restores it on startup', async ()
     first.terminal.input('\r')
     await settle()
     first.tui.renderNow(true)
+    first.terminal.input('\u001b[B')
+    await settle()
+    first.tui.renderNow(true)
     assert.match(first.screen(), /❯ thinking view {2}expand/u)
     assert.match(first.screen(), / {2}tools view +expand/u)
     first.terminal.input('\u001b')
@@ -992,8 +1000,9 @@ test('/settings persists a view preference and restores it on startup', async ()
 
     const saved = JSON.parse(readFileSync(path, 'utf8')) as {
       preset: string
-      settings: { thinkingView: string; toolsView: string }
+      settings: { stepsView: string; thinkingView: string; toolsView: string }
     }
+    assert.equal(saved.settings.stepsView, 'afterTurn')
     assert.equal(saved.settings.thinkingView, 'expand')
     assert.equal(saved.settings.toolsView, 'expand')
     assert.equal(saved.preset, 'standard', 'existing fields stay intact')
@@ -1004,6 +1013,9 @@ test('/settings persists a view preference and restores it on startup', async ()
     await second.app.start()
     second.terminal.input('/settings')
     second.terminal.input('\r')
+    await settle()
+    second.tui.renderNow(true)
+    second.terminal.input('\u001b[B')
     await settle()
     second.tui.renderNow(true)
     assert.match(second.screen(), /❯ thinking view {2}expand/u)

@@ -20,6 +20,9 @@ export function emptyTranscriptState(): TranscriptState {
     lastSeq: 0,
     toolIndex: new Map<string, number>(),
     subCallIndex: new Map<string, SubCallSlot>(),
+    turnCount: 0,
+    turnOpen: false,
+    turnIndexByKey: new Map<string, number>(),
   }
 }
 
@@ -285,6 +288,9 @@ export function applySessionEvents(
     lastSeq: state.lastSeq,
     toolIndex: new Map(state.toolIndex),
     subCallIndex: new Map(state.subCallIndex),
+    turnCount: state.turnCount,
+    turnOpen: state.turnOpen,
+    turnIndexByKey: new Map(state.turnIndexByKey),
     ...(state.turnStartedAt === undefined ? {} : { turnStartedAt: state.turnStartedAt }),
     ...(state.lastTurnDurationMs === undefined ? {} : { lastTurnDurationMs: state.lastTurnDurationMs }),
     ...(state.title === undefined ? {} : { title: state.title }),
@@ -302,6 +308,19 @@ function foldOne(state: TranscriptState, event: SessionEvent, resolvers: ToolRes
   const entries = state.entries as TranscriptEntry[]
   let turnStartedAt = state.turnStartedAt
   let lastTurnDurationMs = state.lastTurnDurationMs
+  let turnCount = state.turnCount
+  let turnOpen = state.turnOpen
+  const turnIndexByKey = new Map(state.turnIndexByKey)
+  const ensureTurn = (): number => {
+    if (!turnOpen) {
+      turnCount += 1
+      turnOpen = true
+    }
+    return turnCount
+  }
+  const markTurn = (key: string): void => {
+    if (turnOpen) turnIndexByKey.set(key, turnCount)
+  }
   let title = state.title
   let todos = state.todos
   let todosUpdatedAt = state.todosUpdatedAt
@@ -318,13 +337,16 @@ function foldOne(state: TranscriptState, event: SessionEvent, resolvers: ToolRes
         const text = contentText(event.data.content)
         const images = contentImages(event.data.content)
         if (text === '' && images.length === 0) break
-        entries.push({
+        ensureTurn()
+        const entry: TranscriptEntry = {
           kind: 'user',
           key: `user:${event.data.id}`,
           seq: event.seq,
           text,
           ...(images.length === 0 ? {} : { images }),
-        })
+        }
+        entries.push(entry)
+        markTurn(entry.key)
         break
       }
 
@@ -332,14 +354,17 @@ function foldOne(state: TranscriptState, event: SessionEvent, resolvers: ToolRes
         const text = contentText(event.data.message.content)
         const thinking = reasoningText(event.data.message.content)
         if (text === '' && thinking === '') break
-        entries.push({
+        ensureTurn()
+        const entry: TranscriptEntry = {
           kind: 'assistant',
           key: `assistant:${event.data.message.id}`,
           seq: event.seq,
           text,
           thinking,
           interrupted: event.data.interrupted === true,
-        })
+        }
+        entries.push(entry)
+        markTurn(entry.key)
         break
       }
 
@@ -358,7 +383,10 @@ function foldOne(state: TranscriptState, event: SessionEvent, resolvers: ToolRes
         }
         const toolIndex = state.toolIndex as Map<string, number>
         toolIndex.set(event.data.callId, entries.length)
-        entries.push({ kind: 'tool', key: `tool:${event.data.callId}`, seq: event.seq, tool })
+        ensureTurn()
+        const entry: TranscriptEntry = { kind: 'tool', key: `tool:${event.data.callId}`, seq: event.seq, tool }
+        entries.push(entry)
+        markTurn(entry.key)
         break
       }
 
@@ -393,17 +421,21 @@ function foldOne(state: TranscriptState, event: SessionEvent, resolvers: ToolRes
             ...(resultView === undefined ? {} : { resultView }),
           })
         } else {
-          entries.push(notice(event.seq, isError ? 'error' : 'info', 'notice.orphanToolResult'))
+          const entry = notice(event.seq, isError ? 'error' : 'info', 'notice.orphanToolResult')
+          entries.push(entry)
+          if (turnOpen) markTurn(entry.key)
         }
         break
       }
 
       case 'turn/start': {
+        ensureTurn()
         turnStartedAt = event.time
         break
       }
 
       case 'turn/end': {
+        ensureTurn()
         const durationMs =
           turnStartedAt === undefined ? undefined : Math.max(0, event.time - turnStartedAt)
         if (durationMs !== undefined) lastTurnDurationMs = durationMs
@@ -421,20 +453,27 @@ function foldOne(state: TranscriptState, event: SessionEvent, resolvers: ToolRes
           cancelled ? 'stopped' : event.data.reason.kind === 'error' ? 'failed' : 'completed'
         if (event.data.reason.kind === 'error') {
           const reason = event.data.reason.error.message
-          entries.push(notice(event.seq, 'error', 'notice.turnError', { reason }))
+          const errorNotice = notice(event.seq, 'error', 'notice.turnError', { reason })
+          entries.push(errorNotice)
+          markTurn(errorNotice.key)
         }
-        entries.push({
+        const footer: TranscriptEntry = {
           kind: 'turn',
           key: `turn:${event.seq}`,
           seq: event.seq,
           outcome,
           ...(outcome === 'completed' && durationMs !== undefined ? { durationMs } : {}),
-        })
+        }
+        entries.push(footer)
+        markTurn(footer.key)
+        turnOpen = false
         break
       }
 
       case 'assistant/attempt': {
-        entries.push(notice(event.seq, 'warn', 'notice.attempt'))
+        const entry = notice(event.seq, 'warn', 'notice.attempt')
+        entries.push(entry)
+        if (turnOpen) markTurn(entry.key)
         break
       }
 
@@ -470,7 +509,11 @@ function foldOne(state: TranscriptState, event: SessionEvent, resolvers: ToolRes
           // A failed attempt carries `error`; its `/compact` result already
           // reports the failure, so the transcript adds no second voice.
           const failed = (event.data as unknown as { error?: unknown }).error !== undefined
-          if (!failed) entries.push(notice(event.seq, 'info', 'notice.compaction'))
+          if (!failed) {
+            const entry = notice(event.seq, 'info', 'notice.compaction')
+            entries.push(entry)
+            if (turnOpen) markTurn(entry.key)
+          }
         }
         break
       }
@@ -480,6 +523,9 @@ function foldOne(state: TranscriptState, event: SessionEvent, resolvers: ToolRes
   state.lastSeq = Math.max(state.lastSeq, event.seq)
   state.turnStartedAt = turnStartedAt
   state.lastTurnDurationMs = lastTurnDurationMs
+  state.turnCount = turnCount
+  state.turnOpen = turnOpen
+  state.turnIndexByKey = turnIndexByKey
   state.title = title
   state.todos = todos
   state.todosUpdatedAt = todosUpdatedAt

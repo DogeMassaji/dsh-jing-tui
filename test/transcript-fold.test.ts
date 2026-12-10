@@ -133,6 +133,48 @@ test('turn start/end records duration and cancels running tools on abort', () =>
   assert.ok(!state.entries.some((item) => item.kind === 'notice' && item.messageKey === 'notice.turnInterrupted'))
 })
 
+test('assigns turn numbers for user-first and turn-start-first event orders', () => {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, userMessage('first'))
+  assert.equal(state.turnCount, 1)
+  assert.equal(state.turnOpen, true)
+  const firstUser = state.entries[0]
+  assert.equal(firstUser?.kind, 'user')
+  if (firstUser !== undefined) assert.equal(state.turnIndexByKey.get(firstUser.key), 1)
+
+  state = applySessionEvent(state, turnStart(1_000))
+  assert.equal(state.turnCount, 1, 'user already opened this turn')
+  state = applySessionEvent(state, toolCall('call-turn', 'read', '{"path":"a"}'))
+  const tool = state.entries.find((entry) => entry.kind === 'tool')
+  if (tool !== undefined) assert.equal(state.turnIndexByKey.get(tool.key), 1)
+  state = applySessionEvent(state, userMessage('same turn follow-up'))
+  const secondUser = state.entries.filter((entry) => entry.kind === 'user').at(-1)
+  if (secondUser !== undefined) assert.equal(state.turnIndexByKey.get(secondUser.key), 1)
+
+  state = applySessionEvent(state, turnEnd('completed', 3_000))
+  assert.equal(state.turnOpen, false)
+  const footer = state.entries.at(-1)
+  assert.equal(footer?.kind, 'turn')
+  if (footer !== undefined) assert.equal(state.turnIndexByKey.get(footer.key), 1)
+
+  state = applySessionEvent(state, userMessage('second turn'))
+  assert.equal(state.turnCount, 2)
+  const thirdUser = state.entries.at(-1)
+  if (thirdUser !== undefined) assert.equal(state.turnIndexByKey.get(thirdUser.key), 2)
+})
+
+test('turn-start-first still numbers the following user message', () => {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, turnStart(1_000))
+  assert.equal(state.turnCount, 1)
+  state = applySessionEvent(state, userMessage('after start'))
+  const user = state.entries.at(-1)
+  assert.equal(user?.kind, 'user')
+  if (user !== undefined) assert.equal(state.turnIndexByKey.get(user.key), 1)
+})
+
 test('a failed turn keeps its reason notice and ends with a failed footer', () => {
   resetFixtureSeq()
   let state = emptyTranscriptState()
