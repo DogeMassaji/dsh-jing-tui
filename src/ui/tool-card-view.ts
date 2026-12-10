@@ -438,8 +438,8 @@ export function renderToolCard(
     return [
       paddingRow,
       title,
-      ...(imageRows.length === 0 ? [] : ['', ...imageRows]),
       paddingRow,
+      ...(imageRows.length === 0 ? [] : ['', ...imageRows]),
     ]
   }
 
@@ -469,8 +469,8 @@ export function renderToolCard(
   return [
     paddingRow,
     ...rows.map((row) => bandRow(row, width, band, bgOpen)),
-    ...(imageRows.length === 0 ? [] : ['', ...imageRows]),
     ...subCallRows,
     paddingRow,
+    ...(imageRows.length === 0 ? [] : ['', ...imageRows]),
   ]
 }

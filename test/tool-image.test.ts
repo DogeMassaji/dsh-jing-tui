@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { stripTerminalSequences } from '@earendil-works/pi-tui'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type { ToolCardData } from '../src/dsh/types.js'
 import { I18n } from '../src/i18n/index.js'
@@ -44,7 +45,10 @@ test('renders tool images through the injected renderer even when collapsed', ()
     return [row]
   })
   assert.equal(calls, 1)
-  assert.ok(lines.includes(row), 'image row survives outside the status band')
+  assert.equal(lines.length, 5, 'three-row card, blank spacer, image row')
+  assert.equal(stripTerminalSequences(lines[2] ?? '').trim(), '', 'bottom padding stays inside the card')
+  assert.equal(lines[3], '')
+  assert.equal(lines[4], row, 'image starts below the complete status card')
   assert.ok(lines.some((line) => line.includes('read_image')))
 })
 
@@ -56,7 +60,8 @@ test('falls back to the image text when no renderer is available', () => {
 test('renders images in the expanded card too', () => {
   const row = markImageLine('\u001b_Ga=T,f=100,q=2;AAAA\u001b\\')
   const lines = renderToolCard(tool(), 60, i18n, theme, 2, true, 0, () => [row])
-  assert.ok(lines.includes(row))
+  assert.equal(lines.at(-1), row)
+  assert.equal(lines.at(-2), '')
   assert.match(lines.join('\n'), /Read image file/)
 })
 
