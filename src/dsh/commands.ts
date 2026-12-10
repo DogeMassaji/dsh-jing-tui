@@ -408,7 +408,6 @@ export class CommandController {
     }
 
     const agent = this.agent
-    if (agent === undefined) return
     try {
       const selected = await presets.select(agent, requested)
       this.host.notice('info', 'command.preset.selected', { id: selected || requested })
@@ -520,7 +519,7 @@ export class CommandController {
   private applyPermission(permissions: PermissionPresetsLike, name: string): void {
     const set = permissions.set
     const agent = this.agent
-    if (set === undefined || agent === undefined) return
+    if (set === undefined) return
     try {
       // Call on the service instance: a host service's `set` may rely on `this`.
       set.call(permissions, agent.session, name)
@@ -540,7 +539,6 @@ export class CommandController {
     const commands = this.commands
     if (commands === undefined) return false
     const agent = this.agent
-    if (agent === undefined) return false
     if (!this.remoteDescriptors().some((descriptor) => descriptor.name === parsed.name)) {
       return false
     }
@@ -562,7 +560,7 @@ export class CommandController {
   }
 
   private remoteDescriptors(): readonly CommandDescriptor[] {
-    if (this.commands === undefined || this.agent === undefined) return []
+    if (this.commands === undefined) return []
     try {
       return this.commands.list(this.agent)
     } catch {

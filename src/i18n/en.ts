@@ -163,7 +163,6 @@ export const en = {
   'error.imageUnavailable': 'Image attachments are unavailable in this profile.',
   'error.imageRejected': 'Image rejected: {reason}',
   'error.imageLimit': 'At most {count} images can be attached to one message.',
-  'error.create': 'Could not create the session: {reason}',
   'error.agent': 'Agent error: {reason}',
   'error.render': 'Render error: {reason}',
   'error.sessionTitle': 'Session titles are unavailable; rename is disabled.',

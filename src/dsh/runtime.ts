@@ -492,6 +492,8 @@ export class DshRuntime {
    * A failure is logged and never fails the caller.
    */
   private async reclaimUnused(sessionId: string): Promise<void> {
+    // One attempt per created session: a failed attempt is reported and left
+    // to `npm run prune` rather than retried on every later teardown.
     if (!this.created.delete(sessionId)) return
     const reclaim = this.reclaim
     if (reclaim === undefined) return
