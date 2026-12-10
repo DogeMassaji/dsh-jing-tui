@@ -54,6 +54,25 @@ export interface AgentPresetsLike {
   diagnostics(): Promise<readonly AgentPresetDiagnostic[]>
 }
 
+/** One skill summary the TUI may offer as a `/name` suggestion. */
+export interface SkillSummaryLike {
+  readonly name: string
+  readonly description: string
+  /** Resolved invocation policy; a user-invocable skill may be typed as `/name`. */
+  readonly invocation?: { readonly userInvocable: boolean }
+}
+
+/**
+ * Agent-scoped view over `ctx.skills`.
+ *
+ * The registry is layered: a preset's `skill-filesystem` registers in that
+ * agent's scope, so the TUI must read through the live agent's context, not
+ * the host context. Cwd and scope stay bound by the adapter.
+ */
+export interface SkillCatalogLike {
+  list(): Promise<readonly SkillSummaryLike[]>
+}
+
 /** One selectable permission preset advertised by the host catalog. */
 export interface PermissionOption {
   /** Stable value written back by {@link PermissionPresetsLike.set}. */

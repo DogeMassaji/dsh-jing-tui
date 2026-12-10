@@ -8,6 +8,7 @@ import type {
   AgentPresetsLike,
   PermissionCatalogLike,
   PermissionPresetsLike,
+  SkillCatalogLike,
 } from './services.js'
 
 export interface CommandItem {
@@ -95,6 +96,8 @@ export interface CommandControllerOptions {
   /** True while the session has no open or completed turn. */
   /** False when the session already started; undefined when it cannot be determined. */
   isBlankSession?: () => boolean | undefined
+  /** User-invocable skills offered by the slash menu; absent in the draft. */
+  skills?: SkillCatalogLike
   i18n: I18n
   host: CommandHost
 }
@@ -136,6 +139,10 @@ export class CommandController {
   private readonly permissions: PermissionPresetsLike | undefined
   private readonly defaults: CommandDefaults | undefined
   private readonly isBlankSession: (() => boolean | undefined) | undefined
+  private readonly skills: SkillCatalogLike | undefined
+  /** User-invocable skills from the latest successful discovery. */
+  private skillItems: readonly CommandItem[] = []
+  private skillRefresh: Promise<void> | undefined
   private readonly i18n: I18n
   private readonly host: CommandHost
 
@@ -150,8 +157,10 @@ export class CommandController {
     this.permissions = options.permissions
     this.defaults = options.defaults
     this.isBlankSession = options.isBlankSession
+    this.skills = options.skills
     this.i18n = options.i18n
     this.host = options.host
+    void this.refreshSkills()
   }
 
   list(): CommandItem[] {
@@ -191,6 +200,43 @@ export class CommandController {
     }))
     const seen = new Set(local.map((item) => item.name))
     return [...local, ...remote.filter((item) => !seen.has(item.name))]
+  }
+
+  /**
+   * Entries for the composer's `/` menu: registered commands first, then
+   * user-invocable skills. `/help` keeps using {@link list} so a long skill
+   * catalog cannot crowd the command reference.
+   */
+  suggestions(): CommandItem[] {
+    const commands = this.list()
+    if (this.skillItems.length === 0) return commands
+    const seen = new Set(commands.map((item) => item.name))
+    return [...commands, ...this.skillItems.filter((item) => !seen.has(item.name))]
+  }
+
+  /**
+   * Re-read the agent-scoped skill catalog. A failed or absent catalog keeps
+   * the previous suggestion snapshot; the composer never breaks on discovery.
+   */
+  async refreshSkills(): Promise<void> {
+    if (this.skills === undefined) return
+    this.skillRefresh ??= this.loadSkills().finally(() => {
+      this.skillRefresh = undefined
+    })
+    await this.skillRefresh
+  }
+
+  private async loadSkills(): Promise<void> {
+    const skills = this.skills
+    if (skills === undefined) return
+    try {
+      const rows = await skills.list()
+      this.skillItems = rows
+        .filter((row) => row.invocation?.userInvocable === true)
+        .map((row) => ({ name: row.name, description: row.description }))
+    } catch {
+      // Discovery failures degrade to the last good snapshot.
+    }
   }
 
   /** Execute a slash command. Returns false when the line is not a command. */

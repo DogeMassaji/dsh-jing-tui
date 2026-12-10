@@ -6,22 +6,30 @@ export class SlashCommandProvider implements AutocompleteProvider {
   triggerCharacters = ['/']
 
   private readonly commands: () => readonly CommandItem[]
+  private readonly prepare: (() => Promise<void>) | undefined
 
-  constructor(commands: () => readonly CommandItem[]) {
+  constructor(
+    commands: () => readonly CommandItem[],
+    prepare?: () => Promise<void>,
+  ) {
     this.commands = commands
+    this.prepare = prepare
   }
 
-  getSuggestions(
+  async getSuggestions(
     lines: string[],
     cursorLine: number,
     cursorCol: number,
     _options: { signal: AbortSignal; force?: boolean },
   ): Promise<AutocompleteSuggestions | null> {
-    if (cursorLine !== 0 || lines.length !== 1) return Promise.resolve(null)
+    if (cursorLine !== 0 || lines.length !== 1) return null
     const line = lines[0] ?? ''
-    if (!line.startsWith('/')) return Promise.resolve(null)
+    if (!line.startsWith('/')) return null
     const prefix = line.slice(1, cursorCol)
-    if (prefix.includes(' ') || prefix.includes('\t')) return Promise.resolve(null)
+    if (prefix.includes(' ') || prefix.includes('\t')) return null
+    // Refresh before reading: skills live behind an async agent-scoped
+    // catalog, and only a slash line pays for the lookup.
+    await this.prepare?.()
     const items: AutocompleteItem[] = this.commands()
       .filter((command) => command.name.startsWith(prefix))
       .map((command) => ({
@@ -29,7 +37,7 @@ export class SlashCommandProvider implements AutocompleteProvider {
         label: `/${command.name}`,
         description: command.description,
       }))
-    return Promise.resolve(items.length === 0 ? null : { items, prefix: `/${prefix}` })
+    return items.length === 0 ? null : { items, prefix: `/${prefix}` }
   }
 
   applyCompletion(

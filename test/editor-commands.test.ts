@@ -201,6 +201,43 @@ test('delegates remote commands and lets unknown slash lines fall through as pro
   assert.equal(host.notices.some((notice) => notice.key === 'command.unknown'), false)
 })
 
+test('the slash menu adds user-invocable skills while /help stays commands-only', async () => {
+  const host = createHost()
+  const agent = new FakeAgent()
+  let rows = [
+    { name: 'dev', description: 'Engineering workflow', invocation: { userInvocable: true } },
+    { name: 'system-only', description: 'Model only', invocation: { userInvocable: false } },
+    { name: 'model', description: 'Shadowed by a command', invocation: { userInvocable: true } },
+  ]
+  let fail = false
+  const controller = new CommandController({
+    agent: agent.asAgent(),
+    skills: {
+      list: async () => {
+        if (fail) throw new Error('discovery unavailable')
+        return rows
+      },
+    },
+    i18n,
+    host,
+  })
+
+  await controller.refreshSkills()
+  const suggestions = controller.suggestions()
+  assert.equal(suggestions.find((item) => item.name === 'dev')?.description, 'Engineering workflow')
+  assert.equal(suggestions.some((item) => item.name === 'system-only'), false)
+  assert.equal(suggestions.filter((item) => item.name === 'model').length, 1)
+  assert.equal(controller.list().some((item) => item.name === 'dev'), false)
+  // A skill suggestion is still sent as a prompt, never executed as a command.
+  assert.equal(await controller.execute('/dev', new AbortController().signal), false)
+
+  // A later discovery failure keeps the last good snapshot.
+  fail = true
+  await controller.refreshSkills()
+  assert.equal(controller.suggestions().some((item) => item.name === 'dev'), true)
+  assert.ok(controller.suggestions().some((item) => item.name === 'help'))
+})
+
 test('slash provider only suggests commands', async () => {
   const provider = new SlashCommandProvider(() => [
     { name: 'resume', description: 'Resume' },
@@ -212,6 +249,27 @@ test('slash provider only suggests commands', async () => {
   assert.deepEqual(applied.lines, ['/resume '])
   assert.equal(await provider.getSuggestions(['hello'], 0, 5, { signal: new AbortController().signal }), null)
   assert.equal(await provider.getSuggestions(['/resume now'], 0, 9, { signal: new AbortController().signal }), null)
+})
+
+test('slash provider refreshes the skill catalog only for slash input', async () => {
+  const items: Array<{ name: string; description: string }> = [
+    { name: 'model', description: 'Model' },
+  ]
+  let prepared = 0
+  const provider = new SlashCommandProvider(
+    () => items,
+    async () => {
+      prepared += 1
+      if (!items.some((item) => item.name === 'dev')) items.push({ name: 'dev', description: 'Dev workflow' })
+    },
+  )
+
+  const slash = await provider.getSuggestions(['/d'], 0, 2, { signal: new AbortController().signal })
+  assert.deepEqual(slash?.items.map((item) => item.label), ['/dev'])
+  assert.equal(prepared, 1)
+
+  await provider.getSuggestions(['hello'], 0, 5, { signal: new AbortController().signal })
+  assert.equal(prepared, 1, 'plain text must not touch the skill catalog')
 })
 
 test('editor uses Enter to submit, Ctrl+J to newline, and history navigation', async () => {

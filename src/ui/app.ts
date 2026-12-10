@@ -24,6 +24,7 @@ import {
 } from '../dsh/image-attachments.js'
 import { emptyTranscriptState, mergeLocalEntries, type LocalTranscriptEntry } from '../dsh/transcript-fold.js'
 import { readGitBranch } from '../dsh/git-branch.js'
+import { skillCatalogForAgent } from '../dsh/skill-catalog.js'
 import { DshRuntime } from '../dsh/runtime.js'
 import { SessionAdapter } from '../dsh/session-adapter.js'
 import type { StreamDraft } from '../dsh/stream-draft.js'
@@ -230,7 +231,10 @@ export class App {
       theme: this.theme,
       commands: () => this.commands?.list() ?? [],
       autocomplete: new TuiAutocompleteProvider(
-        new SlashCommandProvider(() => this.commands?.list() ?? []),
+        new SlashCommandProvider(
+          () => this.commands?.suggestions() ?? [],
+          () => this.commands?.refreshSkills() ?? Promise.resolve(),
+        ),
         this.fileCompletion,
       ),
       hasAttachments: () => this.pendingImages.length > 0,
@@ -657,11 +661,13 @@ export class App {
   private buildCommands(agent?: Agent): CommandController {
     const runtime = this.options.runtime
     const defaults = runtime.defaults
+    const skills = agent === undefined ? undefined : skillCatalogForAgent(agent, runtime.cwd)
     return new CommandController({
       ...(agent === undefined ? { draft: this.draftPort() } : { agent }),
       ...(runtime.commands === undefined ? {} : { commands: runtime.commands }),
       ...(runtime.agentPresets === undefined ? {} : { presets: runtime.agentPresets }),
       ...(runtime.permissionPresets === undefined ? {} : { permissions: runtime.permissionPresets }),
+      ...(skills === undefined ? {} : { skills }),
       ...(defaults === undefined
         ? {}
         : {
