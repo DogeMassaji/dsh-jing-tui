@@ -440,7 +440,7 @@ test('resumed sessions keep their recorded permission instead of the stored defa
   }
 })
 
-function draftPresets(mounted: string[]): AgentPresetsLike {
+function fakePresets(mounted: string[]): AgentPresetsLike {
   return {
     available: true,
     list: async () => [{ id: 'ptc' }, { id: 'standard' }],
@@ -455,34 +455,6 @@ function draftPresets(mounted: string[]): AgentPresetsLike {
   }
 }
 
-test('draftDefaults resolves the preset, permission and model defaults', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'jing-draft-defaults-'))
-  try {
-    const defaults = new DefaultsStore({ path: join(dir, 'defaults.json') })
-    defaults.setPreset('ptc')
-    defaults.setPermission('danger-full-access')
-    const agents = new FakeRegistry()
-    const runtime = new DshRuntime({
-      agents,
-      defaults,
-      agentPresets: draftPresets([]),
-      agentDefaultModel: {
-        currentSelection: () => ({ provider: 'fake', model: 'fake-model', reasoningEffort: 'high' }),
-        saveSelection: async () => {},
-      },
-    })
-
-    const draft = await runtime.draftDefaults()
-    assert.deepEqual(draft, {
-      presetId: 'ptc',
-      permission: 'danger-full-access',
-    })
-    assert.equal(agents.created.length, 0)
-  } finally {
-    rmSync(dir, { recursive: true, force: true })
-  }
-})
-
 test('creating a session applies its preset and permission overrides', async () => {
   const mounted: string[] = []
   const permissions: string[] = []
@@ -496,7 +468,7 @@ test('creating a session applies its preset and permission overrides', async () 
   }
   const runtime = new DshRuntime({
     agents,
-    agentPresets: draftPresets(mounted),
+    agentPresets: fakePresets(mounted),
     permissionPresets,
   })
 

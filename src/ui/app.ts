@@ -14,7 +14,7 @@ import { ApprovalBroker } from '../dsh/approval-broker.js'
 import type { QuestionHost, QuestionPrompt } from '../dsh/question-broker.js'
 import { QuestionBroker } from '../dsh/question-broker.js'
 import { CommandController } from '../dsh/commands.js'
-import type { CommandChoice, DraftCommandState } from '../dsh/commands.js'
+import type { CommandChoice } from '../dsh/commands.js'
 import {
   ImageAttachmentsUnavailableError,
   ImageRejectedError,
@@ -22,7 +22,7 @@ import {
   MAX_PENDING_IMAGES,
   type PendingImage,
 } from '../dsh/image-attachments.js'
-import { emptyTranscriptState, mergeLocalEntries, type LocalTranscriptEntry } from '../dsh/transcript-fold.js'
+import { mergeLocalEntries, type LocalTranscriptEntry } from '../dsh/transcript-fold.js'
 import { readGitBranch } from '../dsh/git-branch.js'
 import { skillCatalogForAgent } from '../dsh/skill-catalog.js'
 import { DshRuntime } from '../dsh/runtime.js'
@@ -109,29 +109,6 @@ interface ActiveDockModal {
 }
 
 /**
- * A session that exists only in the UI until its first message (or `/rename`)
- * materializes it. Every field starts from the configured defaults.
- */
-interface SessionDraft {
-  presetId?: string
-  permission?: string
-  model?: ModelSelectionChoice
-  /** Directory the draft's eventual session belongs to. */
-  cwd?: string
-}
-
-/**
- * Session creation failed before the message could be sent. The editor maps
- * it to the creation-specific notice and restores the text for a retry.
- */
-class SessionCreateError extends Error {
-  constructor(message: string) {
-    super(message)
-    this.name = 'SessionCreateError'
-  }
-}
-
-/**
  * The interactive terminal frontend. It owns the view state, the current
  * SessionAdapter, the interaction brokers and the pi-tui renderer.
  */
@@ -184,10 +161,6 @@ export class App {
   private beginPromise: Promise<void> | undefined
   private startupHintTimer: NodeJS.Timeout | undefined
   private lastTitle: string | undefined
-  /** Null until the first message (or `/rename`) creates a real session. */
-  private sessionDraft: SessionDraft | undefined
-  /** True while a draft is becoming a session; a quit must not be raced. */
-  private materializing = false
 
   constructor(options: AppOptions) {
     this.options = options
@@ -288,8 +261,8 @@ export class App {
   }
 
   /**
-   * Enter the initial surface: a restored session when one was requested, or a
-   * draft that creates its session on the first message.
+   * Enter the initial surface: resume the requested session, or create a new
+   * one immediately. There is no pre-session state.
    *
    * The caller is responsible for having waited for every hard DSH service;
    * this method never probes services itself.
@@ -312,8 +285,7 @@ export class App {
     // `/rename` during the first turn still reach its in-memory title map.
     this.ensureSessionBrowser()
     try {
-      if (sessionId === undefined) await this.enterDraft()
-      else await this.openSession(sessionId)
+      await this.openSession(sessionId)
     } catch (error) {
       // `started` stays false so a caller can retry; a lingering "starting"
       // hint would otherwise contradict the enabled editor.
@@ -417,12 +389,10 @@ export class App {
 
   private async openSession(
     sessionId?: string,
-    options: { draft?: SessionDraft; title?: string } = {},
+    options: { cwd?: string } = {},
   ): Promise<void> {
     const prepared = await this.options.runtime.prepare(sessionId, {
-      ...(options.draft?.presetId === undefined ? {} : { presetId: options.draft.presetId }),
-      ...(options.draft?.permission === undefined ? {} : { permission: options.draft.permission }),
-      ...(options.draft?.cwd === undefined ? {} : { cwd: options.draft.cwd }),
+      ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
     })
     if (this.quitting) {
       // A quit during creation must not leave an owned handle behind.
@@ -434,9 +404,6 @@ export class App {
     let questionBroker: QuestionBroker | undefined
     let committed = false
     try {
-      // The title must be part of the cut the adapter folds, so write it
-      // before the first load. A failure here rolls the new session back.
-      if (options.title !== undefined) this.renamePrepared(prepared.agent, options.title)
       let created!: SessionAdapter
       created = new SessionAdapter({
         agent: prepared.agent,
@@ -489,9 +456,11 @@ export class App {
       const previousAdapter = this.adapter
       // A session that still has work keeps running after the switch; one that
       // is idle is disposed exactly as before.
+      // Identity, not id: tests and a same-session no-op hand back the very
+      // same Agent object, while a freshly created session is always new.
       const parkPrevious =
         previousAdapter !== undefined
-        && previousAdapter.agent.id !== prepared.agent.id
+        && previousAdapter.agent !== prepared.agent
         && this.options.runtime.shouldParkCurrent()
       await this.options.runtime.commit(prepared, { park: parkPrevious })
       committed = true
@@ -533,17 +502,6 @@ export class App {
       this.gitBranch = readGitBranch(this.currentCwd)
       this.fileCompletion.setScope({ sessionId: created.sessionId, workspaceRoot: this.currentCwd })
       this.sessionBrowser?.setCwd(this.currentCwd)
-      // The draft became this session; its choices are applied and cleared.
-      this.sessionDraft = undefined
-      // A draft choice is recorded on the session so it survives a later
-      // change of the global default.
-      if (options.draft?.model !== undefined) {
-        try {
-          applyModelSelection(prepared.agent, options.draft.model)
-        } catch (error) {
-          this.pushNotice('error', 'modal.model.applyFailed', { reason: errorMessage(error) })
-        }
-      }
       const presetWarning = this.options.runtime.takePresetWarning()
       if (presetWarning !== undefined) this.pushNotice('warn', presetWarning.key, presetWarning.params)
       const permissionWarning = this.options.runtime.takePermissionWarning()
@@ -570,100 +528,13 @@ export class App {
     }
   }
 
-  /**
-   * Enter the pre-session surface. No DSH session exists yet: the editor,
-   * status bar and local commands work against the draft, and the first
-   * message (or `/rename`) materializes a real session.
-   */
-  private async enterDraft(cwd?: string): Promise<void> {
-    this.cancelDockModals()
-    this.stopStatusTimer()
-    const previous = this.adapter
-    const previousApproval = this.approvalBroker
-    const previousQuestion = this.questionBroker
-    // Stop the old projection first: a late frame must not repaint the draft,
-    // and the UI binding must already be gone if releasing the handle fails.
-    try {
-      previous?.detach()
-    } catch {
-      // Detach is best effort; releasing the handle below still runs.
-    }
-    this.adapter = undefined
-    this.approvalBroker = undefined
-    this.questionBroker = undefined
-    const park = previous !== undefined && this.options.runtime.shouldParkCurrent()
-    let releaseError: string | undefined
-    try {
-      await this.options.runtime.releaseCurrent({ park })
-    } catch (error) {
-      // The handle is already dropped by the runtime; keep going into the
-      // draft and tell the user after the view reset, when the notice can
-      // survive the transcript clear.
-      releaseError = errorMessage(error)
-    }
-    previousApproval?.close()
-    previousQuestion?.close()
-    this.localEntries = []
-    this.mergedState = undefined
-    this.transcriptView.reset()
-    this.transcriptState = emptyTranscriptState()
-    this.draft = undefined
-    this.statusSnapshot = undefined
-    this.lastTitle = undefined
-    // A new session belongs to the requested workspace, or to the configured
-    // working directory when none was named.
-    this.currentCwd = cwd ?? this.options.runtime.cwd
-    this.gitBranch = readGitBranch(this.currentCwd)
-    this.fileCompletion.setScope({ sessionId: '', workspaceRoot: this.currentCwd })
-    this.sessionBrowser?.setCwd(this.currentCwd)
-    this.sessionDraft = {
-      ...(await this.options.runtime.draftDefaults()),
-      cwd: this.currentCwd,
-    }
-    this.commands = this.buildCommands()
-    const presetWarning = this.options.runtime.takePresetWarning()
-    if (presetWarning !== undefined) this.pushNotice('warn', presetWarning.key, presetWarning.params)
-    if (releaseError !== undefined) {
-      this.pushNotice('warn', 'error.session', { reason: releaseError })
-    }
-    this.resolveEffectiveEffort()
-    this.refreshStatus()
-    this.refreshTranscript()
-    this.guardServiceAvailability()
-  }
-
-  /** Create the session the draft stands for, then keep the same view. */
-  private async materializeDraft(title?: string): Promise<void> {
-    const draft = this.sessionDraft
-    if (draft === undefined) throw new Error('No draft session')
-    if (this.materializing) throw new Error('TUI is busy')
-    this.materializing = true
-    try {
-      await this.openSession(undefined, {
-        draft,
-        ...(title === undefined ? {} : { title }),
-      })
-    } finally {
-      this.materializing = false
-    }
-  }
-
-  /** Write the title before the adapter folds its first cut. */
-  private renamePrepared(agent: Agent, title: string): void {
-    const service = this.options.runtime.sessionTitle
-    if (service === undefined || service.available?.() === false) {
-      throw new Error(this.i18n.t('error.sessionTitle'))
-    }
-    service.rename(agent.session, title)
-  }
-
-  /** Commands always exist; the draft variant has no agent but a draft port. */
-  private buildCommands(agent?: Agent): CommandController {
+  /** Build the command surface for the live session. */
+  private buildCommands(agent: Agent): CommandController {
     const runtime = this.options.runtime
     const defaults = runtime.defaults
-    const skills = agent === undefined ? undefined : skillCatalogForAgent(agent, runtime.cwd)
+    const skills = skillCatalogForAgent(agent, runtime.cwd)
     return new CommandController({
-      ...(agent === undefined ? { draft: this.draftPort() } : { agent }),
+      agent,
       ...(runtime.commands === undefined ? {} : { commands: runtime.commands }),
       ...(runtime.agentPresets === undefined ? {} : { presets: runtime.agentPresets }),
       ...(runtime.permissionPresets === undefined ? {} : { permissions: runtime.permissionPresets }),
@@ -678,7 +549,7 @@ export class App {
               setPermission: (id) => defaults.setPermission(id),
             },
           }),
-      isBlankSession: agent === undefined ? () => true : () => runtime.isBlankSession(agent),
+      isBlankSession: () => runtime.isBlankSession(agent),
       i18n: this.i18n,
       host: {
         newSession: () => this.requestNewSession(),
@@ -699,19 +570,6 @@ export class App {
     })
   }
 
-  private draftPort(): DraftCommandState {
-    return {
-      preset: () => this.sessionDraft?.presetId,
-      setPreset: (id) => {
-        if (this.sessionDraft !== undefined) this.sessionDraft.presetId = id
-      },
-      permission: () => this.sessionDraft?.permission,
-      setPermission: (name) => {
-        if (this.sessionDraft !== undefined) this.sessionDraft.permission = name
-      },
-    }
-  }
-
   private async switchSession(sessionId?: string, cwd?: string): Promise<void> {
     if (this.switching) return
     // A picker holds a command's awaited promise; switching sessions must
@@ -721,8 +579,9 @@ export class App {
     this.setPendingImages([])
     this.editor.setDisabled(true)
     try {
-      if (sessionId === undefined) await this.enterDraft(cwd)
-      else await this.openSession(sessionId)
+      await this.openSession(sessionId, {
+        ...(cwd === undefined ? {} : { cwd }),
+      })
     } catch (error) {
       this.pushNotice('error', 'error.resume', { reason: errorMessage(error) })
     } finally {
@@ -756,16 +615,6 @@ export class App {
         return
       }
     }
-    // A plain message (or an unhandled slash line) is the draft's trigger to
-    // become a real session. Creation failures surface as `error.create` and
-    // leave the editor text intact for a retry.
-    if (this.adapter === undefined) {
-      try {
-        await this.materializeDraft()
-      } catch (error) {
-        throw new SessionCreateError(errorMessage(error))
-      }
-    }
     if (this.quitting) return
     const adapter = this.adapter
     if (adapter === undefined) throw new Error('No live session')
@@ -792,11 +641,7 @@ export class App {
       this.pushNotice('error', 'error.imageRejected', { reason: error.reason })
       return
     }
-    this.pushNotice(
-      'error',
-      error instanceof SessionCreateError ? 'error.create' : 'error.submit',
-      { reason: errorMessage(error) },
-    )
+    this.pushNotice('error', 'error.submit', { reason: errorMessage(error) })
   }
 
   private setPendingImages(images: PendingImage[]): void {
@@ -1108,9 +953,7 @@ export class App {
    */
   private statusData(): StatusBarData {
     const agent = this.adapter?.agent
-    const draft = this.sessionDraft
-    // Without a session the draft's choices stand in for the recorded state.
-    const selection = agent === undefined ? this.currentDraftSelection() : currentSelection(agent)
+    const selection = agent === undefined ? undefined : currentSelection(agent)
     // A session records an effort only when one was pinned. Otherwise the
     // adapter applies its own default, resolved for display but never saved.
     const defaults = attempt(() => this.options.runtime.agentDefaultModel?.currentSelection())
@@ -1121,16 +964,15 @@ export class App {
     // registry still renders, with `--` in the affected field.
     const permission =
       agent === undefined
-        ? draft?.permission
+        ? undefined
         : attempt(() => this.options.runtime.permissionPresets?.current(agent.session))
     const preset =
       agent === undefined
-        ? draft?.presetId
+        ? undefined
         : attempt(() => this.options.runtime.agentPresets?.composedPreset?.(agent.ctx))
     return {
       workspace: workspaceLabel(this.currentCwd),
       ...(effort === undefined ? {} : { effort }),
-      ...(agent === undefined && selection?.model !== undefined ? { model: selection.model } : {}),
       ...(sessionName === undefined ? {} : { sessionName }),
       ...(this.gitBranch === undefined ? {} : { gitBranch: this.gitBranch }),
       ...(permission === undefined ? {} : { permission }),
@@ -1173,7 +1015,7 @@ export class App {
    */
   private resolveEffectiveEffort(): void {
     const agent = this.adapter?.agent
-    const selection = agent === undefined ? this.currentDraftSelection() : currentSelection(agent)
+    const selection = agent === undefined ? undefined : currentSelection(agent)
     if (selection?.reasoningEffort !== undefined) {
       this.effectiveEffort = undefined
       this.effectiveEffortKey = undefined
@@ -1201,11 +1043,6 @@ export class App {
       .catch(() => {
         if (this.effectiveEffortKey === key) this.effectiveEffort = undefined
       })
-  }
-
-  /** Draft selection when the user picked one, else the global default. */
-  private currentDraftSelection(): ModelSelectionChoice | undefined {
-    return this.sessionDraft?.model ?? this.defaultModelSelection()
   }
 
   /** Complete default route, or undefined when the deployment names none. */
@@ -1296,7 +1133,7 @@ export class App {
       this.modelCatalog ??= new ModelCatalog({ llm, now: this.clock })
       const catalog = this.modelCatalog
       const adapter = this.adapter
-      if (adapter === undefined && this.sessionDraft === undefined) {
+      if (adapter === undefined) {
         resolve('cancelled')
         return
       }
@@ -1313,13 +1150,8 @@ export class App {
         done = true
         if (entry !== undefined) this.finishDockModal(entry)
         try {
-          if (adapter !== undefined) {
-            applyModelSelection(adapter.agent, selection)
-            adapter.modelChanged(choice.model, this.isRunning())
-          } else if (this.sessionDraft !== undefined) {
-            // Applied when the first message creates the session.
-            this.sessionDraft.model = selection
-          }
+          applyModelSelection(adapter.agent, selection)
+          adapter.modelChanged(choice.model, this.isRunning())
           this.resolveEffectiveEffort()
           this.refreshStatus()
           // Choosing model+effort is the explicit default-setting action; the
@@ -1331,7 +1163,7 @@ export class App {
         resolve('applied')
       }
       const cancel = (): void => settle(options.backOnCancel === true ? 'back' : 'cancelled')
-      const current = adapter === undefined ? this.currentDraftSelection() : currentSelection(adapter.agent)
+      const current = currentSelection(adapter.agent)
       // No default until the user has picked model+effort at least once.
       const global = this.defaultModelSelection()
       const defaultSelection =
@@ -1390,7 +1222,7 @@ export class App {
     // Mark the route the session actually uses; only a persisted default gets
     // `(default)`, so the two markers never describe the same fallback.
     const adapter = this.adapter
-    const current = adapter === undefined ? this.currentDraftSelection() : currentSelection(adapter.agent)
+    const current = adapter === undefined ? undefined : currentSelection(adapter.agent)
     const global = this.defaultModelSelection()
     const items = providers.map((provider) => ({
       id: provider.id,
@@ -1464,12 +1296,11 @@ export class App {
     }
     try {
       const adapter = this.adapter
-      if (adapter !== undefined) applyModelSelection(adapter.agent, next)
-      else if (this.sessionDraft !== undefined) this.sessionDraft.model = next
-      else {
+      if (adapter === undefined) {
         this.pushNotice('warn', 'command.effort.noModel')
         return
       }
+      applyModelSelection(adapter.agent, next)
       this.resolveEffectiveEffort()
       this.refreshStatus()
       this.tui.requestRender()
@@ -1495,11 +1326,11 @@ export class App {
     })
   }
 
-  /** Route the effort picker: the live session's route, else its draft or default. */
+  /** Route the effort picker: the live session's route, else the default. */
   private currentModelSelection(): ModelSelectionChoice | undefined {
     const agent = this.adapter?.agent
     if (agent !== undefined) return currentSelection(agent) ?? this.defaultModelSelection()
-    return this.currentDraftSelection()
+    return this.defaultModelSelection()
   }
 
   /** Ctrl+T / Ctrl+O also persist: the keyboard toggle and `/settings` share one store. */
@@ -1824,16 +1655,7 @@ export class App {
     }
     const adapter = this.adapter
     if (adapter === undefined) {
-      // Naming the draft creates its session: a zero-turn session the user
-      // deliberately named is kept instead of being treated as residue.
-      try {
-        await this.materializeDraft(title)
-      } catch (error) {
-        this.pushNotice('error', 'error.create', { reason: errorMessage(error) })
-        return
-      }
-      this.refreshStatus()
-      this.pushNotice('info', 'notice.rename', { title: this.transcriptState?.title ?? title })
+      this.pushNotice('warn', 'error.sessionTitle')
       return
     }
     try {

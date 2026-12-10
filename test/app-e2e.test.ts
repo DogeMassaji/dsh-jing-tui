@@ -236,12 +236,14 @@ test('/new releases the live session and the next message starts a new one', asy
 
   await app.start()
   const first = await startLive(terminal, base)
+  assert.equal(creates, 1)
   terminal.input('/new')
   terminal.input('\r')
   for (let step = 0; step < 3; step += 1) await tick()
   tui.renderNow(true)
   assert.doesNotMatch(stripTerminalSequences(tui.getScreenLines().join('\n')), /Could not/)
-  assert.equal(creates, 1)
+  // /new opens its replacement immediately instead of waiting for a message.
+  assert.equal(creates, 2)
 
   terminal.input('still here')
   terminal.input('\r')
@@ -1261,6 +1263,7 @@ test('/effort lists the model efforts, applies the pick and persists it', async 
   terminal.input('\r')
   await settle()
   tui.renderNow(true)
+  // The live route is p1/m1; the effort-only change keeps it.
   assert.deepEqual(agent.selections.at(-1), { provider: 'p1', model: 'm1', reasoningEffort: 'low' })
   assert.deepEqual(saved.at(-1), { provider: 'p1', model: 'm1', reasoningEffort: 'low' })
   assert.equal(agent.selections.length, 1, 'one select per apply')
@@ -1302,6 +1305,10 @@ test('/effort warns when the session has no model at all', async () => {
   const screen = (): string => stripTerminalSequences(tui.getScreenLines().join('\n'))
 
   await app.start()
+  // A live session normally has a route; clear it to exercise the warning.
+  const agent = (runtime as unknown as { agent?: { currentModel?: unknown } }).agent
+  assert.ok(agent !== undefined)
+  agent.currentModel = undefined
   terminal.input('/effort')
   terminal.input('\r')
   for (let step = 0; step < 4; step += 1) await tick()
@@ -1517,7 +1524,7 @@ test('/provider reports an empty provider registry', async () => {
   assert.match(stripTerminalSequences(tui.getScreenLines().join('\n')), /No providers are registered\./u)
   await app.quit(0)
 })
-test('/effort in a draft persists the pick and applies it when the session starts', async () => {
+test('/effort applies the pick to the live session and persists it', async () => {
   resetFixtureSeq()
   const terminal = new FakeTerminal()
   terminal.columns = 120
@@ -1559,16 +1566,16 @@ test('/effort in a draft persists the pick and applies it when the session start
   terminal.input('\r')
   await settle()
   tui.renderNow(true)
-  assert.deepEqual(saved.at(-1), { provider: 'p1', model: 'm1', reasoningEffort: 'low' })
+  // The live session's route wins over the deployment default.
+  assert.deepEqual(saved.at(-1), { provider: 'fake', model: 'fake-model', reasoningEffort: 'low' })
   assert.match(screen(), /· low ·/u)
 
-  // The first message materializes the draft with the persisted pick.
   terminal.input('seed')
   terminal.input('\r')
   await settle()
   const agent = registry.agent
   assert.ok(agent !== undefined)
-  assert.deepEqual(agent.selections.at(-1), { provider: 'p1', model: 'm1', reasoningEffort: 'low' })
+  assert.deepEqual(agent.selections.at(-1), { provider: 'fake', model: 'fake-model', reasoningEffort: 'low' })
   await app.quit(0)
 })
 
@@ -1834,7 +1841,7 @@ test('/bg lists workspaces, tasks and subagents and reloads each tab', async () 
   await app.quit(0)
 })
 
-test('/tasks and /subagents report an empty draft without calling the services', async () => {
+test('/tasks and /subagents query the live session and show their empty states', async () => {
   resetFixtureSeq()
   const terminal = new FakeTerminal()
   const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
@@ -1877,7 +1884,7 @@ test('/tasks and /subagents report an empty draft without calling the services',
   terminal.input('\r')
   await settle()
   tui.renderNow(true)
-  assert.match(screen(), /No live session yet\./u)
+  assert.match(screen(), /No Team tasks in this session\./u)
 
   terminal.input('\u001b')
   await settle()
@@ -1885,18 +1892,11 @@ test('/tasks and /subagents report an empty draft without calling the services',
   terminal.input('\r')
   await settle()
   tui.renderNow(true)
-  assert.match(screen(), /No live session yet\./u)
+  assert.match(screen(), /No subagents in this session\./u)
 
-  terminal.input('\u001b')
-  await settle()
-  terminal.input('/bg')
-  terminal.input('\r')
-  await settle()
-  tui.renderNow(true)
-  assert.match(screen(), /No workspaces match\./u)
-
-  assert.deepEqual(teamCalls, [])
-  assert.deepEqual(rosterCalls, [])
+  const liveId = String(registry.agent?.id)
+  assert.deepEqual(teamCalls, [liveId])
+  assert.deepEqual(rosterCalls, [liveId])
   await app.quit(0)
 })
 
@@ -2669,7 +2669,7 @@ test('Backspace on an empty prompt removes the last pending image', async () => 
 
     terminal.input('\r')
     for (let step = 0; step < 3; step += 1) await tick()
-    assert.equal(registry.agent, undefined)
+    assert.equal(registry.agent?.followups.length ?? 0, 0)
 
     for (let paste = 0; paste < 5; paste += 1) {
       terminal.input('\u0016')

@@ -364,15 +364,17 @@ test('a failed begin clears the starting hint and stays retryable', async () => 
     mountOnly: true,
     startupHintMs: 30,
   })
-  const draftApp = app as unknown as { enterDraft(): Promise<void> }
-  const original = draftApp.enterDraft.bind(app)
+  const beginApp = app as unknown as {
+    openSession(sessionId?: string, options?: { cwd?: string }): Promise<void>
+  }
+  const original = beginApp.openSession.bind(app)
   let failOnce = true
-  draftApp.enterDraft = async () => {
+  beginApp.openSession = async (...args) => {
     if (failOnce) {
       failOnce = false
       throw new Error('boom')
     }
-    return original()
+    return original(...args)
   }
 
   await assert.rejects(app.begin(), /boom/u)
@@ -383,17 +385,17 @@ test('a failed begin clears the starting hint and stays retryable', async () => 
   await app.begin()
   tui.renderNow(true)
   assert.match(screen(), /DSH started\./u)
-  // The retry lands in the draft: no session is created until a message.
-  assert.deepEqual(registry.created, [])
+  // The retry opens the real session; there is no draft in between.
+  assert.equal(registry.created.length, 1)
   await app.quit(0)
 })
 
-test('concurrent begin calls settle on a single draft', async () => {
+test('concurrent begin calls settle on a single session', async () => {
   const { app, registry } = await harness(120, 40, 0, {}, { mountOnly: true })
 
   await Promise.all([app.begin(), app.begin()])
 
-  assert.deepEqual(registry.created, [])
+  assert.equal(registry.created.length, 1)
   await app.quit(0)
 })
 
@@ -707,7 +709,7 @@ test('dock pickers cap their height so the transcript keeps the screen', async (
   }
 })
 
-test('running /new parks the turn and waits in the draft for the next message', async () => {
+test('running /new opens the next session and parks the running turn', async () => {
   const { app, tui, terminal, registry, screen } = await harness(80, 24)
   registry.agent.status = 'running'
   const previous = registry.agent
@@ -717,16 +719,15 @@ test('running /new parks the turn and waits in the draft for the next message', 
   await tick(100)
   tui.renderNow(true)
   // The running session keeps its turn: /new parks it instead of cancelling,
-  // and no new session exists until the draft gets its first message.
-  assert.equal(registry.agent, previous)
+  // and the replacement session already exists.
+  assert.equal(registry.created.length, 2)
+  assert.notEqual(registry.agent, previous)
   assert.equal(previous.cancels.length, 0)
-  assert.deepEqual(registry.created, ['session-test'])
   assert.doesNotMatch(screen(), /Session is running/)
 
   terminal.input('after new')
   terminal.input('\r')
   await tick(20)
-  assert.equal(registry.created.length, 2)
   const message = registry.agent?.followups.at(-1)
   const text = message?.content.find((block) => block.type === 'text')
   assert.equal(text?.type === 'text' ? text.text : '', 'after new')

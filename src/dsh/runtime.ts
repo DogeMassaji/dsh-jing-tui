@@ -112,12 +112,6 @@ export interface NewSessionOverrides {
   cwd?: string
 }
 
-/** Values the draft state starts from, resolved from the configured defaults. */
-export interface DraftDefaults {
-  presetId?: string
-  permission?: string
-}
-
 /** Disk-side reclaim for a session this process created but never used. */
 export type SessionReclaim = (sessionId: string) => Promise<ReclaimOutcome>
 
@@ -291,25 +285,6 @@ export class DshRuntime {
     this.created.add(String(handle.agent.id))
     this.applyPermission(handle.agent, overrides.permission ?? this.defaults?.permission())
     return { agent: handle.agent, owned: true, handle }
-  }
-
-  /**
-   * Resolve the values a new session starts from. Preset resolution follows
-   * the same "jing-tui default, then deployment default" order as creation;
-   * the other comes straight from the configured defaults.
-   */
-  async draftDefaults(): Promise<DraftDefaults> {
-    const presetId = await this.defaultPresetId()
-    let permission: string | undefined
-    try {
-      permission = this.defaults?.permission()
-    } catch {
-      permission = undefined
-    }
-    return {
-      ...(presetId === undefined ? {} : { presetId }),
-      ...(permission === undefined ? {} : { permission }),
-    }
   }
 
   /**
