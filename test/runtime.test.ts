@@ -483,7 +483,7 @@ test('draftDefaults resolves the preset, permission and model defaults', async (
   }
 })
 
-test('creating a draft session applies its preset and permission overrides', async () => {
+test('creating a session applies its preset and permission overrides', async () => {
   const mounted: string[] = []
   const permissions: string[] = []
   const agents = new FakeRegistry()
@@ -549,4 +549,69 @@ test('a failed permission pin leaves a one-shot warning instead of silence', asy
   assert.equal(runtime.takePermissionWarning(), 'preset unavailable')
   assert.equal(runtime.takePermissionWarning(), undefined)
   await runtime.dispose()
+})
+
+test('reclaims only sessions this process created, after their handle is disposed', async () => {
+  const reclaimed: string[] = []
+  const agents = new FakeRegistry()
+  const runtime = new DshRuntime(
+    { agents },
+    { reclaim: async (id) => { reclaimed.push(id); return 'removed' } },
+  )
+
+  const first = await runtime.open()
+  const firstId = String(first.agent.id)
+  const second = await runtime.open()
+  // The commit disposed the first handle before reclaim ran.
+  assert.deepEqual(reclaimed, [firstId])
+  assert.equal(agents.disposed, 1)
+
+  await runtime.dispose()
+  assert.deepEqual(reclaimed, [firstId, String(second.agent.id)])
+})
+
+test('resumed and borrowed sessions are never reclaimed', async () => {
+  const reclaimed: string[] = []
+  const agents = new FakeRegistry()
+  agents.live.set('borrowed', fakeAgent('borrowed'))
+  const runtime = new DshRuntime(
+    { agents },
+    { reclaim: async (id) => { reclaimed.push(id); return 'kept' } },
+  )
+
+  await runtime.open('borrowed')
+  await runtime.open('saved-session')
+  await runtime.dispose()
+  assert.deepEqual(reclaimed, [])
+})
+
+test('an aborted creation is reclaimed by rollback', async () => {
+  const reclaimed: string[] = []
+  const agents = new FakeRegistry()
+  const runtime = new DshRuntime(
+    { agents },
+    { reclaim: async (id) => { reclaimed.push(id); return 'removed' } },
+  )
+
+  const prepared = await runtime.prepare()
+  await runtime.rollback(prepared)
+  assert.equal(reclaimed.length, 1)
+  assert.equal(reclaimed[0], String(prepared.agent.id))
+  assert.equal(agents.disposed, 1)
+})
+
+test('a failing reclaim is logged and never fails commit, rollback or dispose', async (t) => {
+  const warn = t.mock.method(console, 'warn', () => {})
+  const agents = new FakeRegistry()
+  const runtime = new DshRuntime(
+    { agents },
+    { reclaim: async () => { throw new Error('boom') } },
+  )
+
+  await runtime.open()
+  await runtime.open()
+  await runtime.rollback(await runtime.prepare())
+  await runtime.dispose()
+
+  assert.ok(warn.mock.callCount() >= 3)
 })

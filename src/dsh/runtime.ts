@@ -4,6 +4,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionObservation, SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import type { CommandRuntime } from '@deepseek-ai/dsh-commands'
 import type { DefaultsStore } from './defaults.js'
+import type { ReclaimOutcome } from './session-reclaim.js'
 import type { ContextPressureService } from './session-adapter.js'
 import type {
   AgentPresetsLike,
@@ -99,8 +100,8 @@ export interface CommitOptions {
 }
 
 /**
- * Choices a draft session made before it exists. They only apply when the
- * runtime creates a session; a resumed session keeps its recorded state.
+ * Choices applied when the runtime creates a session. A resumed session keeps
+ * its recorded state instead.
  */
 export interface NewSessionOverrides {
   /** Agent preset to compose instead of the configured default. */
@@ -115,6 +116,14 @@ export interface NewSessionOverrides {
 export interface DraftDefaults {
   presetId?: string
   permission?: string
+}
+
+/** Disk-side reclaim for a session this process created but never used. */
+export type SessionReclaim = (sessionId: string) => Promise<ReclaimOutcome>
+
+export interface DshRuntimeOptions {
+  /** Best-effort removal of unused sessions; absent disables reclaim. */
+  reclaim?: SessionReclaim
 }
 
 /** One-shot preset degradation the UI should tell the user about. */
@@ -146,12 +155,16 @@ export class DshRuntime {
   private owned = false
   /** Sessions with unfinished work, keyed by session id; always owned handles. */
   private readonly parked = new Map<string, AgentHandle>()
+  private readonly reclaim: SessionReclaim | undefined
+  /** Session ids this process created; only these may be reclaimed. */
+  private readonly created = new Set<string>()
   private presetWarning: RuntimePresetWarning | undefined
   private permissionWarning: string | undefined
 
-  constructor(services: RuntimeServices) {
+  constructor(services: RuntimeServices, options: DshRuntimeOptions = {}) {
     this.services = services
     this.cwd = services.cwd ?? process.cwd()
+    this.reclaim = options.reclaim
   }
 
   get agents(): AgentRegistryLike {
@@ -275,14 +288,15 @@ export class DshRuntime {
       ...(this.agentOptions() === undefined ? {} : { agentOptions: this.agentOptions() }),
       ...(setup === undefined ? {} : { setup }),
     })
+    this.created.add(String(handle.agent.id))
     this.applyPermission(handle.agent, overrides.permission ?? this.defaults?.permission())
     return { agent: handle.agent, owned: true, handle }
   }
 
   /**
-   * Resolve the values a draft session starts from. Preset resolution follows
+   * Resolve the values a new session starts from. Preset resolution follows
    * the same "jing-tui default, then deployment default" order as creation;
-   * the other two come straight from the configured defaults.
+   * the other comes straight from the configured defaults.
    */
   async draftDefaults(): Promise<DraftDefaults> {
     const presetId = await this.defaultPresetId()
@@ -392,6 +406,7 @@ export class DshRuntime {
       this.owned = previousOwned
       throw error
     }
+    await this.reclaimUnused(String(previous.agent.id))
   }
 
   async rollback(prepared: PreparedSession): Promise<void> {
@@ -402,7 +417,12 @@ export class DshRuntime {
       this.parked.set(String(prepared.agent.id), prepared.handle)
       return
     }
-    if (prepared.owned) await prepared.handle.dispose()
+    if (prepared.owned) {
+      await prepared.handle.dispose()
+      // A session created just before the failure may be empty; reclaim it
+      // rather than leaving the aborted attempt on disk.
+      await this.reclaimUnused(String(prepared.agent.id))
+    }
   }
 
   async open(sessionId?: string): Promise<RuntimeSession> {
@@ -437,7 +457,7 @@ export class DshRuntime {
   /**
    * Release the current binding without opening a replacement. A session with
    * unfinished work is parked (so a later prepare can claim it back); an idle
-   * one is disposed. Used when the UI returns to a draft session.
+   * one is disposed, then reclaimed when this process created it.
    */
   async releaseCurrent(options: CommitOptions = {}): Promise<void> {
     const handle = this.handle
@@ -450,6 +470,7 @@ export class DshRuntime {
       return
     }
     await handle.dispose()
+    await this.reclaimUnused(String(handle.agent.id))
   }
 
   async closeCurrent(): Promise<void> {
@@ -469,9 +490,31 @@ export class DshRuntime {
     for (const handle of handles) {
       try {
         await handle.dispose()
+        await this.reclaimUnused(String(handle.agent.id))
       } catch {
         // Continue: every other session still has to release its write handle.
       }
+    }
+  }
+
+  /**
+   * Reclaim a session this process created once its write handle is gone.
+   * The handle must be disposed first: the reclaim scan probes the writer lock.
+   * A failure is logged and never fails the caller.
+   */
+  private async reclaimUnused(sessionId: string): Promise<void> {
+    if (!this.created.delete(sessionId)) return
+    const reclaim = this.reclaim
+    if (reclaim === undefined) return
+    try {
+      const outcome = await reclaim(sessionId)
+      if (outcome === 'failed') {
+        console.warn(`[dsh-jing-tui] could not reclaim unused session ${sessionId}`)
+      }
+    } catch (error) {
+      console.warn(
+        `[dsh-jing-tui] could not reclaim unused session ${sessionId}: ${errorMessage(error)}`,
+      )
     }
   }
 
