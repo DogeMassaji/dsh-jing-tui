@@ -67,6 +67,8 @@ export interface CommandHost {
   renameSession(title: string): Promise<void>
   /** Open the persisted view-settings modal. */
   settings(): Promise<void>
+  /** Open the current session tree. */
+  tree(): void
   quit(): void
   notice(level: 'info' | 'warn' | 'error', messageKey: string, params?: Readonly<Record<string, string | number>>): void
   output(text: string): void
@@ -107,6 +109,7 @@ const LOCAL = new Set([
   'permission',
   'settings',
   'bg',
+  'tree',
   'tasks',
   'subagents',
 ])
@@ -163,6 +166,7 @@ export class CommandController {
       },
       { name: 'settings', description: this.i18n.t('command.settings.description') },
       { name: 'bg', description: this.i18n.t('command.bg.description') },
+      { name: 'tree', description: this.i18n.t('command.tree.description') },
       { name: 'tasks', description: this.i18n.t('command.tasks.description') },
       { name: 'subagents', description: this.i18n.t('command.subagents.description') },
       {
@@ -255,6 +259,9 @@ export class CommandController {
         return true
       case 'bg':
         await this.host.background('workspace')
+        return true
+      case 'tree':
+        this.host.tree()
         return true
       case 'tasks':
         await this.host.background('tasks')

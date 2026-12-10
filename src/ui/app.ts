@@ -62,6 +62,8 @@ import { ApprovalModal, QuestionModal } from './modal.js'
 import { ModelModal } from './model-modal.js'
 import { ResumeModal } from './resume-modal.js'
 import { SettingsModal } from './settings-modal.js'
+import { SessionTreeModal } from './session-tree-modal.js'
+import type { TreeTarget } from './session-tree.js'
 import { StatusBar, type StatusBarData } from './status-bar.js'
 import { TextPromptModal } from './text-prompt-modal.js'
 import { workspaceKey, type WorkspaceRow, type WorkspaceSessionRow } from '../dsh/workspaces.js'
@@ -565,6 +567,7 @@ export class App {
         chooseEffort: () => this.showEffort(),
         background: async (tab) => this.showBackground(tab),
         settings: async () => this.showSettings(),
+        tree: () => this.showTree(),
         choose: (choice) => this.choose(choice),
         renameSession: (title) => this.renameSession(title),
         quit: () => {
@@ -1620,6 +1623,40 @@ export class App {
       initialId: 'cancel',
     })
     return selected === 'confirm'
+  }
+
+  /** `/tree`: snapshot the current transcript as a collapsible tree. */
+  private showTree(): void {
+    let entry: ActiveDockModal | undefined
+    const modal = new SessionTreeModal({
+      state: this.mergedState ?? this.transcriptState,
+      i18n: this.i18n,
+      theme: this.theme,
+      maxRows: () => this.modalMaxRows(),
+      onJump: (target) => {
+        if (entry !== undefined) this.finishDockModal(entry)
+        this.jumpToTreeTarget(target)
+      },
+      onCancel: () => {
+        if (entry !== undefined) this.finishDockModal(entry)
+      },
+    })
+    entry = this.openDockModal(modal, () => modal.cancel(), 'picker')
+  }
+
+  /**
+   * Close handled by the tree modal: reveal a folded target, re-render so the
+   * expanded content's line offsets exist, then scroll to it.
+   */
+  private jumpToTreeTarget(target: TreeTarget): void {
+    if (!this.transcriptView.reveal(target)) {
+      this.pushNotice('warn', 'modal.tree.gone')
+      return
+    }
+    this.tui.renderNow(true)
+    const line = this.transcriptView.lineOf(target)
+    if (line !== undefined) this.root.scrollTranscriptToLine(line)
+    this.tui.requestRender()
   }
 
   /** `/settings`: persisted view settings, applied and saved on change. */

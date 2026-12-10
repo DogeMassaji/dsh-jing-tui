@@ -2780,3 +2780,52 @@ test('/settings steps view applies to the live transcript', async () => {
   assert.doesNotMatch(screen(), /Show steps/u)
   await app.quit(0)
 })
+
+test('/tree opens the session tree and Enter reveals a folded tool', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const registry = new Registry()
+  const runtime = new DshRuntime({ agents: registry, sessionQuery: fakeQuery(), cwd: '/tmp/project' })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+  })
+  const screen = (): string => stripTerminalSequences(tui.getScreenLines().join('\n'))
+
+  await app.start()
+  const agent = await startLive(terminal, registry)
+  agent.emitSession(userMessage('run tests'))
+  agent.emitSession(turnStart(1_000))
+  agent.emitSession(toolCall('call-t', 'bash', '{"command":"npm test"}'))
+  agent.emitSession(toolResult('call-t', 'ok'))
+  agent.emitSession(assistantMessage('done'))
+  agent.emitSession(turnEnd('completed', 3_000))
+  tui.renderNow(true)
+  assert.match(screen(), /Show steps \(1\)/u)
+
+  terminal.input('/tree')
+  terminal.input('\r')
+  await tick()
+  tui.renderNow(true)
+  assert.match(screen(), /Session tree/u)
+  assert.match(screen(), /run tests/u)
+  assert.match(screen(), /done/u)
+  assert.doesNotMatch(screen(), /npm test/u)
+
+  terminal.input('\u001b[C')
+  tui.renderNow(true)
+  assert.match(screen(), /npm test/u)
+  terminal.input('\u001b[C')
+  terminal.input('\r')
+  await tick()
+  tui.renderNow(true)
+  assert.doesNotMatch(screen(), /Session tree/u)
+  assert.match(screen(), /npm test/u)
+  assert.match(screen(), /Hide steps \(1\)/u)
+  await app.quit(0)
+})

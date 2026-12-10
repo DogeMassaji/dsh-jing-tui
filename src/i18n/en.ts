@@ -263,6 +263,7 @@ export const en = {
   'modal.bg.unknown': 'unknown',
   'modal.bg.diagnostic': '⚠ {name}',
   'command.bg.description': 'Open the background view: workspaces, tasks, subagents',
+  'command.tree.description': 'Show the current session tree',
   'command.bg.serviceMissing': 'The workspace service is not available; this view is read-only.',
   'command.bg.failed': 'Could not update the workspace: {reason}',
   'command.bg.currentWorkspace': 'Switch to a session in another workspace before removing this registration.',
