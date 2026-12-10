@@ -1,6 +1,6 @@
 # TUI 组件命名规范
 
-> 日期：2026-12-01 | 状态：草案（术语基准）
+> 日期：2026-12-01 | 状态：草案（术语基准） | 2026-12-10 增补 StepGroup / ThinkingBlock / StepSummaryRow / TurnDivider / JumpToLatestOverlay / SessionTreeModal / TreeRow
 >
 > 目的：给 TUI 里各种界面构件一套**统一、可判定、不重叠**的叫法，终结「面板 / 浮层 / 弹窗 / 菜单 / 视图」的混用。
 > 适用范围：所有终端界面（TUI）的组件命名、文档描述、i18n 文案与用户手册。不绑定具体框架，但示例取 Ink 系与 pi-tui 系。
@@ -190,9 +190,10 @@ TUI 的界面构件按**四层**命名，越往上越重、越往下越轻：
 ### 3.15 ToolCard 工具卡
 
 - **中文**：工具卡
-- **组成**：头部（摘要优先：`description` 或 presenter 标题，退回命令/工具名 + 参数；状态）+ 可折叠正文（调用信息 + 输出/差异）+ 尾注（耗时/退出码）
+- **组成**：头部（摘要优先：`description` 或 presenter 标题，退回命令/工具名 + 参数；**行首进度圈 + 状态文字色**）+ 可折叠正文（调用信息 + 输出/差异）+ 尾注（耗时/退出码）
 - **用途**：会话流里承载一次工具调用的完整记录
-- **焦点**：`Enter`/`Space` 折叠展开；不抢全局焦点
+- **焦点**：`Ctrl+O` 切换正文 fold/expand；不抢全局焦点
+- **样式约束**：**无状态底色、无整宽背景带**；running/cancelled 用灰、ok 用绿、failed/rejected 用红，只染前缀与状态词（见 `docs/03-设计决策/transcript 区样式设计.md`）
 - **别叫**：别叫「消息」，卡是消息的一种渲染形态
 
 ### 3.16 Loader / Spinner 加载指示
@@ -201,6 +202,7 @@ TUI 的界面构件按**四层**命名，越往上越重、越往下越轻：
 - **组成**：动画帧 + 状态文案 + 可选中断提示
 - **用途**：等待期间证明进程还活着，并给出可中断的出口
 - **焦点**：无，但应支持 `Esc` 中断
+- **在 transcript 里**：工具卡与思考块不各自造 Loader 组件，而是复用一个纯函数前缀；默认 10 帧、80 ms，只在 running/流式时动，结束后换成静态符号
 - **别叫**：别用「进度条」指代它——`ProgressBar` 是有百分比的另一类
 
 ### 3.17 Badge / Chip 标记
@@ -217,6 +219,67 @@ TUI 的界面构件按**四层**命名，越往上越重、越往下越轻：
 - **用途**：列表没数据、搜索无结果、服务未就绪时，替代空白
 - **别叫**：别只留空白或只打日志；空态要告诉用户为什么空、能做什么
 
+### 3.19 StepGroup 步骤组
+
+- **中文**：步骤组
+- **组成**：一轮内的 `ToolCard` + `ThinkingBlock` 集合；可选一个 `StepSummaryRow`（收起行）作为组尾
+- **用途**：控制一轮「工作步骤」的可见性，不合并工具数据、不改事件顺序、不生成过程组
+- **焦点**：不单独持有焦点；`Ctrl+E` 切换最近一轮的收起/展开，不进入逐行焦点模型
+- **边界**：它是 `TranscriptPane` 内部的视图分组，不是新的 L2 容器；去掉它布局不塌陷，因此不叫 Pane
+- **别叫**：别叫「过程组」——过程组会合并/归类工具调用；StepGroup 只控制可见性
+
+### 3.20 ThinkingBlock 思考块
+
+- **中文**：思考块
+- **组成**：标题行（`Thinking...` + 行首状态前缀）+ 可选斜体正文
+- **用途**：承载一轮推理内容；折叠态只有标题行，展开态显示正文
+- **焦点**：`Ctrl+T` 切换正文 fold/expand，不抢全局焦点
+- **样式约束**：无背景；标题、前缀、正文统一用 `thinking` 色；流式时前缀为动画帧，结束后为静态点
+- **别叫**：别叫「思考卡」——它不是一次工具调用；也别把 `ThinkingBlock` 和 `Notice` 混用
+
+### 3.21 StepSummaryRow 步骤收起行
+
+- **中文**：步骤收起行 / 展开步骤
+- **组成**：`▸ Show steps (N)` 或 `▾ Hide steps (N)` + 可选 `Ctrl+E` 提示
+- **用途**：轮结束后代表该轮被隐藏的步骤组；只出现在 `after turn` / `always fold` 模式
+- **焦点**：不抢焦点；`Ctrl+E` 切换最近一轮，鼠标点击不在本版范围
+- **别叫**：别叫「轮尾」——轮尾是 `Completed in 35s`；收起行只代表步骤
+
+### 3.22 TurnDivider 轮分隔线
+
+- **中文**：轮分隔线
+- **组成**：整宽 `─` 规则线 + 居中 `turn N` 标签
+- **用途**：把相邻的轮分开；属于 transcript 的视图层 chrome，不写会话记录
+- **焦点**：无
+- **别叫**：别叫「轮尾」「过程组头」；它只分隔轮，不承载状态
+
+### 3.23 JumpToLatestOverlay 跳转最新浮层
+
+- **中文**：跳转最新浮层
+- **组成**：一行 `↓ Jump to latest · Ctrl+End` + 中性底色带
+- **用途**：transcript 离开底部时，在视口左下角提示并允许回到底部
+- **焦点**：**不夺焦点**（non-capturing overlay），不拦截键盘；`Ctrl+End` 是实际操作键，浮层只做提示
+- **别叫**：别叫 Toast / Notice——它不是一次性消息，也不进入会话流
+- **实现提示**：不用 pi-tui 内置的居中 `scrollToEndIndicator` 作为最终形态；需要自定义左下角锚点
+
+### 3.24 SessionTreeModal 会话树模态
+
+- **中文**：会话树模态 / 会话树
+- **组成**：标题 + 可折叠树行 + 分页/提示条；树行由 `TreeRow` 组成，默认只显示用户消息与助手正文
+- **用途**：`/tree` 打开，浏览当前会话轮次与工作步骤，并跳转到 transcript 对应条目
+- **焦点**：独占键盘；`↑/↓` 移动，`→/←` 展开/收起，`Enter` 跳转，`Esc` 关闭
+- **别叫**：别叫「会话列表」——它不列会话，只展示当前会话内部；也别叫「分支树」——本版不显示 fork/branch 关系
+- **与标准 Modal 的差异**：本版不设过滤输入；默认只显示少量根行，展开是显式的，因此只保留标题 + 树行 + hint
+- **样式约束**：用户/助手正文正常，其他类型 muted；选中行 accent+bold 是唯一例外
+
+### 3.25 TreeRow 树行
+
+- **中文**：树行
+- **组成**：光标 + 折叠标记 + 类型标签 + 一行摘要；带可选 `TreeTarget`
+- **用途**：`SessionTreeModal` 的可见行；depth 0 为用户/助手/合成轮，depth 1 为步骤/其他信息
+- **焦点**：不单独持有焦点，跟随 modal 光标
+- **别叫**：别叫「节点」——终端里它是渲染行，不是可独立挂载的组件；也别把 depth 1 的树行叫 Pane
+
 ---
 
 ## 四、命名后缀词表
@@ -228,7 +291,7 @@ TUI 的界面构件按**四层**命名，越往上越重、越往下越轻：
 | `Screen` | 屏幕 | 占 alt-screen | `SettingsScreen` |
 | `View` | 视图 | 屏幕内互斥页 | `InstalledView` |
 | `Pane` | 分区 | 常驻、参与布局 | `EditorPane`、`TranscriptPane` |
-| `Modal` | 模态 | 临时、夺焦点、复杂 | `PluginModal`、`ResumeModal` |
+| `Modal` | 模态 | 临时、夺焦点、复杂 | `PluginModal`、`ResumeModal`、`SessionTreeModal` |
 | `Dialog` | 确认框 | 临时、夺焦点、极简 | `ConfirmDialog` |
 | `Overlay` | 浮层 | 实现层容器 | `ModalOverlay` |
 | `Popup` | 弹出层 | 贴锚点、可带边框 | `MenuPopup` |
@@ -241,6 +304,9 @@ TUI 的界面构件按**四层**命名，越往上越重、越往下越轻：
 | `Editor` | 编辑器 | 多行、有光标语义 | `PromptEditor` |
 | `Bar` | 条 | 高 1~2 行的常驻分区 | `StatusBar`、`HintBar` |
 | `Card` | 卡片 | 一块自成体系的记录 | `ToolCard` |
+| `Group` | 组 | 只控制可见性、不合并数据的分组 | `StepGroup` |
+| `Row` | 行 | 单行摘要/记录，不单独成块 | `StepSummaryRow`、`TreeRow` |
+| `Divider` | 分隔线 | 整宽规则线 + 可选标签 | `TurnDivider` |
 | `Badge` | 标记 | 短状态文本 | `StatusBadge` |
 | `Toast` | 浮出提示 | 不阻塞、自动消失 | `ErrorToast` |
 | `Notice` | 通知 | 留在流里可回看 | `DiagnosticNotice` |
@@ -262,6 +328,10 @@ TUI 的界面构件按**四层**命名，越往上越重、越往下越轻：
 | 把补全菜单叫命令面板 | `AutocompleteMenu` | 补全锚定输入、由前缀过滤；palette 是全局入口 |
 | 把确认框叫 modal | `Dialog` | 两者是包含关系：Dialog 是极简的 Modal，别反向泛化 |
 | 把 toast 叫弹窗 | `Toast` | 弹窗隐含「需要响应」，toast 不需要 |
+| 把步骤组叫过程组 | `StepGroup` | 过程组会合并/归类工具；步骤组只控制可见性 |
+| 把收起行叫轮尾 | `StepSummaryRow` | 轮尾是 `Completed in 35s`；收起行只代表被隐藏的步骤 |
+| 把轮分隔线叫过程组头 | `TurnDivider` | 分隔线只分隔轮，不承载状态或分组 |
+| 把跳转最新提示叫 Toast | `JumpToLatestOverlay` | 它随滚动位置持续存在，不是一次性消息 |
 | 把 hint bar 叫状态栏 | `HintBar` | 提示条讲操作，状态栏讲状态 |
 | 把 badge 叫 tag | `Badge` | tag 可筛选分类，badge 是状态标记 |
 | 把整屏叫页面 | `Screen` | 页面是 Web 词；终端用屏幕/视图 |
@@ -301,6 +371,8 @@ TUI 的界面构件按**四层**命名，越往上越重、越往下越轻：
 - 临时遮挡 + 夺焦点 + 复杂 → `Modal`；+ 极简 → `Dialog`
 - 贴输入、随打字变 → `AutocompleteMenu`；全局搜动作 → `CommandPalette`
 - 不夺焦点一闪而过 → `Toast`；要留痕 → `Notice`
+- 一轮的工作步骤 → `StepGroup`；轮与轮之间 → `TurnDivider`；回到底部 → `JumpToLatestOverlay`
+- 浏览当前会话内部 → `SessionTreeModal`；它的单行 → `TreeRow`
 - 复合构件按「标题/标签栏 + 过滤输入 + 列表 + 提示条」四件套检查完整度
 
 ---
