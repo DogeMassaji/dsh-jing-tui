@@ -64,13 +64,14 @@ test('paints the user message as a full-width background band', () => {
   const view = new TranscriptView(i18n, theme)
   view.setState(state, undefined)
   const lines = view.render(40)
-  assert.equal(lines.length, 3, 'one text line plus paddingY=1 above and below')
-  for (const line of lines) {
+  assert.equal(lines.length, 4, 'divider + one text line plus paddingY=1 above and below')
+  assert.match(stripTerminalSequences(lines[0] ?? ''), /turn 1/u)
+  for (const line of lines.slice(1)) {
     assert.equal(visibleWidth(line), 40, 'user band must span the full width')
     assert.match(line, /\u001b\[48;/, 'every user line carries a background colour')
   }
-  assert.equal(stripTerminalSequences(lines[0]).trim(), '')
-  assert.equal(stripTerminalSequences(lines[2]).trim(), '')
+  assert.equal(stripTerminalSequences(lines[1]).trim(), '')
+  assert.equal(stripTerminalSequences(lines[3]).trim(), '')
 })
 
 test('keeps a wrapped user band full-width at 80 and 120 columns', () => {
@@ -81,8 +82,9 @@ test('keeps a wrapped user band full-width at 80 and 120 columns', () => {
     const view = new TranscriptView(i18n, theme)
     view.setState(state, undefined)
     const lines = view.render(width)
-    assert.ok(lines.length > 3)
-    for (const line of lines) {
+    assert.ok(lines.length > 4)
+    assert.match(stripTerminalSequences(lines[0] ?? ''), /turn 1/u)
+    for (const line of lines.slice(1)) {
       assert.equal(visibleWidth(line), width)
       assert.match(line, /\u001b\[48;/)
     }
