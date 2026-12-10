@@ -88,7 +88,6 @@ export const en = {
   'command.help.body': 'Commands: {commands}',
   'command.unknown': 'Unknown command: /{name}',
   'command.failed': 'Command failed: {reason}',
-  'command.needSession': 'This command needs a session; send a message first.',
 
   'command.preset.description': 'Choose or switch the agent preset',
   'command.preset.unknownName': 'unnamed preset',

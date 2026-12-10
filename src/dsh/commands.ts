@@ -72,23 +72,9 @@ export interface CommandHost {
   output(text: string): void
 }
 
-/**
- * The draft session's mutable choices. The App owns the draft; the command
- * controller only reads and rewrites it until the first message materializes
- * a real DSH session.
- */
-export interface DraftCommandState {
-  preset(): string | undefined
-  setPreset(id: string): void
-  permission(): string | undefined
-  setPermission(name: string): void
-}
-
 export interface CommandControllerOptions {
-  /** Live agent; omitted while the UI sits in a draft session. */
-  agent?: Agent
-  /** Draft choices, present exactly when `agent` is omitted. */
-  draft?: DraftCommandState
+  /** The live agent every command reads and rewrites. */
+  agent: Agent
   commands?: CommandRuntime
   presets?: AgentPresetsLike
   permissions?: PermissionPresetsLike
@@ -96,7 +82,7 @@ export interface CommandControllerOptions {
   /** True while the session has no open or completed turn. */
   /** False when the session already started; undefined when it cannot be determined. */
   isBlankSession?: () => boolean | undefined
-  /** User-invocable skills offered by the slash menu; absent in the draft. */
+  /** User-invocable skills offered by the slash menu; absent without a registry. */
   skills?: SkillCatalogLike
   i18n: I18n
   host: CommandHost
@@ -132,8 +118,7 @@ export function parseSlashCommand(line: string): ParsedSlashCommand | undefined 
 }
 
 export class CommandController {
-  private readonly agent: Agent | undefined
-  private readonly draft: DraftCommandState | undefined
+  private readonly agent: Agent
   private readonly commands: CommandRuntime | undefined
   private readonly presets: AgentPresetsLike | undefined
   private readonly permissions: PermissionPresetsLike | undefined
@@ -147,11 +132,7 @@ export class CommandController {
   private readonly host: CommandHost
 
   constructor(options: CommandControllerOptions) {
-    if ((options.agent === undefined) === (options.draft === undefined)) {
-      throw new TypeError('CommandController needs exactly one of agent or draft')
-    }
     this.agent = options.agent
-    this.draft = options.draft
     this.commands = options.commands
     this.presets = options.presets
     this.permissions = options.permissions
@@ -296,11 +277,6 @@ export class CommandController {
       case 'compact':
         return this.executeRemote(line, signal)
       default:
-        // A draft has no agent, so no remote descriptor can be resolved: an
-        // unknown name is either a user-invocable skill (`/dev`, `/rush`) or
-        // plain text. Both must reach the model as a prompt — the skill
-        // gesture is a pre-step listener on the user message, not a command.
-        if (this.draft !== undefined) return false
         return this.executeRemote(line, signal)
     }
   }
@@ -368,14 +344,10 @@ export class CommandController {
     }
 
     let current: string | undefined
-    if (this.draft !== undefined) {
-      current = this.draft.preset()
-    } else if (this.agent !== undefined) {
-      try {
-        current = presets.composedPreset?.(this.agent.ctx)
-      } catch {
-        current = undefined
-      }
+    try {
+      current = presets.composedPreset?.(this.agent.ctx)
+    } catch {
+      current = undefined
     }
 
     // Presets only compose before the first turn; keep the roster visible but
@@ -435,17 +407,6 @@ export class CommandController {
       return
     }
 
-    if (this.draft !== undefined) {
-      const row = rows.find((candidate) => candidate.id === requested)
-      if (row?.broken !== undefined) {
-        this.host.notice('warn', 'command.preset.broken', { id: requested, reason: row.broken })
-        return
-      }
-      this.draft.setPreset(requested)
-      this.host.notice('info', 'command.preset.selected', { id: requested })
-      return
-    }
-
     const agent = this.agent
     if (agent === undefined) return
     try {
@@ -499,14 +460,10 @@ export class CommandController {
     }
 
     let current: string | undefined
-    if (this.draft !== undefined) {
-      current = this.draft.permission()
-    } else if (this.agent !== undefined) {
-      try {
-        current = permissions.current(this.agent.session)
-      } catch {
-        current = undefined
-      }
+    try {
+      current = permissions.current(this.agent.session)
+    } catch {
+      current = undefined
     }
 
     const configuredDefault = this.defaults?.permission() ?? DEFAULT_PERMISSION_PRESET
@@ -561,11 +518,6 @@ export class CommandController {
   }
 
   private applyPermission(permissions: PermissionPresetsLike, name: string): void {
-    if (this.draft !== undefined) {
-      this.draft.setPermission(name)
-      this.host.notice('info', 'command.permission.selected', { name })
-      return
-    }
     const set = permissions.set
     const agent = this.agent
     if (set === undefined || agent === undefined) return
@@ -585,12 +537,6 @@ export class CommandController {
   private async executeRemote(line: string, signal: AbortSignal): Promise<boolean> {
     const parsed = parseSlashCommand(line)
     if (parsed === undefined) return false
-    if (this.draft !== undefined) {
-      // Only a locally-known command (`/compact`) reaches this branch while
-      // drafting: it needs a live DSH session, and the draft has none yet.
-      this.host.notice('warn', 'command.needSession')
-      return true
-    }
     const commands = this.commands
     if (commands === undefined) return false
     const agent = this.agent
