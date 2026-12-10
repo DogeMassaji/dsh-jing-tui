@@ -1,0 +1,213 @@
+import {
+  matchesKey,
+  truncateToWidth,
+  wrapTextWithAnsi,
+  type Component,
+  type Focusable,
+} from '@earendil-works/pi-tui'
+import type { TranscriptState } from '../dsh/types.js'
+import type { I18n } from '../i18n/index.js'
+import { modalRows, MODAL_CHROME_ROWS } from './modal.js'
+import { sanitizeLine } from './sanitize.js'
+import { buildSessionTree, type TreeRow, type TreeTarget } from './session-tree.js'
+import type { Theme } from './theme.js'
+
+export interface SessionTreeModalOptions {
+  state: TranscriptState | undefined
+  i18n: I18n
+  theme: Theme
+  /** Total dock rows allowed; defaults to unbounded. */
+  maxRows?: () => number
+  onJump: (target: TreeTarget) => void
+  onCancel: () => void
+}
+
+/**
+ * A snapshot tree of the current transcript. Rows default to user input and
+ * assistant text; → opens a user's step/notice children, ← closes them. The
+ * modal never captures mouse or streams; reopening rebuilds the snapshot.
+ */
+export class SessionTreeModal implements Component, Focusable {
+  private _focused = false
+  private readonly expandedTurns = new Set<number>()
+  private rows: TreeRow[] = []
+  private cursorId: string | undefined
+
+  constructor(private readonly options: SessionTreeModalOptions) {
+    this.rebuild()
+    const users = this.rows.filter((row) => row.kind === 'user')
+    this.cursorId = (users.at(-1) ?? this.rows.at(-1))?.id
+  }
+
+  get focused(): boolean {
+    return this._focused
+  }
+
+  set focused(value: boolean) {
+    this._focused = value
+  }
+
+  invalidate(): void {}
+
+  cancel(): void {
+    this.options.onCancel()
+  }
+
+  handleInput(data: string): void {
+    if (matchesKey(data, 'escape')) {
+      this.options.onCancel()
+      return
+    }
+    if (matchesKey(data, 'tab')) return
+    if (matchesKey(data, 'up')) {
+      this.move(-1)
+      return
+    }
+    if (matchesKey(data, 'down')) {
+      this.move(1)
+      return
+    }
+    if (matchesKey(data, 'pageUp')) {
+      this.move(-this.pageSize())
+      return
+    }
+    if (matchesKey(data, 'pageDown')) {
+      this.move(this.pageSize())
+      return
+    }
+    if (matchesKey(data, 'right')) {
+      this.openOrEnter()
+      return
+    }
+    if (matchesKey(data, 'left')) {
+      this.closeOrLeave()
+      return
+    }
+    if (matchesKey(data, 'enter')) {
+      const row = this.rows[this.index()]
+      if (row?.target !== undefined) this.options.onJump(row.target)
+    }
+  }
+
+  render(width: number): readonly string[] {
+    const inner = Math.max(1, width - 2)
+    const i18n = this.options.i18n
+    const theme = this.options.theme
+    const hint = wrap(i18n.t('modal.tree.hint'), inner).slice(0, 2)
+    if (this.rows.length === 0) {
+      return modalRows(
+        i18n.t('modal.tree.title'),
+        [
+          theme.muted(truncateToWidth(i18n.t('modal.tree.empty'), inner, '…')),
+          '',
+          ...hint.map((line) => theme.muted(line)),
+        ],
+        width,
+        theme,
+      )
+    }
+
+    const budget = this.maxRows()
+    const base = Number.isFinite(budget)
+      ? Math.max(1, Math.floor(budget) - MODAL_CHROME_ROWS - 2 - hint.length)
+      : this.rows.length
+    const windowed = this.rows.length > base
+    const available = Math.max(1, base - (windowed ? 1 : 0))
+    const start = Math.max(0, Math.min(this.index() - Math.floor(available / 2), this.rows.length - available))
+    const end = Math.min(this.rows.length, start + available)
+    const body: string[] = []
+    for (let index = start; index < end; index += 1) {
+      const row = this.rows[index]
+      if (row === undefined) continue
+      body.push(this.rowLine(row, index === this.index(), inner))
+    }
+    if (windowed) {
+      body.push(theme.muted(`  ${i18n.t('modal.tree.position', { current: this.index() + 1, total: this.rows.length })}`))
+    }
+    body.push('')
+    for (const line of hint) body.push(theme.muted(line))
+    return modalRows(i18n.t('modal.tree.title'), body, width, theme)
+  }
+
+  private rowLine(row: TreeRow, selected: boolean, inner: number): string {
+    const theme = this.options.theme
+    const indent = '  '.repeat(row.depth)
+    const cursor = selected ? '❯ ' : '  '
+    const marker = row.foldable ? (row.expanded ? '▾ ' : '▸ ') : '  '
+    const content = row.text === '' ? '' : `  ${row.text}`
+    const label = sanitizeLine(row.label)
+    const plain = `${indent}${cursor}${marker}${label}${content}`
+    if (selected) return theme.selected(truncateToWidth(plain, inner, '…'))
+    if (row.muted) return theme.muted(truncateToWidth(plain, inner, '…'))
+    return `${theme.muted(`${indent}${cursor}${marker}`)}${theme.muted(label)}${content}`
+  }
+
+  private maxRows(): number {
+    const value = this.options.maxRows?.() ?? Number.POSITIVE_INFINITY
+    return Number.isFinite(value) ? Math.max(1, Math.floor(value)) : Number.POSITIVE_INFINITY
+  }
+
+  private pageSize(): number {
+    const budget = this.maxRows()
+    if (!Number.isFinite(budget)) return Math.max(1, this.rows.length)
+    return Math.max(1, Math.floor(budget) - MODAL_CHROME_ROWS - 3)
+  }
+
+  private index(): number {
+    const found = this.rows.findIndex((row) => row.id === this.cursorId)
+    return found < 0 ? 0 : found
+  }
+
+  private move(delta: number): void {
+    if (this.rows.length === 0) return
+    const next = Math.max(0, Math.min(this.rows.length - 1, this.index() + delta))
+    this.cursorId = this.rows[next]?.id
+  }
+
+  private openOrEnter(): void {
+    const index = this.index()
+    const row = this.rows[index]
+    if (row === undefined) return
+    if (row.foldable && row.turn !== undefined) {
+      if (!row.expanded) {
+        this.expandedTurns.add(row.turn)
+        this.rebuild()
+        this.cursorId = row.id
+        return
+      }
+      const child = this.rows[index + 1]
+      if (child?.depth === 1) this.cursorId = child.id
+    }
+  }
+
+  private closeOrLeave(): void {
+    const index = this.index()
+    const row = this.rows[index]
+    if (row === undefined) return
+    if (row.foldable && row.expanded && row.turn !== undefined) {
+      this.expandedTurns.delete(row.turn)
+      this.rebuild()
+      this.cursorId = row.id
+      return
+    }
+    if (row.depth === 1) {
+      for (let cursor = index - 1; cursor >= 0; cursor -= 1) {
+        const parent = this.rows[cursor]
+        if (parent?.depth === 0) {
+          this.cursorId = parent.id
+          return
+        }
+      }
+    }
+  }
+
+  private rebuild(): void {
+    this.rows = buildSessionTree(this.options.state, this.expandedTurns, this.options.i18n)
+    if (this.cursorId !== undefined && this.rows.some((row) => row.id === this.cursorId)) return
+    this.cursorId = this.rows.at(-1)?.id
+  }
+}
+
+function wrap(value: string, width: number): string[] {
+  return wrapTextWithAnsi(value, Math.max(1, width)).map((line) => line.replace(/\s+$/u, ''))
+}

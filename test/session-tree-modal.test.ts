@@ -1,0 +1,159 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { stripTerminalSequences, visibleWidth } from '@earendil-works/pi-tui'
+import { applySessionEvent, emptyTranscriptState } from '../src/dsh/transcript-fold.js'
+import { I18n } from '../src/i18n/index.js'
+import { en } from '../src/i18n/en.js'
+import { SessionTreeModal } from '../src/ui/session-tree-modal.js'
+import type { TreeTarget } from '../src/ui/session-tree.js'
+import { createTheme } from '../src/ui/theme.js'
+import {
+  assistantMessage,
+  event,
+  resetFixtureSeq,
+  toolCall,
+  toolResult,
+  turnEnd,
+  turnStart,
+  userMessage,
+} from './fixtures/events.js'
+
+const i18n = new I18n(en)
+const theme = createTheme('256color')
+const plain = (lines: readonly string[]): string => lines.map((line) => stripTerminalSequences(line)).join('\n')
+
+function settledTurn() {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, userMessage('run tests'))
+  state = applySessionEvent(state, turnStart(1_000))
+  state = applySessionEvent(state, assistantMessage('', 'reasoning'))
+  state = applySessionEvent(state, toolCall('call-1', 'bash', '{"command":"npm test"}'))
+  state = applySessionEvent(state, toolResult('call-1', 'ok'))
+  state = applySessionEvent(state, event('assistant/attempt', { turn: 1, step: 1, stream: [] }))
+  state = applySessionEvent(state, assistantMessage('done'))
+  state = applySessionEvent(state, turnEnd('completed', 3_000))
+  return state
+}
+
+function create(state = settledTurn(), onJump?: (target: TreeTarget) => void): SessionTreeModal {
+  return new SessionTreeModal({
+    state,
+    i18n,
+    theme,
+    maxRows: () => 16,
+    onJump: onJump ?? (() => {}),
+    onCancel: () => {},
+  })
+}
+
+test('renders user and assistant by default and expands the user group with right', () => {
+  const modal = create()
+  const collapsed = plain(modal.render(80))
+  assert.match(collapsed, /❯ ▸ user {2}run tests/u)
+  assert.match(collapsed, /assistant {2}done/u)
+  assert.doesNotMatch(collapsed, /npm test/u)
+
+  modal.handleInput('\u001b[C')
+  const expanded = plain(modal.render(80))
+  assert.match(expanded, /❯ ▾ user {2}run tests/u)
+  assert.match(expanded, /thinking {2}reasoning/u)
+  assert.match(expanded, /bash {2}command="npm test"/u)
+  assert.match(expanded, /notice/u)
+  assert.match(expanded, /assistant {2}done/u)
+
+  modal.handleInput('\u001b[D')
+  assert.doesNotMatch(plain(modal.render(80)), /npm test/u)
+})
+
+test('right enters the first child, left returns to the parent, Enter jumps', () => {
+  const targets: TreeTarget[] = []
+  const modal = create(settledTurn(), (target) => targets.push(target))
+  modal.handleInput('\u001b[C')
+  modal.handleInput('\u001b[C')
+  assert.match(plain(modal.render(80)), /❯\s+thinking/u)
+  modal.handleInput('\r')
+  assert.equal(targets.length, 1)
+  assert.equal(targets[0]?.part, 'thinking')
+
+  modal.handleInput('\u001b[D')
+  assert.match(plain(modal.render(80)), /❯ ▾ user/u)
+  for (let step = 0; step < 4; step += 1) modal.handleInput('\u001b[B')
+  assert.match(plain(modal.render(80)), /❯\s+assistant/u)
+  modal.handleInput('\r')
+  assert.equal(targets[1]?.part, 'text')
+})
+
+test('muted rows stay weak unless selected', () => {
+  const modal = create()
+  modal.handleInput('\u001b[C')
+  const rows = modal.render(80)
+  const toolRow = rows.find((line) => stripTerminalSequences(line).includes('bash'))
+  assert.ok(toolRow !== undefined)
+  assert.match(toolRow, /\u001b\[38;5;67m/u, 'muted tool row')
+  assert.doesNotMatch(toolRow, /\u001b\[1m/u, 'unselected tool row is not bold')
+
+  modal.handleInput('\u001b[C')
+  modal.handleInput('\u001b[B')
+  const selected = modal.render(80).find((line) => /❯\s+bash/u.test(stripTerminalSequences(line)))
+  assert.ok(selected !== undefined)
+  assert.match(selected, /\u001b\[1m/u, 'selected muted row takes the accent focus')
+})
+
+test('windows long trees and keeps the cursor visible', () => {
+  let state = emptyTranscriptState()
+  resetFixtureSeq()
+  for (let turn = 0; turn < 20; turn += 1) {
+    state = applySessionEvent(state, userMessage(`task ${turn + 1}`))
+    state = applySessionEvent(state, turnStart(1_000 + turn * 10))
+    state = applySessionEvent(state, assistantMessage(`answer ${turn + 1}`))
+    state = applySessionEvent(state, turnEnd('completed', 2_000 + turn * 10))
+  }
+  const modal = new SessionTreeModal({
+    state,
+    i18n,
+    theme,
+    maxRows: () => 10,
+    onJump: () => {},
+    onCancel: () => {},
+  })
+  const lines = modal.render(80)
+  assert.ok(lines.length <= 10, `tree modal used ${lines.length} rows`)
+  assert.match(plain(lines), /❯ .*task 20/u)
+  assert.match(plain(lines), /\(\d+\/40\)/u)
+  for (const line of lines) assert.ok(visibleWidth(line) <= 80)
+})
+
+test('empty state and narrow widths stay bounded', () => {
+  const modal = new SessionTreeModal({
+    state: undefined,
+    i18n,
+    theme,
+    maxRows: () => 10,
+    onJump: () => {},
+    onCancel: () => {},
+  })
+  assert.match(plain(modal.render(80)), /No messages in this session\./u)
+  for (const width of [30, 80, 120]) {
+    const lines = modal.render(width)
+    assert.ok(lines.length <= 10, `${width}: ${lines.length}`)
+    for (const line of lines) assert.ok(visibleWidth(line) <= width)
+  }
+})
+
+test('focus and cancel are wired', () => {
+  let cancelled = 0
+  const modal = new SessionTreeModal({
+    state: settledTurn(),
+    i18n,
+    theme,
+    onJump: () => {},
+    onCancel: () => {
+      cancelled += 1
+    },
+  })
+  modal.focused = true
+  assert.equal(modal.focused, true)
+  modal.handleInput('\u001b')
+  assert.equal(cancelled, 1)
+})
