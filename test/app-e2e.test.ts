@@ -2821,7 +2821,6 @@ test('/tree opens the session tree and Enter reveals a folded tool', async () =>
   tui.renderNow(true)
   assert.match(screen(), /npm test/u)
   terminal.input('\u001b[C')
-  terminal.input('\u001b[B')
   terminal.input('\r')
   await tick()
   tui.renderNow(true)
