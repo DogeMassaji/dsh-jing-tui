@@ -1,93 +1,92 @@
 import {
   ScrollView,
-  compositeTuiLine,
   truncateToWidth,
-  visibleWidth,
   type Component,
   type ScrollViewOptions,
+  type ScrollViewScrollToOptions,
 } from '@earendil-works/pi-tui'
 import type { I18n } from '../i18n/index.js'
-import { isMarkedImageLine } from './sanitize.js'
 import type { Theme } from './theme.js'
 
-/** One-line jump-to-latest label, already painted for the transcript viewport. */
+/** One-line jump-to-latest label, painted for the hint row. */
 export function renderJumpToLatestHint(i18n: I18n, theme: Theme): string {
-  const label = theme.accent(`↓ ${i18n.t('transcript.jumpToLatest')}`)
-  const key = theme.muted(` · ${i18n.t('transcript.jumpToLatestKey')}`)
-  return theme.overlayBg(` ${label}${key} `)
-}
-
-const TERMINAL_IMAGE_LINE = /^(?:\u001b\[\d+A)?\u001b(?:_G|\]1337;File=)/u
-
-/**
- * True for a raw Kitty/iTerm row. `sanitizeLines()` preserves the trusted image
- * bytes but strips the private marker, so the marker alone cannot be used here.
- */
-function isImageRow(value: string): boolean {
-  return isMarkedImageLine(value) || TERMINAL_IMAGE_LINE.test(value)
-}
-
-interface HintState {
-  view: ScrollView | undefined
-  hint: string
+  const label = `↓ ${i18n.t('transcript.jumpToLatest')}`
+  const key = ` · ${i18n.t('transcript.jumpToLatestKey')}`
+  return theme.inverse(` ${label}${key} `)
 }
 
 /**
- * Wraps the transcript document. pi-tui's layout renderer draws a ScrollView's
- * child directly and never calls `ScrollView.render`, so the hint has to be
- * composited by the child that actually participates in layout.
+ * The row below the transcript that carries the jump-to-latest label.
+ *
+ * It is a real layout row instead of a line composited onto the transcript:
+ * pi-tui reuses a scroll view's previous component output for wheel frames, so
+ * a hint baked into that output keeps its old content row and drifts through
+ * the transcript as the viewport scrolls. A separate row is static while
+ * visible; the layout hides it as soon as the scroll view follows the end.
+ *
+ * The row changes the transcript viewport height, so its owner must ask for a
+ * content re-render when follow state flips; see {@link TranscriptScrollView}.
  */
-class JumpHintDocument implements Component {
-  constructor(
-    private readonly child: Component,
-    private readonly state: HintState,
-  ) {}
+export class JumpToLatestHintRow implements Component {
+  constructor(private readonly hint: string) {}
 
   render(width: number): readonly string[] {
-    const lines = this.child.render(width)
-    const view = this.state.view
-    const hint = this.state.hint
-    if (view === undefined || hint === '' || !view.followEnd || view.isFollowingEnd || lines.length === 0 || width < 3) {
-      return lines
-    }
-    const viewport = view.viewportHeight
-    if (viewport <= 0) return lines
-    const row = Math.min(lines.length - 1, view.scrollTop + viewport - 1)
-    const base = lines[row] ?? ''
-    if (isImageRow(base)) return lines
-    const text = truncateToWidth(hint, Math.max(1, width - 1), '…')
-    const textWidth = visibleWidth(text)
-    if (textWidth === 0) return lines
-    const result = [...lines]
-    result[row] = compositeTuiLine(base, text, 0, textWidth, width)
+    if (this.hint === '' || width < 3) return []
+    return [truncateToWidth(this.hint, Math.max(1, width - 1), '…')]
+  }
+
+  invalidate(): void {}
+}
+
+/**
+ * The transcript's primary scroll view.
+ *
+ * Follow state decides whether the jump hint row exists. A pure wheel frame
+ * reuses the previous frame's component output, including the composer height
+ * measured before the hint appeared, so a flip has to request a full content
+ * render; otherwise the hint row could be laid out into a stale spare row and
+ * squeeze the status bar. Ordinary scroll frames keep the fast path.
+ */
+export class TranscriptScrollView extends ScrollView {
+  private lastFollowingEnd: boolean
+  private readonly onFollowChange: (() => void) | undefined
+
+  constructor(child: Component, options: ScrollViewOptions = {}, onFollowChange?: () => void) {
+    super(child, options)
+    this.lastFollowingEnd = this.isFollowingEnd
+    this.onFollowChange = onFollowChange
+  }
+
+  override scrollTo(scrollTop: number, options: ScrollViewScrollToOptions = {}): void {
+    super.scrollTo(scrollTop, options)
+    this.syncFollowState()
+  }
+
+  override scrollBy(lines: number): number {
+    const result = super.scrollBy(lines)
+    this.syncFollowState()
     return result
   }
 
-  invalidate(): void {
-    this.child.invalidate?.()
-  }
-}
-
-/**
- * The transcript's primary scroll view. The child document composites the
- * jump-to-latest hint on the visible last row when the user scrolled away from
- * the end; the hint never captures keys and never changes the scroll extent.
- */
-export class TranscriptScrollView extends ScrollView {
-  private readonly document: JumpHintDocument
-  private readonly hintState: HintState
-
-  constructor(child: Component, options: ScrollViewOptions = {}, hint = '') {
-    const state: HintState = { view: undefined, hint }
-    const document = new JumpHintDocument(child, state)
-    super(document, options)
-    this.hintState = state
-    this.document = document
-    state.view = this
+  override scrollToStart(): void {
+    super.scrollToStart()
+    this.syncFollowState()
   }
 
-  setJumpToLatestHint(hint: string): void {
-    this.hintState.hint = hint
-    this.document.invalidate()
+  override scrollToEnd(): void {
+    super.scrollToEnd()
+    this.syncFollowState()
+  }
+
+  override updateLayout(contentHeight: number, viewportHeight: number, requestRender: () => void): void {
+    super.updateLayout(contentHeight, viewportHeight, requestRender)
+    this.syncFollowState()
+  }
+
+  private syncFollowState(): void {
+    const following = this.isFollowingEnd
+    if (following === this.lastFollowingEnd) return
+    this.lastFollowingEnd = following
+    this.onFollowChange?.()
   }
 }

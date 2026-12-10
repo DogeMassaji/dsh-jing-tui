@@ -1,39 +1,13 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { stripTerminalSequences, visibleWidth, type Component } from '@earendil-works/pi-tui'
+import { stripTerminalSequences, visibleWidth } from '@earendil-works/pi-tui'
 import { I18n } from '../src/i18n/index.js'
 import { en } from '../src/i18n/en.js'
-import { TranscriptScrollView, renderJumpToLatestHint } from '../src/ui/transcript-scroll.js'
+import { JumpToLatestHintRow, renderJumpToLatestHint } from '../src/ui/transcript-scroll.js'
 import { createTheme } from '../src/ui/theme.js'
 
 const i18n = new I18n(en)
 const theme = createTheme('256color')
-
-function child(count: number): Component {
-  return {
-    render: () => Array.from({ length: count }, (_, index) => `row ${index + 1}`),
-    invalidate: () => {},
-  }
-}
-
-test('shows the jump hint only when the transcript leaves the end', () => {
-  const view = new TranscriptScrollView(child(30), { follow: 'end', primary: true }, renderJumpToLatestHint(i18n, theme))
-  view.updateLayout(30, 10, () => {})
-  const bottom = view.render(40)
-  assert.doesNotMatch(stripTerminalSequences(bottom.join('\n')), /Jump to latest/u)
-  assert.equal(view.isFollowingEnd, true)
-
-  view.scrollTo(0)
-  const top = view.render(40)
-  assert.equal(view.isFollowingEnd, false)
-  const hintRow = top[9] ?? ''
-  assert.match(stripTerminalSequences(hintRow), /↓ Jump to latest · Ctrl\+End/u)
-  assert.match(stripTerminalSequences(hintRow), /^ ↓/u)
-  assert.equal(visibleWidth(hintRow), 40)
-
-  view.scrollToEnd()
-  assert.doesNotMatch(stripTerminalSequences(view.render(40).join('\n')), /Jump to latest/u)
-})
 
 test('jump hint is readable with colours disabled and stays width-bounded', () => {
   const plainTheme = createTheme('256color', false)
@@ -41,23 +15,24 @@ test('jump hint is readable with colours disabled and stays width-bounded', () =
   assert.equal(hint, ' ↓ Jump to latest · Ctrl+End ')
   assert.doesNotMatch(hint, /\u001b/u)
 
-  const view = new TranscriptScrollView(child(20), { follow: 'end', primary: true }, hint)
-  view.updateLayout(20, 5, () => {})
-  view.scrollTo(0)
-  for (const line of view.render(30)) assert.ok(visibleWidth(line) <= 30)
-  assert.match(stripTerminalSequences(view.render(30).join('\n')), /Jump to latest/u)
+  const row = new JumpToLatestHintRow(hint)
+  const lines = row.render(80)
+  assert.equal(lines.length, 1)
+  assert.equal(stripTerminalSequences(lines[0] ?? ''), hint)
+  for (const width of [3, 10, 30]) {
+    for (const line of row.render(width)) assert.ok(visibleWidth(line) <= width)
+  }
 })
 
-test('does not composite over a terminal image row', () => {
-  const image = {
-    render: () => Array.from({ length: 12 }, (_, index) =>
-      index === 10 ? '\u001b_Ga=T,f=100,q=2;AAAA\u001b\\' : `row ${index + 1}`,
-    ),
-    invalidate: () => {},
-  }
-  const view = new TranscriptScrollView(image, { follow: 'end', primary: true }, renderJumpToLatestHint(i18n, theme))
-  view.updateLayout(12, 5, () => {})
-  view.scrollTo(6)
-  const lines = view.render(30)
-  assert.doesNotMatch(stripTerminalSequences(lines[10] ?? ''), /Jump to latest/u)
+test('the coloured jump hint is reverse video only', () => {
+  const hint = renderJumpToLatestHint(i18n, createTheme('truecolor'))
+  assert.equal(stripTerminalSequences(hint), ' ↓ Jump to latest · Ctrl+End ')
+  assert.match(hint, /^\u001b\[7m/u)
+  assert.match(hint, /\u001b\[27m$/u)
+  assert.doesNotMatch(hint, /\u001b\[(?:3[89]|4[89])[;m]/u)
+})
+
+test('jump hint row renders nothing when the label is empty', () => {
+  assert.deepEqual(new JumpToLatestHintRow('').render(80), [])
+  assert.deepEqual(renderJumpToLatestHint(i18n, theme).length > 0, true)
 })

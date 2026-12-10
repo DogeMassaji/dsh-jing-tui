@@ -316,17 +316,17 @@ interface GlobalSettings {
 
 ### 7.1 形态
 
-当 transcript 不在最新消息（primary `ScrollView` 的 `isFollowingEnd` 为 false）时，在 transcript 视口的**左下角**覆盖一行：
+当 transcript 不在最新消息（primary `ScrollView` 的 `isFollowingEnd` 为 false）时，在 transcript 视口下方、编辑器上方显示一行：
 
 ```text
  ↓ Jump to latest · Ctrl+End
 ```
 
-- 一行，高 1 行；占 transcript 视口的最后一行，左侧距视口 1 列，底部与视口底边对齐。
-- 箭头与 `Jump to latest` 用 `accent`；`Ctrl+End` 用 muted；整行放在 `overlayBg`（中性灰）的一行背景带上，避免与正文重叠后不可读。
+- 一行，高 1 行；它是 transcript 之外的独立布局行，左侧距视口 1 列。出现时 transcript 视口少 1 行，因此提示不会覆盖任何正文行。
+- 整行使用反色（reverse video，SGR `7`）：终端前景/背景互换，形成浅底深字的标签带，不依赖固定背景色；颜色关闭时退化为普通文本。
 - 宽度不超过 transcript 视口宽度，超宽用 `…`；`80` 列下仍应完整显示或只截断提示部分。
-- 使用 non-capturing overlay：不抢焦点、不拦截键盘、不占布局高度，不改变 transcript 的滚动范围。
-- 不采用 pi-tui 内置的 `scrollToEndIndicator` 作为最终实现：它固定居中，且只提供点击，不满足「左下角 + 自定义快捷键提示」；可以借鉴它的「仅在 follow-end 视图离开底部时出现」判据。
+- 使用 non-capturing 行：不抢焦点、不拦截键盘；它不是 transcript 内容的一部分，不进入 transcript 的行缓存，也不随着滚动帧在正文里漂移。
+- 不采用 pi-tui 内置的 `scrollToEndIndicator` 作为最终实现：它固定居中，且只提供点击，不满足「下方左侧 + 自定义快捷键提示」；可以借鉴它的「仅在 follow-end 视图离开底部时出现」判据。
 
 ### 7.2 行为
 
@@ -334,7 +334,7 @@ interface GlobalSettings {
 - `Ctrl+End` 是 pi-tui 全屏的默认回底键（`tui.altScreen.bottom`），沿用，不新增按键；按下后回到底部、恢复 follow-end，浮层随之消失。
 - 浮层本身不要求可点击；如果后续要实现点击，也只作为 `Ctrl+End` 的等价操作，不改变焦点模型。
 - 新内容在用户离开底部期间到达时，不自动拉回底部；浮层保持显示，直到用户回底或按 `Ctrl+End`。
-- 终端 resize、dock 高度变化、modal 打开/关闭后重新计算锚点；浮层不进入 transcript 的行缓存。
+- 终端 resize、dock 高度变化、modal 打开/关闭后重新计算；提示是独立布局行，不写入 transcript。follow 状态翻转会改变视口高度，此时请求一次完整重绘，避免复用按旧高度测量出的 composer 布局。
 - 颜色关闭时仍显示文字与箭头，只是没有 ANSI 颜色/背景。
 
 ---
@@ -347,13 +347,14 @@ interface GlobalSettings {
 |---|---|
 | `userBg` | 保留；用户消息蓝色整宽背景 |
 | `toolPendingBg` / `toolSuccessBg` / `toolErrorBg` | 删除；工具卡不再有状态底色 |
-| `overlayBg` | 新增（中性灰，可复用原 `toolPending` 的灰值）；只给「跳转最新」浮层 |
+| `inverse` | 新增；跳转最新提示的整行反色（SGR `7`） |
+| `overlayBg` | 已无调用方；保留为后续浮层的背景 token，不再用于跳转最新提示 |
 | `muted` | running/cancelled 图标与状态词、参数、耗时、收起行的计数/快捷键、分隔线标签 |
 | `success` | ok 图标与状态词 |
 | `error` | failed/rejected 图标与状态词 |
 | `thinking` | 思考标题、前缀、正文 |
 | `border` | 轮分隔线 |
-| `accent` | 收起/展开行、跳转最新浮层的主文案 |
+| `accent` | 收起/展开行等强调文案 |
 | `customBg` | 仍无调用方，另行清理，不在本设计新增用途 |
 
 ### 8.2 i18n
@@ -477,7 +478,7 @@ interface GlobalSettings {
 2. **中途接入的轮号从 1 开始**：没有更早的 `turn/start` 可数；完整恢复不受影响。
 3. **收起行的位置固定在轮末**：工具/正文交错时，收起后所有步骤汇总到轮尾之前；这保证正文顺序不被破坏，但步骤不再保留它们与正文的原始交错位置。
 4. **`fold` 模式不 pin 当前步骤行**：步骤行按事件位置出现，助手正文继续输出时可能把它推离视口；如果实际使用中觉得看不见进度，再评估是否改成视口底部的非捕获浮层。
-5. **`overlayBg` 复用旧灰值**：如果之后统一背景 token，可把 `overlayBg` 并入通用的浮层底色，不影响本设计的布局与行为。
+5. **反色提示不绑定固定背景**：跳转最新提示用 `inverse` 互换终端前景/背景，亮色与暗色主题都能成立；`overlayBg` 不再参与提示样式。
 
 ---
 

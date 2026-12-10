@@ -256,11 +256,11 @@ TUI 的界面构件按**四层**命名，越往上越重、越往下越轻：
 ### 3.23 JumpToLatestOverlay 跳转最新浮层
 
 - **中文**：跳转最新浮层
-- **组成**：一行 `↓ Jump to latest · Ctrl+End` + 中性底色带
-- **用途**：transcript 离开底部时，在视口左下角提示并允许回到底部
+- **组成**：一行 `↓ Jump to latest · Ctrl+End` + 反色视频带
+- **用途**：transcript 离开底部时，在 transcript 下方左侧提示并允许回到底部
 - **焦点**：**不夺焦点**（non-capturing overlay），不拦截键盘；`Ctrl+End` 是实际操作键，浮层只做提示
 - **别叫**：别叫 Toast / Notice——它不是一次性消息，也不进入会话流
-- **实现提示**：不用 pi-tui 内置的居中 `scrollToEndIndicator` 作为最终形态；需要自定义左下角锚点
+- **实现提示**：不用 pi-tui 内置的居中 `scrollToEndIndicator` 作为最终形态；提示是 transcript 下方的独立布局行，不合成进正文，follow 状态翻转时请求完整重绘
 
 ### 3.24 SessionTreeModal 会话树模态
 

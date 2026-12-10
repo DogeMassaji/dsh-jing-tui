@@ -1,10 +1,16 @@
 import { Container, VStack, type Component } from '@earendil-works/pi-tui'
-import { TranscriptScrollView } from './transcript-scroll.js'
+import { JumpToLatestHintRow, TranscriptScrollView } from './transcript-scroll.js'
 
 export interface LayoutParts {
   transcript: Component
   /** Painted one-line hint shown when the transcript leaves the end. */
   jumpToLatestHint?: string
+  /**
+   * Called when the transcript starts or stops following the end. The hint row
+   * changes the transcript viewport height, so the host must request a content
+   * render instead of reusing the previous frame's measured composer height.
+   */
+  onFollowChange?: () => void
   /** One-row `Working…` label above the editor; renders nothing while idle. */
   working: Component
   /** Pending image chips between the working label and the editor. */
@@ -53,8 +59,12 @@ export class AppLayout extends VStack {
         overscroll: 'chain',
         scrollbar: 'hidden',
       },
-      parts.jumpToLatestHint ?? '',
+      parts.onFollowChange,
     )
+    const jumpToLatestHint =
+      parts.jumpToLatestHint === undefined || parts.jumpToLatestHint === ''
+        ? undefined
+        : new JumpToLatestHintRow(parts.jumpToLatestHint)
     const composer = new VStack([
       {
         component: host,
@@ -64,6 +74,17 @@ export class AppLayout extends VStack {
         minSize: 0,
         visible: () => host.active !== undefined,
       },
+      ...(jumpToLatestHint === undefined
+        ? []
+        : [{
+            component: jumpToLatestHint,
+            basis: 'auto' as const,
+            grow: 0,
+            shrink: 0,
+            // Showing the row shrinks the transcript viewport by one row, so the
+            // hint never covers a transcript line and never enters its cache.
+            visible: () => host.active === undefined && !transcript.isFollowingEnd,
+          }]),
       {
         component: parts.working,
         basis: 'auto',
@@ -125,10 +146,6 @@ export class AppLayout extends VStack {
 
   scrollTranscriptToEnd(): void {
     this.transcriptScroll.scrollToEnd()
-  }
-
-  setJumpToLatestHint(hint: string): void {
-    this.transcriptScroll.setJumpToLatestHint(hint)
   }
 }
 

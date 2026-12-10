@@ -226,6 +226,7 @@ export class App {
     this.root = createLayout({
       transcript: this.transcriptView,
       jumpToLatestHint: renderJumpToLatestHint(this.i18n, this.theme),
+      onFollowChange: () => this.tui.requestRender(),
       working: this.workingLabel,
       attachments: this.attachmentStrip,
       editor: this.editor.component,

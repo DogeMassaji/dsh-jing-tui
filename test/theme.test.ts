@@ -24,17 +24,23 @@ test('each background band paints a different colour', () => {
   assert.equal(new Set(prefixes).size, bands.length)
 })
 
-test('background and italic painters are no-ops when colours are disabled', () => {
+test('background and emphasis painters are no-ops when colours are disabled', () => {
   for (const mode of modes) {
     const theme = createTheme(mode, false)
     for (const name of bands) assert.equal(theme[name]('band'), 'band')
     assert.equal(theme.italic('Thinking...'), 'Thinking...')
+    assert.equal(theme.inverse('Jump to latest'), 'Jump to latest')
   }
 })
 
 test('the italic painter adds and restores the italic attribute', () => {
   const theme = createTheme('truecolor')
   assert.equal(theme.italic('x'), '\u001b[3mx\u001b[23m')
+})
+
+test('the inverse painter adds and restores reverse video', () => {
+  const theme = createTheme('truecolor')
+  assert.equal(theme.inverse('x'), '\u001b[7mx\u001b[27m')
 })
 
 test('thinking uses pi\'s thinkingText colour', () => {
