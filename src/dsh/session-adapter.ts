@@ -450,19 +450,24 @@ export class SessionAdapter {
     params?: Readonly<Record<string, string | number>>,
   ): void {
     this.noticeSeq += 1
+    const key = `local-notice:${this.noticeSeq}`
+    const turn = this.transcript.turnCount > 0 ? this.transcript.turnCount : undefined
+    const turnIndexByKey = new Map(this.transcript.turnIndexByKey)
+    if (turn !== undefined) turnIndexByKey.set(key, turn)
     this.transcript = {
       ...this.transcript,
       entries: [
         ...this.transcript.entries,
         {
           kind: 'notice',
-          key: `local-notice:${this.noticeSeq}`,
+          key,
           seq: -this.noticeSeq,
           level,
           messageKey,
           ...(params === undefined ? {} : { params }),
         },
       ],
+      ...(turn === undefined ? {} : { turnIndexByKey }),
     }
   }
 

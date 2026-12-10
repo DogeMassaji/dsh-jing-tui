@@ -35,8 +35,12 @@ export class SessionTreeModal implements Component, Focusable {
 
   constructor(private readonly options: SessionTreeModalOptions) {
     this.rebuild()
-    const users = this.rows.filter((row) => row.kind === 'user')
-    this.cursorId = (users.at(-1) ?? this.rows.at(-1))?.id
+    const turns = this.rows.map((row) => row.turn).filter((turn): turn is number => turn !== undefined)
+    const latestTurn = turns.length > 0 ? Math.max(...turns) : undefined
+    const latestUser = latestTurn === undefined
+      ? undefined
+      : this.rows.find((row) => row.turn === latestTurn && row.kind === 'user')
+    this.cursorId = (latestUser ?? this.rows.at(-1))?.id
   }
 
   get focused(): boolean {
@@ -134,7 +138,7 @@ export class SessionTreeModal implements Component, Focusable {
     const indent = '  '.repeat(row.depth)
     const cursor = selected ? '❯ ' : '  '
     const marker = row.foldable ? (row.expanded ? '▾ ' : '▸ ') : '  '
-    const content = row.text === '' ? '' : `  ${row.text}`
+    const content = row.text === '' ? '' : `  ${row.kind === 'user' ? theme.text(row.text) : row.text}`
     const label = sanitizeLine(row.label)
     const plain = `${indent}${cursor}${marker}${label}${content}`
     if (selected) return theme.selected(truncateToWidth(plain, inner, '…'))
@@ -150,7 +154,7 @@ export class SessionTreeModal implements Component, Focusable {
   private pageSize(): number {
     const budget = this.maxRows()
     if (!Number.isFinite(budget)) return Math.max(1, this.rows.length)
-    return Math.max(1, Math.floor(budget) - MODAL_CHROME_ROWS - 3)
+    return Math.max(1, Math.floor(budget) - MODAL_CHROME_ROWS - 4)
   }
 
   private index(): number {

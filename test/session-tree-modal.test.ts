@@ -157,3 +157,52 @@ test('focus and cancel are wired', () => {
   modal.handleInput('\u001b')
   assert.equal(cancelled, 1)
 })
+
+test('starts on the first user of the latest turn, not the last leaf', () => {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, userMessage('first'))
+  state = applySessionEvent(state, userMessage('second'))
+  state = applySessionEvent(state, turnStart(1_000))
+  state = applySessionEvent(state, assistantMessage('answer'))
+  state = applySessionEvent(state, turnEnd('completed', 2_000))
+  const modal = create(state)
+  assert.match(plain(modal.render(80)), /❯ .*user {2}first/u)
+  assert.doesNotMatch(plain(modal.render(80)), /❯ .*user {2}second/u)
+})
+
+test('falls back to the last visible row when the latest turn has no user', () => {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, userMessage('old'))
+  state = applySessionEvent(state, turnStart(1_000))
+  state = applySessionEvent(state, assistantMessage('old answer'))
+  state = applySessionEvent(state, turnEnd('completed', 2_000))
+  state = applySessionEvent(state, turnStart(3_000))
+  state = applySessionEvent(state, assistantMessage('latest answer'))
+  state = applySessionEvent(state, turnEnd('completed', 4_000))
+  const modal = create(state)
+  assert.match(plain(modal.render(80)), /❯ .*assistant {2}latest answer/u)
+})
+
+test('tree sanitizes user text and emits no ANSI with colours disabled', () => {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, userMessage('bad\u001b[2J\u0007\nnext'))
+  state = applySessionEvent(state, turnStart(1_000))
+  state = applySessionEvent(state, assistantMessage('answer'))
+  state = applySessionEvent(state, turnEnd('completed', 2_000))
+  const plainTheme = createTheme('256color', false)
+  const modal = new SessionTreeModal({
+    state,
+    i18n,
+    theme: plainTheme,
+    maxRows: () => 16,
+    onJump: () => {},
+    onCancel: () => {},
+  })
+  const rendered = modal.render(80).join('\n')
+  assert.doesNotMatch(rendered, /\u001b/u)
+  assert.doesNotMatch(rendered, /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u)
+  assert.match(stripTerminalSequences(rendered), /bad/u)
+})

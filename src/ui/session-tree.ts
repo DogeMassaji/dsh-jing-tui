@@ -18,6 +18,8 @@ export interface TreeRow {
   depth: 0 | 1
   /** Turn used for fold state; absent on orphan top-level notices. */
   turn?: number
+  /** Source event sequence; top-level groups are ordered by it. */
+  seq?: number
   label: string
   text: string
   target?: TreeTarget
@@ -66,8 +68,9 @@ export function buildSessionTree(
     else list.push(entry)
   }
 
-  const rows: TreeRow[] = []
+  const groups: TreeRow[][] = []
   for (const turn of [...byTurn.keys()].sort((a, b) => a - b)) {
+    const group: TreeRow[] = []
     const entries = byTurn.get(turn) as TranscriptEntry[]
     const users = entries.filter((entry) => entry.kind === 'user')
     const assistants = entries
@@ -85,8 +88,13 @@ export function buildSessionTree(
           kind: 'tool',
           depth: 1,
           turn,
+          seq: entry.seq,
           label: entry.tool.name,
-          text: summary.startsWith(prefix) ? summary.slice(prefix.length) : summary,
+          text: summary === entry.tool.name
+            ? ''
+            : summary.startsWith(prefix)
+              ? summary.slice(prefix.length)
+              : summary,
           target: { entryKey: entry.key },
           foldable: false,
           expanded: false,
@@ -98,6 +106,7 @@ export function buildSessionTree(
           kind: 'thinking',
           depth: 1,
           turn,
+          seq: entry.seq,
           label: i18n.t('modal.tree.thinking'),
           text: firstLine(entry.thinking) || i18n.t('transcript.thinkingCollapsed'),
           target: { entryKey: entry.key, part: 'thinking' },
@@ -111,6 +120,7 @@ export function buildSessionTree(
           kind: 'notice',
           depth: 1,
           turn,
+          seq: entry.seq,
           label: i18n.t('modal.tree.notice'),
           text: firstLine(noticeText(entry, i18n)),
           target: { entryKey: entry.key },
@@ -125,6 +135,7 @@ export function buildSessionTree(
       kind: 'assistant',
       depth: 0,
       turn,
+      seq: entry.seq,
       label: i18n.t('modal.tree.assistant'),
       text: firstLine(entry.text),
       target: { entryKey: entry.key, part: 'text' },
@@ -136,31 +147,34 @@ export function buildSessionTree(
     if (users.length === 0) {
       if (children.length > 0) {
         const expanded = expandedTurns.has(turn)
-        rows.push({
+        group.push({
           id: rowId(turn, 'turn', `turn:${turn}`),
           kind: 'turn',
           depth: 0,
           turn,
+          seq: entries[0]?.seq ?? 0,
           label: i18n.t('modal.tree.turn', { index: turn }),
           text: '',
           foldable: true,
           expanded,
           muted: true,
         })
-        if (expanded) rows.push(...children)
+        if (expanded) group.push(...children)
       }
-      rows.push(...assistantRows)
+      group.push(...assistantRows)
+      groups.push(group)
       continue
     }
 
     const first = users[0] as Extract<TranscriptEntry, { kind: 'user' }>
     const expanded = expandedTurns.has(turn)
     const text = firstLine(first.text) || (first.images?.length ? i18n.t('modal.tree.image') : '')
-    rows.push({
+    group.push({
       id: rowId(turn, 'user', first.key),
       kind: 'user',
       depth: 0,
       turn,
+      seq: first.seq,
       label: i18n.t('modal.tree.user'),
       text,
       target: { entryKey: first.key },
@@ -168,13 +182,14 @@ export function buildSessionTree(
       expanded: children.length > 0 && expanded,
       muted: false,
     })
-    if (expanded) rows.push(...children)
+    if (expanded) group.push(...children)
     for (const entry of users.slice(1) as Array<Extract<TranscriptEntry, { kind: 'user' }>>) {
-      rows.push({
+      group.push({
         id: rowId(turn, 'user', entry.key),
         kind: 'user',
         depth: 0,
         turn,
+        seq: entry.seq,
         label: i18n.t('modal.tree.user'),
         text: firstLine(entry.text) || (entry.images?.length ? i18n.t('modal.tree.image') : ''),
         target: { entryKey: entry.key },
@@ -183,21 +198,24 @@ export function buildSessionTree(
         muted: false,
       })
     }
-    rows.push(...assistantRows)
+    group.push(...assistantRows)
+    groups.push(group)
   }
 
   for (const entry of orphans as Array<Extract<TranscriptEntry, { kind: 'notice' }>>) {
-    rows.push({
+    groups.push([{
       id: rowId(0, 'notice', entry.key),
       kind: 'notice',
       depth: 0,
+      seq: entry.seq,
       label: i18n.t('modal.tree.notice'),
       text: firstLine(noticeText(entry, i18n)),
       target: { entryKey: entry.key },
       foldable: false,
       expanded: false,
       muted: true,
-    })
+    }])
   }
-  return rows
+  groups.sort((a, b) => (a[0]?.seq ?? 0) - (b[0]?.seq ?? 0))
+  return groups.flat()
 }

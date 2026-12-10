@@ -116,10 +116,33 @@ test('puts orphan notices at the top level and keeps PTC subcalls off the tree',
   const notice = rows.find((row) => row.kind === 'notice')
   assert.ok(notice !== undefined)
   assert.equal(notice.depth, 0)
+  assert.equal(rows[0]?.kind, 'notice', 'a pre-turn orphan notice sorts before the turn')
   assert.equal(rows.filter((row) => row.kind === 'tool').length, 1)
 })
 
 test('an empty state yields an empty tree', () => {
   assert.deepEqual(buildSessionTree(undefined, new Set(), i18n), [])
   assert.deepEqual(buildSessionTree(emptyTranscriptState(), new Set(), i18n), [])
+})
+
+test('attaches a mapped local notice to its turn instead of the orphan tail', () => {
+  const state = settledTurn()
+  const localKey = 'local-notice:1'
+  const local = {
+    kind: 'notice' as const,
+    key: localKey,
+    seq: -1,
+    level: 'info' as const,
+    text: 'local command output',
+  }
+  const withLocal = {
+    ...state,
+    entries: [...state.entries, local],
+    turnIndexByKey: new Map([...state.turnIndexByKey, [localKey, 1]]),
+  }
+  const rows = buildSessionTree(withLocal, new Set([1]), i18n)
+  const localRow = rows.find((row) => row.text === 'local command output')
+  assert.ok(localRow !== undefined)
+  assert.equal(localRow.depth, 1)
+  assert.equal(localRow.muted, true)
 })
