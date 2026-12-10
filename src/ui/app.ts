@@ -951,9 +951,18 @@ export class App {
       const entries = mergeLocalEntries(state.entries, this.localEntries)
       if (this.localEntries.length > 0 && state.turnCount > 0) {
         const turnIndexByKey = new Map(state.turnIndexByKey)
-        const turn = state.turnCount
+        const turnAt = state.entries
+          .map((entry) => ({ seq: entry.seq, turn: state.turnIndexByKey.get(entry.key) }))
+          .filter((item): item is { seq: number; turn: number } => item.turn !== undefined)
+          .sort((a, b) => a.seq - b.seq)
         for (const local of this.localEntries) {
-          if (!turnIndexByKey.has(local.entry.key)) turnIndexByKey.set(local.entry.key, turn)
+          if (turnIndexByKey.has(local.entry.key)) continue
+          let turn: number | undefined
+          for (const candidate of turnAt) {
+            if (candidate.seq > local.afterSeq) break
+            turn = candidate.turn
+          }
+          if (turn !== undefined) turnIndexByKey.set(local.entry.key, turn)
         }
         this.mergedState = { ...state, entries, turnIndexByKey }
       } else {
