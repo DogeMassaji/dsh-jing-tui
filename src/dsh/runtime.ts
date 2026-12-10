@@ -444,8 +444,13 @@ export class DshRuntime {
       this.parked.set(String(handle.agent.id), handle)
       return
     }
-    await handle.dispose()
-    await this.reclaimUnused(String(handle.agent.id))
+    try {
+      await handle.dispose()
+    } finally {
+      // Even a failed teardown gets a reclaim attempt: the lock probe decides
+      // whether it is safe, and the caller still sees the dispose error.
+      await this.reclaimUnused(String(handle.agent.id))
+    }
   }
 
   async closeCurrent(): Promise<void> {
@@ -457,18 +462,27 @@ export class DshRuntime {
     // the rest, and an exit path should not reject because of it.
     try {
       await this.closeCurrent()
-    } catch {
-      // Keep releasing the parked sessions.
+    } catch (error) {
+      // Keep releasing the parked sessions, but leave a diagnostic: a silent
+      // failure here strands an unused session's writer lock and its log.
+      console.warn(`[dsh-jing-tui] could not close the current session: ${errorMessage(error)}`)
     }
     const handles = [...this.parked.values()]
     this.parked.clear()
     for (const handle of handles) {
       try {
         await handle.dispose()
-        await this.reclaimUnused(String(handle.agent.id))
-      } catch {
-        // Continue: every other session still has to release its write handle.
+      } catch (error) {
+        console.warn(
+          `[dsh-jing-tui] could not release session ${String(handle.agent.id)}: ${errorMessage(error)}`,
+        )
       }
+      await this.reclaimUnused(String(handle.agent.id))
+    }
+    // Anything still marked as created either failed to dispose or was left
+    // behind by an earlier path; one best-effort sweep gives it another chance.
+    for (const sessionId of [...this.created]) {
+      await this.reclaimUnused(sessionId)
     }
   }
 

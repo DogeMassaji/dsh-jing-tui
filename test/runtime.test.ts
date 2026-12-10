@@ -34,6 +34,7 @@ class FakeRegistry implements AgentRegistryLike {
   readonly resumed: Array<Record<string, unknown>> = []
   readonly live = new Map<string, Agent>()
   disposed = 0
+  failDispose: Error | undefined
   turnBoundary: ((session: Agent['session']) => { openTurnStartSeq: number | null; lastTurn: number }) | undefined
 
   get turnBoundaryOf(): typeof this.turnBoundary {
@@ -43,17 +44,22 @@ class FakeRegistry implements AgentRegistryLike {
   async create(options: Parameters<AgentRegistryLike['create']>[0]): Promise<AgentHandle> {
     this.created.push(options as unknown as Record<string, unknown>)
     const agent = fakeAgent(String(options.sessionId))
-    return { agent, dispose: async () => { this.disposed += 1 } }
+    return { agent, dispose: async () => this.disposeHandle() }
   }
 
   async resume(options: Parameters<AgentRegistryLike['resume']>[0]): Promise<AgentHandle> {
     this.resumed.push(options as unknown as Record<string, unknown>)
     const agent = fakeAgent(String(options.resumeSessionId))
-    return { agent, dispose: async () => { this.disposed += 1 } }
+    return { agent, dispose: async () => this.disposeHandle() }
   }
 
   get(id: Parameters<AgentRegistryLike['get']>[0]): Agent | undefined {
     return this.live.get(String(id))
+  }
+
+  private disposeHandle(): void {
+    if (this.failDispose !== undefined) throw this.failDispose
+    this.disposed += 1
   }
 }
 
@@ -586,4 +592,24 @@ test('a failing reclaim is logged and never fails commit, rollback or dispose', 
   await runtime.dispose()
 
   assert.ok(warn.mock.callCount() >= 3)
+})
+
+test('a failing handle release is logged and still attempts reclaim', async (t) => {
+  const warn = t.mock.method(console, 'warn', () => {})
+  const reclaimed: string[] = []
+  const agents = new FakeRegistry()
+  agents.failDispose = new Error('close failed')
+  const runtime = new DshRuntime(
+    { agents },
+    { reclaim: async (id) => { reclaimed.push(id); return { status: 'kept' } } },
+  )
+
+  const session = await runtime.open()
+  await runtime.dispose()
+
+  assert.deepEqual(reclaimed, [String(session.agent.id)])
+  assert.ok(
+    warn.mock.calls.some((call) => String(call.arguments[0]).includes('close failed')),
+    'the dispose failure must leave a diagnostic',
+  )
 })
