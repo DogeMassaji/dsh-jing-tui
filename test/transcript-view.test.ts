@@ -6,7 +6,14 @@ import { createStreamDraft, applyStreamFrame } from '../src/dsh/stream-draft.js'
 import type { SessionEvent } from '../src/dsh/types.js'
 import { I18n } from '../src/i18n/index.js'
 import { en } from '../src/i18n/en.js'
-import { renderAssistantBlock, renderUserEntry, type CachedMarkdown } from '../src/ui/message-view.js'
+import {
+  renderAssistantBlock,
+  renderAssistantBlockDetailed,
+  renderStepSummary,
+  renderTurnDivider,
+  renderUserEntry,
+  type CachedMarkdown,
+} from '../src/ui/message-view.js'
 import { TranscriptView } from '../src/ui/transcript-view.js'
 import { createTheme } from '../src/ui/theme.js'
 import {
@@ -105,18 +112,22 @@ test('folds thinking into one italic weak line without a shortcut hint', () => {
   assert.doesNotMatch(thinkingLine, /\u001b\[48;/, 'folded thinking has no background')
 })
 
-test('expands thinking as italic body without a label', () => {
+test('expands thinking as a header plus italic body', () => {
   const view = new TranscriptView(i18n, theme)
   view.setState(stateWithMessages(), undefined)
   view.setThinkingExpanded(true)
   const lines = view.render(80)
   const text = plain(lines).join('\n')
-  assert.doesNotMatch(text, /Thinking\.\.\./)
+  assert.match(text, /• Thinking\.\.\./)
   assert.match(text, /inspect first/)
+  const header = lines.find((line) => line.includes('Thinking'))
+  assert.ok(header !== undefined)
+  assert.match(header, /\u001b\[3m/, 'the thinking header stays italic')
+  assert.match(header, /\u001b\[38;/, 'the thinking header uses the weak thinking colour')
   const reasoningLine = lines.find((line) => line.includes('inspect first'))
   assert.ok(reasoningLine !== undefined)
-  assert.match(reasoningLine, /\u001b\[3m/, 'expanded thinking is italic')
-  assert.match(reasoningLine, /\u001b\[38;/, 'expanded thinking uses the weak thinking colour')
+  assert.match(reasoningLine, /\u001b\[3m/, 'expanded thinking body is italic')
+  assert.match(reasoningLine, /\u001b\[38;/, 'expanded thinking body uses the weak thinking colour')
   assert.doesNotMatch(reasoningLine, /\u001b\[48;/, 'expanded thinking has no background')
   assert.doesNotMatch(text, /inspect first\ninspect first/)
 })
@@ -129,10 +140,14 @@ test('separates thinking from the assistant text with exactly one blank line', (
     view.setState(state, undefined)
     view.setThinkingExpanded(expanded)
     const lines = plain(view.render(60))
-    const thinkingLine = expanded ? ' hidden reasoning' : ' Thinking...'
-    const thinkingIndex = lines.indexOf(thinkingLine)
-    assert.ok(thinkingIndex >= 0, `missing thinking line when expanded=${expanded}`)
-    assert.equal(lines[thinkingIndex + 2], ' visible text')
+    const headerIndex = lines.findIndex((line) => line.includes('Thinking...'))
+    assert.ok(headerIndex >= 0, `missing thinking header when expanded=${expanded}`)
+    const bodyIndex = lines.indexOf(' hidden reasoning')
+    if (expanded) assert.equal(bodyIndex, headerIndex + 1)
+    else assert.equal(bodyIndex, -1)
+    const textIndex = lines.indexOf(' visible text')
+    assert.ok(textIndex > headerIndex)
+    assert.equal(lines[textIndex - 1], '', `blank line before text when expanded=${expanded}`)
     assert.equal(lines.filter((line) => line === '').length, 1, `one blank line when expanded=${expanded}`)
   }
 })
@@ -513,4 +528,55 @@ test('turn footer degrades without a start and under no colour', () => {
   stopped = applySessionEvent(stopped, turnEnd('interrupted', 2_000))
   view.setState(stopped, undefined)
   assert.match(plain(view.render(80)).join('\n'), /Stopped/)
+})
+
+test('renders a centered turn divider with the turn number', () => {
+  const line = renderTurnDivider(3, 40, i18n, theme)
+  assert.equal(line.length, 1)
+  assert.equal(visibleWidth(line[0] ?? ''), 40)
+  assert.match(stripTerminalSequences(line[0] ?? ''), /turn 3/u)
+  assert.match(line[0] ?? '', /\u001b\[38;/, 'the rule uses the border colour')
+  assert.ok((stripTerminalSequences(line[0] ?? '').indexOf('turn 3') ?? 0) > 5)
+})
+
+test('renders collapsed and expanded step summaries with the latest-turn hint', () => {
+  const collapsed = stripTerminalSequences(
+    renderStepSummary({ count: 3, expanded: false, hint: true, width: 80, i18n, theme })[0] ?? '',
+  )
+  assert.match(collapsed, /▸ Show steps \(3\) · Ctrl\+E/u)
+  const expanded = stripTerminalSequences(
+    renderStepSummary({ count: 2, expanded: true, hint: false, width: 80, i18n, theme })[0] ?? '',
+  )
+  assert.match(expanded, /▾ Hide steps \(2\)/u)
+  assert.doesNotMatch(expanded, /Ctrl\+E/u)
+})
+
+test('assistant detailed render exposes thinking and text offsets', () => {
+  const rendered = renderAssistantBlockDetailed({
+    key: 'a-offsets',
+    text: 'answer',
+    thinking: 'reason',
+    interrupted: false,
+    width: 60,
+    i18n,
+    theme,
+    thinkingExpanded: true,
+    cache: new Map<string, CachedMarkdown>(),
+  })
+  assert.match(plain([rendered.lines[rendered.thinkingOffset ?? -1] ?? '']).join(''), /Thinking\.\.\./u)
+  assert.equal(plain([rendered.lines[rendered.textOffset ?? -1] ?? '']).join(''), ' answer')
+  const hidden = renderAssistantBlockDetailed({
+    key: 'a-hidden',
+    text: 'answer only',
+    thinking: 'reason',
+    interrupted: false,
+    width: 60,
+    i18n,
+    theme,
+    thinkingExpanded: false,
+    showThinking: false,
+    cache: new Map<string, CachedMarkdown>(),
+  })
+  assert.equal(hidden.thinkingOffset, undefined)
+  assert.match(plain([hidden.lines[hidden.textOffset ?? -1] ?? '']).join(''), /answer only/u)
 })

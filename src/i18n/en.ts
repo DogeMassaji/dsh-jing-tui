@@ -18,6 +18,11 @@ export const en = {
   'status.idleHints': 'ctrl+o tools · ctrl+t thinking · ctrl+c clear · ctrl+d quit',
 
   'transcript.thinkingCollapsed': 'Thinking...',
+  'transcript.turnDivider': 'turn {index}',
+  'transcript.stepsExpand': 'Show steps',
+  'transcript.stepsCollapse': 'Hide steps',
+  'transcript.stepsCount': '({count})',
+  'transcript.stepsToggleKey': 'Ctrl+E',
   'transcript.interrupted': 'interrupted',
   'transcript.notice': 'Notice',
   'transcript.error': 'Error',

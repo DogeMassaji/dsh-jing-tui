@@ -1,4 +1,4 @@
-import { Markdown, truncateToWidth, wrapTextWithAnsi } from '@earendil-works/pi-tui'
+import { Markdown, truncateToWidth, visibleWidth, wrapTextWithAnsi } from '@earendil-works/pi-tui'
 import type { I18n } from '../i18n/index.js'
 import type { TranscriptEntry } from '../dsh/types.js'
 import { formatDuration } from '../dsh/messages.js'
@@ -108,7 +108,7 @@ export function renderNoticeEntry(
  * `Thinking...` line, and the expanded run is italic Markdown in the thinking
  * colour. Blank lines separate the visible blocks.
  */
-export function renderAssistantBlock(options: {
+export interface AssistantBlockOptions {
   key: string
   text: string
   thinking: string
@@ -118,29 +118,66 @@ export function renderAssistantBlock(options: {
   theme: Theme
   thinkingExpanded: boolean
   cache: Map<string, CachedMarkdown>
-}): string[] {
-  const { key, text, thinking, interrupted, width, i18n, theme, thinkingExpanded, cache } = options
+  /** Hide the thinking step entirely while keeping the visible answer text. */
+  showThinking?: boolean
+  /** True while the reasoning is still streaming; false once the entry settled. */
+  thinkingRunning?: boolean
+  /** Spinner frame supplied by the transcript clock. */
+  thinkingFrame?: string
+}
+
+export interface AssistantRender {
+  lines: string[]
+  /** Line indexes inside `lines`, relative to the block start. */
+  thinkingOffset?: number
+  textOffset?: number
+}
+
+/**
+ * Assistant block: optional thinking step, then the visible answer, then the
+ * interrupted marker. The thinking step keeps a title row in both folded and
+ * expanded states so its status prefix is always visible.
+ */
+export function renderAssistantBlockDetailed(options: AssistantBlockOptions): AssistantRender {
+  const {
+    key,
+    text,
+    thinking,
+    interrupted,
+    width,
+    i18n,
+    theme,
+    thinkingExpanded,
+    cache,
+    showThinking = true,
+    thinkingRunning = false,
+    thinkingFrame = '⠋',
+  } = options
   const lines: string[] = []
+  let thinkingOffset: number | undefined
+  let textOffset: number | undefined
   const separate = (): void => {
     if (lines.length > 0) lines.push('')
   }
 
   const reasoning = thinking.trim()
-  if (reasoning !== '') {
+  if (showThinking && reasoning !== '') {
     separate()
+    thinkingOffset = lines.length
+    const icon = thinkingRunning ? thinkingFrame : '•'
+    lines.push(` ${theme.thinking(icon)} ${theme.italic(theme.thinking(i18n.t('transcript.thinkingCollapsed')))}`)
     if (thinkingExpanded) {
       const component = markdown(cache, `t:${key}`, reasoning, width, (value) =>
         new Markdown(value, 1, 0, theme.markdown, { color: theme.thinking, italic: true }, { renderLatex: false }),
       )
       lines.push(...component.render(width))
-    } else {
-      lines.push(` ${theme.italic(theme.thinking(i18n.t('transcript.thinkingCollapsed')))}`)
     }
   }
 
   const body = text.trim()
   if (body !== '') {
     separate()
+    textOffset = lines.length
     const component = markdown(cache, `a:${key}`, body, width, (value) =>
       new Markdown(value, 1, 0, theme.markdown, undefined, { renderLatex: false }),
     )
@@ -151,5 +188,45 @@ export function renderAssistantBlock(options: {
     separate()
     lines.push(` ${theme.warning(i18n.t('transcript.interrupted'))}`)
   }
-  return lines
+  return {
+    lines,
+    ...(thinkingOffset === undefined ? {} : { thinkingOffset }),
+    ...(textOffset === undefined ? {} : { textOffset }),
+  }
+}
+
+/** Backwards-compatible line-only wrapper. */
+export function renderAssistantBlock(options: AssistantBlockOptions): string[] {
+  return renderAssistantBlockDetailed(options).lines
+}
+
+/** One full-width `──── turn N ────` divider; view chrome, not a transcript entry. */
+export function renderTurnDivider(index: number, width: number, i18n: I18n, theme: Theme): string[] {
+  if (width <= 0) return ['']
+  const label = i18n.t('transcript.turnDivider', { index })
+  const labelWidth = visibleWidth(label)
+  if (width <= labelWidth + 2) return [truncateToWidth(theme.muted(label), width, '…')]
+  const remaining = width - labelWidth - 2
+  const left = Math.floor(remaining / 2)
+  const right = remaining - left
+  return [`${theme.border('─'.repeat(left))} ${theme.muted(label)} ${theme.border('─'.repeat(right))}`]
+}
+
+/** One collapsed/expanded turn summary row before the turn footer. */
+export function renderStepSummary(options: {
+  count: number
+  expanded: boolean
+  /** Show the `Ctrl+E` hint only on the latest settled turn. */
+  hint: boolean
+  width: number
+  i18n: I18n
+  theme: Theme
+}): string[] {
+  const { count, expanded, hint, width, i18n, theme } = options
+  const marker = expanded ? '▾' : '▸'
+  const label = i18n.t(expanded ? 'transcript.stepsCollapse' : 'transcript.stepsExpand')
+  const countText = i18n.t('transcript.stepsCount', { count })
+  const tail = hint ? theme.muted(` · ${i18n.t('transcript.stepsToggleKey')}`) : ''
+  const line = ` ${theme.accent(`${marker} ${label}`)} ${theme.muted(countText)}${tail}`
+  return [truncateToWidth(line, Math.max(1, width), '…')]
 }
