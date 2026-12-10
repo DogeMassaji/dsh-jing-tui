@@ -4,7 +4,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionObservation, SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import type { CommandRuntime } from '@deepseek-ai/dsh-commands'
 import type { DefaultsStore } from './defaults.js'
-import type { ReclaimOutcome } from './session-reclaim.js'
+import type { ReclaimResult } from './session-reclaim.js'
 import type { ContextPressureService } from './session-adapter.js'
 import type {
   AgentPresetsLike,
@@ -113,7 +113,7 @@ export interface NewSessionOverrides {
 }
 
 /** Disk-side reclaim for a session this process created but never used. */
-export type SessionReclaim = (sessionId: string) => Promise<ReclaimOutcome>
+export type SessionReclaim = (sessionId: string) => Promise<ReclaimResult>
 
 export interface DshRuntimeOptions {
   /** Best-effort removal of unused sessions; absent disables reclaim. */
@@ -482,9 +482,11 @@ export class DshRuntime {
     const reclaim = this.reclaim
     if (reclaim === undefined) return
     try {
-      const outcome = await reclaim(sessionId)
-      if (outcome === 'failed') {
-        console.warn(`[dsh-jing-tui] could not reclaim unused session ${sessionId}`)
+      const result = await reclaim(sessionId)
+      if (result.status === 'failed') {
+        console.warn(
+          `[dsh-jing-tui] could not reclaim unused session ${sessionId}: ${result.reason ?? 'failed'}`,
+        )
       }
     } catch (error) {
       console.warn(

@@ -331,27 +331,27 @@ test('reclaim removes only a session with inert events and no user content', asy
     const emptyDir = writeSession(root, 'ws', 'empty', {
       events: ['permission/preset', 'sandbox/mode', 'approval/policy'],
     })
-    assert.equal(await reclaimUnusedSession('empty', { root }), 'removed')
+    assert.equal((await reclaimUnusedSession('empty', { root })).status, 'removed')
     assert.equal(existsSync(emptyDir), false)
 
     const namedDir = writeSession(root, 'ws', 'named', { events: ['session/title'] })
-    assert.equal(await reclaimUnusedSession('named', { root }), 'kept')
+    assert.equal((await reclaimUnusedSession('named', { root })).status, 'kept')
     assert.equal(existsSync(namedDir), true)
 
     const messageDir = writeSession(root, 'ws', 'talked', { events: ['user/message'] })
-    assert.equal(await reclaimUnusedSession('talked', { root }), 'kept')
+    assert.equal((await reclaimUnusedSession('talked', { root })).status, 'kept')
     assert.equal(existsSync(messageDir), true)
 
     const turnDir = writeSession(root, 'ws', 'turned', { events: ['turn/start'] })
-    assert.equal(await reclaimUnusedSession('turned', { root }), 'kept')
+    assert.equal((await reclaimUnusedSession('turned', { root })).status, 'kept')
     assert.equal(existsSync(turnDir), true)
 
     const subagentDir = writeSession(root, 'ws', 'child', { origin: 'subagent' })
-    assert.equal(await reclaimUnusedSession('child', { root }), 'kept')
+    assert.equal((await reclaimUnusedSession('child', { root })).status, 'kept')
     assert.equal(existsSync(subagentDir), true)
 
     const extraDir = writeSession(root, 'ws', 'extra', { extraFile: 'notes.md' })
-    assert.equal(await reclaimUnusedSession('extra', { root }), 'kept')
+    assert.equal((await reclaimUnusedSession('extra', { root })).status, 'kept')
     assert.equal(existsSync(extraDir), true)
   } finally {
     rmSync(root, { recursive: true, force: true })
@@ -363,11 +363,11 @@ test('reclaim keeps a session whose writer lock is still held and reports missin
   try {
     const dir = writeSession(root, 'ws', 'busy', { events: ['permission/preset'] })
     assert.equal(
-      await reclaimUnusedSession('busy', { root, probeLock: async () => true }),
+      (await reclaimUnusedSession('busy', { root, probeLock: async () => true })).status,
       'kept',
     )
     assert.equal(existsSync(dir), true)
-    assert.equal(await reclaimUnusedSession('absent', { root }), 'kept')
+    assert.equal((await reclaimUnusedSession('absent', { root })).status, 'kept')
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
@@ -378,7 +378,26 @@ test('reclaim reports a scan failure as failed instead of throwing', async () =>
   const notADirectory = join(root, 'not-a-directory')
   try {
     writeFileSync(notADirectory, 'x')
-    assert.equal(await reclaimUnusedSession('any', { root: notADirectory }), 'failed')
+    assert.equal((await reclaimUnusedSession('any', { root: notADirectory })).status, 'failed')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('reclaim reports a deletion failure instead of calling it kept', async () => {
+  const root = tempRoot()
+  try {
+    const dir = writeSession(root, 'ws', 'stuck', { events: ['permission/preset'] })
+    const result = await reclaimUnusedSession('stuck', {
+      root,
+      remove: async () => ({
+        removed: [],
+        skipped: [{ dir, id: 'stuck', reason: 'remove-failed' }],
+      }),
+    })
+    assert.equal(result.status, 'failed')
+    assert.equal(result.reason, 'remove-failed')
+    assert.equal(existsSync(dir), true)
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

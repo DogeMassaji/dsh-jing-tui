@@ -528,7 +528,7 @@ test('reclaims only sessions this process created, after their handle is dispose
   const agents = new FakeRegistry()
   const runtime = new DshRuntime(
     { agents },
-    { reclaim: async (id) => { reclaimed.push(id); return 'removed' } },
+    { reclaim: async (id) => { reclaimed.push(id); return { status: 'removed' } } },
   )
 
   const first = await runtime.open()
@@ -548,7 +548,7 @@ test('resumed and borrowed sessions are never reclaimed', async () => {
   agents.live.set('borrowed', fakeAgent('borrowed'))
   const runtime = new DshRuntime(
     { agents },
-    { reclaim: async (id) => { reclaimed.push(id); return 'kept' } },
+    { reclaim: async (id) => { reclaimed.push(id); return { status: 'kept' } } },
   )
 
   await runtime.open('borrowed')
@@ -562,7 +562,7 @@ test('an aborted creation is reclaimed by rollback', async () => {
   const agents = new FakeRegistry()
   const runtime = new DshRuntime(
     { agents },
-    { reclaim: async (id) => { reclaimed.push(id); return 'removed' } },
+    { reclaim: async (id) => { reclaimed.push(id); return { status: 'removed' } } },
   )
 
   const prepared = await runtime.prepare()

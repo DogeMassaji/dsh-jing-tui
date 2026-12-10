@@ -16,11 +16,19 @@ import {
   findEmptySessions,
   probeWriterLock,
   removeEmptySessions,
+  type PruneRemoveResult,
   type PruneScanOptions,
+  type PruneSkipReason,
 } from './session-prune.js'
 
 /** What happened to one reclaim attempt. */
-export type ReclaimOutcome = 'removed' | 'kept' | 'failed'
+export type ReclaimStatus = 'removed' | 'kept' | 'failed'
+
+export interface ReclaimResult {
+  readonly status: ReclaimStatus
+  /** Why a reclaim failed or was declined; for the runtime's diagnostic line. */
+  readonly reason?: string
+}
 
 export interface ReclaimOptions {
   /** Session root, normally `$DSH_HOME/sessions`. */
@@ -34,28 +42,42 @@ export interface ReclaimOptions {
 }
 
 /**
- * The caller has already disposed the only write handle it owns, so the
- * session cannot be locked by this process. Windows has no `flock` probe at
+ * The caller has already disposed the only write handle it owns, so this
+ * process cannot still hold the writer lock. Windows has no `flock` probe at
  * all (`probeWriterLock` returns undefined there), and refusing on
- * `lock-unknown` would make reclaim a POSIX-only feature. POSIX keeps the real
- * probe so a concurrently opened writer still wins.
+ * `lock-unknown` would make reclaim a POSIX-only feature. The cross-process
+ * guarantee on Windows is weaker: a concurrent writer is only caught by the
+ * filesystem refusing the delete, which then reports `failed`.
  */
 export async function postDisposeProbe(lockPath: string): Promise<boolean | undefined> {
   if (process.platform === 'win32') return false
   return probeWriterLock(lockPath)
 }
 
+/** Skip reasons that mean "cannot determine whether this is ours" — a failure. */
+function isUndecidable(reason: PruneSkipReason): boolean {
+  return reason === 'unreadable' || reason === 'outside-root'
+}
+
+/** Skip reasons that mean the delete itself could not happen. */
+function isRemovalFailure(result: PruneRemoveResult): string | undefined {
+  const failure = result.skipped.find(
+    (row) => row.reason === 'remove-failed' || row.reason === 'unreadable' || row.reason === 'outside-root',
+  )
+  return failure?.reason
+}
+
 /**
  * Delete one session if it is still empty by the prune rules.
  *
  * @returns `removed` when the log directory was deleted, `kept` when the
- * session no longer exists or contains user content, and `failed` when the
- * scan or removal threw.
+ * session contains user content or a live writer, and `failed` when discovery
+ * or deletion could not be completed; `reason` carries the diagnostic.
  */
 export async function reclaimUnusedSession(
   sessionId: string,
   options: ReclaimOptions,
-): Promise<ReclaimOutcome> {
+): Promise<ReclaimResult> {
   const probeLock = options.probeLock ?? postDisposeProbe
   try {
     const scan = await (options.scan ?? findEmptySessions)({
@@ -65,13 +87,23 @@ export async function reclaimUnusedSession(
       probeLock,
     })
     const candidate = scan.candidates.find((row) => row.id === sessionId)
-    if (candidate === undefined) return 'kept'
+    if (candidate === undefined) {
+      const skipped = scan.skipped.find((row) => row.id === sessionId)
+      if (skipped !== undefined && isUndecidable(skipped.reason)) {
+        return { status: 'failed', reason: skipped.reason }
+      }
+      return { status: 'kept', ...(skipped === undefined ? {} : { reason: skipped.reason }) }
+    }
     const result = await (options.remove ?? removeEmptySessions)([candidate], {
       root: options.root,
       probeLock,
     })
-    return result.removed.length > 0 ? 'removed' : 'kept'
-  } catch {
-    return 'failed'
+    if (result.removed.length > 0) return { status: 'removed' }
+    const failure = isRemovalFailure(result)
+    if (failure !== undefined) return { status: 'failed', reason: failure }
+    const skipped = result.skipped[0]
+    return { status: 'kept', ...(skipped === undefined ? {} : { reason: skipped.reason }) }
+  } catch (error) {
+    return { status: 'failed', reason: error instanceof Error ? error.message : String(error) }
   }
 }

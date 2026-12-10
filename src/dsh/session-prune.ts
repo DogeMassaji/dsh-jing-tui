@@ -235,7 +235,8 @@ export async function removeEmptySessions(
   const rootReal = await realpath(root).catch(() => root)
   const probeLock = options.probeLock ?? probeWriterLock
   const readLog = options.readLog ?? readSessionLog
-  const removeDir = options.removeDir ?? (async (dir: string) => rm(dir, { recursive: true }))
+  const removeDir =
+    options.removeDir ?? (async (dir: string) => rm(dir, { recursive: true, maxRetries: 3 }))
   const removed: string[] = []
   const skipped: PruneSkip[] = []
 
