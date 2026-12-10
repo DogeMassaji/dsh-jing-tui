@@ -11,6 +11,7 @@ import type {
   SessionTitleLike,
 } from './dsh/services.js'
 import { DshRuntime } from './dsh/runtime.js'
+import { reclaimUnusedSession } from './dsh/session-reclaim.js'
 import {
   gateStartup,
   SERVICE_WAIT_MS,
@@ -21,6 +22,7 @@ import { en } from './i18n/en.js'
 import { App } from './ui/app.js'
 import type { StartupBannerData } from './ui/startup-banner.js'
 import { createTheme } from './ui/theme.js'
+import { defaultDshHome } from './presets/definitions.js'
 import { hostDshVersion, ownPackageVersion } from './version.js'
 
 export { SERVICE_WAIT_MS } from './dsh/service-health.js'
@@ -253,7 +255,10 @@ class Lifecycle {
     this.tui = tui
 
     const services = runtimeServices(this.ctx, this.config?.cwd ?? process.cwd())
-    const runtime = new DshRuntime(services)
+    const sessionsRoot = join(defaultDshHome(), 'sessions')
+    const runtime = new DshRuntime(services, {
+      reclaim: (sessionId) => reclaimUnusedSession(sessionId, { root: sessionsRoot }),
+    })
     const app = new App({
       tui,
       terminal,
