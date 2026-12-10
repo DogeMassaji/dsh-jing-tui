@@ -4,6 +4,7 @@ import { visibleWidth } from '@earendil-works/pi-tui'
 import { applySessionEvent, applySessionEvents, emptyTranscriptState } from '../src/dsh/transcript-fold.js'
 import { applyStreamFrame, createStreamDraft } from '../src/dsh/stream-draft.js'
 import type { SessionEvent } from '../src/dsh/types.js'
+import { assistantMessage, resetFixtureSeq, toolCall, toolResult, turnEnd, turnStart, userMessage } from './fixtures/events.js'
 import { I18n } from '../src/i18n/index.js'
 import { en } from '../src/i18n/en.js'
 import { TranscriptView } from '../src/ui/transcript-view.js'
@@ -171,4 +172,25 @@ test('streaming draft appends only the tail block', () => {
     view.render(100)
     assert.equal(view.renderStats.renderedBlocks, 1)
   }
+})
+
+test('turn end rebuilds only the affected tail, not the whole transcript', () => {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  for (let turn = 0; turn < 10; turn += 1) {
+    state = applySessionEvent(state, userMessage(`task ${turn}`))
+    state = applySessionEvent(state, turnStart(1_000 + turn * 10))
+    state = applySessionEvent(state, toolCall(`call-${turn}`, 'bash', '{"command":"true"}'))
+    state = applySessionEvent(state, toolResult(`call-${turn}`, 'ok'))
+    state = applySessionEvent(state, assistantMessage(`answer ${turn}`))
+    if (turn < 9) state = applySessionEvent(state, turnEnd('completed', 1_010 + turn * 10))
+  }
+
+  const view = new TranscriptView(i18n, theme)
+  view.setState(state, undefined)
+  view.render(120)
+  const afterEnd = applySessionEvent(state, turnEnd('completed', 20_000))
+  view.render(120)
+  assert.ok(view.renderStats.reusedBlocks > 0, `reused ${view.renderStats.reusedBlocks}`)
+  assert.ok(view.renderStats.renderedBlocks < 30, `rendered ${view.renderStats.renderedBlocks}`)
 })

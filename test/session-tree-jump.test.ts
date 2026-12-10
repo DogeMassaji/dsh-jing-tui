@@ -49,6 +49,23 @@ test('reveals a folded tool and resolves its transcript line', () => {
   assert.match(stripTerminalSequences(lines.join('\n')), /Hide steps/u)
 })
 
+test('jumping to a user or assistant row does not open the step group', () => {
+  const state = settled()
+  const user = state.entries.find((entry) => entry.kind === 'user')
+  const assistant = state.entries.find(
+    (entry) => entry.kind === 'assistant' && entry.text.trim() !== '',
+  )
+  assert.ok(user !== undefined && assistant !== undefined)
+  const view = new TranscriptView(i18n, theme)
+  view.setState(state, undefined)
+  assert.equal(view.reveal({ entryKey: user.key }), true)
+  assert.equal(view.reveal({ entryKey: assistant.key, part: 'text' }), true)
+  const text = stripTerminalSequences(view.render(80).join('\n'))
+  assert.match(text, /Show steps \(2\)/u)
+  assert.doesNotMatch(text, /Hide steps/u)
+  assert.doesNotMatch(text, /command output/u)
+})
+
 test('resolves thinking and assistant text parts separately', () => {
   const state = settled()
   const thinkingAssistant = state.entries.find(
@@ -68,6 +85,15 @@ test('resolves thinking and assistant text parts separately', () => {
   assert.match(stripTerminalSequences(lines[thinkingLine] ?? ''), /Thinking\.\.\./u)
   assert.match(stripTerminalSequences(lines[textLine] ?? ''), /done/u)
   assert.ok(textLine > thinkingLine)
+})
+
+test('Ctrl+E is a no-op while a turn is running', () => {
+  const state = settled()
+  const next = applySessionEvent(state, userMessage('next'))
+  const running = applySessionEvent(next, turnStart(4_000))
+  const view = new TranscriptView(i18n, theme)
+  view.setState(running, undefined)
+  assert.equal(view.toggleLatestSteps(), false)
 })
 
 test('missing targets report false and lineOf returns undefined', () => {

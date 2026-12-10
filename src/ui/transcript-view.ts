@@ -107,6 +107,7 @@ export class TranscriptView implements Component {
     | { state: TranscriptState | undefined; stepsView: StepsViewSetting; revealKey: string; plan: StepPlan }
     | undefined
   private planSignature = ''
+  private previousPlan: StepPlan | undefined
   private firstEntryTurn = new Map<string, number>()
   private startupBanner: StartupBannerData | undefined
   private bannerCache: { width: number; lines: readonly string[] } | undefined
@@ -187,6 +188,7 @@ export class TranscriptView implements Component {
 
   /** Toggle the newest settled turn that has at least one step. */
   toggleLatestSteps(): boolean {
+    if (this.state?.turnOpen === true) return false
     const plan = this.stepPlan()
     const latest = [...plan.summaries.values()].find((summary) => summary.latest)
     if (latest === undefined) return false
@@ -205,12 +207,26 @@ export class TranscriptView implements Component {
   reveal(target: TranscriptTarget): boolean {
     const entry = this.state?.entries.find((candidate) => candidate.key === target.entryKey)
     if (entry === undefined) return false
-    if (target.part === 'thinking') this.revealedThinking.add(entry.key)
-    if (entry.kind === 'tool') this.revealedTools.add(entry.key)
-    const turn = this.state?.turnIndexByKey.get(entry.key)
-    if (turn !== undefined) this.revealedTurns.add(turn)
-    this.planCache = undefined
-    this.invalidate()
+    let changed = false
+    if (target.part === 'thinking') {
+      this.revealedThinking.add(entry.key)
+      changed = true
+    }
+    if (entry.kind === 'tool') {
+      this.revealedTools.add(entry.key)
+      changed = true
+    }
+    // Only a tool card or a thinking block is a step; user/assistant text and
+    // notices are already visible and must not open their turn's step group.
+    if (entry.kind === 'tool' || target.part === 'thinking') {
+      const turn = this.state?.turnIndexByKey.get(entry.key)
+      if (turn !== undefined) this.revealedTurns.add(turn)
+      changed = true
+    }
+    if (changed) {
+      this.planCache = undefined
+      this.invalidate()
+    }
     return true
   }
 
@@ -229,6 +245,14 @@ export class TranscriptView implements Component {
     return this.stats
   }
 
+  /** True while a spinner or streaming-thinking frame still needs repainting. */
+  get needsAnimationTick(): boolean {
+    if (this.draftThinkingRunning()) return true
+    return this.state?.entries.some(
+      (entry) => entry.kind === 'tool' && entry.tool.status === 'running',
+    ) ?? false
+  }
+
   invalidate(): void {
     this.blocks = []
     this.flat = []
@@ -244,6 +268,7 @@ export class TranscriptView implements Component {
     this.revealedThinking.clear()
     this.planCache = undefined
     this.planSignature = ''
+    this.previousPlan = undefined
     this.firstEntryTurn.clear()
     this.invalidate()
   }
@@ -252,8 +277,11 @@ export class TranscriptView implements Component {
     if (width <= 0) return ['']
     const plan = this.stepPlan()
     if (plan.signature !== this.planSignature) {
+      const dirtyTurn = this.changedTurn(this.previousPlan, plan)
       this.planSignature = plan.signature
-      this.invalidate()
+      this.previousPlan = plan
+      if (dirtyTurn === undefined) this.invalidate()
+      else this.invalidateFromTurn(dirtyTurn)
     }
     if (
       width !== this.layoutWidth ||
@@ -388,6 +416,78 @@ export class TranscriptView implements Component {
     return plan
   }
 
+  /** Earliest turn whose visibility/summary changed between two plans. */
+  private changedTurn(previous: StepPlan | undefined, next: StepPlan): number | undefined {
+    if (previous === undefined) return undefined
+    const turns = new Set<number>()
+    for (const summary of previous.summaries.values()) {
+      const after = next.summaries.get(summary.turn)
+      if (after === undefined || after.count !== summary.count || after.expanded !== summary.expanded || after.latest !== summary.latest) {
+        turns.add(summary.turn)
+      }
+    }
+    for (const summary of next.summaries.values()) {
+      if (!previous.summaries.has(summary.turn)) turns.add(summary.turn)
+    }
+    const state = this.state
+    if (state === undefined) return undefined
+    for (const key of previous.hiddenTools) {
+      if (!next.hiddenTools.has(key)) {
+        const turn = state.turnIndexByKey.get(key)
+        if (turn !== undefined) turns.add(turn)
+      }
+    }
+    for (const key of next.hiddenTools) {
+      if (!previous.hiddenTools.has(key)) {
+        const turn = state.turnIndexByKey.get(key)
+        if (turn !== undefined) turns.add(turn)
+      }
+    }
+    for (const key of previous.hiddenThinking) {
+      if (!next.hiddenThinking.has(key)) {
+        const turn = state.turnIndexByKey.get(key)
+        if (turn !== undefined) turns.add(turn)
+      }
+    }
+    for (const key of next.hiddenThinking) {
+      if (!previous.hiddenThinking.has(key)) {
+        const turn = state.turnIndexByKey.get(key)
+        if (turn !== undefined) turns.add(turn)
+      }
+    }
+    if (turns.size === 0) return undefined
+    return Math.min(...turns)
+  }
+
+  /** Drop rendered blocks from `turn` onward while keeping the earlier prefix. */
+  private invalidateFromTurn(turn: number): void {
+    const state = this.state
+    let first = this.blocks.length
+    for (let index = 0; index < this.blocks.length; index += 1) {
+      const block = this.blocks[index]
+      if (block === undefined) continue
+      if (block.source === DRAFT_SOURCE) {
+        first = index
+        break
+      }
+      const entryTurn = state?.turnIndexByKey.get(block.source.key)
+      if (entryTurn !== undefined && entryTurn >= turn) {
+        first = index
+        break
+      }
+    }
+    if (first <= 0) {
+      this.invalidate()
+      return
+    }
+    const prefixEnd = this.blockEnds[first - 1] ?? 0
+    this.blocks.length = first
+    this.blockEnds.length = first
+    this.flat.length = prefixEnd
+    // Prefix lines stay; a fresh cache forces only the rebuilt suffix to render.
+    this.blockCache = new WeakMap()
+  }
+
   private bannerLines(width: number): readonly string[] {
     if (this.startupBanner === undefined) return []
     const cached = this.bannerCache
@@ -405,7 +505,7 @@ export class TranscriptView implements Component {
     plan: StepPlan,
   ): Omit<RenderedBlock, 'start'> {
     const turn = this.state?.turnIndexByKey.get(entry.key)
-    const divider = turn !== undefined && entry.kind !== 'turn' && this.firstEntryTurn.has(entry.key)
+    const divider = turn !== undefined && this.firstEntryTurn.has(entry.key)
       ? renderTurnDivider(turn, width, this.i18n, this.theme)
       : []
 

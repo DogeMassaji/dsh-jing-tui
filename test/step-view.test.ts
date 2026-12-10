@@ -4,6 +4,7 @@ import { stripTerminalSequences } from '@earendil-works/pi-tui'
 import { applySessionEvent, emptyTranscriptState } from '../src/dsh/transcript-fold.js'
 import { I18n } from '../src/i18n/index.js'
 import { en } from '../src/i18n/en.js'
+import { applyStreamFrame, createStreamDraft } from '../src/dsh/stream-draft.js'
 import { buildStepPlan } from '../src/ui/step-view.js'
 import { TranscriptView } from '../src/ui/transcript-view.js'
 import { createTheme } from '../src/ui/theme.js'
@@ -101,6 +102,30 @@ test('fold shows only the live step and expand keeps every step', () => {
   assert.match(expanded, /npm test/)
   assert.match(expanded, /Thinking\.\.\./)
   assert.doesNotMatch(expanded, /Show steps/)
+})
+
+test('reports when a spinner or streaming thinking needs a repaint', () => {
+  const running = new TranscriptView(i18n, theme)
+  running.setState(runningTurn(), undefined)
+  assert.equal(running.needsAnimationTick, true)
+
+  const settled = new TranscriptView(i18n, theme)
+  settled.setState(settledTurn(), undefined)
+  assert.equal(settled.needsAnimationTick, false)
+
+  let draft = createStreamDraft()
+  draft = applyStreamFrame(draft, { type: 'start', attemptId: 'a', revision: 1, turn: 1, step: 1 })
+  draft = applyStreamFrame(draft, {
+    type: 'chunk',
+    attemptId: 'a',
+    revision: 2,
+    index: 0,
+    time: 1,
+    chunk: { type: 'reasoning-delta', index: 0, text: 'thinking' },
+  })
+  const streaming = new TranscriptView(i18n, theme)
+  streaming.setState(settledTurn(), draft)
+  assert.equal(streaming.needsAnimationTick, true)
 })
 
 test('toggleLatestSteps opens and closes the newest settled turn', () => {

@@ -157,6 +157,7 @@ export class App {
   private effectiveEffort: string | undefined
   private effectiveEffortKey: string | undefined
   private statusTimer: NodeJS.Timeout | undefined
+  private spinnerTimer: NodeJS.Timeout | undefined
   private localSeq = 0
   private quitting = false
   private switching = false
@@ -349,6 +350,7 @@ export class App {
   }
 
   async quit(code = 0): Promise<void> {
+    this.stopSpinnerTimer()
     if (this.quitting) return
     this.quitting = true
     this.pasteGeneration += 1
@@ -946,16 +948,25 @@ export class App {
     const state = this.transcriptState
     if (state === undefined) return
     if (this.mergedState === undefined) {
-      this.mergedState = {
-        ...state,
-        entries: mergeLocalEntries(state.entries, this.localEntries),
+      const entries = mergeLocalEntries(state.entries, this.localEntries)
+      if (this.localEntries.length > 0 && state.turnCount > 0) {
+        const turnIndexByKey = new Map(state.turnIndexByKey)
+        const turn = state.turnCount
+        for (const local of this.localEntries) {
+          if (!turnIndexByKey.has(local.entry.key)) turnIndexByKey.set(local.entry.key, turn)
+        }
+        this.mergedState = { ...state, entries, turnIndexByKey }
+      } else {
+        this.mergedState = { ...state, entries }
       }
     }
     this.transcriptView.setState(this.mergedState, this.draft)
+    this.syncSpinnerTimer()
     this.tui.requestRender()
   }
 
   private refreshStatus(): void {
+    this.syncSpinnerTimer()
     const snapshot = this.statusSnapshot
     this.workingLabel.setVisible(snapshot?.phase === 'running' || snapshot?.phase === 'cancelling')
     this.statusBar.setData(this.statusData())
@@ -996,6 +1007,25 @@ export class App {
       ...(permission === undefined ? {} : { permission }),
       ...(preset === undefined ? {} : { preset }),
       ...(this.statusSnapshot === undefined ? {} : { snapshot: this.statusSnapshot }),
+    }
+  }
+
+  /** Start/stop the 80 ms repaint loop that advances spinners. */
+  private syncSpinnerTimer(): void {
+    const active = this.transcriptView.needsAnimationTick
+    if (active && this.spinnerTimer === undefined) {
+      this.spinnerTimer = setInterval(() => this.tui.requestRender(), 80)
+      this.spinnerTimer.unref?.()
+    } else if (!active && this.spinnerTimer !== undefined) {
+      clearInterval(this.spinnerTimer)
+      this.spinnerTimer = undefined
+    }
+  }
+
+  private stopSpinnerTimer(): void {
+    if (this.spinnerTimer !== undefined) {
+      clearInterval(this.spinnerTimer)
+      this.spinnerTimer = undefined
     }
   }
 
