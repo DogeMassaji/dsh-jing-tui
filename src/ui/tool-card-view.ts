@@ -19,10 +19,9 @@ import type { Theme } from './theme.js'
 /** Collapsed fallback titles keep at most this many characters of arguments. */
 const COLLAPSED_ARGS_CHARS = 100
 const PADDING_X = 1
-/** Below this width the card degrades to a single truncated title line. */
-const MIN_BAND_WIDTH = 8
 
-type Band = (value: string) => string
+/** pi-tui Loader's default frames; the transcript drives the frame from its clock. */
+export const SPINNER_FRAMES = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'] as const
 
 function statusLabel(i18n: I18n, status: ToolStatus): string {
   switch (status) {
@@ -39,21 +38,32 @@ function statusLabel(i18n: I18n, status: ToolStatus): string {
   }
 }
 
-/**
- * A tool card carries its status as a full-width background band, the way pi's
- * `ToolExecutionComponent` does: pending while running or cancelled, success
- * once ok, error for failures and rejections.
- */
-function statusBand(theme: Theme, status: ToolStatus): Band {
+/** The status word is the only coloured text besides the prefix icon. */
+function statusColor(theme: Theme, status: ToolStatus): (value: string) => string {
   switch (status) {
     case 'ok':
-      return theme.toolSuccessBg
+      return theme.success
     case 'failed':
     case 'rejected':
-      return theme.toolErrorBg
+      return theme.error
     case 'running':
     case 'cancelled':
-      return theme.toolPendingBg
+      return theme.muted
+  }
+}
+
+/** One prefix icon: a spinner while running, a static outcome glyph afterwards. */
+function statusPrefix(theme: Theme, status: ToolStatus, frame: string): string {
+  switch (status) {
+    case 'running':
+      return theme.muted(frame)
+    case 'ok':
+      return theme.success('✓')
+    case 'failed':
+    case 'rejected':
+      return theme.error('✗')
+    case 'cancelled':
+      return theme.muted('⊘')
   }
 }
 
@@ -64,10 +74,6 @@ function fit(value: string, width: number): string {
 function wrap(value: string, width: number): string[] {
   if (width <= 0) return []
   return wrapTextWithAnsi(sanitizeLine(value), width).map((line) => line.replace(/\s+$/u, ''))
-}
-
-function padToWidth(value: string, width: number): string {
-  return `${value}${' '.repeat(Math.max(0, width - visibleWidth(value)))}`
 }
 
 function simpleDiff(oldText: string | null, newText: string): Array<{ kind: 'add' | 'del' | 'same'; text: string }> {
@@ -297,29 +303,10 @@ function headerText(
           ? theme.bold(`$ ${presented}`)
           : theme.bold(presented)
   const durationMs = (tool.endedAt ?? now) - tool.startedAt
-  const suffix = [durationMs >= 0 ? formatDuration(durationMs) : '', statusLabel(i18n, tool.status)].filter(
-    (part) => part !== '',
-  )
-  return `${title}${inlineArgs === '' ? '' : ` ${theme.muted(inlineArgs)}`}${theme.muted(` · ${suffix.join(' · ')}`)}`
-}
-
-const BAND_CLOSE = '\u001b[49m'
-
-/** The opening sequence of a band, so it can be re-applied after an inner reset. */
-function bandOpen(band: Band): string {
-  const sample = band('')
-  return sample.endsWith(BAND_CLOSE) ? sample.slice(0, -BAND_CLOSE.length) : ''
-}
-
-/**
- * Pad and paint one row. Truncation inserts a full SGR reset around its `…`, and
- * hostile tool output can contain one too. Without re-opening the band, the rest
- * of the row — the ellipsis and the padding included — loses the card colour.
- */
-function bandRow(row: string, width: number, band: Band, bgOpen: string): string {
-  const padded = padToWidth(`${' '.repeat(PADDING_X)}${row}`, width)
-  const restored = bgOpen === '' ? padded : padded.replace(/\u001b\[0m/gu, `\u001b[0m${bgOpen}`)
-  return band(restored)
+  const duration = durationMs >= 0 ? theme.muted(formatDuration(durationMs)) : ''
+  const status = statusColor(theme, tool.status)(statusLabel(i18n, tool.status))
+  const meta = [duration, status].filter((part) => part !== '').join(theme.muted(' · '))
+  return `${title}${inlineArgs === '' ? '' : ` ${theme.muted(inlineArgs)}`}${meta === '' ? '' : `${theme.muted(' · ')}${meta}`}`
 }
 
 /**
@@ -363,6 +350,16 @@ function renderImageBlocks(
   return renderImageFallback(images, width, theme)
 }
 
+/** Plain one-line summary shared with the session tree (no ANSI). */
+export function toolCardSummary(tool: ToolCardData): string {
+  const description = terminalDescription(tool)
+  if (description !== undefined) return description
+  const presented = presentedTitle(tool)
+  if (presented !== undefined) return presented
+  const args = collapsedArguments(argumentEntries(tool))
+  return args === '' ? tool.name : `${tool.name} ${args}`
+}
+
 /**
  * One nested PTC row: the child card rendered two columns narrower, with a
  * muted gutter connecting it to its parent. Fold keeps the children hidden, so
@@ -375,17 +372,15 @@ function renderSubCalls(
   theme: Theme,
   now: number,
   depth: number,
-  band: Band,
   images: ImageBlockRenderer | undefined,
+  frame: string,
 ): string[] {
   if (subCalls === undefined || subCalls.length === 0 || depth >= MAX_SUB_CALL_DEPTH) return []
   const childWidth = Math.max(1, width - 2)
-  // The gutter belongs to the parent card, so it carries the parent's band
-  // colour; the child card's own band fills the remaining columns.
-  const gutter = band(` ${theme.muted('│')}`)
+  const gutter = ` ${theme.muted('│')}`
   const rows: string[] = []
   for (const child of subCalls) {
-    for (const row of renderToolCard(child, childWidth, i18n, theme, now, true, depth + 1, images)) {
+    for (const row of renderToolCard(child, childWidth, i18n, theme, now, true, depth + 1, images, frame)) {
       // Image rows are terminal-cell placements, not text; a gutter would both
       // hide the private marker and shift the image off its own coordinates.
       rows.push(isMarkedImageLine(row) ? row : `${gutter}${row}`)
@@ -395,14 +390,14 @@ function renderSubCalls(
 }
 
 /**
- * Render one tool call as a full-width background band, matching pi's tool
- * rows: bold title, no border box.
+ * Render one tool call as plain transcript rows: a bold title with the call
+ * summary, no border box and no status background.
  *
  * The title prefers the presenter's one-line description; without one it falls
  * back to the call line (`$ command` or the presenter title), and a card with
  * no presenter at all shows the tool name plus a muted `key=value` summary.
- * Folded cards keep only that title row. `expanded` adds the call information
- * the title does not already spell out, then the whole result.
+ * Folded cards keep only that one title row. `expanded` adds the call
+ * information the title does not already spell out, then the whole result.
  *
  * The result is deterministic and width-bounded; callers can snapshot it
  * without a terminal.
@@ -416,6 +411,7 @@ export function renderToolCard(
   expanded = false,
   depth = 0,
   images?: ImageBlockRenderer,
+  frame: string = SPINNER_FRAMES[0],
 ): string[] {
   if (width <= 0) return ['']
   const contentWidth = Math.max(1, width - PADDING_X * 2)
@@ -425,25 +421,27 @@ export function renderToolCard(
   // muted argument summary. Every other card lists arguments when expanded.
   const inlineArgs = !expanded && fallback ? collapsedArguments(entries) : ''
   const header = headerText(tool, i18n, theme, now, inlineArgs)
-  const band = statusBand(theme, tool.status)
-  const bgOpen = bandOpen(band)
-  const paddingRow = band(' '.repeat(width))
+  const prefix = statusPrefix(theme, tool.status, frame)
+  const prefixText = `${prefix} `
+  const titleWidth = Math.max(1, contentWidth - visibleWidth(prefixText))
 
-  if (width < MIN_BAND_WIDTH) return [fit(header, width)]
+  if (width < 8) return [fit(` ${prefixText}${header}`, width)]
 
   const imageRows = renderImageBlocks(tool.images, width, theme, images)
 
   if (!expanded) {
-    const title = bandRow(fit(header, contentWidth), width, band, bgOpen)
     return [
-      paddingRow,
-      title,
-      paddingRow,
+      ` ${prefixText}${fit(header, titleWidth)}`,
       ...(imageRows.length === 0 ? [] : ['', ...imageRows]),
     ]
   }
 
-  const rows: string[] = wrap(header, contentWidth)
+  const headerRows = wrap(header, titleWidth)
+  const rows: string[] = []
+  const firstHeader = headerRows[0] ?? ''
+  rows.push(` ${prefixText}${firstHeader}`)
+  for (const continuation of headerRows.slice(1)) rows.push(`   ${continuation}`)
+
   const output: string[] = []
   let footer: string[] = []
   if (tool.error !== undefined) output.push(...tool.error.split('\n').map((line) => theme.error(line)))
@@ -460,17 +458,12 @@ export function renderToolCard(
   }
 
   const body = [...callInfoRows(tool, entries, theme), ...output]
-  rows.push(...body.flatMap((line) => wrap(line, contentWidth)))
-  const subCallRows = renderSubCalls(tool.subCalls, width, i18n, theme, now, depth, band, images)
-  rows.push(...footer.flatMap((line) => wrap(line, contentWidth)))
-  // Child cards keep their own status band; the two-column gutter is painted
-  // with this card's band so the PTC column never shows the terminal background.
-  // Image rows stay outside the band: they occupy cells, not text columns.
+  rows.push(...body.flatMap((line) => wrap(line, contentWidth)).map((row) => ` ${row}`))
+  const subCallRows = renderSubCalls(tool.subCalls, width, i18n, theme, now, depth, images, frame)
+  rows.push(...footer.flatMap((line) => wrap(line, contentWidth)).map((row) => ` ${row}`))
   return [
-    paddingRow,
-    ...rows.map((row) => bandRow(row, width, band, bgOpen)),
+    ...rows,
     ...subCallRows,
-    paddingRow,
     ...(imageRows.length === 0 ? [] : ['', ...imageRows]),
   ]
 }

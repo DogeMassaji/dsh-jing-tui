@@ -6,46 +6,12 @@ import { I18n } from '../src/i18n/index.js'
 import { en } from '../src/i18n/en.js'
 import { createToolResolvers } from '../src/dsh/tool-presenters.js'
 import type { ToolCardData } from '../src/dsh/types.js'
-import { renderToolCard } from '../src/ui/tool-card-view.js'
+import { renderToolCard, toolCardSummary } from '../src/ui/tool-card-view.js'
 import { createTheme } from '../src/ui/theme.js'
 
 const i18n = new I18n(en)
 const theme = createTheme('256color')
 const plain = (lines: readonly string[]): string[] => lines.map((line) => stripTerminalSequences(line).trimEnd())
-
-/** Background SGR active on each visible cell of one rendered row. */
-function backgrounds(line: string): Array<string | null> {
-  const result: Array<string | null> = []
-  let bg: string | null = null
-  let index = 0
-  while (index < line.length) {
-    const escape = /^\u001b\[([0-9;]*)m/u.exec(line.slice(index))
-    if (escape !== null) {
-      const params = escape[1] === '' ? [0] : escape[1].split(';').map(Number)
-      for (let cursor = 0; cursor < params.length; cursor += 1) {
-        const value = params[cursor]
-        if (value === 0 || value === 49) bg = null
-        else if (value === 48) {
-          const mode = params[cursor + 1]
-          if (mode === 5) {
-            bg = `48;5;${params[cursor + 2]}`
-            cursor += 2
-          } else if (mode === 2) {
-            bg = `48;2;${params[cursor + 2]};${params[cursor + 3]};${params[cursor + 4]}`
-            cursor += 4
-          } else {
-            cursor += 1
-          }
-        }
-      }
-      index += escape[0].length
-      continue
-    }
-    result.push(bg)
-    index += 1
-  }
-  return result
-}
 
 function tool(patch: Partial<ToolCardData> = {}): ToolCardData {
   return {
@@ -189,10 +155,10 @@ test('indents PTC children under an expanded parent', () => {
   const expanded = plain(expandedRows).join('\n')
   assert.match(expanded, /│ .*Read a\.ts/)
   assert.match(expanded, /const x = 1/)
-  for (const row of expandedRows) assert.equal(visibleWidth(row), 60)
+  for (const row of expandedRows) assert.ok(visibleWidth(row) <= 60)
 })
 
-test('paints the PTC gutter with the parent band colour', () => {
+test('renders the PTC gutter without a card background', () => {
   const child = tool({
     name: 'read',
     callId: 'sub',
@@ -211,13 +177,8 @@ test('paints the PTC gutter with the parent band colour', () => {
   const rows = renderToolCard(parent, 60, i18n, theme, 2_000, true)
   const gutterRow = rows.find((row) => stripTerminalSequences(row).includes('│'))
   assert.ok(gutterRow !== undefined)
-  const cells = backgrounds(gutterRow)
-  const parentBg = /^\u001b\[([0-9;]+)m/u.exec(theme.toolErrorBg('x'))?.[1]
-  const childBg = /^\u001b\[([0-9;]+)m/u.exec(theme.toolSuccessBg('x'))?.[1]
-  assert.ok(parentBg !== undefined && childBg !== undefined)
-  assert.equal(cells[0], parentBg, 'gutter space carries the parent band')
-  assert.equal(cells[1], parentBg, 'the vertical line carries the parent band')
-  assert.equal(cells[2], childBg, 'the child card keeps its own band')
+  assert.doesNotMatch(gutterRow, /\u001b\[48;/u, 'the gutter is plain text, not a band')
+  assert.match(stripTerminalSequences(gutterRow), / │ .*Read a\.ts/u)
 })
 
 test('nests the PTC gutter for deeper children', () => {
@@ -249,7 +210,7 @@ test('nests the PTC gutter for deeper children', () => {
     const text = plain(rows).join('\n')
     assert.match(text, /│ .*Grep x/)
     assert.match(text, /│ │ .*Glob \*\.ts/)
-    for (const row of rows) assert.equal(visibleWidth(row), width)
+    for (const row of rows) assert.ok(visibleWidth(row) <= width)
   }
 })
 
@@ -350,26 +311,45 @@ test('folds to the title row and expands to every output row', () => {
   assert.match(failedExpanded, /line 3/)
 })
 
-test('paints each status as a full-width background band without a border', () => {
+test('renders status as a prefix and coloured word without a background', () => {
   const cases = [
-    { status: 'ok' as const, band: theme.toolSuccessBg },
-    { status: 'failed' as const, band: theme.toolErrorBg },
-    { status: 'rejected' as const, band: theme.toolErrorBg },
-    { status: 'running' as const, band: theme.toolPendingBg },
-    { status: 'cancelled' as const, band: theme.toolPendingBg },
+    { status: 'ok' as const, icon: '✓', paint: theme.success },
+    { status: 'failed' as const, icon: '✗', paint: theme.error },
+    { status: 'rejected' as const, icon: '✗', paint: theme.error },
+    { status: 'running' as const, icon: '⠋', paint: theme.muted },
+    { status: 'cancelled' as const, icon: '⊘', paint: theme.muted },
   ]
-  for (const { status, band } of cases) {
-    const lines = renderToolCard(tool({ status, callView: { card: 'terminal', title: 'run' } }), 60, i18n, theme)
-    const expected = /^\u001b\[[0-9;]+m/u.exec(band('x'))?.[0]
-    assert.ok(expected !== undefined)
-    for (const line of lines) {
-      assert.equal(visibleWidth(line), 60, `${status} band must span the full width`)
-      assert.ok(line.startsWith(expected), `${status} line must use its status background`)
-    }
-    const text = plain(lines).join('\n')
-    assert.doesNotMatch(text, /[╭╮╰╯│]/, `${status} card must not draw a border`)
-    assert.match(text, new RegExp(`\\b${status === 'ok' ? 'ok' : status === 'running' ? 'running' : status}\\b`))
+  for (const item of cases) {
+    const lines = renderToolCard(
+      tool({ status: item.status, callView: { card: 'terminal', title: 'run' } }),
+      60,
+      i18n,
+      theme,
+    )
+    assert.equal(lines.length, 1, `${item.status} folded card is one row`)
+    const line = lines[0] ?? ''
+    assert.doesNotMatch(line, /\u001b\[48;/u, `${item.status} must not paint a background`)
+    assert.ok(line.includes(item.icon), `${item.status} uses ${item.icon}`)
+    assert.ok(line.includes(item.paint(item.status === 'ok' ? 'ok' : item.status)), `${item.status} word is coloured`)
+    assert.doesNotMatch(line, /[╭╮╰╯│]/u, `${item.status} card must not draw a border`)
   }
+})
+
+test('renders the provided spinner frame and a plain tree summary', () => {
+  const running = renderToolCard(
+    tool({ status: 'running', callView: { card: 'generic', title: 'Run tests' } }),
+    60,
+    i18n,
+    theme,
+    2_000,
+    false,
+    0,
+    undefined,
+    '⠹',
+  )
+  assert.match(stripTerminalSequences(running[0] ?? ''), /^ ⠹ Run tests/u)
+  assert.equal(toolCardSummary(tool({ callView: { card: 'generic', title: 'Grep x' } })), 'Grep x')
+  assert.equal(toolCardSummary(tool()), 'read path="README.md"')
 })
 
 test('expands to one row per argument when the presenter has no title', () => {
@@ -393,7 +373,7 @@ test('stays width-bounded at 80 and 120 columns with long arguments and output',
       2_000,
       true,
     )
-    for (const line of lines) assert.ok(visibleWidth(line) === width, `${visibleWidth(line)} > ${width}`)
+    for (const line of lines) assert.ok(visibleWidth(line) <= width, `${visibleWidth(line)} > ${width}`)
   }
 })
 
@@ -421,33 +401,31 @@ test('renders no ANSI when colours are disabled', () => {
   assert.doesNotMatch(text, /\u001b\[[0-9;]*m/)
 })
 
-test('keeps a folded card at exactly the requested width', () => {
+test('keeps a folded card to one width-bounded title row', () => {
   for (const width of [20, 30, 40]) {
     const lines = renderToolCard(tool({ resultText: 'line 1\nline 2' }), width, i18n, theme)
-    assert.equal(lines.length, 3, 'padding + title + padding')
-    for (const line of lines) assert.equal(visibleWidth(line), width, `${visibleWidth(line)} at ${width}`)
+    assert.equal(lines.length, 1, 'folded cards are one row')
+    for (const line of lines) assert.ok(visibleWidth(line) <= width, `${visibleWidth(line)} at ${width}`)
   }
 })
 
 test('folds one endless output line down to the title row', () => {
   const long = 'x'.repeat(4_000)
   const lines = renderToolCard(tool({ resultText: long }), 60, i18n, theme)
-  assert.equal(lines.length, 3)
+  assert.equal(lines.length, 1)
   assert.equal(plain(lines).join('\n').split('x').length - 1, 0, 'folded cards carry no output')
-  for (const line of lines) assert.equal(visibleWidth(line), 60)
+  for (const line of lines) assert.ok(visibleWidth(line) <= 60)
 
   const expanded = renderToolCard(tool({ resultText: long }), 60, i18n, theme, 2_000, true)
   assert.ok(expanded.length > lines.length)
   assert.equal(expanded.join('').split('x').length - 1, 4_000)
 })
 
-test('keeps the band colour on the ellipsis and the padding after it', () => {
-  const expected = /^\u001b\[([0-9;]+)m/u.exec(theme.toolSuccessBg('x'))?.[1]
-  assert.ok(expected !== undefined)
+test('keeps the ellipsis in the title row without a background', () => {
   const rows = renderToolCard(tool({ name: 'x'.repeat(200), status: 'ok' }), 40, i18n, theme)
-  const header = rows[1] ?? ''
+  const header = rows[0] ?? ''
   assert.match(stripTerminalSequences(header), /…/)
-  for (const background of backgrounds(header)) assert.equal(background, expected)
+  assert.doesNotMatch(header, /\u001b\[48;/u)
 })
 
 test('shows result summary rows only when expanded', () => {
@@ -513,7 +491,7 @@ test('keeps a presenter-titled card to its title when folded', () => {
     argumentsValue: { todos: [{ content: 'ship P2', status: 'in_progress' }] },
   })
   const lines = plain(renderToolCard(card, 70, i18n, theme))
-  const header = lines[1] ?? ''
+  const header = lines[0] ?? ''
   assert.match(header, /Update todos/)
   assert.doesNotMatch(lines.join('\n'), /todos=/)
 
@@ -528,7 +506,7 @@ test('does not repeat arguments the presenter title already spells out', () => {
     callView: { card: 'generic', title: 'Grep foo in /tmp (*.ts)' },
     argumentsValue: { pattern: 'foo', path: '/tmp', include: '*.ts' },
   })
-  const header = plain(renderToolCard(card, 120, i18n, theme))[1] ?? ''
+  const header = plain(renderToolCard(card, 120, i18n, theme))[0] ?? ''
   assert.match(header, /Grep foo in \/tmp \(\*\.ts\)/)
   assert.doesNotMatch(header, /pattern=|path=|include=/)
   const expanded = plain(renderToolCard(card, 120, i18n, theme, 2_000, true)).join('\n')
@@ -541,7 +519,7 @@ test('never emits terminal control characters that would overflow the band', () 
     const lines = renderToolCard(tool({ resultText: output }), width, i18n, theme, 2_000, true)
     for (const line of lines) {
       assert.doesNotMatch(line, /[\t\r\u0007]/u, 'rendered rows must not contain tabs or control characters')
-      assert.equal(visibleWidth(line), width)
+      assert.ok(visibleWidth(line) <= width)
     }
   }
 })

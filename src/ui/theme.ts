@@ -30,11 +30,9 @@ export interface Theme {
   italic: (value: string) => string
   /** Selected list row: accent foreground plus bold, never reverse video. */
   selected: (value: string) => string
-  /** Full-width background bands borrowed from pi's dark theme. */
+  /** Full-width background bands: the user message and the jump-to-latest hint. */
   userBg: (value: string) => string
-  toolPendingBg: (value: string) => string
-  toolSuccessBg: (value: string) => string
-  toolErrorBg: (value: string) => string
+  overlayBg: (value: string) => string
   customBg: (value: string) => string
   markdown: MarkdownTheme
   editor: EditorTheme
@@ -70,9 +68,8 @@ const palette = {
  */
 const backgrounds = {
   user: okhslColor(233, 0.41, 0.24),
-  toolPending: okhslColor(229, 0.05, 0.24),
-  toolSuccess: okhslColor(158, 0.46, 0.25),
-  toolError: okhslColor(19, 0.54, 0.25),
+  /** Neutral grey reused from the retired tool-pending band. */
+  overlay: okhslColor(229, 0.05, 0.24),
   custom: okhslColor(295, 0.42, 0.24),
 }
 
@@ -96,9 +93,7 @@ export function createTheme(mode: TerminalColorMode = getTerminalColorMode(), co
   const italic = (value: string): string => (color ? styleText(value, { italic: true }, mode) : value)
   const selected = (value: string): string => paint(value, palette.accent, { bold: true })
   const userBg = (value: string): string => paintBg(value, backgrounds.user)
-  const toolPendingBg = (value: string): string => paintBg(value, backgrounds.toolPending)
-  const toolSuccessBg = (value: string): string => paintBg(value, backgrounds.toolSuccess)
-  const toolErrorBg = (value: string): string => paintBg(value, backgrounds.toolError)
+  const overlayBg = (value: string): string => paintBg(value, backgrounds.overlay)
   const customBg = (value: string): string => paintBg(value, backgrounds.custom)
 
   const syntax: SyntaxPalette = {
@@ -156,9 +151,7 @@ export function createTheme(mode: TerminalColorMode = getTerminalColorMode(), co
     italic,
     selected,
     userBg,
-    toolPendingBg,
-    toolSuccessBg,
-    toolErrorBg,
+    overlayBg,
     customBg,
     markdown,
     selectList,

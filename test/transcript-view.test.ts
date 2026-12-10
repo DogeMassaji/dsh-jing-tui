@@ -316,7 +316,7 @@ test('puts no separator row directly above a user band', () => {
   assert.match(plainText(lines[textIndex - 2] ?? ''), /answer/)
 })
 
-test('separates consecutive tool cards with one uncoloured row', () => {
+test('separates consecutive tool cards with one blank row', () => {
   resetFixtureSeq()
   let state = emptyTranscriptState()
   state = applySessionEvent(state, toolCall('call-1', 'bash', '{"command":"one"}'))
@@ -332,8 +332,6 @@ test('separates consecutive tool cards with one uncoloured row', () => {
   const between = lines.slice(first + 1, second)
   const uncolouredBlanks = between.filter((line) => plainText(line).trim() === '' && !hasBand(line))
   assert.equal(uncolouredBlanks.length, 1, `one gap row between the cards: ${JSON.stringify(between.map(plainText))}`)
-  // The coloured padding of both cards stays, so the gap is blank + padding rows.
-  assert.ok(between.filter(hasBand).length >= 2)
 })
 
 test('separates a tool card from the assistant text after it', () => {
@@ -378,7 +376,7 @@ test('never lets a rendered row emit cursor-moving bytes', () => {
   for (const line of view.render(60)) {
     assert.doesNotMatch(line, /[\n\r\t]/u, 'a row must stay on one terminal line')
     assert.doesNotMatch(line.replace(/\u001b\[[0-9;]*m/gu, ''), /\u001b/u, 'only SGR sequences may survive')
-    if (line !== '') assert.equal(visibleWidth(line), 60)
+    if (line !== '') assert.ok(visibleWidth(line) <= 60)
   }
 })
 

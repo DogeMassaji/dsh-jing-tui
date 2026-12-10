@@ -45,10 +45,9 @@ test('renders tool images through the injected renderer even when collapsed', ()
     return [row]
   })
   assert.equal(calls, 1)
-  assert.equal(lines.length, 5, 'three-row card, blank spacer, image row')
-  assert.equal(stripTerminalSequences(lines[2] ?? '').trim(), '', 'bottom padding stays inside the card')
-  assert.equal(lines[3], '')
-  assert.equal(lines[4], row, 'image starts below the complete status card')
+  assert.equal(lines.length, 3, 'title row, blank spacer, image row')
+  assert.equal(lines[1], '')
+  assert.equal(lines[2], row, 'image starts below the folded title')
   assert.ok(lines.some((line) => line.includes('read_image')))
 })
 

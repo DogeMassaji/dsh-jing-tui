@@ -3,7 +3,7 @@ import test from 'node:test'
 import { okhslColor, stripTerminalSequences, styleText, type TerminalColorMode } from '@earendil-works/pi-tui'
 import { createTheme } from '../src/ui/theme.js'
 
-const bands = ['userBg', 'toolPendingBg', 'toolSuccessBg', 'toolErrorBg', 'customBg'] as const
+const bands = ['userBg', 'overlayBg', 'customBg'] as const
 const modes: TerminalColorMode[] = ['truecolor', '256color']
 
 test('background painters wrap the text in a background pair and restore it', () => {
