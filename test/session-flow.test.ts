@@ -28,7 +28,7 @@ class Registry implements AgentRegistryLike {
   readonly disposed: string[] = []
   agents: FakeAgent[] = []
   failCreate: Error | undefined
-  /** Make releasing a live handle throw, to test draft fallback. */
+  /** Make releasing a live handle throw, to test a failed switch. */
   failDispose: Error | undefined
   /** Held open to test a quit racing session creation. */
   deferNext: Promise<void> | undefined
@@ -118,8 +118,11 @@ class Query implements SessionQueryEngine {
 
 interface HarnessOptions {
   sessionId?: string
-  /** Make the permission service reject the pinned draft choice. */
+  /** Make the permission service reject the pinned choice. */
   permissionFailure?: Error
+  /** Start without opening the initial surface. */
+  mountOnly?: boolean
+  reclaim?: (sessionId: string) => Promise<'removed' | 'kept' | 'failed'>
 }
 
 interface Harness {
@@ -129,14 +132,16 @@ interface Harness {
   registry: Registry
   query: Query
   mounted: string[]
+  selected: string[]
   permissions: string[]
+  reclaimed: string[]
   renamed: Array<{ session: unknown; title: string }>
   screen: () => string
   dispose: () => void
 }
 
 async function harness(options: HarnessOptions = {}): Promise<Harness> {
-  const dir = mkdtempSync(join(tmpdir(), 'jing-draft-'))
+  const dir = mkdtempSync(join(tmpdir(), 'jing-session-'))
   const defaults = new DefaultsStore({ path: join(dir, 'defaults.json') })
   defaults.setPreset('standard')
   defaults.setPermission('workspace-write')
@@ -148,18 +153,27 @@ async function harness(options: HarnessOptions = {}): Promise<Harness> {
   const registry = new Registry()
   const query = new Query()
   const mounted: string[] = []
+  const selected: string[] = []
   const permissions: string[] = []
+  const reclaimed: string[] = []
   const renamed: Array<{ session: unknown; title: string }> = []
+  let composed = 'standard'
 
   const presets: AgentPresetsLike = {
     available: true,
     list: async () => [{ id: 'standard' }, { id: 'ptc' }],
     resolve: async (id?: string) => ({ id: id ?? 'standard' }),
-    select: async () => 'standard',
+    select: async (_agent, id: string) => {
+      selected.push(id)
+      composed = id
+      return id
+    },
     mount: async (_agentCtx: unknown, id?: string) => {
       mounted.push(String(id))
+      composed = String(id)
       return undefined
     },
+    composedPreset: () => composed,
     defaultId: async () => 'standard',
     diagnostics: async () => [],
   }
@@ -212,6 +226,11 @@ async function harness(options: HarnessOptions = {}): Promise<Harness> {
       }),
     },
     cwd: '/tmp/project',
+  }, {
+    reclaim: options.reclaim ?? (async (sessionId) => {
+      reclaimed.push(sessionId)
+      return 'removed'
+    }),
   })
 
   const app = new App({
@@ -222,7 +241,8 @@ async function harness(options: HarnessOptions = {}): Promise<Harness> {
     theme: createTheme('256color'),
     onExit: () => {},
   })
-  if (options.sessionId === undefined) await app.start()
+  if (options.mountOnly === true) await app.mount()
+  else if (options.sessionId === undefined) await app.start()
   else await app.start(options.sessionId)
   tui.renderNow(true)
   await tick()
@@ -235,7 +255,9 @@ async function harness(options: HarnessOptions = {}): Promise<Harness> {
     registry,
     query,
     mounted,
+    selected,
     permissions,
+    reclaimed,
     renamed,
     screen: () => stripTerminalSequences(tui.getScreenLines().join('\n')),
     dispose: () => rmSync(dir, { recursive: true, force: true }),
@@ -257,64 +279,59 @@ function textOf(message: { content: readonly { type: string; text?: string }[] }
     .join('')
 }
 
-test('startup lands in a draft: no session file and defaults in the status bar', async () => {
+test('startup opens a real session with the configured defaults', async () => {
   const h = await harness()
   try {
-    assert.equal(h.registry.created.length, 0)
+    assert.equal(h.registry.created.length, 1)
+    assert.deepEqual(h.mounted, ['standard'])
     const screen = h.screen()
     assert.match(screen, /workspace-write/)
-    assert.match(screen, /fake-model/)
     assert.match(screen, /standard/)
+    // Nothing was sent: the session exists, but it has no user message.
+    assert.equal(h.registry.latest?.followups.length ?? 0, 0)
   } finally {
     h.dispose()
   }
 })
 
-test('a skill slash line reaches the agent as a prompt, in the draft and live', async () => {
-  const h = await harness()
-  try {
-    // Draft: `/dev` is not a command, so it opens the session like any other
-    // first message and keeps the raw line for dsh-tool-skill's gesture.
-    await sendLine(h, '/dev fix the bug')
-    assert.equal(h.registry.created.length, 1)
-    const agent = h.registry.latest
-    assert.ok(agent !== undefined)
-    assert.equal(textOf(agent.followups[0]), '/dev fix the bug')
-
-    // Live: the same pass-through holds once the command plane is available
-    // and does not list the skill name.
-    await sendLine(h, '/rush now')
-    assert.equal(textOf(agent.followups[1]), '/rush now')
-  } finally {
-    h.dispose()
-  }
-})
-
-test('the first message creates the session once and sends the text', async () => {
+test('the first message goes to the session opened at startup', async () => {
   const h = await harness()
   try {
     await sendLine(h, 'hello')
     assert.equal(h.registry.created.length, 1)
-    assert.deepEqual(h.mounted, ['standard'])
-    const agent = h.registry.latest
-    assert.ok(agent !== undefined)
-    const message = agent.followups[0]
-    assert.equal(message?.content[0]?.type === 'text' ? message.content[0].text : '', 'hello')
+    assert.equal(h.registry.latest?.followups.length, 1)
+    assert.equal(textOf(h.registry.latest?.followups[0]), 'hello')
   } finally {
     h.dispose()
   }
 })
 
-test('draft preset, permission and model choices are applied when the session is created', async () => {
+test('a skill slash line reaches the live agent as a prompt', async () => {
+  const h = await harness()
+  try {
+    await sendLine(h, '/dev fix the bug')
+    assert.equal(h.registry.created.length, 1)
+    assert.equal(textOf(h.registry.latest?.followups[0]), '/dev fix the bug')
+  } finally {
+    h.dispose()
+  }
+})
+
+test('preset, permission and model commands apply to the live session immediately', async () => {
   const h = await harness()
   try {
     await sendLine(h, '/preset ptc')
+    assert.deepEqual(h.selected, ['ptc'])
+    assert.equal(h.registry.created.length, 1)
+
     await sendLine(h, '/permission danger-full-access')
+    assert.deepEqual(h.permissions, ['danger-full-access'])
+    assert.match(h.screen(), /danger-full-access/)
+
     await sendLine(h, '/model')
     await tick(80)
-    // Model -> effort: the first Enter picks the model, the second applies the
-    // effort. Move to "high" so the choice differs from the global default and
-    // is recorded on the new session.
+    // Model -> effort: the first Enter picks the model, the second applies
+    // the effort; move to "high" so the choice differs from the default.
     h.terminal.input('\r')
     await tick(20)
     h.tui.renderNow(true)
@@ -322,105 +339,80 @@ test('draft preset, permission and model choices are applied when the session is
     h.terminal.input('\r')
     await tick(20)
 
-    assert.equal(h.registry.created.length, 0)
-    assert.match(h.screen(), /danger-full-access/)
-    assert.match(h.screen(), /ptc/)
-    assert.match(h.screen(), /fake-model/)
-
-    await sendLine(h, 'go')
     assert.equal(h.registry.created.length, 1)
-    assert.deepEqual(h.mounted, ['ptc'])
-    assert.deepEqual(h.permissions, ['danger-full-access'])
-    const agent = h.registry.latest
-    assert.ok(agent !== undefined)
-    assert.deepEqual(agent.selections, [{ provider: 'fake', model: 'fake-model', reasoningEffort: 'high' }])
+    assert.deepEqual(h.registry.latest?.selections, [
+      { provider: 'fake', model: 'fake-model', reasoningEffort: 'high' },
+    ])
+    assert.deepEqual(h.reclaimed, [])
   } finally {
     h.dispose()
   }
 })
 
-test('/new in the draft resets the choices to the global defaults', async () => {
+test('/rename names the live session without creating another one', async () => {
   const h = await harness()
   try {
-    await sendLine(h, '/preset ptc')
-    await sendLine(h, '/new')
-    assert.equal(h.registry.created.length, 0)
-    await sendLine(h, 'go')
-    assert.equal(h.registry.created.length, 1)
-    assert.deepEqual(h.mounted, ['standard'])
-  } finally {
-    h.dispose()
-  }
-})
-
-test('/rename in the draft creates a titled session without a message', async () => {
-  const h = await harness()
-  try {
-    await sendLine(h, '/rename Draft title')
+    await sendLine(h, '/rename Kept title')
     assert.equal(h.registry.created.length, 1)
     assert.equal(h.renamed.length, 1)
-    assert.equal(h.renamed[0]?.title, 'Draft title')
-    const agent = h.registry.latest
-    assert.equal(agent?.followups.length ?? 0, 0)
-    assert.match(h.screen(), /Draft title/)
-  } finally {
-    h.dispose()
-  }
-})
+    assert.equal(h.renamed[0]?.title, 'Kept title')
+    assert.match(h.screen(), /Kept title/)
 
-test('a failed creation keeps the draft and restores the editor text', async () => {
-  const h = await harness()
-  try {
-    h.registry.failCreate = new Error('agents unavailable')
-    await sendLine(h, 'retry me')
-    assert.equal(h.registry.created.length, 0)
-    assert.match(h.screen(), /Could not create the session/)
-    assert.match(h.screen(), /retry me/)
-
-    await sendLine(h, '')
-    h.terminal.input('\r')
-    await tick(30)
+    await sendLine(h, 'into the titled session')
     assert.equal(h.registry.created.length, 1)
+    assert.equal(textOf(h.registry.latest?.followups[0]), 'into the titled session')
   } finally {
     h.dispose()
   }
 })
 
-test('/compact in the draft explains that a session is needed and creates nothing', async () => {
+test('/new opens a replacement immediately and reclaims the unused one', async () => {
   const h = await harness()
   try {
-    await sendLine(h, '/compact')
-    assert.equal(h.registry.created.length, 0)
-    assert.match(h.screen(), /send a message first/)
+    const first = h.registry.latest
+    await sendLine(h, '/new')
+    assert.equal(h.registry.created.length, 2)
+    assert.notEqual(h.registry.latest, first)
+    assert.deepEqual(h.reclaimed, [first?.id])
   } finally {
     h.dispose()
   }
 })
 
-test('an explicit sessionId still resumes instead of entering the draft', async () => {
-  const h = await harness({ sessionId: 'saved-session' })
+test('three /new calls reclaim every previous unused session', async () => {
+  const h = await harness()
   try {
-    assert.deepEqual(h.registry.resumed, ['saved-session'])
-    assert.equal(h.registry.created.length, 0)
+    const ids: Array<string | undefined> = [h.registry.latest?.id]
+    await sendLine(h, '/new')
+    ids.push(h.registry.latest?.id)
+    await sendLine(h, '/new')
+    ids.push(h.registry.latest?.id)
+    await sendLine(h, '/new')
+
+    assert.equal(h.registry.created.length, 4)
+    assert.deepEqual(h.reclaimed, ids.slice(0, 3))
+
+    await sendLine(h, 'after resets')
+    assert.equal(h.registry.latest?.followups.length, 1)
   } finally {
     h.dispose()
   }
 })
 
 test('a quit during session creation releases the handle without sending', async () => {
-  const h = await harness()
+  const h = await harness({ mountOnly: true })
   try {
     let release!: () => void
     h.registry.deferNext = new Promise<void>((resolve) => {
       release = resolve
     })
 
-    h.terminal.input('hello')
-    h.terminal.input('\r')
+    const begin = h.app.begin()
     await tick(10)
     await h.app.quit(0)
     release()
-    await tick(40)
+    await assert.rejects(begin, /quitting/u)
+    await tick(20)
 
     assert.equal(h.registry.agents.length, 1)
     assert.deepEqual(h.registry.disposed, [h.registry.agents[0]?.id])
@@ -430,81 +422,46 @@ test('a quit during session creation releases the handle without sending', async
   }
 })
 
-test('a permission that cannot be pinned is surfaced after the session is created', async () => {
+test('a permission that cannot be pinned is surfaced on the live session', async () => {
   const h = await harness({ permissionFailure: new Error('preset unavailable') })
   try {
     await sendLine(h, '/permission danger-full-access')
-    await sendLine(h, 'go')
     assert.equal(h.registry.created.length, 1)
     assert.match(h.screen(), /Could not switch permission preset: preset unavailable/)
-    const agent = h.registry.latest
-    assert.ok(agent !== undefined)
-    assert.equal(agent.followups.length, 1)
   } finally {
     h.dispose()
   }
 })
 
-test('a failing release still lands in a usable draft with a notice', async () => {
+test('a failed /new keeps the current session and can be retried', async () => {
+  const h = await harness()
+  try {
+    h.registry.failCreate = new Error('agents unavailable')
+    await sendLine(h, '/new')
+    assert.equal(h.registry.created.length, 1)
+    assert.match(h.screen(), /Could not resume session: agents unavailable/)
+
+    await sendLine(h, 'retry me')
+    assert.equal(h.registry.created.length, 1)
+    assert.equal(textOf(h.registry.latest?.followups[0]), 'retry me')
+  } finally {
+    h.dispose()
+  }
+})
+
+test('a failing release reports the error and keeps the old session bound', async () => {
   const h = await harness({ sessionId: 'saved-session' })
   try {
     h.registry.failDispose = new Error('release failed')
     await sendLine(h, '/new')
-    assert.match(h.screen(), /Could not open session: release failed/)
+    assert.match(h.screen(), /Could not resume session: release failed/)
 
     h.registry.failDispose = undefined
     await sendLine(h, 'go')
-    assert.equal(h.registry.created.length, 1)
-    assert.equal(h.registry.latest?.followups.length, 1)
-  } finally {
-    h.dispose()
-  }
-})
-
-test('three /new calls in a row still create nothing', async () => {
-  const h = await harness()
-  try {
-    await sendLine(h, '/new')
-    await sendLine(h, '/new')
-    await sendLine(h, '/new')
-    assert.equal(h.registry.created.length, 0)
-
-    await sendLine(h, 'after resets')
-    assert.equal(h.registry.created.length, 1)
-    assert.equal(h.registry.latest?.followups.length, 1)
-  } finally {
-    h.dispose()
-  }
-})
-
-test('/rename then the first message keeps the same titled session', async () => {
-  const h = await harness()
-  try {
-    await sendLine(h, '/rename Kept title')
-    assert.equal(h.registry.created.length, 1)
-    const session = h.registry.latest
-
-    await sendLine(h, 'into the titled session')
-    assert.equal(h.registry.created.length, 1)
-    assert.equal(h.registry.latest, session)
-    assert.equal(session?.followups.length, 1)
-    assert.match(h.screen(), /Kept title/)
-  } finally {
-    h.dispose()
-  }
-})
-
-test('a failed draft /rename keeps the draft and can be retried', async () => {
-  const h = await harness()
-  try {
-    h.registry.failCreate = new Error('no factory')
-    await sendLine(h, '/rename Retry title')
-    assert.equal(h.registry.created.length, 0)
-    assert.match(h.screen(), /Could not create the session: no factory/)
-
-    await sendLine(h, 'go')
-    assert.equal(h.registry.created.length, 1)
-    assert.equal(h.registry.latest?.followups.length, 1)
+    // The aborted replacement was rolled back; the resumed session stays bound.
+    const bound = h.registry.agents.find((agent) => agent.id === 'saved-session')
+    assert.equal(bound?.followups.length, 1)
+    assert.equal(textOf(bound?.followups[0]), 'go')
   } finally {
     h.dispose()
   }

@@ -87,7 +87,7 @@ dsh --profile dsh-jing-tui
 
 进入项目目录后启动，新建会话的 `cwd` 就是当前目录。
 
-启动与 `/new` 先进入**草稿态**：此时还没有 DSH 会话，状态栏按全局默认显示 preset / permission / model。只有发送第一条消息、或在草稿态执行 `/rename <title>`，才会真正创建会话。因此启动后不输入直接退出，不会在 `$DSH_HOME/sessions` 留下空会话；草稿态下的 `/preset`、`/permission`、`/model` 改的是草稿，建会话时一并应用。草稿态没有 agent，无法枚举远端命令，所以除 `/new`、`/preset` 这类本地命令外，`/` 开头的输入按普通消息处理——这也让技能可以在草稿态直接调用。
+启动即创建并进入一个真实会话：状态栏、preset、技能目录与 `@` 补全都直接来自这个会话，不再有“无会话”的草稿态。若创建后没有发送任何消息就退出，或在 `/new`、`/resume`、`/bg` 新建/切换时被替换，这条未使用的会话会在句柄释放后自动删除（判据：零 turn、无消息、无标题，只含 permission/preset 等自动事件）；删除失败只记日志，不阻断退出。崩溃或强杀留下的残留不会自动扫描，继续用 `npm run prune` 清理。运行期间这条空会话对其他客户端（web / dsh-tui）可见，退出后消失。
 
 fullscreen 期间宿主写入 stderr 的日志会改道到 `$DSH_HOME/logs/dsh-jing-tui.log`，避免撕裂画面。
 
@@ -115,7 +115,7 @@ fullscreen 期间宿主写入 stderr 的日志会改道到 `$DSH_HOME/logs/dsh-j
 
 ### 命令
 
-`/new`、`/resume`、`/model`、`/provider`、`/effort`、`/bg`、`/tasks`、`/subagents`、`/permission`、`/preset`、`/settings`、`/rename <title>`、`/compact`、`/help`、`/quit`。`/compact` 与已注册的 DSH 远端命令交给 DSH 命令服务；本地命令优先。不匹配本地命令或远端命令的 `/` 行会作为普通消息发给 Agent，而不是报「未知命令」——用户调用技能（`~/.dsh/skills/` 等技能根目录中的 `SKILL.md`）就是靠这条通道：`/dev`、`/rush` 这类行由 `dsh-tool-skill` 的用户手势注入技能，并非 DSH 命令。草稿态下 `/compact` 只会提示先发送一条消息，其余 `/` 行按普通消息处理；`/new` 会丢弃当前草稿并重置为全局默认。`/` 补全在会话建立后还会列出 agent 作用域的 user-invocable 技能（`ctx.skills`，含 `~/.dsh/skills/`、项目 `.dsh/skills/` 与内置技能），以 `/name` 形式补全；技能发现失败时静默保留上一份列表，不影响命令补全。草稿态尚无 agent，技能要等会话创建后才出现。`/permission` 与 `/preset` 无参时打开 dock 列表，输入可过滤，方向键选择、Enter 应用到当前会话、Esc 取消；带参时直接切换。`/settings` 打开设置列表：输入检索，`↑`/`↓` 选项，`←`/`→` 直接改 `thinking view` / `tools view` 并立即持久化，提示区解释当前项与取值；`Ctrl+T` / `Ctrl+O` 的会话内切换也会写入同一份设置。
+`/new`、`/resume`、`/model`、`/provider`、`/effort`、`/bg`、`/tasks`、`/subagents`、`/permission`、`/preset`、`/settings`、`/rename <title>`、`/compact`、`/help`、`/quit`。`/compact` 与已注册的 DSH 远端命令交给 DSH 命令服务；本地命令优先。不匹配本地命令或远端命令的 `/` 行会作为普通消息发给 Agent，而不是报「未知命令」——用户调用技能（`~/.dsh/skills/` 等技能根目录中的 `SKILL.md`）就是靠这条通道：`/dev`、`/rush` 这类行由 `dsh-tool-skill` 的用户手势注入技能，并非 DSH 命令。`/new` 会立即创建下一条会话并把当前会话按需 park 或释放，新会话重置为全局默认。`/` 补全会列出 agent 作用域的 user-invocable 技能（`ctx.skills`，含 `~/.dsh/skills/`、项目 `.dsh/skills/` 与内置技能），以 `/name` 形式补全；会话启动后立即可用，技能发现失败时静默保留上一份列表，不影响命令补全。`/permission` 与 `/preset` 无参时打开 dock 列表，输入可过滤，方向键选择、Enter 应用到当前会话、Esc 取消；带参时直接切换。`/settings` 打开设置列表：输入检索，`↑`/`↓` 选项，`←`/`→` 直接改 `thinking view` / `tools view` 并立即持久化，提示区解释当前项与取值；`Ctrl+T` / `Ctrl+O` 的会话内切换也会写入同一份设置。
 
 `/provider` 先选 provider、再选该 provider 下的模型与 effort，选择结果同时写入全局默认；`/effort` 只改当前模型的推理强度，并持久化为全局默认。`/bg` 打开后台视图（workspace 可写，tasks / subagents 只读）：workspace 标签是「左工作区 / 右会话」双栏，接入 DSH 原生工作区注册表（与 web 共用同一份数据），支持工作区重命名、登记已有目录、移除登记，以及会话打开、在选中工作区新建会话、归档 / 取消归档、置顶 / 取消置顶；`/tasks` 与 `/subagents` 复用同一视图并直接落在对应标签。归档只把会话从列表隐藏，不删除日志；物理删除会话与跨工作区移动会话不提供。
 
