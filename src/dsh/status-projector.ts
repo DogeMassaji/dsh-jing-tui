@@ -16,7 +16,10 @@ export interface StatusState {
   pendingModel?: string
   /** A compaction is open (`compaction/start` seen, `compaction/end` not yet). */
   compacting?: boolean
-  /** The last turn ended without `completed`: aborted, error, blocked, max-tokens, … */
+  /**
+   * The last turn ended without `completed`: aborted, error, blocked,
+   * max-tokens, … Cleared by a new turn or by a finished compaction.
+   */
   interrupted?: boolean
 }
 
@@ -81,7 +84,13 @@ export function applyStatusEvent(state: StatusState, event: SessionEvent): Statu
       // does not depend on; narrow the payload-free lifecycle events locally.
       const type = event.type as string
       if (type === 'compaction/start') return { ...state, compacting: true }
-      if (type === 'compaction/end') return { ...state, compacting: undefined }
+      // A compaction is also a settling boundary for the previous turn: manual
+      // `/compact` runs outside any turn, so without this the row would keep
+      // `Interrupted` forever once a turn ended abnormally. A failed attempt
+      // closes the lock too, and settles the row the same way.
+      if (type === 'compaction/end') {
+        return { ...state, compacting: undefined, interrupted: undefined }
+      }
       // `session/end-seed` is DSH's lifecycle boundary: an unmatched start
       // before it belongs to a previous process and is stale evidence, not a
       // live lock. Keep `interrupted`, which is about the last turn outcome.

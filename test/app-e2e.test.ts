@@ -1233,7 +1233,7 @@ test('ctrl+c interrupts a running turn instead of quitting', async () => {
   assert.equal(exitCode, 0)
 })
 
-test('working row shows compaction and keeps Interrupted until the next turn', async () => {
+test('working row shows compaction and settles Interrupted when it ends', async () => {
   resetFixtureSeq()
   const terminal = new FakeTerminal()
   const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
@@ -1283,7 +1283,30 @@ test('working row shows compaction and keeps Interrupted until the next turn', a
   tui.renderNow(true)
   assert.match(screen(), /Interrupted/)
 
-  now += 1_000
+  // Manual `/compact` runs outside a turn; finishing it settles the previous
+  // abnormal outcome instead of leaving `Interrupted` on screen forever.
+  now += 500
+  agent.emitSession(compactionStart('c2'))
+  tui.renderNow(true)
+  assert.match(screen(), /Compacting context…/)
+  assert.doesNotMatch(screen(), /Interrupted/)
+
+  now += 500
+  agent.emitSession(compactionEnd('c2'))
+  tui.renderNow(true)
+  assert.match(screen(), /ctrl\+d quit/)
+  assert.doesNotMatch(screen(), /Interrupted/)
+  assert.doesNotMatch(screen(), /Compacting context…/)
+
+  // A later abnormal turn is still cleared by its own next `turn/start`.
+  now += 500
+  agent.emitSession(turnStart(now))
+  now += 500
+  agent.emitSession(turnEnd('aborted', now))
+  tui.renderNow(true)
+  assert.match(screen(), /Interrupted/)
+
+  now += 500
   agent.emitSession(turnStart(now))
   tui.renderNow(true)
   assert.match(screen(), /Working…/)
@@ -1297,12 +1320,12 @@ test('working row shows compaction and keeps Interrupted until the next turn', a
   assert.match(screen(), /ctrl\+d quit/)
 
   now += 500
-  agent.emitSession(compactionStart('c2'))
+  agent.emitSession(compactionStart('c3'))
   tui.renderNow(true)
   assert.match(screen(), /Compacting context…/)
 
   now += 500
-  agent.emitSession(compactionEnd('c2'))
+  agent.emitSession(compactionEnd('c3'))
   tui.renderNow(true)
   assert.match(screen(), /ctrl\+d quit/)
   assert.doesNotMatch(screen(), /Compacting context…/)

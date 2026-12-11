@@ -15,8 +15,9 @@ export type WorkingNoticeTone = 'warning' | 'success'
  *
  * `compacting` and `working` are busy states and carry the same loading
  * spinner as thinking; `interrupted` remembers that the last turn ended
- * abnormally and stays until the next turn starts. The app owns the state and
- * the repaint timer; this component only renders a clock-derived frame.
+ * abnormally and stays until the next turn starts or a compaction finishes.
+ * The app owns the state and the repaint timer; this component only renders a
+ * clock-derived frame.
  */
 export class WorkingLabel implements Component {
   private indicator: WorkingIndicator = 'idle'

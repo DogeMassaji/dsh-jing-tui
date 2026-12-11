@@ -161,6 +161,43 @@ test('session end-seed discards a compaction left by the previous lifecycle', ()
   assert.equal(state.compacting, true)
 })
 
+test('a finished compaction clears the interrupted marker', () => {
+  let state = applyStatusEvent(createStatusState(), turnStart(1_000))
+  state = applyStatusEvent(state, turnEnd('error', 2_000))
+  assert.equal(snapshotStatus(state, 2_000).interrupted, true)
+
+  // While compaction runs the row shows Compacting; the marker settles at end.
+  state = applyStatusEvent(state, compactionStart('c1'))
+  assert.equal(snapshotStatus(state, 2_000).interrupted, true)
+
+  state = applyStatusEvent(state, compactionEnd('c1'))
+  const settled = snapshotStatus(state, 3_000)
+  assert.equal(settled.compacting, undefined)
+  assert.equal(settled.interrupted, undefined)
+
+  // A failed attempt closes the compaction too, so it settles the row as well.
+  state = applyStatusEvent(state, turnEnd('aborted', 4_000))
+  state = applyStatusEvent(state, compactionStart('c2'))
+  state = applyStatusEvent(state, compactionEnd('c2', 'summary failed'))
+  assert.equal(snapshotStatus(state, 4_000).interrupted, undefined)
+})
+
+test('replaying a finished compaction drops the interrupted marker', () => {
+  resetFixtureSeq()
+  let state = createStatusState()
+  for (const historical of [
+    turnStart(1_000),
+    turnEnd('aborted', 2_000),
+    compactionStart('c1'),
+    compactionEnd('c1'),
+  ]) {
+    state = applyStatusEvent(state, historical)
+  }
+  const snapshot = snapshotStatus(state, 3_000)
+  assert.equal(snapshot.interrupted, undefined, 'a later finished compaction settles the old turn')
+  assert.equal(snapshot.compacting, undefined)
+})
+
 test('every non-completed turn end marks the turn interrupted', () => {
   for (const kind of ['aborted', 'interrupted', 'error'] as const) {
     let state = applyStatusEvent(createStatusState(), turnStart(1_000))
