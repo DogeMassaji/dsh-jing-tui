@@ -803,6 +803,17 @@ test('settings modal reports no match and stays inside its row budget', () => {
       assert.ok(visibleWidth(line) <= width, `width ${width}: ${JSON.stringify(line)}`)
     }
   }
+
+  // Four visible rows exactly fill the 10-row floor once hint lines are gone.
+  const compact = new SettingsModal({
+    values: { stepsView: 'afterTurn', thinkingView: 'fold', toolsView: 'fold' },
+    i18n,
+    theme,
+    maxRows: () => 10,
+    onChange: () => {},
+    onCancel: () => {},
+  })
+  assert.ok(compact.render(80).length <= 10)
 })
 
 test('choice modal filters by label and description and reports no match', () => {

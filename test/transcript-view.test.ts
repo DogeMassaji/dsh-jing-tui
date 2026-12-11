@@ -131,6 +131,26 @@ test('renders queued pending images below the strip and keeps colourless output 
   for (const line of lines) assert.doesNotMatch(line, /\u001b/u)
 })
 
+test('keeps a blank row between the pending strip and the block above', () => {
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, assistantMessage('answer above'))
+  const pending = {
+    kind: 'user' as const,
+    key: 'pending:msg-3',
+    seq: -3,
+    text: 'hold on',
+    pending: { mode: 'interject' as const },
+  }
+  state = { ...state, entries: [...state.entries, pending] }
+  const view = new TranscriptView(i18n, theme)
+  view.setState(state, undefined)
+  const lines = plain(view.render(80))
+  const header = lines.findIndex((line) => line.includes('Interjection'))
+  assert.ok(header > 0)
+  assert.equal(lines[header - 1], '')
+  assert.equal(lines[header + 1]?.trim(), '')
+})
+
 test('the assistant text has no background band', () => {
   let state = emptyTranscriptState()
   state = applySessionEvent(state, assistantMessage('plain answer'))

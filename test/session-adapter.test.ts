@@ -8,7 +8,7 @@ import {
   type SessionAdapterOptions,
 } from '../src/dsh/session-adapter.js'
 import { FakeAgent, FakeSessionQuery } from './fake-dsh.js'
-import { resetFixtureSeq, userMessage } from './fixtures/events.js'
+import { event, resetFixtureSeq, userMessage } from './fixtures/events.js'
 
 function fakeMessage(id: string, text: string): UserMessage {
   return {
@@ -207,6 +207,30 @@ test('routes running submissions by mode and projects inbox membership', async (
   assert.equal(adapter.pendingSubmissions.length, 0)
 })
 
+test('keeps three running submissions in order and undoes only the newest', async () => {
+  const agent = new FakeAgent()
+  agent.mirrorInbox = true
+  const query = new FakeSessionQuery()
+  const { adapter } = createAdapter(agent, query)
+  const loading = adapter.load()
+  query.pending.get('session-test')?.([])
+  await loading
+
+  agent.status = 'running'
+  await adapter.send('one')
+  await adapter.send('two')
+  await adapter.send('three')
+  assert.deepEqual(
+    adapter.pendingSubmissions.map((pending) => pending.text),
+    ['one', 'two', 'three'],
+  )
+  assert.equal(adapter.removePending(agent.steers[2]?.id ?? 'missing'), true)
+  assert.deepEqual(
+    adapter.pendingSubmissions.map((pending) => pending.text),
+    ['one', 'two'],
+  )
+})
+
 test('idle submissions ignore the running preference and stay unpending', async () => {
   const agent = new FakeAgent()
   agent.mirrorInbox = true
@@ -255,6 +279,84 @@ test('seeds pending from the live inbox and clears it on detach', async () => {
   adapter.detach()
   assert.deepEqual(adapter.pendingSubmissions, [])
   assert.deepEqual(snapshots.at(-1), [])
+})
+
+test('seeds cross-list order from durable inbox splices, not list order', async () => {
+  const agent = new FakeAgent()
+  const query = new FakeSessionQuery()
+  const olderQueue = fakeMessage('msg-older-queue', 'older queue')
+  const newerInterject = fakeMessage('msg-newer-step', 'newer interject')
+  agent.inbox.nextTurn.push(olderQueue)
+  agent.inbox.nextStep.push(newerInterject)
+  const { adapter } = createAdapter(agent, query)
+  const loading = adapter.load()
+  query.pending.get('session-test')?.([
+    event(
+      'agent/inbox/spliced',
+      { target: 'next-turn', start: 0, inserted: [olderQueue] },
+      { seq: 1 },
+    ),
+    event(
+      'agent/inbox/spliced',
+      { target: 'next-step', start: 0, inserted: [newerInterject] },
+      { seq: 2 },
+    ),
+  ])
+  await loading
+
+  assert.deepEqual(
+    adapter.pendingSubmissions.map((pending) => pending.text),
+    ['older queue', 'newer interject'],
+  )
+  assert.equal(adapter.removePending(newerInterject.id), true)
+  assert.deepEqual(
+    adapter.pendingSubmissions.map((pending) => pending.text),
+    ['older queue'],
+  )
+})
+
+test('projects external client inserts while running but not idle followups', async () => {
+  const agent = new FakeAgent()
+  const query = new FakeSessionQuery()
+  const { adapter } = createAdapter(agent, query)
+  const loading = adapter.load()
+  query.pending.get('session-test')?.([])
+  await loading
+
+  const idle = fakeMessage('msg-idle', 'idle from another client')
+  agent.status = 'idle'
+  agent.acceptInbox(idle, 'next-turn')
+  assert.equal(adapter.pendingSubmissions.length, 0)
+
+  const external = fakeMessage('msg-external', 'external interject')
+  agent.status = 'running'
+  agent.acceptInbox(external, 'next-step')
+  assert.deepEqual(
+    adapter.pendingSubmissions.map((pending) => [pending.text, pending.mode]),
+    [['external interject', 'interject']],
+  )
+  assert.equal(adapter.removePending(external.id), true)
+  assert.equal(adapter.pendingSubmissions.length, 0)
+})
+
+test('cancel keeps a pending row and still allows undo', async () => {
+  const agent = new FakeAgent()
+  agent.mirrorInbox = true
+  const query = new FakeSessionQuery()
+  const { adapter } = createAdapter(agent, query)
+  const loading = adapter.load()
+  query.pending.get('session-test')?.([])
+  await loading
+
+  agent.status = 'running'
+  await adapter.send('keep me')
+  assert.equal(adapter.pendingSubmissions.length, 1)
+  adapter.cancel()
+  assert.equal(agent.cancels.length, 1)
+  assert.equal(agent.inbox.nextStep.length, 1)
+  assert.equal(adapter.pendingSubmissions.length, 1)
+  assert.equal(adapter.removePending(agent.steers[0]?.id ?? 'missing'), true)
+  assert.equal(adapter.pendingSubmissions.length, 0)
 })
 
 test('a claimed-before-remove message drops the pending row without deleting another', async () => {

@@ -152,7 +152,7 @@ export class SettingsModal implements Component, Focusable {
     // blank, then the hint block. Keep the key hints even when a narrow dock has
     // to drop explanation lines: they are the only discoverable controls.
     const rows = Math.max(1, this.filtered.length)
-    const budget = Math.max(1, Math.floor(maxRows) - MODAL_CHROME_ROWS - 2 - rows - 1)
+    const budget = Math.max(0, Math.floor(maxRows) - MODAL_CHROME_ROWS - 2 - rows - 1)
     const contentBudget = Math.max(0, budget - keys.length)
     return [...capLines(content, contentBudget, inner), ...keys.slice(0, budget - contentBudget)]
   }

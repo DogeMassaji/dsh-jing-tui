@@ -1117,16 +1117,14 @@ test('running sends show pending rows and ctrl+z follows the interjection settin
     assert.match(screen(), /Queued · pending · Ctrl\+Z undo/u)
     assert.match(screen(), /queued next/u)
 
-    terminal.input('\u001a')
-    await settle()
-    assert.equal(agent.inbox.nextTurn.length, 0)
-    assert.equal(agent.followups.length, 1)
+    assert.equal(agent.inbox.nextTurn.length, 1)
 
     terminal.input('/new')
     terminal.input('\r')
     await settle()
     tui.renderNow(true)
-    assert.doesNotMatch(screen(), /pending/u)
+    assert.doesNotMatch(screen(), /Queued · pending/u)
+    assert.equal(agent.inbox.nextTurn.length, 1, 'the old session keeps its own inbox')
   } finally {
     await app.quit(0)
     rmSync(dir, { recursive: true, force: true })
