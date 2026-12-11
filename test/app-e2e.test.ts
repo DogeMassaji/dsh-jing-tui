@@ -2025,6 +2025,8 @@ function fakeWorkspaceRegistry(options: {
     unarchivedCalls: [] as string[],
     pins: [] as string[],
     unpins: [] as string[],
+    attached: [] as string[],
+    detached: [] as string[],
     get archived() { return archived },
     get pinned() { return pinned },
   }
@@ -2037,6 +2039,16 @@ function fakeWorkspaceRegistry(options: {
       async setTitle(title: string) {
         state.titles.push({ id: input.id, title })
         entity.title = title
+      },
+      async attachSession(sessionId: string) {
+        state.attached.push(sessionId)
+        if (!entity.sessionIds.includes(sessionId)) {
+          entity.sessionIds = [sessionId, ...entity.sessionIds]
+        }
+      },
+      async detachSession(sessionId: string) {
+        state.detached.push(sessionId)
+        entity.sessionIds = entity.sessionIds.filter((value) => value !== sessionId)
       },
     }
     return entity
@@ -2056,6 +2068,16 @@ function fakeWorkspaceRegistry(options: {
         async setTitle(next: string) {
           state.titles.push({ id: `w${entities.length + 1}`, title: next })
           created.title = next
+        },
+        async attachSession(sessionId: string) {
+          state.attached.push(sessionId)
+          if (!created.sessionIds.includes(sessionId)) {
+            created.sessionIds = [sessionId, ...created.sessionIds]
+          }
+        },
+        async detachSession(sessionId: string) {
+          state.detached.push(sessionId)
+          created.sessionIds = created.sessionIds.filter((value) => value !== sessionId)
         },
       }
       entities.unshift(created)
@@ -2128,6 +2150,7 @@ test('workspace tab renames, creates and removes registrations', async () => {
 
   await app.start()
   await startLive(terminal, registry)
+  assert.ok(workspaces.state.attached.includes('session-test'), 'the boot session joins its workspace')
 
   terminal.input('/bg')
   terminal.input('\r')
@@ -2173,6 +2196,47 @@ test('workspace tab renames, creates and removes registrations', async () => {
   assert.doesNotMatch(screen(), /newdir\s+·\s+0/u)
 
   terminal.input('\u001b')
+  await settle()
+  await app.quit(0)
+})
+
+test('a workspace attach failure is a warning and the session still opens', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  terminal.columns = 120
+  terminal.rows = 40
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const registry = new Registry()
+  const workspaces = fakeWorkspaceRegistry({
+    workspaces: [{ id: 'w1', path: '/tmp/project', title: 'Project A', sessionIds: [] }],
+  })
+  const entity = workspaces.entities[0] as unknown as {
+    attachSession: (sessionId: string) => Promise<void>
+  }
+  entity.attachSession = async () => { throw new Error('workspace write failed') }
+  const runtime = new DshRuntime({
+    agents: registry,
+    sessionQuery: fakeQuery(),
+    workspaceRegistry: workspaces.registry,
+    cwd: '/tmp/project',
+  })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+  })
+  const settle = async (): Promise<void> => {
+    for (let step = 0; step < 4; step += 1) await tick()
+  }
+  const screen = (): string => stripTerminalSequences(tui.getScreenLines().join('\n'))
+
+  await app.start()
+  await startLive(terminal, registry)
+  tui.renderNow(true)
+  assert.match(screen(), /Could not add this session to its workspace: workspace write failed/u)
   await settle()
   await app.quit(0)
 })
@@ -2242,8 +2306,10 @@ test('workspace sessions archive, pin and open, and new sessions use the workspa
   terminal.input('/bg')
   terminal.input('\r')
   await settle()
-  // The live boot session is the current row; move up to the second recorded session.
-  terminal.input('\u001b[A')
+  // The attached boot session is first; move down to the second recorded session.
+  terminal.input('\u001b[B')
+  await settle()
+  terminal.input('\u001b[B')
   await settle()
   terminal.input('\u0010')
   await settle()
@@ -2267,7 +2333,9 @@ test('workspace sessions archive, pin and open, and new sessions use the workspa
   await settle()
   tui.renderNow(true)
   assert.match(screen(), /\[archived\]/u)
-  terminal.input('\u001b[A')
+  terminal.input('\u001b[B')
+  await settle()
+  terminal.input('\u001b[B')
   await settle()
   terminal.input('\u0004')
   await settle()
@@ -2298,6 +2366,7 @@ test('workspace sessions archive, pin and open, and new sessions use the workspa
   terminal.input('\r')
   await settle()
   assert.equal(registry.metas.at(-1)?.cwd, '/tmp/other')
+  assert.equal(workspaces.state.attached.at(-1), String(registry.agent?.id))
 
   // Reopening the workspace lands on the new session's workspace and row.
   terminal.input('/bg')

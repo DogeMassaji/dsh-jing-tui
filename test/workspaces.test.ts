@@ -48,7 +48,15 @@ function entity(
   title: string,
   sessionIds: readonly string[],
 ): WorkspaceEntityLike {
-  return { id, path, title, sessionIds, setTitle: async () => {} }
+  return {
+    id,
+    path,
+    title,
+    sessionIds,
+    setTitle: async () => {},
+    attachSession: async () => {},
+    detachSession: async () => {},
+  }
 }
 
 function registry(

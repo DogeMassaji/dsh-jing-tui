@@ -6,7 +6,12 @@ import test from 'node:test'
 import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
 import { DefaultsStore } from '../src/dsh/defaults.js'
 import { DshRuntime, type AgentRegistryLike, type RuntimeServices } from '../src/dsh/runtime.js'
-import type { AgentPresetsLike, PermissionPresetsLike } from '../src/dsh/services.js'
+import type {
+  AgentPresetsLike,
+  PermissionPresetsLike,
+  WorkspaceEntityLike,
+  WorkspaceRegistryLike,
+} from '../src/dsh/services.js'
 import { FakeTerminal } from './fake-terminal.js'
 
 function fakeAgent(
@@ -61,6 +66,45 @@ class FakeRegistry implements AgentRegistryLike {
     if (this.failDispose !== undefined) throw this.failDispose
     this.disposed += 1
   }
+}
+
+
+function fakeWorkspace(path = '/tmp/project'): {
+  registry: WorkspaceRegistryLike
+  entity: WorkspaceEntityLike & { sessionIds: string[] }
+  attached: string[]
+  detached: string[]
+} {
+  const attached: string[] = []
+  const detached: string[] = []
+  const entity = {
+    id: 'w1',
+    path,
+    title: 'project',
+    sessionIds: [] as string[],
+    async setTitle() {},
+    async attachSession(sessionId: string) {
+      attached.push(sessionId)
+      if (!entity.sessionIds.includes(sessionId)) entity.sessionIds = [sessionId, ...entity.sessionIds]
+    },
+    async detachSession(sessionId: string) {
+      detached.push(sessionId)
+      entity.sessionIds = entity.sessionIds.filter((value) => value !== sessionId)
+    },
+  }
+  const registry: WorkspaceRegistryLike = {
+    list: () => [entity],
+    create: async () => entity,
+    delete: async () => true,
+    resolveByPath: async (candidate) => (candidate === path ? entity : undefined),
+    archiveSession: async () => {},
+    unarchiveSession: async () => {},
+    archivedSessionIds: [],
+    pinSession: async () => {},
+    unpinSession: async () => {},
+    pinnedSessionIds: [],
+  }
+  return { registry, entity, attached, detached }
 }
 
 test('creates a session with cwd and the default model', async () => {
@@ -527,6 +571,90 @@ test('a failed permission pin leaves a one-shot warning instead of silence', asy
   assert.equal(runtime.takePermissionWarning(), 'preset unavailable')
   assert.equal(runtime.takePermissionWarning(), undefined)
   await runtime.dispose()
+})
+
+test('a created session is attached to the workspace at its cwd', async () => {
+  const agents = new FakeRegistry()
+  const workspaces = fakeWorkspace()
+  const runtime = new DshRuntime({
+    agents,
+    workspaceRegistry: workspaces.registry,
+    cwd: '/tmp/project',
+  })
+  const session = await runtime.open()
+  assert.deepEqual(workspaces.attached, [String(session.agent.id)])
+  assert.deepEqual(workspaces.entity.sessionIds, [String(session.agent.id)])
+  await runtime.dispose()
+  assert.deepEqual(workspaces.detached, [])
+})
+
+test('a resumed session is never attached as a new workspace member', async () => {
+  const agents = new FakeRegistry()
+  const workspaces = fakeWorkspace()
+  const runtime = new DshRuntime({
+    agents,
+    workspaceRegistry: workspaces.registry,
+    cwd: '/tmp/project',
+  })
+  await runtime.open('saved-session')
+  assert.deepEqual(workspaces.attached, [])
+})
+
+test('an attach failure keeps the created session usable and reports a warning', async () => {
+  const agents = new FakeRegistry()
+  const workspaces = fakeWorkspace()
+  const entity = workspaces.entity as unknown as { attachSession: (id: string) => Promise<void> }
+  entity.attachSession = async () => { throw new Error('workspace write failed') }
+  const runtime = new DshRuntime({
+    agents,
+    workspaceRegistry: workspaces.registry,
+    cwd: '/tmp/project',
+  })
+  const prepared = await runtime.prepare()
+  assert.equal(prepared.attachWarning, 'workspace write failed')
+  assert.equal(agents.created.length, 1)
+  await runtime.commit(prepared)
+})
+
+test('a late workspace service still receives the pending created session', async () => {
+  const agents = new FakeRegistry()
+  const workspaces = fakeWorkspace()
+  let registry: WorkspaceRegistryLike | undefined
+  const runtime = new DshRuntime({
+    agents,
+    get workspaceRegistry() { return registry },
+    cwd: '/tmp/project',
+  })
+  const session = await runtime.open()
+  assert.deepEqual(workspaces.attached, [])
+  registry = workspaces.registry
+  assert.equal(await runtime.flushPendingAttachments(), undefined)
+  assert.deepEqual(workspaces.attached, [String(session.agent.id)])
+})
+
+test('a reclaimed unused session is detached from its workspace', async () => {
+  const agents = new FakeRegistry()
+  const workspaces = fakeWorkspace()
+  const runtime = new DshRuntime(
+    { agents, workspaceRegistry: workspaces.registry, cwd: '/tmp/project' },
+    { reclaim: async () => ({ status: 'removed' }) },
+  )
+  const session = await runtime.open()
+  await runtime.closeCurrent()
+  assert.deepEqual(workspaces.attached, [String(session.agent.id)])
+  assert.deepEqual(workspaces.detached, [String(session.agent.id)])
+})
+
+test('a kept session keeps its workspace membership', async () => {
+  const agents = new FakeRegistry()
+  const workspaces = fakeWorkspace()
+  const runtime = new DshRuntime(
+    { agents, workspaceRegistry: workspaces.registry, cwd: '/tmp/project' },
+    { reclaim: async () => ({ status: 'kept' }) },
+  )
+  await runtime.open()
+  await runtime.closeCurrent()
+  assert.deepEqual(workspaces.detached, [])
 })
 
 test('reclaims only sessions this process created, after their handle is disposed', async () => {

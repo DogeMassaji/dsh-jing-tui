@@ -15,6 +15,7 @@ import type {
   SessionProjectionCacheLike,
   SessionTitleLike,
   SubagentsLike,
+  WorkspaceEntityLike,
   WorkspaceFilesLike,
   WorkspaceRegistryLike,
 } from './services.js'
@@ -92,6 +93,8 @@ export interface PreparedSession extends RuntimeSession {
    * back instead of disposing a session that is still doing background work.
    */
   parked?: boolean
+  /** Workspace membership failed; the session is still usable. */
+  attachWarning?: string
 }
 
 /** Commit options: park the previous owned handle instead of disposing it. */
@@ -131,6 +134,10 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
+function sessionCwd(agent: Agent): string | undefined {
+  return (agent.session as { header?: { cwd?: string } }).header?.cwd
+}
+
 /**
  * Owns the live AgentHandle and the optional DSH services used by the TUI.
  * A handle returned by create/resume is owned; a live agent obtained with
@@ -152,6 +159,10 @@ export class DshRuntime {
   private readonly reclaim: SessionReclaim | undefined
   /** Session ids this process created; only these may be reclaimed. */
   private readonly created = new Set<string>()
+  /** Sessions this process attached to a workspace, for detach on reclaim. */
+  private readonly attached = new Map<string, WorkspaceEntityLike>()
+  /** Created sessions waiting for a late workspace registry. */
+  private readonly pendingAttach = new Map<string, string>()
   private presetWarning: RuntimePresetWarning | undefined
   private permissionWarning: string | undefined
 
@@ -282,9 +293,19 @@ export class DshRuntime {
       ...(this.agentOptions() === undefined ? {} : { agentOptions: this.agentOptions() }),
       ...(setup === undefined ? {} : { setup }),
     })
-    this.created.add(String(handle.agent.id))
+    const createdId = String(handle.agent.id)
+    this.created.add(createdId)
+    const attachWarning = await this.attachCreatedSession(
+      createdId,
+      sessionCwd(handle.agent) ?? overrides.cwd ?? this.cwd,
+    )
     this.applyPermission(handle.agent, overrides.permission ?? this.defaults?.permission())
-    return { agent: handle.agent, owned: true, handle }
+    return {
+      agent: handle.agent,
+      owned: true,
+      handle,
+      ...(attachWarning === undefined ? {} : { attachWarning }),
+    }
   }
 
   /**
@@ -487,6 +508,69 @@ export class DshRuntime {
   }
 
   /**
+   * Account a session created by this runtime in the workspace registered at
+   * its cwd. An unregistered cwd or absent service is not a failure; a present
+   * registry that rejects the attach yields a warning the UI can show without
+   * losing the live session. A late registry keeps the request pending.
+   */
+  private async attachCreatedSession(sessionId: string, cwd: string): Promise<string | undefined> {
+    const registry = this.workspaceRegistry
+    if (registry === undefined) {
+      this.pendingAttach.set(sessionId, cwd)
+      return undefined
+    }
+    try {
+      const workspace = await registry.resolveByPath(cwd)
+      if (workspace === undefined) return undefined
+      await workspace.attachSession(sessionId)
+      this.attached.set(sessionId, workspace)
+      return undefined
+    } catch (error) {
+      return errorMessage(error)
+    }
+  }
+
+  /**
+   * Retry attachments that were queued before the workspace service arrived.
+   * Returns the last failure so the caller can surface it once.
+   */
+  async flushPendingAttachments(): Promise<string | undefined> {
+    const registry = this.workspaceRegistry
+    if (registry === undefined || this.pendingAttach.size === 0) return undefined
+    let warning: string | undefined
+    for (const [sessionId, cwd] of [...this.pendingAttach]) {
+      if (!this.created.has(sessionId)) {
+        this.pendingAttach.delete(sessionId)
+        continue
+      }
+      this.pendingAttach.delete(sessionId)
+      try {
+        const workspace = await registry.resolveByPath(cwd)
+        if (workspace === undefined) continue
+        await workspace.attachSession(sessionId)
+        this.attached.set(sessionId, workspace)
+      } catch (error) {
+        warning ??= errorMessage(error)
+      }
+    }
+    return warning
+  }
+
+  /** Remove one attached session from its workspace; a failure only leaves a diagnostic. */
+  private async detachAttached(sessionId: string): Promise<void> {
+    const workspace = this.attached.get(sessionId)
+    this.attached.delete(sessionId)
+    if (workspace === undefined) return
+    try {
+      await workspace.detachSession(sessionId)
+    } catch (error) {
+      console.warn(
+        `[dsh-jing-tui] could not detach reclaimed session ${sessionId}: ${errorMessage(error)}`,
+      )
+    }
+  }
+
+  /**
    * Reclaim a session this process created once its write handle is gone.
    * The handle must be disposed first: the reclaim scan probes the writer lock.
    * A failure is logged and never fails the caller.
@@ -495,16 +579,29 @@ export class DshRuntime {
     // One attempt per created session: a failed attempt is reported and left
     // to `npm run prune` rather than retried on every later teardown.
     if (!this.created.delete(sessionId)) return
+    this.pendingAttach.delete(sessionId)
     const reclaim = this.reclaim
-    if (reclaim === undefined) return
+    if (reclaim === undefined) {
+      // The log stays on disk, so its workspace accounting stays too.
+      this.attached.delete(sessionId)
+      return
+    }
     try {
       const result = await reclaim(sessionId)
+      if (result.status === 'removed') {
+        await this.detachAttached(sessionId)
+        return
+      }
+      // Kept or failed: the session still exists, so the membership is valid.
+      this.attached.delete(sessionId)
       if (result.status === 'failed') {
         console.warn(
           `[dsh-jing-tui] could not reclaim unused session ${sessionId}: ${result.reason ?? 'failed'}`,
         )
       }
     } catch (error) {
+      // The log may remain; keep the accounting rather than risk a missing row.
+      this.attached.delete(sessionId)
       console.warn(
         `[dsh-jing-tui] could not reclaim unused session ${sessionId}: ${errorMessage(error)}`,
       )

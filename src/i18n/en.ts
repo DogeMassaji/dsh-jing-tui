@@ -277,6 +277,7 @@ export const en = {
   'modal.confirm.cancel': 'Cancel',
   'modal.confirm.ok': 'Confirm',
   'notice.workspace.renamed': 'Workspace renamed to “{title}”.',
+  'notice.workspace.attachFailed': 'Could not add this session to its workspace: {reason}',
   'notice.workspace.created': 'Workspace added: {path}',
   'notice.workspace.exists': 'Workspace already registered: {title}',
   'notice.workspace.deleted': 'Workspace registration removed: {title}',

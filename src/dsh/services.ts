@@ -232,6 +232,10 @@ export interface WorkspaceEntityLike {
   readonly title: string
   readonly sessionIds: readonly string[]
   setTitle(title: string): Promise<void>
+  /** Account a session created by this client in the workspace. */
+  attachSession(sessionId: string): Promise<void>
+  /** Remove a session from the workspace account without deleting its log. */
+  detachSession(sessionId: string): Promise<void>
 }
 
 /**

@@ -513,6 +513,13 @@ export class App {
       this.gitBranch = readGitBranch(this.currentCwd)
       this.fileCompletion.setScope({ sessionId: created.sessionId, workspaceRoot: this.currentCwd })
       this.sessionBrowser?.setCwd(this.currentCwd)
+      if (prepared.attachWarning !== undefined) {
+        this.pushNotice('warn', 'notice.workspace.attachFailed', { reason: prepared.attachWarning })
+      }
+      const pendingAttachWarning = await this.options.runtime.flushPendingAttachments()
+      if (pendingAttachWarning !== undefined) {
+        this.pushNotice('warn', 'notice.workspace.attachFailed', { reason: pendingAttachWarning })
+      }
       const presetWarning = this.options.runtime.takePresetWarning()
       if (presetWarning !== undefined) this.pushNotice('warn', presetWarning.key, presetWarning.params)
       const permissionWarning = this.options.runtime.takePermissionWarning()
@@ -1423,8 +1430,14 @@ export class App {
       home: process.env.HOME,
       maxVisible: () => this.dockWindowSize(),
       maxRows: () => this.modalMaxRows(),
-      load: (next, signal) =>
-        loadBackgroundData({
+      load: async (next, signal) => {
+        // A workspace service that arrives after the session was created must
+        // still get the chance to account for it before the board is read.
+        const pendingAttachWarning = await runtime.flushPendingAttachments()
+        if (pendingAttachWarning !== undefined) {
+          this.pushNotice('warn', 'notice.workspace.attachFailed', { reason: pendingAttachWarning })
+        }
+        return loadBackgroundData({
           tab: next,
           ...(signal === undefined ? {} : { signal }),
           ...(runtime.sessionQuery === undefined ? {} : { query: runtime.sessionQuery }),
@@ -1441,7 +1454,8 @@ export class App {
             : { workspaceRegistry: runtime.workspaceRegistry }),
           currentCwd: this.currentCwd,
           ...(adapter === undefined ? {} : { currentSessionId: adapter.sessionId }),
-        }),
+        })
+      },
       now: this.clock,
       notify: (messageKey) => this.pushNotice('warn', messageKey),
       actions: this.backgroundActions(),

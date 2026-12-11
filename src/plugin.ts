@@ -274,6 +274,22 @@ class Lifecycle {
       },
     })
     this.app = app
+    // The workspace registry is a soft service; a boot session can be created
+    // before it finishes storage init. When it arrives, account for whatever
+    // this runtime queued in the meantime.
+    this.ctx.inject(['workspaceRegistry'], () => {
+      if (this.disposed) return
+      void runtime
+        .flushPendingAttachments()
+        .then((warning) => {
+          if (warning !== undefined) {
+            console.warn(
+              `[dsh-jing-tui] could not attach a pending session to its workspace: ${warning}`,
+            )
+          }
+        })
+        .catch(() => {})
+    })
     await startAppWithGate({
       app,
       ctx: this.ctx,
