@@ -126,21 +126,19 @@ function screen(modal: BackgroundModal, width = 120): string {
   return stripTerminalSequences(modal.render(width).join('\n'))
 }
 
-test('workspace renders two panes and hides archived sessions by default', async () => {
+test('workspace renders one collapsible tree and hides archived sessions by default', async () => {
   const h = harness()
   await tick()
   const raw = h.modal.render(120).join('\n')
-  assert.ok(raw.includes(theme.selected(' workspace ')), 'the initial tab is highlighted')
   const text = screen(h.modal)
-  assert.match(text, /workspace\s+tasks\s+subagents/u)
-  assert.match(text, /workspaces 2/u)
-  assert.match(text, /sessions · project · \/home\/me\/project/u)
-  assert.match(text, /project\s+·\s+2/u)
-  assert.match(text, /other\s+·\s+1/u)
-  assert.match(text, /Fix login page/u)
+  assert.ok(raw.includes(theme.selected(' workspace ')), 'the initial tab is highlighted')
+  assert.doesNotMatch(text, /│/u, 'the two-pane separator is gone')
+  assert.match(text, /▾ workspace\s+● project/u)
+  assert.match(text, /▸ workspace\s+other/u)
+  assert.match(text, /❯\s+session\s+★ Fix login page/u)
   assert.match(text, /\[current\]/u)
   assert.doesNotMatch(text, /Old notes/u, 'archived rows stay hidden until asked for')
-  assert.match(text, /Tab switch · ←\/→ pane/u)
+  assert.match(text, /Tab switch · ↑\/↓ move · → expand/u)
   assert.deepEqual(h.calls, ['workspace'])
 })
 
@@ -167,88 +165,177 @@ test('Tab and Shift+Tab cycle the tabs and reload each one', async () => {
   assert.deepEqual(h.calls, ['workspace', 'tasks', 'subagents', 'workspace', 'subagents'])
 })
 
-test('the left pane drives the right pane and Enter opens a session', async () => {
+test('the current workspace opens expanded with its current session selected', async () => {
+  const old = Array.from({ length: 12 }, (_, index) => ({
+    id: `old${index}`,
+    title: `old ${index}`,
+    createdAt: index + 1,
+    current: false,
+    archived: false,
+    pinned: false,
+  }))
+  const h = harness({
+    maxRows: () => 24,
+    maxVisible: 10,
+    data: {
+      workspace: {
+        kind: 'workspace',
+        board: {
+          workspaces: [
+            { id: 'w1', path: '/a', title: 'first', sessionCount: 3, current: false, synthetic: false },
+            { id: 'w2', path: '/b', title: 'CURRENT', sessionCount: 13, current: true, synthetic: false },
+          ],
+          sessions: new Map([
+            ['id:w1', [{
+              id: 's1', title: 'old work', createdAt: 1, current: false, archived: false, pinned: false,
+            }]],
+            ['id:w2', [...old, {
+              id: 's-new', title: 'NEW SESSION', createdAt: 99, current: true, archived: false, pinned: false,
+            }]],
+          ]),
+          managed: true,
+        },
+      },
+    },
+  })
+  await tick()
+  const text = screen(h.modal)
+  assert.match(text, /❯\s+session\s+NEW SESSION\s+·.*\[current\]/u)
+  assert.match(text, /\(15\/15\)/u, 'the pager keeps the current row inside the window')
+})
+
+test('only the current workspace starts expanded', async () => {
+  const h = harness({
+    data: {
+      workspace: {
+        kind: 'workspace',
+        board: {
+          workspaces: [
+            { id: 'w1', path: '/a', title: 'first', sessionCount: 1, current: false, synthetic: false },
+            { id: 'w2', path: '/b', title: 'CURRENT', sessionCount: 1, current: true, synthetic: false },
+          ],
+          sessions: new Map([
+            ['id:w1', [{
+              id: 's1', title: 'first session', createdAt: 1, current: false, archived: false, pinned: false,
+            }]],
+            ['id:w2', [{
+              id: 's2', title: 'NEW SESSION', createdAt: 2, current: true, archived: false, pinned: false,
+            }]],
+          ]),
+          managed: true,
+        },
+      },
+    },
+  })
+  await tick()
+  const text = screen(h.modal)
+  assert.match(text, /▸ workspace\s+first/u)
+  assert.match(text, /▾ workspace\s+● CURRENT/u)
+  assert.match(text, /❯\s+session\s+NEW SESSION/u)
+  assert.doesNotMatch(text, /first session/u)
+})
+
+test('right expands and enters the first session, left collapses and returns to the parent', async () => {
   const h = harness()
   await tick()
 
-  // Feed the left pane: the right pane follows the selected workspace.
-  h.modal.handleInput('\u001b[B')
-  await tick()
-  assert.match(screen(h.modal), /Other work/u)
-  assert.doesNotMatch(screen(h.modal), /Write docs/u)
-  assert.match(screen(h.modal), /sessions · other · \/srv\/other/u)
+  // Start on the current session; left returns to the parent row.
+  h.modal.handleInput('\u001b[D')
+  assert.match(screen(h.modal), /❯ ▾ workspace\s+● project/u)
+  h.modal.handleInput('\r')
+  assert.deepEqual(h.actions, [], 'Enter on a workspace row is inert')
 
-  h.modal.handleInput('\u001b[A')
-  await tick()
-  assert.match(screen(h.modal), /Write docs/u)
-
-  // ←/→ moves focus; moving in the left pane never switches the App session.
+  // Left collapses; right re-expands and then enters the first child.
+  h.modal.handleInput('\u001b[D')
+  assert.match(screen(h.modal), /▸ workspace\s+● project/u)
   h.modal.handleInput('\u001b[C')
-  await tick()
-  assert.deepEqual(h.calls, ['workspace'])
-  assert.deepEqual(h.actions, [])
+  assert.match(screen(h.modal), /▾ workspace\s+● project/u)
+  h.modal.handleInput('\u001b[C')
+  assert.match(screen(h.modal), /❯\s+session\s+★ Fix login page/u)
 
-  // Focus starts on the first session (the current one); Enter is a no-op.
+  // Down to the second session, Enter opens it; the current row is a no-op.
+  h.modal.handleInput('\u001b[B')
   h.modal.handleInput('\r')
   await tick()
-  assert.deepEqual(h.actions, [])
-
-  h.modal.handleInput('\u001b[B')
+  assert.deepEqual(h.actions, ['openSession:s2'])
+  h.modal.handleInput('\u001b[A')
   h.modal.handleInput('\r')
   await tick()
   assert.deepEqual(h.actions, ['openSession:s2'])
 })
 
-test('switching panes clears the pane filter', async () => {
+test('search covers workspace and session names and restores the fold state', async () => {
   const h = harness()
   await tick()
-  h.modal.handleInput('proj')
-  assert.match(screen(h.modal), /project\s+·\s+2/u)
-  assert.doesNotMatch(screen(h.modal), /other\s+·\s+1/u)
 
-  h.modal.handleInput('\u001b[C')
-  await tick()
-  const text = screen(h.modal)
-  assert.match(text, /Fix login page/u)
-  assert.match(text, /Write docs/u)
-  assert.match(text, /other\s+·\s+1/u, 'the left filter is cleared')
+  // Session hit: the parent header plus only the matching session.
+  h.modal.handleInput('docs')
+  let text = screen(h.modal)
+  assert.match(text, /workspace\s+● project/u)
+  assert.match(text, /session\s+Write docs/u)
+  assert.doesNotMatch(text, /Fix login page/u)
+  assert.doesNotMatch(text, /Old notes/u)
+
+  // Workspace hit: only the workspace row, no sessions.
+  for (let step = 0; step < 4; step += 1) h.modal.handleInput('\u007f')
+  h.modal.handleInput('other')
+  text = screen(h.modal)
+  assert.match(text, /workspace\s+other/u)
+  assert.doesNotMatch(text, /Other work/u)
+
+  // Clearing restores the expanded current workspace and the pre-search cursor.
+  for (let step = 0; step < 5; step += 1) h.modal.handleInput('\u007f')
+  text = screen(h.modal)
+  assert.match(text, /▾ workspace\s+● project/u)
+  assert.match(text, /❯\s+session\s+★ Fix login page/u)
+
+  // Session ids and case-insensitive titles are both searchable.
+  h.modal.handleInput('S2')
+  text = screen(h.modal)
+  assert.match(text, /session\s+Write docs/u)
+  assert.doesNotMatch(text, /Fix login page/u)
+  h.modal.handleInput('\u007f')
+  h.modal.handleInput('\u007f')
+  assert.match(screen(h.modal), /Fix login page/u)
 })
 
-test('workspace actions dispatch to the App', async () => {
+test('workspace actions dispatch from the row under the cursor', async () => {
   const h = harness()
   await tick()
 
+  // Session row: rename the current session.
   h.modal.handleInput('\u0012') // ctrl+r
   await tick()
-  assert.deepEqual(h.actions, ['renameWorkspace:project'])
+  assert.deepEqual(h.actions, ['renameSession:s1'])
 
-  h.modal.handleInput('\u001bn') // alt+n
+  // Parent workspace row: rename, create workspace and new session.
+  h.modal.handleInput('\u001b[D')
+  h.modal.handleInput('\u0012')
   await tick()
-  assert.deepEqual(h.actions, ['renameWorkspace:project', 'createWorkspace'])
-
-  h.modal.handleInput('\u000e') // ctrl+n
+  h.modal.handleInput('\u001bn')
   await tick()
-  assert.deepEqual(h.actions.slice(0, 3), [
+  h.modal.handleInput('\u000e')
+  await tick()
+  assert.deepEqual(h.actions.slice(-3), [
     'renameWorkspace:project',
     'createWorkspace',
     'newSession:/home/me/project',
   ])
-
-  h.modal.handleInput('\u001bw') // alt+w
+  h.modal.handleInput('\u001bw')
   await tick()
   assert.equal(h.actions.at(-1), 'deleteWorkspace:project')
+  h.modal.handleInput('\r')
+  assert.equal(h.actions.at(-1), 'deleteWorkspace:project', 'Enter on a workspace row stays inert')
 
-  // Session pane: pin, archive and open.
+  // Session rows: pin, archive and open the second session.
   h.modal.handleInput('\u001b[C')
   h.modal.handleInput('\u001b[B')
   h.modal.handleInput('\u0010') // ctrl+p
   await tick()
   assert.equal(h.actions.at(-1), 'togglePin:s2')
-
   h.modal.handleInput('\u0004') // ctrl+d
   await tick()
   assert.equal(h.actions.at(-1), 'archiveSession:s2')
-
   h.modal.handleInput('\r')
   await tick()
   assert.equal(h.actions.at(-1), 'openSession:s2')
@@ -304,17 +391,18 @@ test('workspace headers and rows sanitize registry text and show the path', asyn
   assert.match(text, /~\/project/u)
 })
 
-test('the non-focused pane keeps its pointer without the highlight', async () => {
+test('unselected rows keep the tree prefix muted without the pointer or highlight', async () => {
   const h = harness()
   await tick()
-  const text = screen(h.modal)
-  const sessionLine = text.split('\n').find((line) => line.includes('Fix login page'))
-  assert.ok(sessionLine !== undefined)
-  assert.match(sessionLine, /❯ ★ Fix login page/u)
-  assert.ok(!sessionLine.includes(theme.selected('❯')))
+  const raw = h.modal.render(120).find((line) =>
+    stripTerminalSequences(line).includes('other  ·  1'),
+  )
+  assert.ok(raw !== undefined)
+  assert.ok(raw.includes(theme.muted('  ▸ workspace')), 'unselected workspace label is muted')
+  assert.ok(!raw.includes(theme.selected('❯')), 'unselected row is not highlighted')
 })
 
-test('a degraded board renders one read-only column and Enter is inert', async () => {
+test('a degraded board renders a read-only tree without session rows', async () => {
   const h = harness({
     data: {
       workspace: {
@@ -336,6 +424,7 @@ test('a degraded board renders one read-only column and Enter is inert', async (
   assert.doesNotMatch(text, /│/u)
   assert.match(text, /Read-only/u)
   assert.match(text, /a\s+·\s+1/u)
+  assert.doesNotMatch(text, /session\s+One/u, 'a degraded board has no session children')
   h.modal.handleInput('\u001b[C')
   h.modal.handleInput('\r')
   await tick()
@@ -343,19 +432,19 @@ test('a degraded board renders one read-only column and Enter is inert', async (
   assert.deepEqual(h.calls, ['workspace'])
 })
 
-test('below 50 columns only the focused pane is rendered', async () => {
+test('narrow widths keep the single tree bounded', async () => {
   const h = harness()
   await tick()
-  h.modal.handleInput('\u001b[C')
-  await tick()
-  const text = screen(h.modal, 40)
-  assert.doesNotMatch(text, /│/u)
-  assert.match(text, /Fix login page/u)
-  for (const line of h.modal.render(40)) {
-    assert.ok(
-      visibleWidth(stripTerminalSequences(line)) <= 40,
-      `line exceeds 40: ${stripTerminalSequences(line)}`,
-    )
+  for (const width of [40, 80]) {
+    const text = screen(h.modal, width)
+    assert.doesNotMatch(text, /│/u)
+    assert.match(text, /Fix login page/u)
+    for (const line of h.modal.render(width)) {
+      assert.ok(
+        visibleWidth(stripTerminalSequences(line)) <= width,
+        `line exceeds ${width}: ${stripTerminalSequences(line)}`,
+      )
+    }
   }
 })
 
@@ -478,10 +567,18 @@ test('the list scrolls, pages and renders the pager within the row budget', asyn
   assert.match(screen(many.modal), /\(9\/20\)/u)
 })
 
-test('the workspace panes fit 80/120 columns and the row budget', async () => {
+test('the workspace tree fits the row budget and keeps the current row visible', async () => {
   const long = 'x'.repeat(200)
+  const sessions = Array.from({ length: 13 }, (_, index) => ({
+    id: `s${index}`,
+    title: index === 12 ? 'NEW SESSION' : long,
+    createdAt: index + 1,
+    current: index === 12,
+    archived: false,
+    pinned: index === 11,
+  }))
   const h = harness({
-    maxRows: () => 12,
+    maxRows: () => 10,
     maxVisible: 3,
     data: {
       workspace: {
@@ -497,9 +594,7 @@ test('the workspace panes fit 80/120 columns and the row budget', async () => {
               synthetic: false,
             },
           ],
-          sessions: new Map([
-            ['id:w1', [{ id: 's1', title: long, createdAt: 1, current: true, archived: false, pinned: true }]],
-          ]),
+          sessions: new Map([['id:w1', sessions]]),
           managed: true,
         },
       },
@@ -508,7 +603,8 @@ test('the workspace panes fit 80/120 columns and the row budget', async () => {
   await tick()
   for (const width of [80, 120]) {
     const lines = h.modal.render(width)
-    assert.ok(lines.length <= 12, `modal fits the budget at ${width}: ${lines.length}`)
+    assert.ok(lines.length <= 10, `modal fits the budget at ${width}: ${lines.length}`)
+    assert.match(screen(h.modal, width), /❯\s+session\s+NEW SESSION/u)
     for (const line of lines) {
       assert.ok(
         visibleWidth(stripTerminalSequences(line)) <= width,
