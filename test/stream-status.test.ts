@@ -16,7 +16,7 @@ import {
   setModel,
   snapshotStatus,
 } from '../src/dsh/status-projector.js'
-import { assistantMessage, event, resetFixtureSeq, turnEnd, turnStart } from './fixtures/events.js'
+import { assistantMessage, compactionEnd, compactionStart, event, resetFixtureSeq, turnEnd, turnStart } from './fixtures/events.js'
 
 function start(revision = 1): AssistantStreamFrame {
   return { type: 'start', attemptId: 'a1', revision, turn: 1, step: 1 }
@@ -131,4 +131,62 @@ test('a pending model selection survives the current turn and clears on the matc
   state = applyStatusEvent(state, event('request/header', { header: { config: { model: 'm2' } } }))
   assert.equal(state.modelPending, undefined)
   assert.equal(snapshotStatus(state, 2_000).model, 'm2')
+})
+
+test('compaction start and end toggle the compacting snapshot field', () => {
+  let state = createStatusState()
+  state = applyStatusEvent(state, compactionStart('c1'))
+  assert.equal(snapshotStatus(state, 1_000).compacting, true)
+
+  state = applyStatusEvent(state, compactionEnd('c1'))
+  assert.equal(snapshotStatus(state, 1_000).compacting, undefined)
+
+  // A failed attempt still releases the durable lock, so the row clears too.
+  state = applyStatusEvent(state, compactionStart('c2'))
+  state = applyStatusEvent(state, compactionEnd('c2', 'summary failed'))
+  assert.equal(state.compacting, undefined)
+})
+
+test('every non-completed turn end marks the turn interrupted', () => {
+  for (const kind of ['aborted', 'interrupted', 'error'] as const) {
+    let state = applyStatusEvent(createStatusState(), turnStart(1_000))
+    state = applyStatusEvent(state, turnEnd(kind, 2_000))
+    assert.equal(state.interrupted, true, `${kind} marks interrupted`)
+    assert.equal(snapshotStatus(state, 2_000).interrupted, true)
+  }
+
+  // Plugin-extended and other unusual reasons are abnormal too.
+  let blocked = applyStatusEvent(createStatusState(), turnStart(1_000))
+  blocked = applyStatusEvent(blocked, event('turn/end', { turn: 1, reason: { kind: 'blocked' } }, { time: 2_000 }))
+  assert.equal(blocked.interrupted, true)
+
+  for (const kind of ['completed', 'forked'] as const) {
+    let state = applyStatusEvent(createStatusState(), turnStart(1_000))
+    state = applyStatusEvent(state, event('turn/end', { turn: 1, reason: { kind } }, { time: 2_000 }))
+    assert.equal(state.interrupted, undefined, `${kind} leaves no interrupted marker`)
+  }
+})
+
+test('a new turn clears interrupted without clearing an open compaction', () => {
+  let state = applyStatusEvent(createStatusState(), turnStart(1_000))
+  state = applyStatusEvent(state, turnEnd('aborted', 2_000))
+  state = applyStatusEvent(state, compactionStart('c1'))
+  assert.equal(snapshotStatus(state, 2_000).interrupted, true)
+
+  state = applyStatusEvent(state, turnStart(3_000))
+  const snapshot = snapshotStatus(state, 3_000)
+  assert.equal(snapshot.interrupted, undefined)
+  assert.equal(snapshot.compacting, true)
+})
+
+test('replaying a session history restores the interrupted marker', () => {
+  resetFixtureSeq()
+  let state = createStatusState()
+  for (const historical of [turnStart(1_000), turnEnd('aborted', 2_000)]) {
+    state = applyStatusEvent(state, historical)
+  }
+  assert.equal(snapshotStatus(state, 3_000).interrupted, true, 'reopen keeps the last abnormal outcome')
+
+  state = applyStatusEvent(state, turnStart(4_000))
+  assert.equal(snapshotStatus(state, 4_000).interrupted, undefined)
 })

@@ -14,6 +14,10 @@ export interface StatusState {
   modelPending?: boolean
   /** Exact model the pending selection expects to see in the next request header. */
   pendingModel?: string
+  /** A compaction is open (`compaction/start` seen, `compaction/end` not yet). */
+  compacting?: boolean
+  /** The last turn ended without `completed`: aborted, error, blocked, max-tokens, … */
+  interrupted?: boolean
 }
 
 export interface StatusSnapshot {
@@ -24,6 +28,8 @@ export interface StatusSnapshot {
   contextWindow?: number
   model?: string
   modelPending?: boolean
+  compacting?: boolean
+  interrupted?: boolean
 }
 
 export function createStatusState(): StatusState {
@@ -39,6 +45,7 @@ export function applyStatusEvent(state: StatusState, event: SessionEvent): Statu
         turnStartedAt: event.time,
         modelPending: undefined,
         pendingModel: undefined,
+        interrupted: undefined,
       }
 
     case 'turn/end':
@@ -46,6 +53,10 @@ export function applyStatusEvent(state: StatusState, event: SessionEvent): Statu
         ...state,
         phase: 'idle',
         turnStartedAt: undefined,
+        interrupted:
+          event.data.reason.kind === 'completed' || event.data.reason.kind === 'forked'
+            ? undefined
+            : true,
         lastDurationMs:
           state.turnStartedAt === undefined ? state.lastDurationMs : Math.max(0, event.time - state.turnStartedAt),
       }
@@ -65,8 +76,14 @@ export function applyStatusEvent(state: StatusState, event: SessionEvent): Statu
       return pending ? { ...next, modelPending: undefined, pendingModel: undefined } : next
     }
 
-    default:
+    default: {
+      // Compaction events are declared by `dsh-compaction`, which this package
+      // does not depend on; narrow the payload-free lifecycle events locally.
+      const type = event.type as string
+      if (type === 'compaction/start') return { ...state, compacting: true }
+      if (type === 'compaction/end') return { ...state, compacting: undefined }
       return state
+    }
   }
 }
 
@@ -131,5 +148,7 @@ export function snapshotStatus(state: StatusState, now: number): StatusSnapshot 
     ...(state.contextWindow === undefined ? {} : { contextWindow: state.contextWindow }),
     ...(state.model === undefined ? {} : { model: state.model }),
     ...(state.modelPending === true ? { modelPending: true } : {}),
+    ...(state.compacting === true ? { compacting: true } : {}),
+    ...(state.interrupted === true ? { interrupted: true } : {}),
   }
 }
