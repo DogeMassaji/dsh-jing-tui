@@ -4,6 +4,12 @@ import { alignStatusRow } from './status-bar.js'
 import { spinnerFrame } from './tool-card-view.js'
 import type { Theme } from './theme.js'
 
+/** Which row the dock shows: busy with a spinner, settled, or idle hints. */
+export type WorkingIndicator = 'idle' | 'working' | 'compacting' | 'interrupted'
+
+/** Colour of the transient startup notice; `Working…` is always success. */
+export type WorkingNoticeTone = 'warning' | 'success'
+
 /**
  * One-row label above the composer.
  *
@@ -12,11 +18,6 @@ import type { Theme } from './theme.js'
  * abnormally and stays until the next turn starts. The app owns the state and
  * the repaint timer; this component only renders a clock-derived frame.
  */
-export type WorkingIndicator = 'idle' | 'working' | 'compacting' | 'interrupted'
-
-/** Colour of the transient startup notice; `Working…` is always success. */
-export type WorkingNoticeTone = 'warning' | 'success'
-
 export class WorkingLabel implements Component {
   private indicator: WorkingIndicator = 'idle'
   private transient: { text: string; tone: WorkingNoticeTone } | undefined
@@ -29,10 +30,6 @@ export class WorkingLabel implements Component {
 
   setIndicator(indicator: WorkingIndicator): void {
     this.indicator = indicator
-  }
-
-  get currentIndicator(): WorkingIndicator {
-    return this.indicator
   }
 
   /** True while the loading spinner still needs a repaint. */

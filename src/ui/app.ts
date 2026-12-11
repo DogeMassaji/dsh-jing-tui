@@ -70,6 +70,7 @@ import { TextPromptModal } from './text-prompt-modal.js'
 import { workspaceKey, type WorkspaceRow, type WorkspaceSessionRow } from '../dsh/workspaces.js'
 import type { StartupBannerData } from './startup-banner.js'
 import type { Theme } from './theme.js'
+import { SPINNER_FRAME_MS } from './tool-card-view.js'
 import { TranscriptView } from './transcript-view.js'
 import { renderJumpToLatestHint } from './transcript-scroll.js'
 import { WorkingLabel } from './working-label.js'
@@ -1124,7 +1125,7 @@ export class App {
   private syncSpinnerTimer(): void {
     const active = this.transcriptView.needsAnimationTick || this.workingLabel.needsAnimationTick
     if (active && this.spinnerTimer === undefined) {
-      this.spinnerTimer = setInterval(() => this.tui.requestRender(), 80)
+      this.spinnerTimer = setInterval(() => this.tui.requestRender(), SPINNER_FRAME_MS)
       this.spinnerTimer.unref?.()
     } else if (!active && this.spinnerTimer !== undefined) {
       clearInterval(this.spinnerTimer)

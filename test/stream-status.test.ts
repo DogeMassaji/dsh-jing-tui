@@ -169,10 +169,12 @@ test('every non-completed turn end marks the turn interrupted', () => {
     assert.equal(snapshotStatus(state, 2_000).interrupted, true)
   }
 
-  // Plugin-extended and other unusual reasons are abnormal too.
-  let blocked = applyStatusEvent(createStatusState(), turnStart(1_000))
-  blocked = applyStatusEvent(blocked, event('turn/end', { turn: 1, reason: { kind: 'blocked' } }, { time: 2_000 }))
-  assert.equal(blocked.interrupted, true)
+  // First-class unusual reasons and plugin-extended kinds are abnormal too.
+  for (const kind of ['blocked', 'plugin-extended'] as const) {
+    let state = applyStatusEvent(createStatusState(), turnStart(1_000))
+    state = applyStatusEvent(state, event('turn/end', { turn: 1, reason: { kind } }, { time: 2_000 }))
+    assert.equal(state.interrupted, true, `${kind} is not a normal completion`)
+  }
 
   for (const kind of ['completed', 'forked'] as const) {
     let state = applyStatusEvent(createStatusState(), turnStart(1_000))

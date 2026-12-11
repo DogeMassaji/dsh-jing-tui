@@ -14,7 +14,7 @@ import {
   type CachedMarkdown,
 } from './message-view.js'
 import type { ImageBlockRenderer } from './image-render.js'
-import { SPINNER_FRAMES, renderToolCard } from './tool-card-view.js'
+import { SPINNER_FRAME_MS, renderToolCard, spinnerFrame } from './tool-card-view.js'
 import { sanitizeLines } from './sanitize.js'
 import { renderStartupBanner, type StartupBannerData } from './startup-banner.js'
 import { buildStepPlan, type StepPlan } from './step-view.js'
@@ -54,7 +54,6 @@ export interface TranscriptRenderStats {
 }
 
 const DRAFT_SOURCE = 'draft' as const
-const TIME_BUCKET_MS = 80
 const MAX_MARKDOWN_CACHE = 512
 const EMPTY_PLAN: StepPlan = {
   hiddenTools: new Set(),
@@ -314,8 +313,8 @@ export class TranscriptView implements Component {
     const sources = this.sources
 
     const now = this.now()
-    const bucket = Math.floor(now / TIME_BUCKET_MS)
-    const frame = SPINNER_FRAMES[bucket % SPINNER_FRAMES.length] ?? SPINNER_FRAMES[0]
+    const bucket = Math.floor(now / SPINNER_FRAME_MS)
+    const frame = spinnerFrame(now)
     // An empty transcript is still a complete frame: seed it with the banner
     // and return. The append path below only runs once an entry exists, so the
     // banner has exactly one writer per path.

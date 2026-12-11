@@ -6,6 +6,7 @@ import { en } from '../src/i18n/en.js'
 import { createLayout } from '../src/ui/layout.js'
 import { alignStatusRow, StatusBar, truncateHead } from '../src/ui/status-bar.js'
 import { createTheme } from '../src/ui/theme.js'
+import { spinnerFrame } from '../src/ui/tool-card-view.js'
 import { WorkingLabel } from '../src/ui/working-label.js'
 
 const i18n = new I18n(en)
@@ -295,7 +296,10 @@ test('working and compacting rows animate with the thinking cadence', () => {
   let now = 0
   const label = new WorkingLabel(i18n, theme, () => now)
   label.setIndicator('working')
-  assert.match(plain(label.render(80)[0] ?? ''), /^ ⠋ Working…/u)
+  const working = label.render(80)[0] ?? ''
+  assert.match(plain(working), /^ ⠋ Working…/u)
+  assert.ok(working.includes(theme.success('Working…')))
+  assert.ok(working.includes(theme.success(spinnerFrame(now))))
   assert.equal(label.needsAnimationTick, true)
 
   now = 80
@@ -303,10 +307,13 @@ test('working and compacting rows animate with the thinking cadence', () => {
 
   label.setIndicator('compacting')
   now = 160
-  const compacting = plain(label.render(80)[0] ?? '')
+  const compactingLine = label.render(80)[0] ?? ''
+  const compacting = plain(compactingLine)
   assert.match(compacting, /^ ⠹ Compacting context…/u)
   assert.match(compacting, /ctrl\+o tools/u)
   assert.doesNotMatch(compacting, /Working…/u)
+  assert.ok(compactingLine.includes(theme.accent('Compacting context…')))
+  assert.ok(compactingLine.includes(theme.accent(spinnerFrame(now))))
   assert.equal(label.needsAnimationTick, true)
 })
 
@@ -338,7 +345,7 @@ test('transient notices defer to busy rows but not to interrupted', () => {
 })
 
 test('working, compacting and interrupted rows fit 40, 80 and 120 columns', () => {
-  const label = new WorkingLabel(i18n, theme)
+  const label = new WorkingLabel(i18n, theme, () => 0)
   for (const indicator of ['working', 'compacting', 'interrupted'] as const) {
     label.setIndicator(indicator)
     for (const width of [40, 80, 120]) {
@@ -346,4 +353,30 @@ test('working, compacting and interrupted rows fit 40, 80 and 120 columns', () =
       assert.ok(visibleWidth(line) <= width, `${indicator} at ${width} columns`)
     }
   }
+
+  // At 40 columns the label still identifies the state and shortens with the
+  // existing ellipsis rule instead of disappearing behind the hint.
+  label.setIndicator('compacting')
+  const narrowCompacting = plain(label.render(40)[0] ?? '')
+  assert.match(narrowCompacting, /^ ⠋ Compacting/u)
+  assert.match(narrowCompacting, /…/u)
+
+  label.setIndicator('interrupted')
+  const narrowInterrupted = plain(label.render(40)[0] ?? '')
+  assert.match(narrowInterrupted, /^ Interrupted/u)
+  assert.match(narrowInterrupted, /…/u, 'the right hint truncates before the label')
+})
+
+test('idle and transient rows do not request animation frames', () => {
+  const label = new WorkingLabel(i18n, theme)
+  label.setIndicator('idle')
+  assert.equal(label.needsAnimationTick, false)
+
+  label.setTransient('DSH starting…', 'warning')
+  assert.equal(label.needsAnimationTick, false)
+
+  label.setIndicator('interrupted')
+  assert.equal(label.needsAnimationTick, false)
+  label.setTransient('DSH started.', 'success')
+  assert.equal(label.needsAnimationTick, false)
 })

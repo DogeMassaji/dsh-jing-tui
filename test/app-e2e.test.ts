@@ -1310,6 +1310,64 @@ test('working row shows compaction and keeps Interrupted until the next turn', a
   await app.quit(0)
 })
 
+test('working label drives the shared 80 ms repaint timer', async (t) => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const registry = new Registry()
+  const runtime = new DshRuntime({
+    agents: registry,
+    sessionQuery: fakeQuery(),
+    cwd: '/tmp/project',
+  })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+    clock: () => 1_000,
+    startupHintMs: 0,
+  })
+
+  await app.start()
+  const agent = await startLive(terminal, registry)
+  let renders = 0
+  tui.requestRender = () => {
+    renders += 1
+  }
+
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  agent.emitStatus('running')
+  agent.emitSession(turnStart(1_000))
+  await tick()
+  const working = renders
+  t.mock.timers.tick(80)
+  assert.ok(renders > working, 'the working spinner requests a repaint')
+
+  agent.emitSession(turnEnd('completed', 2_000))
+  agent.status = 'idle'
+  await tick()
+  const settled = renders
+  t.mock.timers.tick(240)
+  assert.equal(renders, settled, 'an idle row stops the spinner timer')
+
+  agent.emitSession(compactionStart('c1'))
+  await tick()
+  const compacting = renders
+  t.mock.timers.tick(80)
+  assert.ok(renders > compacting, 'the compacting spinner requests a repaint')
+
+  agent.emitSession(compactionEnd('c1'))
+  await tick()
+  const done = renders
+  t.mock.timers.tick(240)
+  assert.equal(renders, done, 'a finished compaction stops the spinner timer')
+
+  await app.quit(0)
+})
+
 test('ctrl+t and ctrl+o persist the view settings and idle shows the hint row', async () => {
   resetFixtureSeq()
   const dir = mkdtempSync(join(tmpdir(), 'jing-toggle-'))
