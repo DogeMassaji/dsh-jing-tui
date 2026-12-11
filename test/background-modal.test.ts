@@ -136,6 +136,8 @@ test('workspace renders one collapsible tree and hides archived sessions by defa
   assert.match(text, /▾ workspace\s+● project/u)
   assert.match(text, /▸ workspace\s+other/u)
   assert.match(text, /❯\s+session\s+★ Fix login page/u)
+  const nested = text.split('\n').find((line) => line.includes('Write docs'))
+  assert.match(nested ?? '', /^\s{7}session\s+Write docs/u, `session row is indented: ${nested}`)
   assert.match(text, /\[current\]/u)
   assert.doesNotMatch(text, /Old notes/u, 'archived rows stay hidden until asked for')
   assert.match(text, /Tab switch · ↑\/↓ move · → expand/u)
@@ -297,6 +299,55 @@ test('search covers workspace and session names and restores the fold state', as
   h.modal.handleInput('\u007f')
   h.modal.handleInput('\u007f')
   assert.match(screen(h.modal), /Fix login page/u)
+})
+
+test('workspace search reports no matches and never rewrites fold state', async () => {
+  const h = harness()
+  await tick()
+
+  // A collapsed non-current workspace shows a session hit only while searching.
+  h.modal.handleInput('Other work')
+  let text = screen(h.modal)
+  assert.match(text, /workspace\s+other/u)
+  assert.match(text, /session\s+Other work/u)
+  assert.doesNotMatch(text, /workspace\s+● project/u)
+  assert.doesNotMatch(text, /Fix login page/u)
+
+  for (let step = 0; step < 10; step += 1) h.modal.handleInput('\u007f')
+  text = screen(h.modal)
+  assert.match(text, /▸ workspace\s+other/u, 'the search expansion was temporary')
+
+  h.modal.handleInput('zzz')
+  assert.match(screen(h.modal), /No matches\./u)
+})
+
+test('a degraded board filters workspaces and reports no matches', async () => {
+  const h = harness({
+    data: {
+      workspace: {
+        kind: 'workspace',
+        board: {
+          workspaces: [
+            { path: '/a', title: 'alpha', sessionCount: 1, current: false, synthetic: false },
+            { path: '/b', title: 'beta', sessionCount: 1, current: true, synthetic: false },
+          ],
+          sessions: new Map([
+            ['cwd:/a', [{ id: 's1', title: 'One', createdAt: 1, current: false, archived: false, pinned: false }]],
+            ['cwd:/b', [{ id: 's2', title: 'Two', createdAt: 2, current: true, archived: false, pinned: false }]],
+          ]),
+          managed: false,
+        },
+      },
+    },
+  })
+  await tick()
+  h.modal.handleInput('beta')
+  const text = screen(h.modal)
+  assert.match(text, /workspace\s+● beta/u)
+  assert.doesNotMatch(text, /workspace\s+alpha/u)
+  for (let step = 0; step < 4; step += 1) h.modal.handleInput('\u007f')
+  h.modal.handleInput('zzz')
+  assert.match(screen(h.modal), /No matches\./u)
 })
 
 test('workspace actions dispatch from the row under the cursor', async () => {
@@ -605,6 +656,7 @@ test('the workspace tree fits the row budget and keeps the current row visible',
     const lines = h.modal.render(width)
     assert.ok(lines.length <= 10, `modal fits the budget at ${width}: ${lines.length}`)
     assert.match(screen(h.modal, width), /❯\s+session\s+NEW SESSION/u)
+    assert.match(screen(h.modal, width), /\(14\/14\)/u, 'the pager survives the smallest budget')
     for (const line of lines) {
       assert.ok(
         visibleWidth(stripTerminalSequences(line)) <= width,
@@ -612,6 +664,47 @@ test('the workspace tree fits the row budget and keeps the current row visible',
       )
     }
   }
+})
+
+test('maxVisible caps the workspace list and PgUp/PgDn move by one page', async () => {
+  const sessions = Array.from({ length: 40 }, (_, index) => ({
+    id: `s${index}`,
+    title: `session ${index}`,
+    createdAt: index + 1,
+    current: index === 39,
+    archived: false,
+    pinned: false,
+  }))
+  const h = harness({
+    maxRows: () => 40,
+    maxVisible: 5,
+    data: {
+      workspace: {
+        kind: 'workspace',
+        board: {
+          workspaces: [{
+            id: 'w1', path: '/a', title: 'project', sessionCount: 40, current: true, synthetic: false,
+          }],
+          sessions: new Map([['id:w1', sessions]]),
+          managed: true,
+        },
+      },
+    },
+  })
+  await tick()
+  const capped = h.modal.render(120)
+  assert.ok(capped.length <= 15, `maxVisible caps the list: ${capped.length}`)
+  assert.match(screen(h.modal), /\(41\/41\)/u)
+
+  h.modal.handleInput('\u001b[5~') // page up
+  await tick()
+  const paged = screen(h.modal)
+  assert.match(paged, /\(36\/41\)/u)
+  assert.doesNotMatch(paged, /❯\s+session\s+session 39/u)
+
+  h.modal.handleInput('\u001b[6~') // page down
+  await tick()
+  assert.match(screen(h.modal), /\(41\/41\)/u)
 })
 
 test('a slow tab cannot overwrite the tab the user switched to', async () => {

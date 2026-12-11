@@ -80,7 +80,9 @@ export function buildWorkspaceTree(
       : sessions.filter((session) => !session.archived)
 
     if (!board.managed) {
-      // A read-only board has no session pane and no session actions.
+      // A read-only board has no session rows and no session actions; its
+      // search keeps the old cwd-group behaviour and matches workspace names.
+      if (searching && !matchesWorkspace(workspace, query)) continue
       rows.push(workspaceRow(workspace, key, false, false))
       continue
     }

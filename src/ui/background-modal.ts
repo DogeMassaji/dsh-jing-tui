@@ -242,7 +242,7 @@ export class BackgroundModal implements Component, Focusable {
     }
     if (matchesKey(data, 'alt+a')) {
       this.showArchived = !this.showArchived
-      this.rebuildWorkspaceRows(false)
+      this.rebuildWorkspaceRows()
       return
     }
     if (matchesKey(data, 'ctrl+n')) {
@@ -305,7 +305,7 @@ export class BackgroundModal implements Component, Focusable {
       return
     }
     this.input.handleInput(data)
-    this.rebuildWorkspaceRows(false)
+    this.rebuildWorkspaceRows()
   }
 
   private selectedRow(): WorkspaceTreeRow | undefined {
@@ -318,7 +318,7 @@ export class BackgroundModal implements Component, Focusable {
     if (row?.kind !== 'workspace' || !row.foldable) return
     if (!row.expanded) {
       this.expandedWorkspaces.add(row.key)
-      this.rebuildWorkspaceRows(false)
+      this.rebuildWorkspaceRows()
       return
     }
     const index = this.workspaceRows.findIndex((candidate) => candidate.id === row.id)
@@ -333,7 +333,7 @@ export class BackgroundModal implements Component, Focusable {
     if (row.kind === 'workspace') {
       if (!row.expanded) return
       this.expandedWorkspaces.delete(row.key)
-      this.rebuildWorkspaceRows(false)
+      this.rebuildWorkspaceRows()
       return
     }
     this.workspaceCursorId = workspaceTreeNodeId(workspaceKey(row.workspace))
@@ -371,7 +371,7 @@ export class BackgroundModal implements Component, Focusable {
     }
     const maxRows = this.rowBudget()
     const budget = Number.isFinite(maxRows)
-      ? Math.max(1, Math.floor(maxRows) - MODAL_FIXED_ROWS - hintRows)
+      ? Math.max(1, Math.min(this.rowWindow(), Math.floor(maxRows) - MODAL_FIXED_ROWS - hintRows))
       : Math.max(1, this.rowWindow())
     const windowed = rows.length > budget && budget >= 2
     const available = windowed ? budget - 1 : budget
@@ -414,7 +414,7 @@ export class BackgroundModal implements Component, Focusable {
 
   private workspaceText(row: WorkspaceRow): string {
     const i18n = this.options.i18n
-    const mark = row.current ? '● ' : row.synthetic ? '○ ' : ''
+    const mark = row.current ? '● ' : row.synthetic ? '○ ' : '  '
     const suffix = row.synthetic ? `  ${i18n.t('modal.bg.workspace.synthetic')}` : ''
     const path = workspaceLabel(row.path, this.options.home ?? process.env.HOME)
     return sanitizeLine(`${mark}${row.title}  ·  ${row.sessionCount}  ·  ${path}${suffix}`)
@@ -422,7 +422,7 @@ export class BackgroundModal implements Component, Focusable {
 
   private sessionText(row: WorkspaceSessionRow): string {
     const i18n = this.options.i18n
-    const star = row.pinned ? '★ ' : ''
+    const star = row.pinned ? '★ ' : '  '
     const title = row.title ?? i18n.t('modal.bg.workspace.untitled')
     const now = this.options.now?.() ?? Date.now()
     const time = formatRelativeTime(row.createdAt, now, i18n)
@@ -442,7 +442,8 @@ export class BackgroundModal implements Component, Focusable {
     const hints = wrap(this.options.i18n.t(key), inner)
     const maxRows = this.rowBudget()
     if (!Number.isFinite(maxRows)) return hints.slice(0, 2)
-    const allowed = Math.max(0, maxRows - MODAL_FIXED_ROWS - 1)
+    // Leave room for one list row and one pager row before spending on hints.
+    const allowed = Math.max(0, maxRows - MODAL_FIXED_ROWS - 2)
     return capLines(hints, Math.min(2, allowed), inner)
   }
 
@@ -465,7 +466,7 @@ export class BackgroundModal implements Component, Focusable {
   }
 
   /** Rebuild the visible rows and keep the cursor on a row that still exists. */
-  private rebuildWorkspaceRows(initial: boolean): void {
+  private rebuildWorkspaceRows(): void {
     const query = this.input.getValue().trim().toLocaleLowerCase()
     if (query !== this.lastQuery) {
       if (this.lastQuery === '' && query !== '') {
@@ -487,20 +488,18 @@ export class BackgroundModal implements Component, Focusable {
     ) {
       return
     }
-    this.workspaceCursorId = this.fallbackWorkspaceCursor(initial)
+    this.workspaceCursorId = this.fallbackWorkspaceCursor()
   }
 
-  private fallbackWorkspaceCursor(initial: boolean): string | undefined {
+  /** Keep the live session in view first, then the current workspace, then the first row. */
+  private fallbackWorkspaceCursor(): string | undefined {
     const currentWorkspace = this.workspaceRows.find(
       (row) => row.kind === 'workspace' && row.workspace.current,
     )
     const currentSession = this.workspaceRows.find(
       (row) => row.kind === 'session' && row.session.current,
     )
-    if (initial) {
-      return currentSession?.id ?? currentWorkspace?.id ?? this.workspaceRows[0]?.id
-    }
-    return currentWorkspace?.id ?? currentSession?.id ?? this.workspaceRows[0]?.id
+    return currentSession?.id ?? currentWorkspace?.id ?? this.workspaceRows[0]?.id
   }
 
   /** A registry action in a degraded composition only explains itself. */
@@ -600,13 +599,12 @@ export class BackgroundModal implements Component, Focusable {
       this.workspaceRows = []
       return
     }
-    const initial = !this.workspaceInitialized
-    if (initial) {
+    if (!this.workspaceInitialized) {
       this.workspaceInitialized = true
       const current = board.workspaces.find((row) => row.current)
       if (current !== undefined) this.expandedWorkspaces.add(workspaceKey(current))
     }
-    this.rebuildWorkspaceRows(initial)
+    this.rebuildWorkspaceRows()
     if (this.selectAfterReload !== undefined) {
       const target = workspaceTreeNodeId(this.selectAfterReload)
       if (this.workspaceRows.some((row) => row.id === target)) this.workspaceCursorId = target
