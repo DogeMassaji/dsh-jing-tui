@@ -1,0 +1,214 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import {
+  buildWorkspaceTree,
+  sessionTreeNodeId,
+  workspaceTreeNodeId,
+  type WorkspaceTreeRow,
+} from '../src/ui/workspace-tree.js'
+import type {
+  WorkspaceBoard,
+  WorkspaceRow,
+  WorkspaceSessionRow,
+} from '../src/dsh/workspaces.js'
+
+function workspace(
+  path: string,
+  title: string,
+  options: Partial<Omit<WorkspaceRow, 'path' | 'title'>> = {},
+): WorkspaceRow {
+  return {
+    path,
+    title,
+    sessionCount: 0,
+    current: false,
+    synthetic: false,
+    ...options,
+  }
+}
+
+function session(
+  id: string,
+  title: string | undefined,
+  options: Partial<Omit<WorkspaceSessionRow, 'id' | 'title'>> = {},
+): WorkspaceSessionRow {
+  return {
+    id,
+    ...(title === undefined ? {} : { title }),
+    createdAt: 1,
+    current: false,
+    archived: false,
+    pinned: false,
+    ...options,
+  }
+}
+
+function board(
+  workspaces: readonly WorkspaceRow[],
+  sessions: Readonly<Record<string, readonly WorkspaceSessionRow[]>>,
+  managed = true,
+): WorkspaceBoard {
+  const map = new Map<string, readonly WorkspaceSessionRow[]>()
+  for (const [key, rows] of Object.entries(sessions)) map.set(key, rows)
+  return { workspaces, sessions: map, managed }
+}
+
+function ids(rows: readonly WorkspaceTreeRow[]): string[] {
+  return rows.map((row) => row.id)
+}
+
+const project = workspace('/home/me/project', 'project', { id: 'project', sessionCount: 2 })
+const other = workspace('/srv/other', 'other', { id: 'other', sessionCount: 1, current: true })
+
+test('normal view expands only the expanded workspace and keeps board order', () => {
+  const value = board(
+    [project, other],
+    {
+      'id:project': [session('s1', 'Fix login', { current: true }), session('s2', 'Write docs')],
+      'id:other': [session('s3', 'Other work')],
+    },
+  )
+  const rows = buildWorkspaceTree(value, {
+    expanded: new Set(['id:other']),
+    query: '',
+    showArchived: false,
+  })
+
+  assert.deepEqual(ids(rows), [
+    workspaceTreeNodeId('id:project'),
+    workspaceTreeNodeId('id:other'),
+    sessionTreeNodeId('s3'),
+  ])
+  assert.equal(rows[0]?.kind, 'workspace')
+  assert.equal(rows[0]?.kind === 'workspace' ? rows[0].foldable : undefined, true)
+  assert.equal(rows[0]?.kind === 'workspace' ? rows[0].expanded : undefined, false)
+  assert.equal(rows[2]?.depth, 1)
+  assert.equal(rows[2]?.kind === 'session' ? rows[2].workspace.title : undefined, 'other')
+})
+
+test('an empty workspace is never foldable even when its key is expanded', () => {
+  const value = board([workspace('/empty', 'empty', { id: 'empty' })], { 'id:empty': [] })
+  const rows = buildWorkspaceTree(value, {
+    expanded: new Set(['id:empty']),
+    query: '',
+    showArchived: false,
+  })
+  assert.deepEqual(ids(rows), [workspaceTreeNodeId('id:empty')])
+  assert.equal(rows[0]?.kind === 'workspace' ? rows[0].foldable : undefined, false)
+})
+
+test('archived sessions stay hidden until showArchived is on', () => {
+  const value = board([project], {
+    'id:project': [
+      session('s1', 'Live'),
+      session('s2', 'Old notes', { archived: true }),
+    ],
+  })
+  const hidden = buildWorkspaceTree(value, {
+    expanded: new Set(['id:project']),
+    query: '',
+    showArchived: false,
+  })
+  assert.deepEqual(ids(hidden), [workspaceTreeNodeId('id:project'), sessionTreeNodeId('s1')])
+
+  const shown = buildWorkspaceTree(value, {
+    expanded: new Set(['id:project']),
+    query: '',
+    showArchived: true,
+  })
+  assert.deepEqual(ids(shown), [
+    workspaceTreeNodeId('id:project'),
+    sessionTreeNodeId('s1'),
+    sessionTreeNodeId('s2'),
+  ])
+})
+
+test('a workspace hit shows only that workspace row', () => {
+  const value = board([project, other], {
+    'id:project': [session('s1', 'Fix login')],
+    'id:other': [session('s3', 'Other work')],
+  })
+  const rows = buildWorkspaceTree(value, {
+    expanded: new Set(['id:project']),
+    query: 'PROJ',
+    showArchived: false,
+  })
+  assert.deepEqual(ids(rows), [workspaceTreeNodeId('id:project')])
+  assert.equal(rows[0]?.kind === 'workspace' ? rows[0].foldable : undefined, false)
+})
+
+test('a session hit keeps its parent header and only the matching sessions', () => {
+  const value = board([project, other], {
+    'id:project': [
+      session('s1', 'Fix login'),
+      session('s2', 'Write docs'),
+    ],
+    'id:other': [session('s3', 'Other work')],
+  })
+  const rows = buildWorkspaceTree(value, {
+    expanded: new Set(),
+    query: 'docs',
+    showArchived: false,
+  })
+  assert.deepEqual(ids(rows), [workspaceTreeNodeId('id:project'), sessionTreeNodeId('s2')])
+  assert.equal(rows[0]?.kind === 'workspace' ? rows[0].expanded : undefined, false)
+})
+
+test('a workspace hit wins when a session would also match', () => {
+  const value = board([project], {
+    'id:project': [session('s1', 'project follow-up')],
+  })
+  const rows = buildWorkspaceTree(value, {
+    expanded: new Set(['id:project']),
+    query: 'project',
+    showArchived: false,
+  })
+  assert.deepEqual(ids(rows), [workspaceTreeNodeId('id:project')])
+})
+
+test('search matches paths, ids and is case-insensitive', () => {
+  const value = board([project], {
+    'id:project': [session('session-ABC', 'Fix login')],
+  })
+  const pathHit = buildWorkspaceTree(value, {
+    expanded: new Set(),
+    query: '/HOME/ME',
+    showArchived: false,
+  })
+  assert.deepEqual(ids(pathHit), [workspaceTreeNodeId('id:project')])
+  for (const query of ['session-abc', '  fix LOGIN  ']) {
+    const rows = buildWorkspaceTree(value, { expanded: new Set(), query, showArchived: false })
+    assert.deepEqual(ids(rows), [workspaceTreeNodeId('id:project'), sessionTreeNodeId('session-ABC')])
+  }
+})
+
+test('a query with no hit yields no rows', () => {
+  const value = board([project], { 'id:project': [session('s1', 'Fix login')] })
+  assert.deepEqual(buildWorkspaceTree(value, {
+    expanded: new Set(['id:project']),
+    query: 'missing',
+    showArchived: false,
+  }), [])
+})
+
+test('a degraded board renders workspace rows only', () => {
+  const current = workspace('/a', 'a', { current: true, sessionCount: 1 })
+  const value = board([current], {
+    'cwd:/a': [session('s1', 'One', { current: true })],
+  }, false)
+  const rows = buildWorkspaceTree(value, {
+    expanded: new Set(['cwd:/a']),
+    query: '',
+    showArchived: false,
+  })
+  assert.deepEqual(ids(rows), [workspaceTreeNodeId('cwd:/a')])
+  assert.equal(rows[0]?.kind === 'workspace' ? rows[0].foldable : undefined, false)
+})
+
+test('an undefined board yields no rows', () => {
+  assert.deepEqual(buildWorkspaceTree(undefined, {
+    expanded: new Set(),
+    query: '',
+    showArchived: false,
+  }), [])
+})
