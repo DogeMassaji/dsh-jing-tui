@@ -91,6 +91,46 @@ test('keeps a wrapped user band full-width at 80 and 120 columns', () => {
   }
 })
 
+test('renders a pending interjection strip above the user band', () => {
+  const entry = {
+    kind: 'user' as const,
+    key: 'pending:msg-1',
+    seq: -1,
+    text: 'hold on a moment',
+    pending: { mode: 'interject' as const },
+  }
+  for (const width of [80, 120]) {
+    const lines = renderUserEntry(entry, width, theme, new Map(), undefined, i18n)
+    assert.equal(plain(lines)[0]?.trim(), 'Interjection · pending · Ctrl+Z undo')
+    assert.equal(visibleWidth(lines[0] ?? ''), width, 'pending strip spans the full width')
+    assert.match(lines[0] ?? '', /\u001b\[48;/, 'pending strip has a background')
+    assert.match(plain(lines).join('\n'), /hold on a moment/)
+  }
+})
+
+test('renders queued pending images below the strip and keeps colourless output plain', () => {
+  const entry = {
+    kind: 'user' as const,
+    key: 'pending:msg-2',
+    seq: -2,
+    text: '',
+    images: [{ id: 'img-1' }],
+    pending: { mode: 'queue' as const },
+  }
+  const noColor = createTheme('256color', false)
+  const lines = renderUserEntry(
+    entry,
+    80,
+    noColor,
+    new Map(),
+    () => ['[image]'],
+    i18n,
+  )
+  assert.equal(plain(lines)[0]?.trim(), 'Queued · pending · Ctrl+Z undo')
+  assert.deepEqual(plain(lines).slice(1), ['[image]'])
+  for (const line of lines) assert.doesNotMatch(line, /\u001b/u)
+})
+
 test('the assistant text has no background band', () => {
   let state = emptyTranscriptState()
   state = applySessionEvent(state, assistantMessage('plain answer'))

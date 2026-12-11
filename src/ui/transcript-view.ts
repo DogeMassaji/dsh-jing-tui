@@ -536,7 +536,10 @@ export class TranscriptView implements Component {
     let thinkingOffset: number | undefined
     let textOffset: number | undefined
     if (entry.kind === 'user') {
-      lines = [...divider, ...renderUserEntry(entry, width, this.theme, this.markdownCache, this.images)]
+      lines = [
+        ...divider,
+        ...renderUserEntry(entry, width, this.theme, this.markdownCache, this.images, this.i18n),
+      ]
     } else if (entry.kind === 'assistant') {
       const detailed = renderAssistantBlockDetailed({
         key: entry.key,
