@@ -102,6 +102,7 @@ export class TranscriptView implements Component {
   private planSignature = ''
   private previousPlan: StepPlan | undefined
   private firstEntryTurn = new Map<string, number>()
+  private firstUserTurn = new Map<string, number>()
   private startupBanner: StartupBannerData | undefined
   private bannerCache: { width: number; lines: readonly string[] } | undefined
   private readonly markdownCache = new Map<string, CachedMarkdown>()
@@ -264,6 +265,7 @@ export class TranscriptView implements Component {
     this.planSignature = ''
     this.previousPlan = undefined
     this.firstEntryTurn.clear()
+    this.firstUserTurn.clear()
     this.invalidate()
   }
 
@@ -389,13 +391,22 @@ export class TranscriptView implements Component {
 
   private rebuildFirstEntryTurns(): void {
     this.firstEntryTurn.clear()
+    this.firstUserTurn.clear()
     const seen = new Set<number>()
+    const seenUserTurns = new Set<number>()
     for (const entry of this.state?.entries ?? []) {
-      if (this.firstEntryTurn.has(entry.key)) continue
       const turn = this.state?.turnIndexByKey.get(entry.key)
-      if (turn === undefined || seen.has(turn)) continue
-      seen.add(turn)
-      this.firstEntryTurn.set(entry.key, turn)
+      if (turn === undefined) continue
+      if (!seen.has(turn)) {
+        seen.add(turn)
+        this.firstEntryTurn.set(entry.key, turn)
+      }
+      // The turn summary renders under the first user prompt of its turn, even
+      // when a turn/start-first sequence put a tool/assistant row above it.
+      if (entry.kind === 'user' && !seenUserTurns.has(turn)) {
+        seenUserTurns.add(turn)
+        this.firstUserTurn.set(entry.key, turn)
+      }
     }
   }
 
@@ -537,9 +548,23 @@ export class TranscriptView implements Component {
     let thinkingOffset: number | undefined
     let textOffset: number | undefined
     if (entry.kind === 'user') {
+      const summary = turn !== undefined && this.firstUserTurn.get(entry.key) === turn
+        ? plan.summaries.get(turn)
+        : undefined
+      const summaryLines = summary === undefined
+        ? []
+        : renderStepSummary({
+            count: summary.count,
+            expanded: summary.expanded,
+            hint: summary.latest,
+            width,
+            i18n: this.i18n,
+            theme: this.theme,
+          })
       lines = [
         ...divider,
         ...renderUserEntry(entry, width, this.theme, this.markdownCache, now, this.images, this.i18n),
+        ...summaryLines,
       ]
     } else if (entry.kind === 'assistant') {
       const detailed = renderAssistantBlockDetailed({
@@ -572,18 +597,7 @@ export class TranscriptView implements Component {
       )
       lines = [...divider, ...toolLines]
     } else if (entry.kind === 'turn') {
-      const summary = turn === undefined ? undefined : plan.summaries.get(turn)
-      const summaryLines = summary === undefined
-        ? []
-        : renderStepSummary({
-            count: summary.count,
-            expanded: summary.expanded,
-            hint: summary.latest,
-            width,
-            i18n: this.i18n,
-            theme: this.theme,
-          })
-      lines = [...divider, ...summaryLines, ...renderTurnEntry(entry, width, this.i18n, this.theme)]
+      lines = [...divider, ...renderTurnEntry(entry, width, this.i18n, this.theme)]
     } else {
       lines = [...divider, ...renderNoticeEntry(entry, width, this.i18n, this.theme)]
     }

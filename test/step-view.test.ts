@@ -84,6 +84,29 @@ test('afterTurn keeps running steps and collapses them at turn end', () => {
   assert.doesNotMatch(after, /reasoning/)
   assert.match(after, /Show steps \(2\) · Ctrl\+E/)
   assert.match(after, /Completed in 2\.0s/)
+  assert.ok(
+    after.indexOf('Show steps') < after.indexOf('done'),
+    'the turn summary sits under the prompt, before the assistant answer',
+  )
+})
+
+test('puts a turn summary under the first user prompt of that turn', () => {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, userMessage('first prompt'))
+  state = applySessionEvent(state, turnStart(1_000))
+  state = applySessionEvent(state, userMessage('same turn follow-up'))
+  state = applySessionEvent(state, toolCall('call-1', 'bash', '{"command":"npm test"}'))
+  state = applySessionEvent(state, toolResult('call-1', 'ok'))
+  state = applySessionEvent(state, assistantMessage('done'))
+  state = applySessionEvent(state, turnEnd('completed', 3_000))
+  const view = new TranscriptView(i18n, theme)
+  view.setState(state, undefined)
+  const text = plain(view.render(80))
+  const summary = text.indexOf('Show steps')
+  assert.ok(summary > text.indexOf('first prompt'))
+  assert.ok(summary < text.indexOf('same turn follow-up'), 'only the first prompt of the turn owns the summary')
+  assert.ok(summary < text.indexOf('done'))
 })
 
 test('fold shows only the live step and expand keeps every step', () => {
