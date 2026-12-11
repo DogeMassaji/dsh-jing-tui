@@ -2133,12 +2133,13 @@ test('workspace tab renames, creates and removes registrations', async () => {
   terminal.input('\r')
   await settle()
   tui.renderNow(true)
-  assert.match(screen(), /Project A/u)
-  assert.match(screen(), /sessions · Project A · \/tmp\/project/u)
+  assert.match(screen(), /▾ workspace\s+● Project A/u)
   assert.match(screen(), /Fix login/u)
   assert.match(screen(), /Write docs/u)
 
   // Rename the workspace; the prompt is prefilled with the current title.
+  terminal.input('\u001b[D')
+  await settle()
   terminal.input('\u0012')
   await settle()
   tui.renderNow(true)
@@ -2191,7 +2192,19 @@ test('workspace sessions archive, pin and open, and new sessions use the workspa
   const observes: string[] = []
   const query = {
     ...fakeQuery(),
-    listSessions: async () => records,
+    // Include the session this process created so the board sees the same
+    // live row a real corpus read would return.
+    listSessions: async () => {
+      const agent = registry.agent
+      if (agent === undefined || records.some((row) => String(row.header.id) === String(agent.id))) {
+        return records
+      }
+      return [...records, sessionRecord(
+        String(agent.id),
+        registry.metas.at(-1)?.cwd ?? '/tmp/project',
+        99,
+      )]
+    },
     observeSession: async (id: string) => {
       observes.push(id)
       return liveObservation(id)
@@ -2229,10 +2242,8 @@ test('workspace sessions archive, pin and open, and new sessions use the workspa
   terminal.input('/bg')
   terminal.input('\r')
   await settle()
-  // Enter the session pane and pin the second session.
-  terminal.input('\u001b[C')
-  await settle()
-  terminal.input('\u001b[B')
+  // The live boot session is the current row; move up to the second recorded session.
+  terminal.input('\u001b[A')
   await settle()
   terminal.input('\u0010')
   await settle()
@@ -2258,6 +2269,8 @@ test('workspace sessions archive, pin and open, and new sessions use the workspa
   assert.match(screen(), /\[archived\]/u)
   terminal.input('\u001b[B')
   await settle()
+  terminal.input('\u001b[B')
+  await settle()
   terminal.input('\u0004')
   await settle()
   assert.deepEqual(workspaces.state.unarchivedCalls, ['s2'])
@@ -2265,7 +2278,11 @@ test('workspace sessions archive, pin and open, and new sessions use the workspa
   // Open the other workspace's session: the App resumes it.
   terminal.input('\u001b[D')
   await settle()
+  terminal.input('\u001b[D')
+  await settle()
   terminal.input('\u001b[B')
+  await settle()
+  terminal.input('\u001b[C')
   await settle()
   terminal.input('\u001b[C')
   await settle()
@@ -2282,7 +2299,15 @@ test('workspace sessions archive, pin and open, and new sessions use the workspa
   terminal.input('seed')
   terminal.input('\r')
   await settle()
-  assert.equal(registry.metas.at(-1)?.cwd, '/tmp/project')
+  assert.equal(registry.metas.at(-1)?.cwd, '/tmp/other')
+
+  // Reopening the workspace lands on the new session's workspace and row.
+  terminal.input('/bg')
+  terminal.input('\r')
+  await settle()
+  tui.renderNow(true)
+  assert.match(screen(), /▾ workspace\s+● Other/u)
+  assert.match(screen(), /❯\s+session\s+\(untitled\)\s+·.*\[current\]/u)
 
   await app.quit(0)
 })
@@ -2368,6 +2393,8 @@ test('workspace guards, cancelled confirmations and failures stay non-destructiv
   await settle()
 
   // The current workspace registration cannot be removed.
+  terminal.input('\u001b[D')
+  await settle()
   terminal.input('\u001bw')
   await settle()
   tui.renderNow(true)

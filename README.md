@@ -114,13 +114,13 @@ fullscreen 期间宿主写入 stderr 的日志会改道到 `$DSH_HOME/logs/dsh-j
 
 如果当前 profile 没有挂载 attachment store，粘贴图片会回退到 pi 的临时路径方案：写入 `os.tmpdir()/jing-clipboard-*.png` 并插入路径，由模型调用 `read_image`。
 
-`/bg` 的 workspace 标签里另有一组键：`←` / `→` 切换工作区栏与会话栏，`↑` / `↓` 移动，`Enter` 进入会话栏或打开会话，`Ctrl+N` 在选中工作区新建会话，`Ctrl+R` 重命名工作区（会话栏里只对当前会话生效），`Ctrl+D` 归档 / 取消归档会话，`Ctrl+P` 置顶 / 取消置顶，`Alt+N` 登记新工作区，`Alt+W` 移除工作区登记，`Alt+A` 显示 / 隐藏归档会话，`Tab` / `Shift+Tab` 仍切换 `workspace` / `tasks` / `subagents` 标签。
+`/bg` 的 workspace 标签是一棵单列可折叠树：工作区是父行（`▸` / `▾`），会话缩进为子行；`←` / `→` 收起 / 展开（`→` 在已展开工作区上进入第一个会话，`←` 在会话行上回到父工作区），`↑` / `↓` 移动，`Enter` 只在会话行打开会话，`Ctrl+N` 在光标所在工作区（或会话所属工作区）新建会话，`Ctrl+R` 按行类型重命名工作区 / 会话，`Ctrl+D` 归档 / 取消归档会话，`Ctrl+P` 置顶 / 取消置顶，`Alt+N` 登记新工作区，`Alt+W` 移除工作区登记，`Alt+A` 显示 / 隐藏归档会话，`Tab` / `Shift+Tab` 仍切换 `workspace` / `tasks` / `subagents` 标签。检索同时匹配工作区标题 / 路径与会话标题 / id；打开标签时自动展开当前工作区并选中当前会话。
 
 ### 命令
 
 `/new`、`/resume`、`/model`、`/provider`、`/effort`、`/bg`、`/tree`、`/tasks`、`/subagents`、`/permission`、`/preset`、`/settings`、`/rename <title>`、`/compact`、`/help`、`/quit`。`/compact` 与已注册的 DSH 远端命令交给 DSH 命令服务；本地命令优先。不匹配本地命令或远端命令的 `/` 行会作为普通消息发给 Agent，而不是报「未知命令」——用户调用技能（`~/.dsh/skills/` 等技能根目录中的 `SKILL.md`）就是靠这条通道：`/dev`、`/rush` 这类行由 `dsh-tool-skill` 的用户手势注入技能，并非 DSH 命令。`/new` 会立即创建下一条会话并把当前会话按需 park 或释放，新会话重置为全局默认。`/` 补全会列出 agent 作用域的 user-invocable 技能（`ctx.skills`，含 `~/.dsh/skills/`、项目 `.dsh/skills/` 与内置技能），以 `/name` 形式补全；会话启动后立即可用，技能发现失败时静默保留上一份列表，不影响命令补全。`/permission` 与 `/preset` 无参时打开 dock 列表，输入可过滤，方向键选择、Enter 应用到当前会话、Esc 取消；带参时直接切换。`/settings` 打开设置列表：输入检索，`↑`/`↓` 选项，`←`/`→` 直接改 `steps view` / `thinking view` / `tools view` 并立即持久化，提示区解释当前项与取值；`Ctrl+T` / `Ctrl+O` 的会话内切换也会写入同一份设置。`steps view` 支持 `after turn`（默认，轮结束收起）、`always fold`（进行中只留一行）与 `always show`（始终逐条显示）。
 
-`/provider` 先选 provider、再选该 provider 下的模型与 effort，选择结果同时写入全局默认；`/effort` 只改当前模型的推理强度，并持久化为全局默认。`/bg` 打开后台视图（workspace 可写，tasks / subagents 只读）：workspace 标签是「左工作区 / 右会话」双栏，接入 DSH 原生工作区注册表（与 web 共用同一份数据），支持工作区重命名、登记已有目录、移除登记，以及会话打开、在选中工作区新建会话、归档 / 取消归档、置顶 / 取消置顶；`/tasks` 与 `/subagents` 复用同一视图并直接落在对应标签。归档只把会话从列表隐藏，不删除日志；物理删除会话与跨工作区移动会话不提供。
+`/provider` 先选 provider、再选该 provider 下的模型与 effort，选择结果同时写入全局默认；`/effort` 只改当前模型的推理强度，并持久化为全局默认。`/bg` 打开后台视图（workspace 可写，tasks / subagents 只读）：workspace 标签是单列可折叠树，接入 DSH 原生工作区注册表（与 web 共用同一份数据），支持工作区重命名、登记已有目录、移除登记，以及会话打开、在光标所在工作区新建会话、归档 / 取消归档、置顶 / 取消置顶；检索覆盖工作区名与会话名，打开时自动展开当前工作区并选中当前会话；`/tasks` 与 `/subagents` 复用同一视图并直接落在对应标签。归档只把会话从列表隐藏，不删除日志；物理删除会话与跨工作区移动会话不提供。
 
 `/tree` 打开当前会话树：默认只显示用户输入与模型输出，`→` 展开该轮的思考 / 工具 / notice，`←` 收起；`Enter` 跳到 transcript，目标被步骤组、工具正文或思考正文折叠时会先展开。树是打开时的快照，不做实时刷新，也不显示 fork/分支。
 
