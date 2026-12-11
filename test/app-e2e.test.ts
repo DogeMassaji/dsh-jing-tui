@@ -24,6 +24,7 @@ import type {
 } from '../src/dsh/services.js'
 import { DefaultsStore } from '../src/dsh/defaults.js'
 import { DshRuntime, type AgentRegistryLike } from '../src/dsh/runtime.js'
+import { SessionStatusStore } from '../src/dsh/session-status.js'
 import { I18n } from '../src/i18n/index.js'
 import { en } from '../src/i18n/en.js'
 import { App } from '../src/ui/app.js'
@@ -2128,8 +2129,12 @@ test('workspace tab renames, creates and removes registrations', async () => {
   const workspaces = fakeWorkspaceRegistry({
     workspaces: [{ id: 'w1', path: '/tmp/project', title: 'Project A', sessionIds: ['s1', 's2'] }],
   })
+  const status = new SessionStatusStore()
+  status.set('s1', 'failed')
+  status.set('s2', 'running')
   const runtime = new DshRuntime({
     agents: registry,
+    sessionStatus: status,
     sessionQuery: { ...fakeQuery(), listSessions: async () => records } as unknown as SessionQueryEngine,
     sessionProjectionCache: fakeCache({ s1: 'Fix login', s2: 'Write docs' }),
     workspaceRegistry: workspaces.registry,
@@ -2156,9 +2161,15 @@ test('workspace tab renames, creates and removes registrations', async () => {
   terminal.input('\r')
   await settle()
   tui.renderNow(true)
-  assert.match(screen(), /▾ workspace\s+● Project A/u)
+  assert.match(screen(), /▾\s+●\s+workspace\s+Project A.*\[current\]/u)
   assert.match(screen(), /Fix login/u)
   assert.match(screen(), /Write docs/u)
+
+  // The live rows are marked without reopening the view.
+  status.set('s1', 'completed')
+  await settle()
+  tui.renderNow(true)
+  assert.match(screen(), /●\s+session\s+Fix login/u)
 
   // Rename the workspace; the prompt is prefilled with the current title.
   terminal.input('\u001b[D')
@@ -2373,7 +2384,7 @@ test('workspace sessions archive, pin and open, and new sessions use the workspa
   terminal.input('\r')
   await settle()
   tui.renderNow(true)
-  assert.match(screen(), /▾ workspace\s+● Other/u)
+  assert.match(screen(), /▾\s+workspace\s+Other.*\[current\]/u)
   assert.match(screen(), /❯\s+session\s+\(untitled\)\s+·.*\[current\]/u)
 
   await app.quit(0)

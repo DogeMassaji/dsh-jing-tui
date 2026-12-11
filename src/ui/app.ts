@@ -1470,6 +1470,9 @@ export class App {
         })
       },
       now: this.clock,
+      ...(this.options.runtime.sessionStatus === undefined
+        ? {}
+        : { status: this.options.runtime.sessionStatus }),
       notify: (messageKey) => this.pushNotice('warn', messageKey),
       actions: this.backgroundActions(),
       onChange: () => this.tui.requestRender(),

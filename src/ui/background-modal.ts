@@ -13,6 +13,7 @@ import {
   type TaskSummary,
 } from '../dsh/background.js'
 import { workspaceLabel } from '../dsh/session-browser.js'
+import { aggregateStatus, type SessionStatusSource } from '../dsh/session-status.js'
 import {
   workspaceKey,
   type WorkspaceBoard,
@@ -23,6 +24,7 @@ import type { I18n } from '../i18n/index.js'
 import { formatRelativeTime } from './format.js'
 import { modalRows, MODAL_CHROME_ROWS } from './modal.js'
 import { sanitizeLine } from './sanitize.js'
+import { statusDot } from './status-dot.js'
 import type { Theme } from './theme.js'
 import {
   buildWorkspaceTree,
@@ -84,6 +86,8 @@ export interface BackgroundModalOptions {
   onChange?: () => void
   /** Read-only notice sink for actions a degraded composition cannot serve. */
   notify?: (messageKey: string) => void
+  /** Live status of the sessions this process observes. */
+  status?: SessionStatusSource
   /** Clock for relative timestamps; injectable for tests. */
   now?: () => number
   /** Workspace mutations; absent when the composition has no registry. */
@@ -130,6 +134,7 @@ export class BackgroundModal implements Component, Focusable {
   private lastQuery = ''
   private selectAfterReload: string | undefined
   private showArchived = false
+  private readonly unsubscribeStatus: () => void
 
   constructor(private readonly options: BackgroundModalOptions) {
     this.tab = options.tab
@@ -140,6 +145,11 @@ export class BackgroundModal implements Component, Focusable {
       placeholderStyle: options.theme.muted,
     })
     this.input.focused = true
+    this.unsubscribeStatus = options.status?.subscribe(() => {
+      if (this.closed) return
+      if (this.tab === 'workspace' && this.board !== undefined) this.rebuildWorkspaceRows()
+      this.options.onChange?.()
+    }) ?? (() => {})
     this.request(this.tab)
   }
 
@@ -398,26 +408,51 @@ export class BackgroundModal implements Component, Focusable {
     const marker = row.kind === 'workspace' && row.foldable
       ? (row.expanded ? '▾ ' : '▸ ')
       : '  '
-    const label = row.kind === 'workspace'
+    const prefix = sanitizeLine(`${indent}${cursor}${marker}`)
+    const label = sanitizeLine(row.kind === 'workspace'
       ? i18n.t('modal.bg.tree.workspace')
-      : i18n.t('modal.bg.tree.session')
+      : i18n.t('modal.bg.tree.session'))
     const text = row.kind === 'workspace'
       ? this.workspaceText(row.workspace)
       : this.sessionText(row.session)
-    const plain = sanitizeLine(`${indent}${cursor}${marker}${label}  ${text}`)
-    if (selected) return theme.selected(truncateToWidth(plain, inner, '…'))
-    if (row.kind === 'session' && row.session.archived) {
-      return theme.muted(truncateToWidth(plain, inner, '…'))
+    const state = row.kind === 'workspace'
+      ? this.workspaceStatus(row.workspace)
+      : this.options.status?.get(row.session.id)
+    const dot = statusDot(state, theme)
+    if (selected) {
+      return truncateToWidth(
+        `${theme.selected(prefix)}${dot} ${theme.selected(label)}  ${theme.selected(text)}`,
+        inner,
+        '…',
+      )
     }
-    return `${theme.muted(`${indent}${cursor}${marker}${label}`)}  ${text}`
+    if (row.kind === 'session' && row.session.archived) {
+      return truncateToWidth(
+        `${theme.muted(prefix)}${dot} ${theme.muted(label)}  ${theme.muted(text)}`,
+        inner,
+        '…',
+      )
+    }
+    return truncateToWidth(`${theme.muted(prefix)}${dot} ${theme.muted(label)}  ${text}`, inner, '…')
+  }
+
+  /** Worst live child status; undefined when no child was observed this run. */
+  private workspaceStatus(row: WorkspaceRow): ReturnType<typeof aggregateStatus> {
+    const status = this.options.status
+    if (status === undefined || this.board === undefined) return undefined
+    const children = this.board.sessions.get(workspaceKey(row)) ?? []
+    return aggregateStatus(children.map((session) => status.get(session.id)))
   }
 
   private workspaceText(row: WorkspaceRow): string {
     const i18n = this.options.i18n
-    const mark = row.current ? '● ' : row.synthetic ? '○ ' : '  '
-    const suffix = row.synthetic ? `  ${i18n.t('modal.bg.workspace.synthetic')}` : ''
+    const suffix = row.synthetic
+      ? `  ${i18n.t('modal.bg.workspace.synthetic')}`
+      : row.current
+        ? `  ${i18n.t('modal.bg.workspace.current')}`
+        : ''
     const path = workspaceLabel(row.path, this.options.home ?? process.env.HOME)
-    return sanitizeLine(`${mark}${row.title}  ·  ${row.sessionCount}  ·  ${path}${suffix}`)
+    return sanitizeLine(`${row.title}  ·  ${row.sessionCount}  ·  ${path}${suffix}`)
   }
 
   private sessionText(row: WorkspaceSessionRow): string {
@@ -582,6 +617,7 @@ export class BackgroundModal implements Component, Focusable {
     if (this.closed) return
     this.closed = true
     this.inflight?.abort()
+    this.unsubscribeStatus()
     this.options.onCancel()
   }
 

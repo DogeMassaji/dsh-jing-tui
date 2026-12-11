@@ -239,6 +239,7 @@ export const en = {
   'modal.bg.tab.tasks': 'tasks',
   'modal.bg.tab.subagents': 'subagents',
   'modal.bg.workspaces.empty': 'No workspaces match.',
+  'modal.bg.workspace.current': '[current]',
   'modal.bg.workspace.synthetic': '(unregistered)',
   'modal.bg.session.current': '[current]',
   'modal.bg.session.archived': '[archived]',
