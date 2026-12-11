@@ -203,7 +203,7 @@ export class App {
     this.statusBar = new StatusBar(this.i18n, this.theme, {
       workspace: workspaceLabel(this.currentCwd),
     })
-    this.workingLabel = new WorkingLabel(this.i18n, this.theme)
+    this.workingLabel = new WorkingLabel(this.i18n, this.theme, this.clock)
     this.attachmentStrip = new AttachmentStrip(this.i18n, this.theme)
 
     this.fileCompletion = new FileCompletionProvider({
@@ -1068,7 +1068,6 @@ export class App {
   }
 
   private refreshStatus(): void {
-    this.syncSpinnerTimer()
     const snapshot = this.statusSnapshot
     this.workingLabel.setIndicator(
       snapshot?.compacting === true
@@ -1079,6 +1078,7 @@ export class App {
             ? 'interrupted'
             : 'idle',
     )
+    this.syncSpinnerTimer()
     this.statusBar.setData(this.statusData())
     this.tui.requestRender()
     if (snapshot?.phase === 'running') this.startStatusTimer()
@@ -1122,7 +1122,7 @@ export class App {
 
   /** Start/stop the 80 ms repaint loop that advances spinners. */
   private syncSpinnerTimer(): void {
-    const active = this.transcriptView.needsAnimationTick
+    const active = this.transcriptView.needsAnimationTick || this.workingLabel.needsAnimationTick
     if (active && this.spinnerTimer === undefined) {
       this.spinnerTimer = setInterval(() => this.tui.requestRender(), 80)
       this.spinnerTimer.unref?.()

@@ -34,6 +34,8 @@ import { FakeTerminal } from './fake-terminal.js'
 import {
   assistantMessage,
   resetFixtureSeq,
+  compactionEnd,
+  compactionStart,
   toolCall,
   toolResult,
   turnEnd,
@@ -121,6 +123,7 @@ test('app boots, streams, shows cards, resolves approval, cancels and restores t
     i18n: new I18n(en),
     theme: createTheme('256color'),
     onExit: (code) => { exitCode = code },
+    startupHintMs: 0,
   })
 
   await app.start()
@@ -195,7 +198,9 @@ test('app boots, streams, shows cards, resolves approval, cancels and restores t
   assert.equal(agent.cancels.length, 1)
   agent.emitSession(turnEnd('aborted', 3_000))
   agent.status = 'idle'
+  await tick()
   tui.renderNow(true)
+  assert.match(stripTerminalSequences(tui.getScreenLines().join('\n')), /Interrupted/)
   assert.doesNotMatch(stripTerminalSequences(tui.getScreenLines().join('\n')), /Working…/)
   terminal.input('\u0003')
   await tick()
@@ -1228,6 +1233,82 @@ test('ctrl+c interrupts a running turn instead of quitting', async () => {
   assert.equal(exitCode, 0)
 })
 
+test('working row shows compaction and keeps Interrupted until the next turn', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const registry = new Registry()
+  const runtime = new DshRuntime({
+    agents: registry,
+    sessionQuery: fakeQuery(),
+    cwd: '/tmp/project',
+  })
+  let now = 1_000
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+    clock: () => now,
+    startupHintMs: 0,
+  })
+  const screen = (): string => stripTerminalSequences(tui.getScreenLines().join('\n'))
+
+  await app.start()
+  const agent = await startLive(terminal, registry)
+  agent.emitStatus('running')
+  agent.emitSession(turnStart(now))
+  tui.renderNow(true)
+  assert.match(screen(), /Working…/)
+
+  agent.emitSession(compactionStart('c1'))
+  tui.renderNow(true)
+  assert.match(screen(), /Compacting context…/)
+  assert.doesNotMatch(screen(), /Working…/)
+
+  now += 400
+  agent.emitSession(compactionEnd('c1'))
+  tui.renderNow(true)
+  assert.match(screen(), /Working…/)
+  assert.doesNotMatch(screen(), /Compacting context…/)
+
+  now += 1_000
+  agent.emitSession(turnEnd('error', now))
+  agent.status = 'idle'
+  tui.renderNow(true)
+  assert.match(screen(), /Interrupted/)
+  // The marker is durable presentation state, not a one-frame flash.
+  tui.renderNow(true)
+  assert.match(screen(), /Interrupted/)
+
+  now += 1_000
+  agent.emitSession(turnStart(now))
+  tui.renderNow(true)
+  assert.match(screen(), /Working…/)
+  assert.doesNotMatch(screen(), /Interrupted/)
+
+  // An idle session can compact too; the row returns to the idle hint after.
+  now += 1_000
+  agent.emitSession(turnEnd('completed', now))
+  agent.status = 'idle'
+  tui.renderNow(true)
+  assert.match(screen(), /ctrl\+d quit/)
+
+  now += 500
+  agent.emitSession(compactionStart('c2'))
+  tui.renderNow(true)
+  assert.match(screen(), /Compacting context…/)
+
+  now += 500
+  agent.emitSession(compactionEnd('c2'))
+  tui.renderNow(true)
+  assert.match(screen(), /ctrl\+d quit/)
+  assert.doesNotMatch(screen(), /Compacting context…/)
+
+  await app.quit(0)
+})
 
 test('ctrl+t and ctrl+o persist the view settings and idle shows the hint row', async () => {
   resetFixtureSeq()
