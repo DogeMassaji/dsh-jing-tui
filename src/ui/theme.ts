@@ -66,12 +66,12 @@ const palette = {
 }
 
 /**
- * Background colors copied from pi's `dark` theme (the `*Bg` tokens), expressed
- * as OKHSL so they stay perceptually consistent with pi's palette. `user` now
- * backs only the `YOU` badge; `overlay` and `custom` remain reserved tokens.
+ * Background colors. `user` reuses the accent blue so the `YOU` badge matches
+ * the message's left bar; `overlay` and `custom` are the reserved pi `*Bg`
+ * tokens, expressed as OKHSL to stay consistent with pi's palette.
  */
 const backgrounds = {
-  user: okhslColor(233, 0.41, 0.24),
+  user: palette.accent,
   /** Neutral grey reused from the retired tool-pending band. */
   overlay: okhslColor(229, 0.05, 0.24),
   custom: okhslColor(295, 0.42, 0.24),

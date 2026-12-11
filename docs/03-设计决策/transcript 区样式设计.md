@@ -86,7 +86,7 @@ interface GlobalSettings {
 
 - 删除 `toolPendingBg` / `toolSuccessBg` / `toolErrorBg` 三个主题背景 token，以及工具卡里的 `statusBand`、上下同色 padding 行、整宽刷底。
 - 工具卡不再有背景带，也不再有折叠态的三行高度；折叠态就是一行文本。
-- `userBg` 不再铺整条用户消息，只作为 `YOU` 徽标的背景色保留，它不属于工具卡背景体系。
+- `userBg` 取 `accent` 色，不再铺整条用户消息，只作为 `YOU` 徽标背景；正文左侧竖条同用 `accent`，两者颜色一致。
 - 因为工具卡不再刷底，PTC 子调用也不再需要「父卡背景带」来填 gutter；gutter 只保留 muted 的 `│ `。
 
 ### 3.2 前缀进度圈与状态文字
@@ -278,7 +278,7 @@ interface GlobalSettings {
 ### 6.2 用户消息
 
 - **改为 `YOU` 头行 + 左侧竖条**（2026-12-11 确认，取代 2026-12-10 的整宽蓝底方案）。
-- 头行：` YOU ` 使用 `userBg` 背景、白色加粗字体；后面跟本地时间：同一天为 `HH:MM:SS`，跨天为 `YYYY/MM/DD HH:MM:SS`，24 小时制。
+- 头行：` YOU ` 使用 `accent` 背景、白色加粗字体，背景色与正文左侧竖条一致；后面跟本地时间：同一天为 `HH:MM:SS`，跨天为 `YYYY/MM/DD HH:MM:SS`，24 小时制。
 - 正文：`paddingX=0`、`paddingY=0`，宽度为 `width - 2`；每条渲染行（含 Markdown 折行）前加 `accent` 色的 `▌` 和一个空格。正文用 `text`，不再传 `bgColor`。
 - 插话/排队：沿用同一头行，`Interjection/Queued · pending · Ctrl+Z undo` 接在时间之后；不再单独渲染灰色 pending 条。
 - 图片消息：头行照常显示；图片块沿用现有渲染，Kitty/iTerm2 图片行不强行加竖条。
@@ -349,8 +349,8 @@ interface GlobalSettings {
 
 | token | 处理 |
 |---|---|
-| `userBg` | 保留；仅用于 `YOU` 徽标背景 |
-| `userLabel` | 新增；白色加粗前景 + `userBg` 背景，用于 `YOU` 徽标 |
+| `userBg` | 保留；取 `accent` 色，仅用于 `YOU` 徽标背景 |
+| `userLabel` | 新增；白色加粗前景 + `accent` 背景，用于 `YOU` 徽标 |
 | `toolPendingBg` / `toolSuccessBg` / `toolErrorBg` | 删除；工具卡不再有状态底色 |
 | `inverse` | 新增；跳转最新提示的整行反色（SGR `7`） |
 | `overlayBg` | 已无调用方；保留为后续浮层的背景 token，不再用于跳转最新提示 |
@@ -413,7 +413,7 @@ interface GlobalSettings {
 
 ### 10.1 工具卡与思考块
 
-- 三种成功/失败/取消状态下不出现任何工具背景 SGR；`YOU` 徽标仍出现 `userBg`，用户正文不出现背景 SGR。
+- 三种成功/失败/取消状态下不出现任何工具背景 SGR；`YOU` 徽标仍出现 `accent` 背景，用户正文不出现背景 SGR。
 - running 前缀是动画帧，ok/failed/rejected/cancelled 前缀分别是 `✓` / `✗` / `✗` / `⊘`；状态词颜色正确。
 - 80 / 120 列下标题、状态、PTC gutter 不越界；颜色关闭时无 ANSI。
 - 折叠态只有一行；展开态有标题 + 正文，且没有上下同色 padding 行。
@@ -460,7 +460,7 @@ interface GlobalSettings {
 - 不做整轮折叠（轮尾摘要仍是只读一行）；收起的是步骤组，不是整轮。
 - 不做步骤组的逐行焦点/点击展开；`ctrl+e` 只服务最近一轮（见 5.3）。
 - 不新增依赖；动画复用 pi-tui `Loader` 的帧与间隔约定。
-- 不新增可配置的用户消息主题；`YOU` 徽标固定使用 `userBg` + 白色加粗字。
+- 不新增可配置的用户消息主题；`YOU` 徽标固定使用 `accent` 背景 + 白色加粗字，与左侧竖条同色。
 
 ---
 

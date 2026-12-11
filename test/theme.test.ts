@@ -34,10 +34,12 @@ test('background and emphasis painters are no-ops when colours are disabled', ()
   }
 })
 
-test('the YOU badge paints white bold text on the user background', () => {
+test('the YOU badge paints white bold text on the same blue as the body bar', () => {
   const painted = createTheme('truecolor').userLabel('YOU')
   const whiteBold = styleText('YOU', { fg: parseColor('#ffffff'), bold: true }, 'truecolor')
-  assert.match(painted, /^\u001b\[48;/u, 'the badge opens the user background')
+  assert.match(painted, /^\u001b\[48;/u, 'the badge opens a background')
+  assert.ok(painted.includes('\u001b[48;2;122;162;247m'), 'the badge uses the accent blue')
+  assert.ok(!painted.includes('\u001b[48;2;33;59;73m'), 'the old dark user blue is gone')
   assert.ok(painted.includes(whiteBold), 'the badge uses white bold text')
   assert.match(painted, /\u001b\[49m$/u, 'the badge closes the background')
   assert.equal(stripTerminalSequences(painted), 'YOU')
