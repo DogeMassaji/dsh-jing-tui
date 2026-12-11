@@ -62,23 +62,10 @@ const EMPTY_PLAN: StepPlan = {
   signature: 'empty',
 }
 
-/**
- * A user message is the only band that provides its own gap: its padded band
- * already separates it from the block above, so it gets no blank row of its own.
- * A block that starts a turn gets an explicit divider and therefore keeps the
- * normal separator.
- */
-function noSeparatorBefore(source: TranscriptEntry | typeof DRAFT_SOURCE, hasDivider: boolean): boolean {
-  // A text-only settled user message is a band with its own padding. An
-  // image-only message and a pending row (which starts with a header strip)
-  // keep the normal separator.
-  return (
-    !hasDivider
-    && source !== DRAFT_SOURCE
-    && source.kind === 'user'
-    && source.pending === undefined
-    && (source.images?.length ?? 0) === 0
-  )
+/** Numeric local calendar day, used to expire same-day-only clocks at midnight. */
+function localDayKey(timestamp: number): number {
+  const date = new Date(timestamp)
+  return date.getFullYear() * 10_000 + (date.getMonth() + 1) * 100 + date.getDate()
 }
 
 function sameBanner(a: StartupBannerData | undefined, b: StartupBannerData | undefined): boolean {
@@ -127,6 +114,7 @@ export class TranscriptView implements Component {
   private layoutThinking = false
   private layoutTools = false
   private lastBucket = -1
+  private lastDay: number | undefined
   private sources: ReadonlyArray<TranscriptEntry | typeof DRAFT_SOURCE> = []
   private sourcesEntries: readonly TranscriptEntry[] | undefined
   private sourcesHasDraft = false
@@ -281,6 +269,14 @@ export class TranscriptView implements Component {
 
   render(width: number): readonly string[] {
     if (width <= 0) return ['']
+    const now = this.now()
+    const day = localDayKey(now)
+    // User headers show only the clock on the current day; a date rollover
+    // therefore invalidates every cached user block once.
+    if (day !== this.lastDay) {
+      this.lastDay = day
+      this.invalidate()
+    }
     const plan = this.stepPlan()
     if (plan.signature !== this.planSignature) {
       const dirtyTurn = this.changedTurn(this.previousPlan, plan)
@@ -312,7 +308,6 @@ export class TranscriptView implements Component {
     }
     const sources = this.sources
 
-    const now = this.now()
     const bucket = Math.floor(now / SPINNER_FRAME_MS)
     const frame = spinnerFrame(now)
     // An empty transcript is still a complete frame: seed it with the banner
@@ -368,10 +363,9 @@ export class TranscriptView implements Component {
       const block =
         source === DRAFT_SOURCE
           ? this.renderDraft(width, bucket, frame)
-          : this.renderEntry(source, width, bucket, frame, plan)
+          : this.renderEntry(source, width, now, bucket, frame, plan)
       renderedBlocks += 1
-      const hasDivider = source !== DRAFT_SOURCE && this.firstEntryTurn.has(source.key)
-      const separator = block.lines.length > 0 && this.flat.length > 0 && !noSeparatorBefore(source, hasDivider)
+      const separator = block.lines.length > 0 && this.flat.length > 0
       if (separator) this.flat.push('')
       const start = this.flat.length
       this.flat.push(...block.lines)
@@ -506,6 +500,7 @@ export class TranscriptView implements Component {
   private renderEntry(
     entry: TranscriptEntry,
     width: number,
+    now: number,
     bucket: number,
     frame: string,
     plan: StepPlan,
@@ -544,7 +539,7 @@ export class TranscriptView implements Component {
     if (entry.kind === 'user') {
       lines = [
         ...divider,
-        ...renderUserEntry(entry, width, this.theme, this.markdownCache, this.images, this.i18n),
+        ...renderUserEntry(entry, width, this.theme, this.markdownCache, this.images, this.i18n, now),
       ]
     } else if (entry.kind === 'assistant') {
       const detailed = renderAssistantBlockDetailed({
@@ -569,7 +564,7 @@ export class TranscriptView implements Component {
         width,
         this.i18n,
         this.theme,
-        this.now(),
+        now,
         this.toolsExpanded || this.revealedTools.has(entry.key),
         0,
         this.images,

@@ -20,6 +20,7 @@ export const en = {
   'status.idleHints': 'ctrl+o tools · ctrl+t thinking · ctrl+c clear · ctrl+d quit',
 
   'transcript.thinkingCollapsed': 'Thinking...',
+  'transcript.userLabel': 'YOU',
   'transcript.pending.interject': 'Interjection',
   'transcript.pending.queue': 'Queued',
   'transcript.pending.status': 'pending',

@@ -34,6 +34,8 @@ export interface Theme {
   selected: (value: string) => string
   /** Full-width background bands: the user message, plus reserved band tokens. */
   userBg: (value: string) => string
+  /** The `YOU` badge: white bold text on the user-message blue. */
+  userLabel: (value: string) => string
   overlayBg: (value: string) => string
   customBg: (value: string) => string
   markdown: MarkdownTheme
@@ -60,6 +62,7 @@ const palette = {
   type: parseColor('#2ac3de'),
   fn: parseColor('#7aa2f7'),
   constant: parseColor('#ff9e64'),
+  white: parseColor('#ffffff'),
 }
 
 /**
@@ -96,6 +99,8 @@ export function createTheme(mode: TerminalColorMode = getTerminalColorMode(), co
   const inverse = (value: string): string => (color ? styleText(value, { inverse: true }, mode) : value)
   const selected = (value: string): string => paint(value, palette.accent, { bold: true })
   const userBg = (value: string): string => paintBg(value, backgrounds.user)
+  const userLabel = (value: string): string =>
+    color ? styleText(value, { fg: palette.white, bg: backgrounds.user, bold: true }, mode) : value
   const overlayBg = (value: string): string => paintBg(value, backgrounds.overlay)
   const customBg = (value: string): string => paintBg(value, backgrounds.custom)
 
@@ -155,6 +160,7 @@ export function createTheme(mode: TerminalColorMode = getTerminalColorMode(), co
     inverse,
     selected,
     userBg,
+    userLabel,
     overlayBg,
     customBg,
     markdown,

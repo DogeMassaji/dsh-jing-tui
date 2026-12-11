@@ -2,6 +2,7 @@ import { Markdown, truncateToWidth, visibleWidth, wrapTextWithAnsi } from '@eare
 import type { I18n } from '../i18n/index.js'
 import type { TranscriptEntry } from '../dsh/types.js'
 import { formatDuration } from '../dsh/messages.js'
+import { formatMessageTime } from './format.js'
 import { renderImageFallback, type ImageBlockRenderer } from './image-render.js'
 import { sanitizeLine } from './sanitize.js'
 import type { Theme } from './theme.js'
@@ -36,9 +37,10 @@ function markdown(
 }
 
 /**
- * A user message is one full-width band, exactly like pi's `UserMessage`:
- * Markdown renders the text with `paddingX=1`/`paddingY=1` and paints every
- * padded line with the user background, so the band spans the whole row.
+ * A user message is a `YOU` header line followed by a left-bar body. The badge
+ * keeps the theme's user blue with white text; every body row (including
+ * Markdown wrapping) starts with the accent bar, so a long prompt still reads
+ * as one quoted block without painting a full-width background.
  */
 export function renderUserEntry(
   entry: Extract<TranscriptEntry, { kind: 'user' }>,
@@ -47,44 +49,57 @@ export function renderUserEntry(
   cache: Map<string, CachedMarkdown>,
   images?: ImageBlockRenderer,
   i18n?: I18n,
+  now: number = Date.now(),
 ): string[] {
   const attached = entry.images ?? []
+  const bodyWidth = Math.max(1, width - 2)
   const textLines =
     entry.text.trim() === '' && attached.length > 0
       ? []
-      : [...markdown(cache, `u:${entry.key}`, entry.text, width, (text) =>
-          new Markdown(text, 1, 1, theme.markdown, { color: theme.text, bgColor: theme.userBg }, { renderLatex: false }),
-        ).render(width)]
+      : [...markdown(cache, `u:${entry.key}`, entry.text, bodyWidth, (text) =>
+          new Markdown(text, 0, 0, theme.markdown, { color: theme.text }, { renderLatex: false }),
+        ).render(bodyWidth)]
   let imageLines: string[] = []
   if (attached.length > 0) {
     imageLines = images === undefined
       ? renderImageFallback(attached, width, theme)
       : [...images(attached, width)]
   }
-  const header =
-    entry.pending === undefined || i18n === undefined
-      ? []
-      : [renderPendingHeader(entry.pending.mode, width, i18n, theme)]
-  if (imageLines.length === 0) return [...header, ...textLines]
-  if (textLines.length === 0) return [...header, ...imageLines]
-  return [...header, ...textLines, '', ...imageLines]
+  const header = renderUserHeader(entry, width, theme, i18n, now)
+  const body = textLines.map((line) => prefixUserBar(line, width, theme))
+  if (imageLines.length === 0) return [header, ...body]
+  if (body.length === 0) return [header, ...imageLines]
+  return [header, ...body, '', ...imageLines]
 }
 
 /**
- * One full-width neutral strip above an unsent user message. The text labels
- * carry the state even when colour is disabled; the undo key is part of the
- * affordance, not a hidden help entry.
+ * ` YOU  HH:MM:SS` plus the pending-state hint. The clock is omitted when the
+ * entry has no usable time; a pending row keeps the undo affordance that used
+ * to live on its own grey strip.
  */
-function renderPendingHeader(
-  mode: 'interject' | 'queue',
+function renderUserHeader(
+  entry: Extract<TranscriptEntry, { kind: 'user' }>,
   width: number,
-  i18n: I18n,
   theme: Theme,
+  i18n: I18n | undefined,
+  now: number,
 ): string {
-  const label = i18n.t(`transcript.pending.${mode}`)
-  const text = ` ${label} · ${i18n.t('transcript.pending.status')} · ${i18n.t('transcript.pending.undo', { key: 'Ctrl+Z' })}`
-  const fitted = truncateToWidth(text, Math.max(1, width - 1), '…')
-  return theme.overlayBg(`${fitted}${' '.repeat(Math.max(0, width - visibleWidth(fitted)))}`)
+  const label = i18n?.t('transcript.userLabel') ?? 'YOU'
+  const time = entry.time === undefined ? '' : formatMessageTime(entry.time, now)
+  let line = ` ${theme.userLabel(` ${label} `)}`
+  if (time !== '') line += ` ${theme.muted(time)}`
+  if (entry.pending !== undefined && i18n !== undefined) {
+    const state = `${i18n.t(`transcript.pending.${entry.pending.mode}`)} · ${i18n.t('transcript.pending.status')} · ${i18n.t('transcript.pending.undo', { key: 'Ctrl+Z' })}`
+    line += ` ${theme.muted(`· ${state}`)}`
+  }
+  return truncateToWidth(line, Math.max(1, width), '…')
+}
+
+/** One quoted body row: accent bar, one space, then the Markdown line. */
+function prefixUserBar(line: string, width: number, theme: Theme): string {
+  const bar = theme.accent('▌')
+  const prefixed = line === '' ? bar : `${bar} ${line}`
+  return truncateToWidth(prefixed, Math.max(1, width), '…')
 }
 
 /**
