@@ -59,6 +59,20 @@ test('shows previews and the navigation hint only while focused', () => {
   assert.deepEqual(previews, ['a.png', 'b.png'])
 })
 
+test('reserves every preview row so the next image row cannot be covered', () => {
+  const strip = new AttachmentStrip(i18n, theme, {
+    preview: () => ['\u001b_Gprotocol', '', ''],
+  })
+  strip.setImages([image('a.png'), image('b.png')])
+  strip.focused = true
+  const lines = strip.render(80)
+  assert.equal(lines.length, 1 + 2 * 4 + 1, 'header + two sets of (row + 3 preview rows) + nav hint')
+  assert.equal(lines[2], '\u001b_Gprotocol')
+  assert.equal(lines[3], '')
+  assert.equal(lines[4], '')
+  assert.match(plain([lines[5] ?? ''])[0] ?? '', /^  2 b\.png/u, 'the second image row stays below the first preview')
+})
+
 test('moves the selection with up/down and wraps at the ends', () => {
   let changes = 0
   const strip = new AttachmentStrip(i18n, theme, { onChange: () => { changes += 1 } })

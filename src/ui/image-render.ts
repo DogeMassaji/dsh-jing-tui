@@ -6,6 +6,7 @@ import {
 } from '@earendil-works/pi-tui'
 import type { ImageAttachmentRef, StoredImageAttachment } from '@deepseek-ai/dsh-attachment'
 import { ensurePngTranscoder } from './image-convert.js'
+import { isImageLine } from './image-line.js'
 import { markImageLine } from './sanitize.js'
 import type { Theme } from './theme.js'
 
@@ -167,11 +168,6 @@ export function createImageBlockRenderer(
     }
     return lines
   }
-}
-
-/** Same detection pi-tui's alt-screen uses; kept local because it is not re-exported. */
-function isImageLine(line: string): boolean {
-  return line.includes('\u001b_G') || line.includes('\u001b]1337;File=')
 }
 
 function fallbackLines(ref: ImageAttachmentRef, width: number, theme: Theme): string[] {

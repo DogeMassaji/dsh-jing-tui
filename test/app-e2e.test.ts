@@ -3067,6 +3067,11 @@ test('Shift+Tab focuses the attachment strip, selects and deletes images', async
     await settle()
     assert.match(screen(), /🖼 2 images/u)
 
+    // Plain Tab remains the editor's completion key and does not focus the strip.
+    terminal.input('\t')
+    await settle()
+    assert.doesNotMatch(screen(), /↑\/↓ select/u)
+
     // Shift+Tab works with text in the editor and leaves the text intact.
     terminal.input('hello')
     await settle()

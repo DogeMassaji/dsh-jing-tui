@@ -1,6 +1,7 @@
-import { Image, getCapabilities } from '@earendil-works/pi-tui'
+import { Image, getCapabilities, getPngDimensions } from '@earendil-works/pi-tui'
 import type { PendingImage } from '../dsh/image-attachments.js'
 import { ensurePngTranscoder } from './image-convert.js'
+import { isImageLine } from './image-line.js'
 import type { Theme } from './theme.js'
 
 /** Renders one pending image as Kitty protocol rows; `[]` means text fallback. */
@@ -36,12 +37,16 @@ export function createPendingImagePreview(
 
   return (image, width) => {
     if (width <= 0 || getCapabilities().images !== 'kitty') return []
+    const base64 = Buffer.from(image.data).toString('base64')
+    // pi-tui emits the Kitty protocol without decoding; reject bytes that are
+    // not a real PNG here so the numbered text row remains the fallback.
+    if (image.mediaType === 'image/png' && getPngDimensions(base64) === null) return []
     let entry = entries.get(image)
     if (entry === undefined) {
       let component: Image
       try {
         component = new Image(
-          Buffer.from(image.data).toString('base64'),
+          base64,
           image.mediaType,
           { fallbackColor: (text) => theme.muted(text) },
           { maxWidthCells, maxHeightCells, filename: image.name },
@@ -61,14 +66,12 @@ export function createPendingImagePreview(
     }
 
     try {
-      return entry.component.render(width).filter(isImageLine)
+      const rendered = entry.component.render(width)
+      // Keep pi-tui's blank placeholder rows: the Kitty protocol paints `r`
+      // rows, so dropping them makes following text overlap the image.
+      return rendered.some(isImageLine) ? [...rendered] : []
     } catch {
       return []
     }
   }
-}
-
-/** Same detection pi-tui's alt-screen uses; kept local because it is not re-exported. */
-function isImageLine(line: string): boolean {
-  return line.includes('\u001b_G') || line.includes('\u001b]1337;File=')
 }
