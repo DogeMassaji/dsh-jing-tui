@@ -154,9 +154,9 @@ test('the workspace hint advertises the lifecycle keys on narrow and wide screen
     assert.match(text, /Alt\+N add workspace/u, `add workspace key at ${width}`)
     assert.match(text, /Alt\+D remove workspace/u, `remove workspace key at ${width}`)
     assert.match(text, /Alt\+A show archived/u, `archived key at ${width}`)
-    assert.match(text, /\^R rename · \^D archive · \^P pin/u, `row keys at ${width}`)
+    assert.match(text, /Ctrl\+R rename · Ctrl\+D archive · Ctrl\+P pin/u, `row keys at ${width}`)
     assert.match(text, /Tab switch · Esc close/u, `escape and tab keys at ${width}`)
-    assert.doesNotMatch(text, /\^A archived/u, 'archived is an Alt key, not Ctrl+A')
+    assert.doesNotMatch(text, /\^[A-Z]/u, 'shortcuts spell out Ctrl instead of caret notation')
   }
 })
 
