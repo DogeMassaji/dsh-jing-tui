@@ -392,6 +392,33 @@ test('workspace actions dispatch from the row under the cursor', async () => {
   assert.equal(h.actions.at(-1), 'openSession:s2')
 })
 
+test('an action reload keeps the list visible instead of collapsing to loading', async () => {
+  let release: ((data: BackgroundData) => void) | undefined
+  let loads = 0
+  const h = harness({
+    load: (tab) => {
+      loads += 1
+      if (loads === 1) return Promise.resolve(fixture[tab])
+      return new Promise<BackgroundData>((resolve) => {
+        release = resolve
+      })
+    },
+  })
+  await tick()
+
+  h.modal.handleInput('\u0010') // ctrl+p on the current session
+  await tick()
+  const during = screen(h.modal)
+  assert.match(during, /Fix login page/u)
+  assert.doesNotMatch(during, /Loading/u, 'the old rows stay up while the reload runs')
+
+  release?.(fixture.workspace)
+  await tick()
+  await tick()
+  assert.match(screen(h.modal), /Fix login page/u)
+  assert.deepEqual(h.actions, ['togglePin:s1'])
+})
+
 test('archived rows can be shown and unarchived', async () => {
   const h = harness()
   await tick()

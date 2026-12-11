@@ -522,7 +522,7 @@ export class BackgroundModal implements Component, Focusable {
         // The App turns failures into notices; never surface them as rejections.
       })
       .then(() => {
-        if (!this.closed && this.tab === 'workspace') this.request('workspace')
+        if (!this.closed && this.tab === 'workspace') this.request('workspace', true)
       })
   }
 
@@ -545,13 +545,16 @@ export class BackgroundModal implements Component, Focusable {
    * controller also cancels the previous read (a subagent catalog walk must not
    * keep running after the user moved on or closed the view).
    */
-  private request(tab: BackgroundTab): void {
+  private request(tab: BackgroundTab, keepData = false): void {
     const generation = ++this.generation
     this.inflight?.abort()
     const controller = new AbortController()
     this.inflight = controller
-    this.states.set(tab, { phase: 'loading' })
-    this.syncRows()
+    const ready = this.states.get(tab)?.phase === 'ready'
+    if (!keepData || !ready) {
+      this.states.set(tab, { phase: 'loading' })
+      this.syncRows()
+    }
     void this.options
       .load(tab, controller.signal)
       .then((data) => {
