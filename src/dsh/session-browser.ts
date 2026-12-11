@@ -11,7 +11,8 @@ export interface SessionRow {
 }
 
 export interface SessionFilter {
-  cwd: string
+  /** Restrict to one workspace; omitted matches every workspace. */
+  cwd?: string
   query?: string
 }
 
@@ -214,7 +215,7 @@ export function orderByVisit(
 export function filterSessionRows(rows: readonly SessionRow[], filter: SessionFilter): SessionRow[] {
   const query = filter.query?.trim().toLocaleLowerCase() ?? ''
   return rows.filter((row) => {
-    if (row.cwd !== filter.cwd) return false
+    if (filter.cwd !== undefined && row.cwd !== filter.cwd) return false
     if (query === '') return true
     const haystack = `${row.title ?? ''}\n${row.cwd}`.toLocaleLowerCase()
     return haystack.includes(query)

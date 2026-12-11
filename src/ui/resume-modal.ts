@@ -8,27 +8,35 @@ import {
 } from '@earendil-works/pi-tui'
 import type { I18n } from '../i18n/index.js'
 import type { SessionRow } from '../dsh/session-browser.js'
-import { filterSessionRows, sessionLabel } from '../dsh/session-browser.js'
+import { filterSessionRows, sessionLabel, workspaceLabel } from '../dsh/session-browser.js'
+import type { SessionStatusSource } from '../dsh/session-status.js'
 import { formatRelativeTime } from './format.js'
 import { modalRows } from './modal.js'
+import { sanitizeLine } from './sanitize.js'
+import { statusDot } from './status-dot.js'
 import type { Theme } from './theme.js'
 
 export interface ResumeModalOptions {
   rows: readonly SessionRow[]
-  cwd: string
   now: number
   i18n: I18n
   theme: Theme
   currentSessionId?: string
+  /** Home directory used to shorten each row's workspace path. */
+  home?: string
+  /** Live status view; absent when the process observes no session events. */
+  status?: SessionStatusSource
   /** Rows to render at once; a function lets the dock reflow on resize. */
   maxVisible?: number | (() => number)
   onSelect: (row: SessionRow) => void
   onCancel: () => void
+  /** Repaint hook for a live status change. */
+  onChange?: () => void
 }
 
 /**
- * Searchable list of the current workspace's sessions. Typing filters the rows
- * locally; rows arrive complete, so there is no background fill to wait for.
+ * Searchable list of the sessions this process has visited. Rows arrive
+ * already projected into visit order; typing filters them by title or path.
  */
 export class ResumeModal implements Component, Focusable {
   private _focused = true
@@ -37,8 +45,10 @@ export class ResumeModal implements Component, Focusable {
   private selected = 0
   private loading = true
   private error: string | undefined
+  private disposed = false
   private readonly input: Input
   private readonly maxVisible: number | (() => number)
+  private readonly unsubscribeStatus: () => void
 
   constructor(private readonly options: ResumeModalOptions) {
     this.rows = options.rows
@@ -50,6 +60,16 @@ export class ResumeModal implements Component, Focusable {
     this.input.focused = true
     this.filtered = this.computeFiltered()
     this.loading = options.rows.length === 0
+    this.unsubscribeStatus = options.status?.subscribe(() => {
+      if (!this.disposed) this.options.onChange?.()
+    }) ?? (() => {})
+  }
+
+  /** Release the status subscription; safe to call more than once. */
+  dispose(): void {
+    if (this.disposed) return
+    this.disposed = true
+    this.unsubscribeStatus()
   }
 
   /** Evaluated on every render so a dock resize never keeps a stale window. */
@@ -146,10 +166,18 @@ export class ResumeModal implements Component, Focusable {
         if (row === undefined) continue
         const active = index === this.selected
         const current = row.id === this.options.currentSessionId
-        // One row per session: title and its metadata share the line so the
-        // half-screen budget fits more history.
-        const label = `${active ? '❯ ' : '  '}${current ? '● ' : ''}${this.rowLabel(row)} · ${this.rowMeta(row)}`
-        body.push(active ? this.options.theme.selected(fit(label, inner)) : fit(label, inner))
+        const cursor = active ? '❯ ' : '  '
+        const dot = statusDot(this.options.status?.get(row.id), this.options.theme)
+        // One row per session: the status dot fixes the title column, then the
+        // title and its metadata share the line so the half-screen budget fits
+        // more history. The workspace path is required across workspaces.
+        const label = sanitizeLine(
+          `${this.rowLabel(row)} · ${this.rowMeta(row)} · ${this.rowPath(row)}${current ? `  ${this.options.i18n.t('modal.resume.current')}` : ''}`,
+        )
+        const line = active
+          ? `${this.options.theme.selected(cursor)}${dot} ${this.options.theme.selected(label)}`
+          : `${cursor}${dot} ${label}`
+        body.push(fit(line, inner))
       }
       if (start > 0 || end < this.filtered.length) {
         body.push(this.options.theme.muted(`  (${this.selected + 1}/${this.filtered.length})`))
@@ -171,11 +199,12 @@ export class ResumeModal implements Component, Focusable {
     return formatRelativeTime(row.createdAt, this.options.now, this.options.i18n)
   }
 
+  private rowPath(row: SessionRow): string {
+    return workspaceLabel(row.cwd, this.options.home ?? process.env.HOME)
+  }
+
   private computeFiltered(): SessionRow[] {
-    return filterSessionRows(this.rows, {
-      cwd: this.options.cwd,
-      query: this.input.getValue(),
-    })
+    return filterSessionRows(this.rows, { query: this.input.getValue() })
   }
 
   private recompute(): void {

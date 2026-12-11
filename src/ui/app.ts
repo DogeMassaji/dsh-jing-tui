@@ -1796,19 +1796,24 @@ export class App {
       if (done) return
       done = true
       unsubscribe()
+      modal.dispose()
       if (entry !== undefined) this.finishDockModal(entry)
       if (selected !== undefined) void this.requestSessionSwitch(selected)
     }
     const modal = new ResumeModal({
       rows: browser.currentRows,
-      cwd: this.currentCwd,
       now: this.clock(),
       ...(this.adapter === undefined ? {} : { currentSessionId: this.adapter.sessionId }),
       i18n: this.i18n,
       theme: this.theme,
+      home: process.env.HOME,
+      ...(this.options.runtime.sessionStatus === undefined
+        ? {}
+        : { status: this.options.runtime.sessionStatus }),
       maxVisible: () => this.dockWindowSize(),
       onSelect: (row) => finish(row),
       onCancel: () => finish(undefined),
+      onChange: () => this.tui.requestRender(),
     })
     unsubscribe = browser.subscribe((rows) => {
       if (done || this.quitting) return

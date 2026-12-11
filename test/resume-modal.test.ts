@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { stripTerminalSequences } from '@earendil-works/pi-tui'
 import type { SessionRow } from '../src/dsh/session-browser.js'
+import type { SessionRunState, SessionStatusSource } from '../src/dsh/session-status.js'
 import { I18n } from '../src/i18n/index.js'
 import { en } from '../src/i18n/en.js'
 import { ResumeModal } from '../src/ui/resume-modal.js'
@@ -21,11 +22,31 @@ function row(id: string, title: string | undefined, cwd = '/w/a', createdAt = 1)
   }
 }
 
-test('shows loading, then empty, then searchable rows', () => {
+function statusSource(initial: Record<string, SessionRunState> = {}): SessionStatusSource & {
+  emit(id: string): void
+  readonly listeners: number
+} {
+  const states = new Map(Object.entries(initial))
+  const listeners = new Set<() => void>()
+  return {
+    get: (id) => states.get(id),
+    subscribe: (listener) => {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+    emit: () => {
+      for (const listener of listeners) listener()
+    },
+    get listeners() {
+      return listeners.size
+    },
+  }
+}
+
+test('shows loading, then empty, then searchable cross-workspace rows', () => {
   const selected: string[] = []
   const modal = new ResumeModal({
     rows: [],
-    cwd: '/w/a',
     now: 10_000,
     i18n,
     theme,
@@ -34,20 +55,17 @@ test('shows loading, then empty, then searchable rows', () => {
   })
   assert.match(plain(modal.render(80)), /Loading sessions/)
   modal.setRows([])
-  assert.match(plain(modal.render(80)), /No sessions in this workspace/)
+  assert.match(plain(modal.render(80)), /No recently visited sessions/)
 
   modal.setRows([
     row('a1', 'Alpha parser', '/w/a', 3),
-    row('a2', 'Beta resume', '/w/a', 2),
-    row('b1', 'Gamma elsewhere', '/w/b', 1),
+    row('a2', 'Beta resume', '/w/b', 2),
   ])
   const text = plain(modal.render(80))
   assert.match(text, /Alpha parser/)
-  // One row per session: title and relative time share the line; the workspace
-  // is the same for every row, so it is not repeated.
-  assert.match(text, /❯ Alpha parser · just now/)
-  assert.doesNotMatch(text, /turns|model |\/w\/a/)
-  assert.doesNotMatch(text, /Gamma elsewhere/)
+  // One row per session: status slot, title, relative time and workspace path.
+  assert.match(text, /❯\s+Alpha parser · just now · \/w\/a/)
+  assert.match(text, /Beta resume · just now · \/w\/b/)
 
   for (const char of 'beta') modal.handleInput(char)
   assert.match(plain(modal.render(80)), /Beta resume/)
@@ -60,7 +78,6 @@ test('Tab neither switches scope nor edits the search', () => {
   const selected: string[] = []
   const modal = new ResumeModal({
     rows: [row('a1', 'Alpha'), row('a2', 'Beta')],
-    cwd: '/w/a',
     now: 0,
     i18n,
     theme,
@@ -79,14 +96,13 @@ test('an untitled session still renders and selects', () => {
   const selected: string[] = []
   const modal = new ResumeModal({
     rows: [row('bare', undefined)],
-    cwd: '/w/a',
     now: 0,
     i18n,
     theme,
     onSelect: (item) => selected.push(item.id),
     onCancel: () => {},
   })
-  assert.match(plain(modal.render(80)), /❯ Untitled session/)
+  assert.match(plain(modal.render(80)), /❯\s+Untitled session/)
   modal.handleInput('\r')
   assert.deepEqual(selected, ['bare'])
 })
@@ -94,7 +110,6 @@ test('an untitled session still renders and selects', () => {
 test('the session search box draws a single prompt glyph', () => {
   const modal = new ResumeModal({
     rows: [row('a1', 'Alpha')],
-    cwd: '/w/a',
     now: 10_000,
     i18n,
     theme,
@@ -111,7 +126,6 @@ test('the session search box draws a single prompt glyph', () => {
 test('renders a corpus error instead of the empty-state message', () => {
   const modal = new ResumeModal({
     rows: [],
-    cwd: '/w/a',
     now: 0,
     i18n,
     theme,
@@ -122,14 +136,64 @@ test('renders a corpus error instead of the empty-state message', () => {
   modal.setError('Could not load sessions: storage offline')
   const text = plain(modal.render(80))
   assert.match(text, /Could not load sessions/)
-  assert.doesNotMatch(text, /No sessions in this workspace/)
+  assert.doesNotMatch(text, /No recently visited sessions/)
+})
+
+test('colored dots follow the live status and keep the title column fixed', () => {
+  const status = statusSource({ done: 'completed', live: 'running', bad: 'failed' })
+  const modal = new ResumeModal({
+    rows: [row('done', 'Done'), row('live', 'Live'), row('bad', 'Bad'), row('cold', 'Cold')],
+    now: 0,
+    i18n,
+    theme,
+    status,
+    onSelect: () => {},
+    onCancel: () => {},
+  })
+  const raw = modal.render(80).join('\n')
+  assert.ok(raw.includes(theme.success('●')), 'completed is green')
+  assert.ok(raw.includes(theme.warning('●')), 'running is yellow')
+  assert.ok(raw.includes(theme.error('●')), 'failed is red')
+  const lines = plain(modal.render(80)).split('\n').filter((line) => line.includes('· just now'))
+  assert.deepEqual(
+    lines.map((line) => line.replace(/^.*?([A-Za-z]+) · just now.*$/u, '$1')),
+    ['Done', 'Live', 'Bad', 'Cold'],
+  )
+  const columns = lines.map((line) => line.search(/Done|Live|Bad|Cold/u))
+  assert.equal(new Set(columns).size, 1, `the status slot keeps one title column: ${columns.join(',')}`)
+  modal.dispose()
+})
+
+test('the current row is marked at the end and status changes repaint', () => {
+  const status = statusSource({ a1: 'running' })
+  let repaints = 0
+  const modal = new ResumeModal({
+    rows: [row('a1', 'Alpha'), row('a2', 'Beta')],
+    now: 0,
+    i18n,
+    theme,
+    currentSessionId: 'a1',
+    status,
+    onSelect: () => {},
+    onCancel: () => {},
+    onChange: () => {
+      repaints += 1
+    },
+  })
+  const text = plain(modal.render(80))
+  assert.match(text, /Alpha · just now · \/w\/a  \[current\]/)
+  assert.equal((text.match(/●/gu) ?? []).length, 1, 'the status dot is the only dot on the row')
+  status.emit('a1')
+  assert.equal(repaints, 1)
+  modal.dispose()
+  status.emit('a1')
+  assert.equal(repaints, 1, 'dispose releases the subscription')
 })
 
 test('long session lists page inside the single-row window', () => {
   const rows = Array.from({ length: 30 }, (_, index) => row(`s${index}`, `Session ${index + 1}`))
   const modal = new ResumeModal({
     rows,
-    cwd: '/w/a',
     now: 10_000,
     i18n,
     theme,
@@ -138,17 +202,17 @@ test('long session lists page inside the single-row window', () => {
     onCancel: () => {},
   })
   const first = plain(modal.render(80))
-  assert.match(first, /❯ Session 1 /)
+  assert.match(first, /❯\s+Session 1 /)
   assert.doesNotMatch(first, /Session 5 /)
   assert.match(first, /\(1\/30\)/)
 
   modal.handleInput('\u001b[6~') // PageDown
   const paged = plain(modal.render(80))
-  assert.match(paged, /❯ Session 5 /)
+  assert.match(paged, /❯\s+Session 5 /)
   assert.doesNotMatch(paged, /Session 1 /)
 
   modal.handleInput('\u001b[5~') // PageUp
-  assert.match(plain(modal.render(80)), /❯ Session 1 /)
+  assert.match(plain(modal.render(80)), /❯\s+Session 1 /)
   // Every row is one line: the window plus picker chrome (search, pager, hint,
   // title and separator; mirrors App.dockWindowSize's `chromeRows`).
   const PICKER_CHROME_ROWS = 8
@@ -158,6 +222,6 @@ test('long session lists page inside the single-row window', () => {
   const wide = plain(modal.render(120)).split('\n')
   const item = wide.find((line) => line.includes('Session 1 '))
   assert.ok(item !== undefined)
-  assert.match(item, /❯ Session 1 · just now/u)
+  assert.match(item, /❯\s+Session 1 · just now/u)
   for (const line of modal.render(120)) assert.ok(stripTerminalSequences(line).length <= 120)
 })

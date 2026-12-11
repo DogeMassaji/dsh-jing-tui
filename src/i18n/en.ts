@@ -82,12 +82,13 @@ export const en = {
 
   'modal.resume.title': 'Resume session',
   'modal.resume.loading': 'Loading sessions…',
-  'modal.resume.empty': 'No sessions in this workspace.',
+  'modal.resume.empty': 'No recently visited sessions.',
+  'modal.resume.current': '[current]',
   'modal.resume.untitled': 'Untitled session',
   'modal.resume.failed': 'Could not load sessions: {reason}',
 
   'command.new.description': 'Start a new session',
-  'command.resume.description': 'Resume a session in this workspace',
+  'command.resume.description': 'Resume a recently visited session',
   'command.compact.description': 'Compact the current session',
   'command.help.description': 'Show commands and shortcuts',
   'command.quit.description': 'Exit the TUI',
