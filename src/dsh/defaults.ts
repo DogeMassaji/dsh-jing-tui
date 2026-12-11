@@ -13,12 +13,17 @@ export type ToggleSetting = 'fold' | 'expand'
 /** How work steps (tool cards + thinking blocks) are shown across turns. */
 export type StepsViewSetting = 'afterTurn' | 'fold' | 'expand'
 
-/** Rendering preferences persisted by `/settings`. */
+/** How a prompt submitted while the agent is running is delivered. */
+export type SendWhileRunning = 'interject' | 'queue'
+
+/** Rendering and submission preferences persisted by `/settings`. */
 export interface GlobalSettings {
   /** afterTurn collapses a turn's steps when it ends; fold keeps one live line. */
   stepsView: StepsViewSetting
   thinkingView: ToggleSetting
   toolsView: ToggleSetting
+  /** Interject steers at the next step; queue waits for the next turn. */
+  sendWhileRunning: SendWhileRunning
 }
 
 /** Defaults for a missing or malformed `settings` object. */
@@ -26,6 +31,7 @@ export const DEFAULT_SETTINGS: GlobalSettings = {
   stepsView: 'afterTurn',
   thinkingView: 'fold',
   toolsView: 'fold',
+  sendWhileRunning: 'interject',
 }
 
 /** A persisted setting key; values are validated per key by the store. */
@@ -127,6 +133,8 @@ export class DefaultsStore {
         stepsView: readStepsView(record['stepsView']) ?? DEFAULT_SETTINGS.stepsView,
         thinkingView: readToggle(record['thinkingView']) ?? DEFAULT_SETTINGS.thinkingView,
         toolsView: readToggle(record['toolsView']) ?? DEFAULT_SETTINGS.toolsView,
+        sendWhileRunning:
+          readSendWhileRunning(record['sendWhileRunning']) ?? DEFAULT_SETTINGS.sendWhileRunning,
       },
     }
   }
@@ -157,6 +165,10 @@ function readToggle(value: unknown): ToggleSetting | undefined {
 
 function readStepsView(value: unknown): StepsViewSetting | undefined {
   return value === 'afterTurn' || value === 'fold' || value === 'expand' ? value : undefined
+}
+
+function readSendWhileRunning(value: unknown): SendWhileRunning | undefined {
+  return value === 'interject' || value === 'queue' ? value : undefined
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

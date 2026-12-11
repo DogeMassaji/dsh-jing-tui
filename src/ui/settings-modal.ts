@@ -165,7 +165,7 @@ export class SettingsModal implements Component, Focusable {
 
   private toggleValue(): void {
     const key = this.filtered[this.rowIndex]
-    if (key === undefined) return
+    if (key === undefined || key === 'sendWhileRunning') return
     if (key === 'stepsView') {
       const next = nextStepsView(this.values.stepsView)
       this.values.stepsView = next
