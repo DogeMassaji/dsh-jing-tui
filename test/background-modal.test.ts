@@ -160,6 +160,17 @@ test('the workspace hint advertises the lifecycle keys on narrow and wide screen
     assert.match(text, /Alt\+A show archived/u, `archived key at ${width}`)
     assert.match(text, /Ctrl\+R rename · Ctrl\+D archive · Ctrl\+P pin/u, `row keys at ${width}`)
     assert.match(text, /Tab switch · Esc close/u, `escape and tab keys at ${width}`)
+    assert.match(
+      text,
+      /↑\/↓ move · → expand · ← collapse · Enter open · Tab switch · Esc close/u,
+      `navigation keys share the first line at ${width}`,
+    )
+    assert.match(text, /Ctrl\+N new session · Ctrl\+R rename · Ctrl\+D archive · Ctrl\+P pin/u)
+    assert.ok(
+      text.indexOf('↑/↓ move') < text.indexOf('Ctrl+N new session')
+        && text.indexOf('Ctrl+N new session') < text.indexOf('Alt+N add workspace'),
+      `hint groups navigation, Ctrl and Alt in order at ${width}`,
+    )
     assert.doesNotMatch(text, /\^[A-Z]/u, 'shortcuts spell out Ctrl instead of caret notation')
   }
 })
