@@ -35,12 +35,12 @@ test('background and emphasis painters are no-ops when colours are disabled', ()
 })
 
 test('the YOU badge paints white bold text on the user background', () => {
-  const expected = styleText(
-    'YOU',
-    { fg: parseColor('#ffffff'), bg: okhslColor(233, 0.41, 0.24), bold: true },
-    'truecolor',
-  )
-  assert.equal(createTheme('truecolor').userLabel('YOU'), expected)
+  const painted = createTheme('truecolor').userLabel('YOU')
+  const whiteBold = styleText('YOU', { fg: parseColor('#ffffff'), bold: true }, 'truecolor')
+  assert.match(painted, /^\u001b\[48;/u, 'the badge opens the user background')
+  assert.ok(painted.includes(whiteBold), 'the badge uses white bold text')
+  assert.match(painted, /\u001b\[49m$/u, 'the badge closes the background')
+  assert.equal(stripTerminalSequences(painted), 'YOU')
 })
 
 test('the italic painter adds and restores the italic attribute', () => {

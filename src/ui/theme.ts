@@ -32,7 +32,7 @@ export interface Theme {
   inverse: (value: string) => string
   /** Selected list row: accent foreground plus bold, never reverse video. */
   selected: (value: string) => string
-  /** Full-width background bands: the user message, plus reserved band tokens. */
+  /** User-message blue; backs the `YOU` badge. */
   userBg: (value: string) => string
   /** The `YOU` badge: white bold text on the user-message blue. */
   userLabel: (value: string) => string
@@ -66,10 +66,9 @@ const palette = {
 }
 
 /**
- * Background bands copied from pi's `dark` theme (the `*Bg` tokens), expressed
- * as OKHSL so they stay perceptually consistent with pi's palette. Rendering
- * pads the line to the container width before painting, so a band spans the
- * full row instead of hugging the text.
+ * Background colors copied from pi's `dark` theme (the `*Bg` tokens), expressed
+ * as OKHSL so they stay perceptually consistent with pi's palette. `user` now
+ * backs only the `YOU` badge; `overlay` and `custom` remain reserved tokens.
  */
 const backgrounds = {
   user: okhslColor(233, 0.41, 0.24),
@@ -99,8 +98,7 @@ export function createTheme(mode: TerminalColorMode = getTerminalColorMode(), co
   const inverse = (value: string): string => (color ? styleText(value, { inverse: true }, mode) : value)
   const selected = (value: string): string => paint(value, palette.accent, { bold: true })
   const userBg = (value: string): string => paintBg(value, backgrounds.user)
-  const userLabel = (value: string): string =>
-    color ? styleText(value, { fg: palette.white, bg: backgrounds.user, bold: true }, mode) : value
+  const userLabel = (value: string): string => userBg(paint(value, palette.white, { bold: true }))
   const overlayBg = (value: string): string => paintBg(value, backgrounds.overlay)
   const customBg = (value: string): string => paintBg(value, backgrounds.custom)
 
