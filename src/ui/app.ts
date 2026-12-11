@@ -32,7 +32,7 @@ import type { StreamDraft } from '../dsh/stream-draft.js'
 import type { StepsViewSetting } from '../dsh/defaults.js'
 import type { StatusSnapshot } from '../dsh/status-projector.js'
 import type { TranscriptEntry, TranscriptState } from '../dsh/types.js'
-import { workspaceLabel, SessionBrowser, type SessionRow } from '../dsh/session-browser.js'
+import { orderByVisit, workspaceLabel, SessionBrowser, type SessionRow } from '../dsh/session-browser.js'
 import { FileCompletionProvider } from '../dsh/file-completion.js'
 import { loadBackgroundData, type BackgroundTab } from '../dsh/background.js'
 import { ModelCatalog, applyModelSelection, currentSelection } from '../dsh/model-catalog.js'
@@ -138,6 +138,8 @@ export class App {
   private pendingImages: PendingImage[] = []
   private imageCounter = 0
   private sessionBrowser: SessionBrowser | undefined
+  /** Session ids in most-recently-used order; in-memory only. */
+  private readonly visitedSessionIds: string[] = []
   private readonly fileCompletion: FileCompletionProvider
   private modelCatalog: ModelCatalog | undefined
   private readonly clock: () => number
@@ -311,6 +313,14 @@ export class App {
     this.tui.setFocus(this.editor.editor)
     this.markStarted()
     this.tui.requestRender(true)
+  }
+
+  /** Remember one successful switch; the current session is the newest entry. */
+  private recordVisit(sessionId: string): void {
+    const index = this.visitedSessionIds.indexOf(sessionId)
+    if (index >= 0) this.visitedSessionIds.splice(index, 1)
+    this.visitedSessionIds.unshift(sessionId)
+    if (this.visitedSessionIds.length > 200) this.visitedSessionIds.length = 200
   }
 
   /** Build the picker once the query service is injectable; returns it. */
@@ -491,6 +501,7 @@ export class App {
       const previousQuestion = this.questionBroker
       this.stopStatusTimer()
       this.adapter = created
+      this.recordVisit(created.sessionId)
       this.options.runtime.sessionStatus?.seed(created.sessionId, statusFromTranscript(created.state))
       this.approvalBroker = approvalBroker
       this.questionBroker = questionBroker
@@ -1800,8 +1811,10 @@ export class App {
       if (entry !== undefined) this.finishDockModal(entry)
       if (selected !== undefined) void this.requestSessionSwitch(selected)
     }
+    const resumeRows = (rows: readonly SessionRow[]): readonly SessionRow[] =>
+      orderByVisit(rows, this.visitedSessionIds, this.adapter?.sessionId)
     const modal = new ResumeModal({
-      rows: browser.currentRows,
+      rows: resumeRows(browser.currentRows),
       now: this.clock(),
       ...(this.adapter === undefined ? {} : { currentSessionId: this.adapter.sessionId }),
       i18n: this.i18n,
@@ -1817,7 +1830,7 @@ export class App {
     })
     unsubscribe = browser.subscribe((rows) => {
       if (done || this.quitting) return
-      modal.setRows(rows)
+      modal.setRows(resumeRows(rows))
       modal.setError(
         browser.hasError
           ? this.i18n.t('modal.resume.failed', { reason: browser.error ?? 'unknown' })

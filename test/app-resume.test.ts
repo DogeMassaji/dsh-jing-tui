@@ -9,12 +9,13 @@ import type {
   WorkspaceFilesLike,
 } from '../src/dsh/services.js'
 import { DshRuntime, type AgentRegistryLike } from '../src/dsh/runtime.js'
+import { SessionStatusStore } from '../src/dsh/session-status.js'
 import { I18n } from '../src/i18n/index.js'
 import { en } from '../src/i18n/en.js'
 import { App } from '../src/ui/app.js'
 import { createTheme } from '../src/ui/theme.js'
 import { FakeAgent } from './fake-dsh.js'
-import { userMessage } from './fixtures/events.js'
+import { turnEnd, turnStart, userMessage } from './fixtures/events.js'
 import { FakeTerminal } from './fake-terminal.js'
 
 const tick = (ms = 10): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
@@ -152,6 +153,7 @@ interface Harness {
   registry: Registry
   query: FakeQuery
   runtime: DshRuntime
+  status: SessionStatusStore
   renamed: Array<{ session: unknown; title: string }>
   screen: () => string
 }
@@ -165,6 +167,7 @@ async function harness(
     titleService?: SessionTitleLike | null
     startupHintMs?: number
     mountOnly?: boolean
+    sessions?: SessionHeaderShape[]
   } = {},
 ): Promise<Harness> {
   const terminal = new FakeTerminal()
@@ -172,15 +175,17 @@ async function harness(
   terminal.rows = rows
   const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
   const registry = new Registry()
-  const query = new FakeQuery([
-    { id: 'session-test', createdAt: 1, cwd: '/tmp/project' },
-    { id: 'older', createdAt: 2, cwd: '/tmp/project' },
-    ...Array.from({ length: extraSessions }, (_, index) => ({
-      id: `extra-${index}`,
-      createdAt: 100 + index,
-      cwd: '/tmp/project',
-    })),
-  ])
+  const query = new FakeQuery(
+    options.sessions ?? [
+      { id: 'session-test', createdAt: 1, cwd: '/tmp/project' },
+      { id: 'older', createdAt: 2, cwd: '/tmp/project' },
+      ...Array.from({ length: extraSessions }, (_, index) => ({
+        id: `extra-${index}`,
+        createdAt: 100 + index,
+        cwd: '/tmp/project',
+      })),
+    ],
+  )
   for (const [id, list] of Object.entries(events)) query.events.set(id, list)
   const renamed: Array<{ session: unknown; title: string }> = []
   const titleService =
@@ -192,8 +197,10 @@ async function harness(
             return { title }
           },
         })
+  const status = new SessionStatusStore()
   const runtime = new DshRuntime({
     agents: registry,
+    sessionStatus: status,
     sessionQuery: query,
     sessionProjectionCache: new FakeCache(),
     workspaceFiles: new FakeFiles(),
@@ -241,6 +248,7 @@ async function harness(
     registry,
     query,
     runtime,
+    status,
     renamed,
     screen: () => stripTerminalSequences(tui.getScreenLines().join('\n')),
   }
@@ -294,6 +302,10 @@ test('/model applies a selection, /rename calls the title service, /resume switc
   assert.equal(renamed.length, 1)
   assert.equal(renamed[0]?.title, 'New title')
 
+  // Build a two-entry visit history: older, then back to the startup session.
+  await switchTo(app, 'older')
+  await switchTo(app, 'session-test')
+
   // Only the picker is under test here: the startup hydration may already have
   // observed the attached session.
   const readsBefore = {
@@ -314,10 +326,77 @@ test('/model applies a selection, /rename calls the title service, /resume switc
   assert.equal(query.titleReads.length, readsBefore.titles)
   assert.equal(query.inspections.length, readsBefore.inspections)
   assert.equal(query.observations.length, readsBefore.observations)
+  terminal.input('\u001b[B') // the current session is first; move to older
   terminal.input('\r')
   await tick(50)
-  assert.deepEqual(registry.resumed, ['older'])
+  assert.deepEqual(registry.resumed, ['older', 'session-test', 'older'])
   await app.quit(0)
+})
+
+test('resume lists only visited sessions across workspaces in MRU order', async () => {
+  const { app, terminal, tui, screen } = await harness(120, 40, 0, {}, {
+    sessions: [
+      { id: 'session-test', createdAt: 1, cwd: '/tmp/project' },
+      { id: 'other-ws', createdAt: 2, cwd: '/tmp/other' },
+      { id: 'never', createdAt: 3, cwd: '/tmp/project' },
+    ],
+  })
+  await switchTo(app, 'other-ws')
+  await switchTo(app, 'session-test')
+
+  terminal.input('/resume')
+  terminal.input('\r')
+  await tick(50)
+  tui.renderNow(true)
+  const lines = screen().split('\n')
+  const currentLine = lines.findIndex((line) => line.includes('[current]'))
+  const otherLine = lines.findIndex((line) => line.includes('title other-ws'))
+  assert.ok(currentLine >= 0, 'the current session is listed')
+  assert.ok(otherLine > currentLine, `MRU puts the current session first: ${lines.join('|')}`)
+  assert.match(lines[currentLine] ?? '', /title session-test/u)
+  assert.match(lines[otherLine] ?? '', /\/tmp\/other/u)
+  assert.doesNotMatch(screen(), /title never/, 'unvisited sessions stay out of resume')
+
+  for (const char of '/tmp/other') terminal.input(char)
+  await tick(10)
+  tui.renderNow(true)
+  assert.match(screen(), /title other-ws/)
+  assert.doesNotMatch(screen(), /title session-test/)
+
+  terminal.input('\u001b')
+  await app.quit(0)
+})
+
+test('resume visit history does not survive the process', async () => {
+  const first = await harness(120, 40, 0, {}, {
+    sessions: [
+      { id: 'session-test', createdAt: 1, cwd: '/tmp/project' },
+      { id: 'other-ws', createdAt: 2, cwd: '/tmp/other' },
+    ],
+  })
+  await switchTo(first.app, 'other-ws')
+  await first.app.quit(0)
+
+  const second = await harness(120, 40, 0, {}, {
+    sessions: [
+      { id: 'session-test', createdAt: 1, cwd: '/tmp/project' },
+      { id: 'other-ws', createdAt: 2, cwd: '/tmp/other' },
+    ],
+  })
+  second.terminal.input('/resume')
+  second.terminal.input('\r')
+  await tick(50)
+  second.tui.renderNow(true)
+  assert.match(second.screen(), /title session-test/)
+  assert.doesNotMatch(second.screen(), /title other-ws/)
+  await second.app.quit(0)
+})
+
+test('opening a session seeds its last transcript outcome', async () => {
+  const { status } = await harness(120, 40, 0, {
+    'session-test': [turnStart(), turnEnd('error')],
+  })
+  assert.equal(status.get('session-test'), 'failed')
 })
 
 test('startup keeps input closed and hints starting until begin opens the dock', async () => {
@@ -628,20 +707,15 @@ test('/model and /resume dock modals close with Esc and Ctrl+C and restore input
 })
 
 test('switching sessions while running parks the old turn without a confirmation dialog', async () => {
-  const { app, tui, terminal, registry, screen } = await harness(80, 24)
+  const { app, registry } = await harness(80, 24)
   registry.agent.status = 'running'
   const previous = registry.agent
 
-  terminal.input('/resume')
-  terminal.input('\r')
-  await tick(50)
-  terminal.input('\r')
-  await tick(100)
-  tui.renderNow(true)
-  assert.deepEqual(registry.resumed, ['older'])
+  await switchTo(app, 'older')
+  await switchTo(app, 'session-test')
+  assert.deepEqual(registry.resumed, ['older'], 'the running session came back from the parked map')
   assert.equal(previous.cancels.length, 0)
-  assert.deepEqual(registry.disposed, [])
-  assert.doesNotMatch(screen(), /Session is running/)
+  assert.deepEqual(registry.disposed, ['older'], 'returning disposes the idle session we left')
   await app.quit(0)
   assert.deepEqual(registry.disposed.sort(), ['older', 'session-test'])
 })
