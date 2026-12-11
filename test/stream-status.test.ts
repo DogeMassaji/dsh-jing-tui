@@ -147,6 +147,20 @@ test('compaction start and end toggle the compacting snapshot field', () => {
   assert.equal(state.compacting, undefined)
 })
 
+test('session end-seed discards a compaction left by the previous lifecycle', () => {
+  let state = applyStatusEvent(createStatusState(), compactionStart('c1'))
+  state = applyStatusEvent(state, turnStart(1_000))
+  state = applyStatusEvent(state, turnEnd('aborted', 2_000))
+  state = applyStatusEvent(state, event('session/end-seed', {}))
+  const boundary = snapshotStatus(state, 3_000)
+  assert.equal(boundary.compacting, undefined, 'an old start is stale evidence, not a live lock')
+  assert.equal(boundary.interrupted, true, 'the seed boundary does not clear the turn outcome')
+
+  // A start after the boundary is live again.
+  state = applyStatusEvent(state, compactionStart('c2'))
+  assert.equal(state.compacting, true)
+})
+
 test('every non-completed turn end marks the turn interrupted', () => {
   for (const kind of ['aborted', 'interrupted', 'error'] as const) {
     let state = applyStatusEvent(createStatusState(), turnStart(1_000))

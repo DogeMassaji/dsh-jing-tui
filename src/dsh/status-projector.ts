@@ -82,6 +82,10 @@ export function applyStatusEvent(state: StatusState, event: SessionEvent): Statu
       const type = event.type as string
       if (type === 'compaction/start') return { ...state, compacting: true }
       if (type === 'compaction/end') return { ...state, compacting: undefined }
+      // `session/end-seed` is DSH's lifecycle boundary: an unmatched start
+      // before it belongs to a previous process and is stale evidence, not a
+      // live lock. Keep `interrupted`, which is about the last turn outcome.
+      if (type === 'session/end-seed') return { ...state, compacting: undefined }
       return state
     }
   }
