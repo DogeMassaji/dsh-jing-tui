@@ -5,7 +5,7 @@ import type {
 } from '@deepseek-ai/dsh-attachment'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 
-/** UI cap; DSH itself accepts more, but four thumbnails already fill a dock row. */
+/** UI cap; the focused attachment list keeps four numbered rows bounded. */
 export const MAX_PENDING_IMAGES = 4
 
 /** One image selected for the next message, before attachment admission. */

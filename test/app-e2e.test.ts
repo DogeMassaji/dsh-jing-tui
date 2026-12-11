@@ -3015,7 +3015,7 @@ test('Ctrl+V attaches an image to the next message instead of inserting a path',
   }
 })
 
-test('Backspace on an empty prompt removes the last pending image', async () => {
+test('Shift+Tab focuses the attachment strip, selects and deletes images', async () => {
   resetFixtureSeq()
   const terminal = new FakeTerminal()
   const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
@@ -3030,6 +3030,8 @@ test('Backspace on an empty prompt removes the last pending image', async () => 
       admitPromptContent: async (parts) => parts,
     },
   })
+  setCellDimensions({ widthPx: 9, heightPx: 18 })
+  setCapabilities({ images: 'kitty', trueColor: true, hyperlinks: true })
   const app = new App({
     tui,
     terminal,
@@ -3041,31 +3043,75 @@ test('Backspace on an empty prompt removes the last pending image', async () => 
       read: async () => ({ kind: 'image', image: { data: imageBytes, mediaType: 'image/png' } }),
     },
   })
+  const screen = (): string => stripTerminalSequences(tui.getScreenLines().join('\n'))
+  const settle = async (): Promise<void> => {
+    for (let step = 0; step < 6; step += 1) await tick()
+    tui.renderNow(true)
+  }
   try {
     await app.start()
-    tui.renderNow(true)
+    await settle()
+
     terminal.input('\u0016')
-    for (let step = 0; step < 10; step += 1) await tick()
-    tui.renderNow(true)
-    assert.match(stripTerminalSequences(tui.getScreenLines().join('\n')), /🖼 1 image/u)
+    await settle()
+    terminal.input('\u0016')
+    await settle()
+    assert.match(screen(), /🖼 2 images/u)
+    assert.match(screen(), /Shift\+Tab to manage images/u)
+    assert.match(screen(), /image-1\.png/u)
+    assert.match(screen(), /image-2\.png/u)
+    assert.doesNotMatch(screen(), /↑\/↓ select/u)
+
+    // The editor no longer deletes a pending image on Backspace.
+    terminal.input('\u007f')
+    await settle()
+    assert.match(screen(), /🖼 2 images/u)
+
+    // Shift+Tab works with text in the editor and leaves the text intact.
+    terminal.input('hello')
+    await settle()
+    terminal.input('\u001b[Z')
+    await settle()
+    assert.match(screen(), /↑\/↓ select · Backspace\/Delete remove/u)
+    assert.match(terminal.output, /\u001b_G/u, 'a focused strip paints Kitty thumbnails')
+    terminal.input('\u001b')
+    await settle()
+    assert.match(screen(), /hello/u)
+
+    terminal.input('\u0015')
+    await settle()
+    terminal.input('\u001b[Z')
+    await settle()
+    terminal.input('\u001b[B')
+    await settle()
+    assert.match(screen(), /❯ 2 image-2\.png/u)
 
     terminal.input('\u007f')
-    for (let step = 0; step < 3; step += 1) await tick()
-    tui.renderNow(true)
-    assert.doesNotMatch(stripTerminalSequences(tui.getScreenLines().join('\n')), /🖼 1 image/u)
+    await settle()
+    assert.match(screen(), /🖼 1 image/u)
+    assert.match(screen(), /image-1\.png/u)
+    assert.doesNotMatch(screen(), /image-2\.png/u)
 
-    terminal.input('\r')
-    for (let step = 0; step < 3; step += 1) await tick()
-    assert.equal(registry.agent?.followups.length ?? 0, 0)
+    // Removing the final image hides the strip and returns focus to the editor.
+    terminal.input('\u007f')
+    await settle()
+    assert.doesNotMatch(screen(), /🖼/u)
 
     for (let paste = 0; paste < 5; paste += 1) {
       terminal.input('\u0016')
-      for (let step = 0; step < 6; step += 1) await tick()
+      await settle()
     }
-    tui.renderNow(true)
-    assert.match(stripTerminalSequences(tui.getScreenLines().join('\n')), /At most 4 images/u)
+    assert.match(screen(), /At most 4 images/u)
+
+    // Ctrl+C still clears all pending images, even while the strip owns focus.
+    terminal.input('\u001b[Z')
+    await settle()
+    terminal.input('\u0003')
+    await settle()
+    assert.doesNotMatch(screen(), /🖼/u)
   } finally {
     await app.quit(0)
+    resetCapabilitiesCache()
   }
 })
 

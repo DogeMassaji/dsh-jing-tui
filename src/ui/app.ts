@@ -45,6 +45,7 @@ import { BackgroundModal } from './background-modal.js'
 import type { BackgroundWorkspaceActions } from './background-modal.js'
 import { ChoiceModal } from './choice-modal.js'
 import { AttachmentStrip } from './attachment-strip.js'
+import { createPendingImagePreview } from './pending-image-preview.js'
 import {
   createSystemClipboardPaste,
   extensionForImageMimeType,
@@ -205,7 +206,15 @@ export class App {
       workspace: workspaceLabel(this.currentCwd),
     })
     this.workingLabel = new WorkingLabel(this.i18n, this.theme, this.clock)
-    this.attachmentStrip = new AttachmentStrip(this.i18n, this.theme)
+    this.attachmentStrip = new AttachmentStrip(this.i18n, this.theme, {
+      preview: createPendingImagePreview(this.theme, () => {
+        this.attachmentStrip.invalidate()
+        this.tui.requestRender()
+      }),
+      onRemove: (index) => this.removePendingImageAt(index),
+      onExit: () => this.focusChat(),
+      onChange: () => this.tui.requestRender(),
+    })
 
     this.fileCompletion = new FileCompletionProvider({
       ...(options.runtime.workspaceFiles === undefined ? {} : { files: options.runtime.workspaceFiles }),
@@ -695,7 +704,24 @@ export class App {
   private setPendingImages(images: PendingImage[]): void {
     this.pendingImages = images
     this.attachmentStrip.setImages(images)
+    // Removing the last image hides the focused strip; keep the keyboard on a
+    // visible component instead of leaving focus on a zero-row attachment bar.
+    if (
+      images.length === 0
+      && this.attachmentStrip.focused
+      && !this.switching
+      && !this.quitting
+    ) {
+      this.focusChat()
+    }
     this.tui.requestRender()
+  }
+
+  private removePendingImageAt(index: number): void {
+    if (index < 0 || index >= this.pendingImages.length) return
+    const images = [...this.pendingImages]
+    images.splice(index, 1)
+    this.setPendingImages(images)
   }
 
   /**
@@ -768,10 +794,14 @@ export class App {
     if (
       this.activeDockModal === undefined
       && this.started
+      && !this.quitting
+      && !this.switching
       && this.editor.editor.focused
-      && (matchesKey(data, 'ctrl+v') || (process.platform === 'win32' && matchesKey(data, 'alt+v')))
+      && this.pendingImages.length > 0
+      && matchesKey(data, 'shift+tab')
     ) {
-      void this.pasteFromClipboard()
+      this.tui.setFocus(this.attachmentStrip)
+      this.tui.requestRender()
       return { consume: true }
     }
 
@@ -779,11 +809,9 @@ export class App {
       this.activeDockModal === undefined
       && this.started
       && this.editor.editor.focused
-      && this.pendingImages.length > 0
-      && this.editor.text === ''
-      && matchesKey(data, 'backspace')
+      && (matchesKey(data, 'ctrl+v') || (process.platform === 'win32' && matchesKey(data, 'alt+v')))
     ) {
-      this.setPendingImages(this.pendingImages.slice(0, -1))
+      void this.pasteFromClipboard()
       return { consume: true }
     }
 
