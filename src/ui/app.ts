@@ -502,7 +502,10 @@ export class App {
       this.stopStatusTimer()
       this.adapter = created
       this.recordVisit(created.sessionId)
-      this.options.runtime.sessionStatus?.seed(created.sessionId, statusFromTranscript(created.state))
+      const status = this.options.runtime.sessionStatus
+      if (status !== undefined && status.get(created.sessionId) === undefined) {
+        status.seed(created.sessionId, statusFromTranscript(created.state))
+      }
       this.approvalBroker = approvalBroker
       this.questionBroker = questionBroker
       // The new session is committed and live. Old-session teardown is best
