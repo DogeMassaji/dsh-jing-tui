@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { okhslColor, stripTerminalSequences, styleText, type TerminalColorMode } from '@earendil-works/pi-tui'
+import { okhslColor, parseColor, stripTerminalSequences, styleText, type TerminalColorMode } from '@earendil-works/pi-tui'
 import { createTheme } from '../src/ui/theme.js'
 
 const bands = ['userBg', 'overlayBg', 'customBg'] as const
@@ -28,9 +28,19 @@ test('background and emphasis painters are no-ops when colours are disabled', ()
   for (const mode of modes) {
     const theme = createTheme(mode, false)
     for (const name of bands) assert.equal(theme[name]('band'), 'band')
+    assert.equal(theme.userLabel('YOU'), 'YOU')
     assert.equal(theme.italic('Thinking...'), 'Thinking...')
     assert.equal(theme.inverse('Jump to latest'), 'Jump to latest')
   }
+})
+
+test('the YOU badge paints white bold text on the user background', () => {
+  const expected = styleText(
+    'YOU',
+    { fg: parseColor('#ffffff'), bg: okhslColor(233, 0.41, 0.24), bold: true },
+    'truecolor',
+  )
+  assert.equal(createTheme('truecolor').userLabel('YOU'), expected)
 })
 
 test('the italic painter adds and restores the italic attribute', () => {

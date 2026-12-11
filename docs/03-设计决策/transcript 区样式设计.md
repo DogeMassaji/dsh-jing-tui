@@ -21,13 +21,13 @@
 | 步骤显示 | 工具卡/思考块始终逐条显示 | 三档：`after turn`（默认，轮结束收起）/ `always fold`（进行中只留一行）/ `always show` |
 | 轮边界 | 空行分隔 | 整宽 `──── turn N ────` 分隔线，中间显示轮号 |
 | 跳转最新 | 无 | 不在底部时，transcript 左下角显示 `Jump to latest · Ctrl+End` 浮层 |
-| 用户消息 | 蓝色整宽背景 | **保留蓝色整宽背景**（2026-12-10 明确）；每条轮分隔线在其上方 |
+| 用户消息 | 蓝色整宽背景 | **改为 YOU 头行 + 左侧竖条**（2026-12-11 调整）；徽标蓝底白字，正文不再铺整宽底色 |
 | 设置 | `thinking view` / `tools view` 两态 | 新增 `steps view` 三态，默认 `after turn` |
 | 快捷键 | `ctrl+o` / `ctrl+t` | 新增 `ctrl+e`，切换最近一轮的步骤收起/展开 |
 
 三条不变量：
 
-1. **状态只由前缀和文字色表达，不再由底色表达**；用户消息的蓝色背景是唯一保留的整宽消息底色。
+1. **状态只由前缀和文字色表达，不再由底色表达**；用户消息不使用整宽底色，只有 `YOU` 徽标保留蓝色背景。
 2. **步骤收起发生在 `turn/end`，不是进程退出、会话切换或 `/new`**；历史轮在恢复后按当前设置直接呈现。
 3. **收起只影响工具卡与思考块的可见性**；助手正文、notice、轮尾和用户消息始终可见。
 
@@ -86,7 +86,7 @@ interface GlobalSettings {
 
 - 删除 `toolPendingBg` / `toolSuccessBg` / `toolErrorBg` 三个主题背景 token，以及工具卡里的 `statusBand`、上下同色 padding 行、整宽刷底。
 - 工具卡不再有背景带，也不再有折叠态的三行高度；折叠态就是一行文本。
-- 保留用户消息的 `userBg`，它不属于工具卡背景体系。
+- `userBg` 不再铺整条用户消息，只作为 `YOU` 徽标的背景色保留，它不属于工具卡背景体系。
 - 因为工具卡不再刷底，PTC 子调用也不再需要「父卡背景带」来填 gutter；gutter 只保留 muted 的 `│ `。
 
 ### 3.2 前缀进度圈与状态文字
@@ -258,27 +258,31 @@ interface GlobalSettings {
 
 ```text
 ──────────────── turn 1 ────────────────
-▌ 用户消息（蓝色整宽背景带）
+ YOU  20:26:01
+▌ 用户消息（逐行左侧竖条）
 ```
 
 ```text
 ──────────────── turn 2 ────────────────
-▌ 用户消息（蓝色整宽背景带）
+ YOU  20:26:01
+▌ 用户消息（跨天时显示 2026/12/11 20:26:01）
 ```
 
 - 线：`─` 重复到 transcript 宽度，颜色 `border`；标签 `turn N` 用 `muted`，小写 `turn`，数字前一个空格、后一个空格。
 - 标签居中；左右线段尽量等长。极窄时优先保留 `turn N`，线段可以为 0。
 - 轮号来自 `turn/start` 的顺序，不把每条 `user/message` 都当作新轮；同一轮内的多条用户消息共用轮号。
-- 分隔线在轮的第一个可见条目之前；其上方保留一个通用空行，其下方不额外加空行，由用户消息带自身的上下 padding 提供间隔。
+- 分隔线在轮的第一个可见条目之前；其上方保留一个通用空行，其下方紧接用户消息的 `YOU` 头行，不再靠着色 padding 留白。
 - 分隔线是视图层 chrome，不进入 `TranscriptState.entries`、不写会话日志；恢复时按事件重建。
 - 轮尾摘要仍是该轮最后一行；下一轮的空白 + 分隔线接在它后面。
 
 ### 6.2 用户消息
 
-- **保留蓝色整宽背景**（2026-12-10 确认）。不做「取消蓝色背景」。
-- 仍然无 `You` 标签；`paddingX=1`、`paddingY=1`，正文用 `text`，整宽刷 `userBg`。
-- 图片消息仍按现有规则渲染；只有图片、没有文本时没有蓝色带，但仍位于轮分隔线之后。
-- 轮分隔线不与用户消息的蓝色带合并；两者之间靠带的 padding 自然留白。
+- **改为 `YOU` 头行 + 左侧竖条**（2026-12-11 确认，取代 2026-12-10 的整宽蓝底方案）。
+- 头行：` YOU ` 使用 `userBg` 背景、白色加粗字体；后面跟本地时间：同一天为 `HH:MM:SS`，跨天为 `YYYY/MM/DD HH:MM:SS`，24 小时制。
+- 正文：`paddingX=0`、`paddingY=0`，宽度为 `width - 2`；每条渲染行（含 Markdown 折行）前加 `accent` 色的 `▌` 和一个空格。正文用 `text`，不再传 `bgColor`。
+- 插话/排队：沿用同一头行，`Interjection/Queued · pending · Ctrl+Z undo` 接在时间之后；不再单独渲染灰色 pending 条。
+- 图片消息：头行照常显示；图片块沿用现有渲染，Kitty/iTerm2 图片行不强行加竖条。
+- 用户消息块之间恢复通用空行分隔；轮分隔线与 `YOU` 头行之间不再额外留白。
 
 ### 6.3 组合示例
 
@@ -345,7 +349,8 @@ interface GlobalSettings {
 
 | token | 处理 |
 |---|---|
-| `userBg` | 保留；用户消息蓝色整宽背景 |
+| `userBg` | 保留；仅用于 `YOU` 徽标背景 |
+| `userLabel` | 新增；白色加粗前景 + `userBg` 背景，用于 `YOU` 徽标 |
 | `toolPendingBg` / `toolSuccessBg` / `toolErrorBg` | 删除；工具卡不再有状态底色 |
 | `inverse` | 新增；跳转最新提示的整行反色（SGR `7`） |
 | `overlayBg` | 已无调用方；保留为后续浮层的背景 token，不再用于跳转最新提示 |
@@ -391,7 +396,7 @@ interface GlobalSettings {
 | `src/ui/settings-modal.ts` | 增加 `steps view` 行；三态循环；三档说明；不再假设所有设置都是两态 |
 | `src/ui/app.ts` | 应用 `stepsView`；`ctrl+e`；把滚动状态/视口信息接到浮层；设置变更后重绘 |
 | `src/ui/transcript-view.ts` | 轮号与步骤组；三档可见性；收起行；轮分隔线；思考/工具步骤前缀；动画帧 bucket；缓存 key 纳入 stepsView / turn / frame |
-| `src/ui/message-view.ts` | 思考块拆成标题行 + 正文；标题行前缀；用户消息保持蓝底；轮尾不变 |
+| `src/ui/message-view.ts` | 思考块拆成标题行 + 正文；标题行前缀；用户消息改 YOU 头行 + 竖条；轮尾不变 |
 | `src/ui/tool-card-view.ts` | 删除状态底色与 padding 行；前缀 + 状态色；折叠一行、展开无带；PTC gutter 去父背景 |
 | `src/ui/theme.ts` | 删除三个工具背景 token；新增 `overlayBg`；状态色映射 |
 | `src/ui/layout.ts` | 暴露 primary ScrollView / 视口位置；给「跳转最新」浮层提供锚点；不改变 transcript 布局高度 |
@@ -408,7 +413,7 @@ interface GlobalSettings {
 
 ### 10.1 工具卡与思考块
 
-- 三种成功/失败/取消状态下不出现任何工具背景 SGR；用户消息仍出现 `userBg`。
+- 三种成功/失败/取消状态下不出现任何工具背景 SGR；`YOU` 徽标仍出现 `userBg`，用户正文不出现背景 SGR。
 - running 前缀是动画帧，ok/failed/rejected/cancelled 前缀分别是 `✓` / `✗` / `✗` / `⊘`；状态词颜色正确。
 - 80 / 120 列下标题、状态、PTC gutter 不越界；颜色关闭时无 ANSI。
 - 折叠态只有一行；展开态有标题 + 正文，且没有上下同色 padding 行。
@@ -427,7 +432,7 @@ interface GlobalSettings {
 
 - 每个 `turn/start` 前出现一条 `turn N` 分隔线，编号连续；同一轮多条用户消息不重复编号。
 - 恢复历史会话后编号仍正确；中途接入时首个可见轮从 1 开始（记录为已知限制）。
-- 用户消息仍是整宽 `userBg`，分隔线在其上方且不覆盖蓝底。
+- 用户消息显示 `YOU` 头行（蓝底白字 + 本地时间），正文逐行带左侧 `accent` 竖条；跨天时头行显示完整日期。
 - 80 / 120 列；极窄宽度只保留 `turn N`；颜色关闭时无 ANSI。
 
 ### 10.4 跳转最新浮层
@@ -455,7 +460,7 @@ interface GlobalSettings {
 - 不做整轮折叠（轮尾摘要仍是只读一行）；收起的是步骤组，不是整轮。
 - 不做步骤组的逐行焦点/点击展开；`ctrl+e` 只服务最近一轮（见 5.3）。
 - 不新增依赖；动画复用 pi-tui `Loader` 的帧与间隔约定。
-- 不把用户消息背景改成透明：蓝色背景保留。
+- 不新增可配置的用户消息主题；`YOU` 徽标固定使用 `userBg` + 白色加粗字。
 
 ---
 
@@ -465,7 +470,7 @@ interface GlobalSettings {
 2. **始终收起**：`fold` 下进行中只有一条当前步骤行；步骤完成/切换时该行更新；轮结束变成 `Show steps`。
 3. **始终显示**：`expand` 下历史轮与当前轮的步骤都逐条显示；`ctrl+e` 无效。
 4. **状态色**：running 灰、ok 绿、failed/rejected 红、cancelled 灰；工具卡无绿色/灰色/红色底；思考块无成功/失败色。
-5. **轮边界**：每条 `turn/start` 前有 `turn N` 分隔线；用户消息仍是蓝色背景；轮尾在分隔线之前。
+5. **轮边界**：每条 `turn/start` 前有 `turn N` 分隔线；用户消息显示 `YOU` 头行与逐行竖条；轮尾在分隔线之前。
 6. **跳转最新**：上滚后左下角出现浮层；`Ctrl+End` 回底后消失；新消息不强行拉回。
 7. **恢复**：`/resume` 一个 9.5 MB 会话，历史轮按当前 `stepsView` 呈现，轮号连续，滚动不因收起/展开跳位。
 8. **回归**：`npm test`、`npm run typecheck` 通过；80/120 列、颜色关闭、无 ANSI 泄漏。
