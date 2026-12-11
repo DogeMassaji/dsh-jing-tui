@@ -107,7 +107,7 @@ test('renders pending metadata on the YOU header', () => {
     pending: { mode: 'interject' as const },
   }
   for (const width of [80, 120]) {
-    const lines = renderUserEntry(entry, width, theme, new Map(), undefined, i18n, NOW)
+    const lines = renderUserEntry(entry, width, theme, new Map(), NOW, undefined, i18n)
     assert.equal(
       plain(lines)[0]?.trim(),
       'YOU  20:26:01 · Interjection · pending · Ctrl+Z undo',
@@ -134,9 +134,9 @@ test('renders queued pending images below the YOU header and keeps colourless ou
     80,
     noColor,
     new Map(),
+    NOW,
     () => ['[image]'],
     i18n,
-    NOW,
   )
   assert.equal(plain(lines)[0]?.trim(), 'YOU  20:26:01 · Queued · pending · Ctrl+Z undo')
   assert.deepEqual(plain(lines).slice(1), ['[image]'])
@@ -230,14 +230,14 @@ test('separates thinking from the assistant text with exactly one blank line', (
 test('reuses the user Markdown component until the text or width changes', () => {
   const cache = new Map<string, CachedMarkdown>()
   const entry = { kind: 'user' as const, key: 'u1', seq: 1, text: 'hello' }
-  renderUserEntry(entry, 40, theme, cache)
+  renderUserEntry(entry, 40, theme, cache, NOW)
   const first = cache.get('u:u1')?.component
-  renderUserEntry(entry, 40, theme, cache)
+  renderUserEntry(entry, 40, theme, cache, NOW)
   assert.equal(cache.get('u:u1')?.component, first)
-  renderUserEntry({ ...entry, text: 'changed' }, 40, theme, cache)
+  renderUserEntry({ ...entry, text: 'changed' }, 40, theme, cache, NOW)
   const afterText = cache.get('u:u1')?.component
   assert.notEqual(afterText, first)
-  renderUserEntry({ ...entry, text: 'changed' }, 60, theme, cache)
+  renderUserEntry({ ...entry, text: 'changed' }, 60, theme, cache, NOW)
   assert.notEqual(cache.get('u:u1')?.component, afterText)
 })
 

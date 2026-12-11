@@ -47,9 +47,9 @@ export function renderUserEntry(
   width: number,
   theme: Theme,
   cache: Map<string, CachedMarkdown>,
+  now: number,
   images?: ImageBlockRenderer,
   i18n?: I18n,
-  now: number = Date.now(),
 ): string[] {
   const attached = entry.images ?? []
   const bodyWidth = Math.max(1, width - 2)
