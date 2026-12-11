@@ -70,7 +70,7 @@ test('renders a YOU header and a bar-prefixed user body', () => {
   const lines = view.render(40)
   assert.equal(lines.length, 3, 'divider + YOU header + one body row')
   assert.match(stripTerminalSequences(lines[0] ?? ''), /turn 1/u)
-  assert.equal(plainText(lines[1]).trim(), 'YOU  20:26:01')
+  assert.equal(plainText(lines[1]), '  YOU  20:26:01', 'YOU aligns with the body text column')
   assert.equal(plainText(lines[2]).trim(), '▌ Read the project structure')
   assert.ok(hasBand(lines[1] ?? ''), 'the YOU badge keeps the theme blue')
   assert.doesNotMatch(lines[2] ?? '', /48;/, 'the body no longer paints a background band')
