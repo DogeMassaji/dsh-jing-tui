@@ -1845,7 +1845,11 @@ export class App {
       this.tui.requestRender()
     })
     entry = this.openDockModal(modal, () => modal.handleInput('\u001b'), 'picker')
-    await browser.load()
+    const wanted = [...new Set([
+      ...(this.adapter === undefined ? [] : [this.adapter.sessionId]),
+      ...this.visitedSessionIds,
+    ])]
+    await browser.load(wanted)
   }
 
   /**

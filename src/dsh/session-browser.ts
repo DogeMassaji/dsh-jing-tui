@@ -77,7 +77,7 @@ export class SessionBrowser {
     this.options.cwd = cwd
   }
 
-  async load(): Promise<readonly SessionRow[]> {
+  async load(onlySessionIds?: readonly string[]): Promise<readonly SessionRow[]> {
     const generation = ++this.generation
     let records
     try {
@@ -94,8 +94,10 @@ export class SessionBrowser {
     this.errorText = undefined
     if (generation !== this.generation || this.disposed) return this.rows
 
+    const allowed = onlySessionIds === undefined ? undefined : new Set(onlySessionIds)
     const rows = records
       .filter((record) => record.header.origin !== 'subagent')
+      .filter((record) => allowed === undefined || allowed.has(String(record.header.id)))
       .map((record) => this.rowOf(record))
       .sort(compareRows)
     this.rows = this.options.maxSessions === undefined

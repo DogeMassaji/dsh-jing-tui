@@ -171,8 +171,9 @@ export class ResumeModal implements Component, Focusable {
         // One row per session: the status dot fixes the title column, then the
         // title and its metadata share the line so the half-screen budget fits
         // more history. The workspace path is required across workspaces.
+        const marker = current ? `${this.options.i18n.t('modal.resume.current')} ` : ''
         const label = sanitizeLine(
-          `${this.rowLabel(row)} · ${this.rowMeta(row)} · ${this.rowPath(row)}${current ? `  ${this.options.i18n.t('modal.resume.current')}` : ''}`,
+          `${marker}${this.rowLabel(row)} · ${this.rowMeta(row)} · ${this.rowPath(row)}`,
         )
         const line = active
           ? `${this.options.theme.selected(cursor)}${dot} ${this.options.theme.selected(label)}`

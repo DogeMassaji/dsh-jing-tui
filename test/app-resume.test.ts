@@ -363,6 +363,14 @@ test('resume lists only visited sessions across workspaces in MRU order', async 
   assert.match(screen(), /title other-ws/)
   assert.doesNotMatch(screen(), /title session-test/)
 
+  for (let index = 0; index < 10; index += 1) terminal.input('\u007f')
+  await tick(10)
+  tui.renderNow(true)
+  const restored = screen().split('\n')
+  const restoredCurrent = restored.findIndex((line) => line.includes('[current]'))
+  const restoredOther = restored.findIndex((line) => line.includes('title other-ws'))
+  assert.ok(restoredOther > restoredCurrent, 'clearing the query restores the MRU order')
+
   terminal.input('\u001b')
   await app.quit(0)
 })
@@ -392,6 +400,27 @@ test('resume visit history does not survive the process', async () => {
   await second.app.quit(0)
 })
 
+test('a failed switch does not enter the visit list', async () => {
+  const { app, registry, terminal, tui, screen } = await harness(120, 40, 0, {}, {
+    sessions: [
+      { id: 'session-test', createdAt: 1, cwd: '/tmp/project' },
+      { id: 'other-ws', createdAt: 2, cwd: '/tmp/other' },
+    ],
+  })
+  registry.resume = async () => {
+    throw new Error('workspace offline')
+  }
+  await switchTo(app, 'other-ws')
+
+  terminal.input('/resume')
+  terminal.input('\r')
+  await tick(50)
+  tui.renderNow(true)
+  assert.match(screen(), /title session-test/)
+  assert.doesNotMatch(screen(), /title other-ws/)
+  await app.quit(0)
+})
+
 test('opening a session seeds its last transcript outcome', async () => {
   const { status } = await harness(120, 40, 0, {
     'session-test': [turnStart(), turnEnd('error')],
@@ -411,7 +440,7 @@ test('an open resume picker repaints on a live status change', async () => {
   status.set('session-test', 'failed')
   await tick(10)
   tui.renderNow(true)
-  assert.match(screen(), /●\s+title session-test/u)
+  assert.match(screen(), /●\s+\[current\]\s+title session-test/u)
   assert.equal(query.observations.length, observations, 'a status change never reloads the corpus')
   await app.quit(0)
 })

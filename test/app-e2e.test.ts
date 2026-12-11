@@ -2161,7 +2161,7 @@ test('workspace tab renames, creates and removes registrations', async () => {
   terminal.input('\r')
   await settle()
   tui.renderNow(true)
-  assert.match(screen(), /▾\s+●\s+workspace\s+Project A.*\[current\]/u)
+  assert.match(screen(), /▾\s+●\s+workspace\s+\[current\]\s+Project A/u)
   assert.match(screen(), /Fix login/u)
   assert.match(screen(), /Write docs/u)
 
@@ -2384,8 +2384,8 @@ test('workspace sessions archive, pin and open, and new sessions use the workspa
   terminal.input('\r')
   await settle()
   tui.renderNow(true)
-  assert.match(screen(), /▾\s+workspace\s+Other.*\[current\]/u)
-  assert.match(screen(), /❯\s+session\s+\(untitled\)\s+·.*\[current\]/u)
+  assert.match(screen(), /▾\s+workspace\s+\[current\]\s+Other/u)
+  assert.match(screen(), /❯\s+session\s+\[current\]\s+\(untitled\)/u)
 
   await app.quit(0)
 })

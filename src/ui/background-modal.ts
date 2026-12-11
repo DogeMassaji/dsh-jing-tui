@@ -446,13 +446,13 @@ export class BackgroundModal implements Component, Focusable {
 
   private workspaceText(row: WorkspaceRow): string {
     const i18n = this.options.i18n
-    const suffix = row.synthetic
-      ? `  ${i18n.t('modal.bg.workspace.synthetic')}`
-      : row.current
-        ? `  ${i18n.t('modal.bg.workspace.current')}`
-        : ''
+    const tags = [
+      row.current ? i18n.t('modal.bg.workspace.current') : '',
+      row.synthetic ? i18n.t('modal.bg.workspace.synthetic') : '',
+    ].filter((tag) => tag !== '')
+    const prefix = tags.length === 0 ? '' : `${tags.join(' ')}  `
     const path = workspaceLabel(row.path, this.options.home ?? process.env.HOME)
-    return sanitizeLine(`${row.title}  ·  ${row.sessionCount}  ·  ${path}${suffix}`)
+    return sanitizeLine(`${prefix}${row.title}  ·  ${row.sessionCount}  ·  ${path}`)
   }
 
   private sessionText(row: WorkspaceSessionRow): string {
@@ -461,13 +461,12 @@ export class BackgroundModal implements Component, Focusable {
     const title = row.title ?? i18n.t('modal.bg.workspace.untitled')
     const now = this.options.now?.() ?? Date.now()
     const time = formatRelativeTime(row.createdAt, now, i18n)
-    const marks = [
+    const tags = [
       row.current ? i18n.t('modal.bg.session.current') : '',
       row.archived ? i18n.t('modal.bg.session.archived') : '',
-    ]
-      .filter((mark) => mark !== '')
-      .join(' ')
-    return sanitizeLine(`${star}${title}  ·  ${time}${marks === '' ? '' : `  ${marks}`}`)
+    ].filter((tag) => tag !== '')
+    const prefix = tags.length === 0 ? '' : `${tags.join(' ')}  `
+    return sanitizeLine(`${prefix}${star}${title}  ·  ${time}`)
   }
 
   private workspaceHintLines(inner: number): string[] {

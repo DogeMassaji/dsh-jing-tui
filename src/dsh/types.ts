@@ -1,6 +1,6 @@
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type { ContentBlock, AssistantMessage, ToolResultMessage } from '@deepseek-ai/dsh-llm'
-import type { SessionEvent } from '@deepseek-ai/dsh-session'
+import type { SessionEvent, TurnEndReason } from '@deepseek-ai/dsh-session'
 import type { ToolCallView, ToolResultView } from '@deepseek-ai/dsh-tools'
 import type { ApprovalOutcome } from '@deepseek-ai/dsh-user-approval'
 import type {
@@ -75,7 +75,7 @@ export type TranscriptEntry =
       seq: number
       outcome: TurnOutcome
       /** Raw `turn/end` reason kind; keeps blocked/max-tokens/forked visible to status. */
-      reasonKind?: string
+      reasonKind?: TurnEndReason['kind']
       /** Present only for completed turns whose start event was folded. */
       durationMs?: number
     }

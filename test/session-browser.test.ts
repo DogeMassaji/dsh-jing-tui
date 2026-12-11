@@ -125,6 +125,18 @@ test('keeps every workspace and applies an explicit limit after ordering', async
   browser.dispose()
 })
 
+test('an explicit id list narrows the corpus before rows are built', async () => {
+  const query = new FakeQuery([record('a', 100), record('b', 200), record('c', 300)])
+  const cache = new FakeCache()
+  cache.snapshots.set('a', block({ title: 'A' }))
+  cache.snapshots.set('b', block({ title: 'B' }))
+  const browser = new SessionBrowser({ query: query.asQuery(), cwd: '/w/a', cache })
+  const rows = await browser.load(['b'])
+  assert.deepEqual(rows.map((row) => row.id), ['b'])
+  assert.equal(rows[0]?.title, 'B')
+  browser.dispose()
+})
+
 test('orders rows by creation time even when the cache carries list metadata', async () => {
   // BUG-009: `sessionListMetadata` is not registered in this profile, so the
   // cached row is decorative. Ordering must not depend on it.

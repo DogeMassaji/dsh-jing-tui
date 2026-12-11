@@ -91,9 +91,23 @@ export class SessionStatusStore implements SessionStatusSource {
  * reason — including plugin-extended kinds — is treated as abnormal.
  */
 export function statusFromTurnEnd(reason: TurnEndReason): SessionRunState | undefined {
-  if (reason.kind === 'completed') return 'completed'
-  if (reason.kind === 'forked') return undefined
-  return 'failed'
+  return statusFromReasonKind(reason.kind)
+}
+
+/**
+ * One mapping shared by live events and transcript seeding. `undefined` means
+ * no marker: `forked` closes an inherited turn, and a missing kind can only
+ * happen for an entry folded before the raw reason was retained.
+ */
+export function statusFromReasonKind(
+  kind: TurnEndReason['kind'] | undefined,
+  outcome?: 'completed' | 'stopped' | 'failed',
+): SessionRunState | undefined {
+  if (kind === 'completed') return 'completed'
+  if (kind === 'forked') return undefined
+  if (kind !== undefined) return 'failed'
+  if (outcome === undefined) return undefined
+  return outcome === 'completed' ? 'completed' : 'failed'
 }
 
 /**
@@ -108,11 +122,7 @@ export function statusFromTranscript(
   for (let index = state.entries.length - 1; index >= 0; index -= 1) {
     const entry = state.entries[index]
     if (entry?.kind !== 'turn') continue
-    if (entry.reasonKind === 'completed') return 'completed'
-    if (entry.reasonKind === 'forked') return undefined
-    if (entry.reasonKind !== undefined) return 'failed'
-    // Entries folded before reasonKind existed fall back to the coarse outcome.
-    return entry.outcome === 'completed' ? 'completed' : 'failed'
+    return statusFromReasonKind(entry.reasonKind, entry.outcome)
   }
   return undefined
 }

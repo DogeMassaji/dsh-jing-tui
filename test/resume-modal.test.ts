@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { stripTerminalSequences } from '@earendil-works/pi-tui'
+import { stripTerminalSequences, visibleWidth } from '@earendil-works/pi-tui'
 import type { SessionRow } from '../src/dsh/session-browser.js'
 import type { SessionRunState, SessionStatusSource } from '../src/dsh/session-status.js'
 import { I18n } from '../src/i18n/index.js'
@@ -164,7 +164,7 @@ test('colored dots follow the live status and keep the title column fixed', () =
   modal.dispose()
 })
 
-test('the current row is marked at the end and status changes repaint', () => {
+test('the current row is marked before the title and status changes repaint', () => {
   const status = statusSource({ a1: 'running' })
   let repaints = 0
   const modal = new ResumeModal({
@@ -181,13 +181,35 @@ test('the current row is marked at the end and status changes repaint', () => {
     },
   })
   const text = plain(modal.render(80))
-  assert.match(text, /Alpha · just now · \/w\/a  \[current\]/)
+  assert.match(text, /\[current\] Alpha · just now · \/w\/a/)
   assert.equal((text.match(/●/gu) ?? []).length, 1, 'the status dot is the only dot on the row')
   status.emit('a1')
   assert.equal(repaints, 1)
   modal.dispose()
   status.emit('a1')
   assert.equal(repaints, 1, 'dispose releases the subscription')
+})
+
+test('the current marker survives an 80-column long title and path', () => {
+  const status = statusSource({ a1: 'failed' })
+  const modal = new ResumeModal({
+    rows: [
+      row('a1', 'A very long session title that would otherwise push the tag off', '/very/long/path/to/a/workspace', 1),
+      row('a2', 'Short', '/w/b', 2),
+    ],
+    now: 0,
+    i18n,
+    theme,
+    currentSessionId: 'a1',
+    status,
+    onSelect: () => {},
+    onCancel: () => {},
+  })
+  const text = plain(modal.render(80))
+  assert.match(text, /\[current\] A very long/u)
+  assert.match(text, /● \[current\]/u, 'the status dot and current tag stay visible')
+  for (const line of modal.render(80)) assert.ok(visibleWidth(line) <= 80)
+  modal.dispose()
 })
 
 test('long session lists page inside the single-row window', () => {
