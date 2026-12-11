@@ -88,6 +88,8 @@ test('afterTurn keeps running steps and collapses them at turn end', () => {
     after.indexOf('Show steps') < after.indexOf('done'),
     'the turn summary sits under the prompt, before the assistant answer',
   )
+  assert.match(after, /\n\n ▸ Show steps/u, 'one blank row separates the prompt from the summary')
+  assert.match(after, /▸ Show steps[^\n]*\n\n done/u, 'one blank row separates the summary from the answer')
 })
 
 test('puts a turn summary under the first user prompt of that turn', () => {

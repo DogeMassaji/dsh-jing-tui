@@ -564,7 +564,7 @@ export class TranscriptView implements Component {
       lines = [
         ...divider,
         ...renderUserEntry(entry, width, this.theme, this.markdownCache, now, this.images, this.i18n),
-        ...summaryLines,
+        ...(summaryLines.length === 0 ? [] : ['', ...summaryLines]),
       ]
     } else if (entry.kind === 'assistant') {
       const detailed = renderAssistantBlockDetailed({
