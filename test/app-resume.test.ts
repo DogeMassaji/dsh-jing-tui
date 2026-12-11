@@ -399,6 +399,23 @@ test('opening a session seeds its last transcript outcome', async () => {
   assert.equal(status.get('session-test'), 'failed')
 })
 
+test('an open resume picker repaints on a live status change', async () => {
+  const { app, terminal, tui, status, query, screen } = await harness(120, 40)
+  terminal.input('/resume')
+  terminal.input('\r')
+  await tick(50)
+  tui.renderNow(true)
+  assert.doesNotMatch(screen(), /●/u, 'a fresh session has no observed status yet')
+  const observations = query.observations.length
+
+  status.set('session-test', 'failed')
+  await tick(10)
+  tui.renderNow(true)
+  assert.match(screen(), /●\s+title session-test/u)
+  assert.equal(query.observations.length, observations, 'a status change never reloads the corpus')
+  await app.quit(0)
+})
+
 test('startup keeps input closed and hints starting until begin opens the dock', async () => {
   const { app, tui, terminal, registry, screen } = await harness(120, 40, 0, {}, {
     mountOnly: true,
