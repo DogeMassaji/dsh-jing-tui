@@ -1,0 +1,102 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import {
+  aggregateStatus,
+  SessionStatusStore,
+  statusFromTranscript,
+  statusFromTurnEnd,
+} from '../src/dsh/session-status.js'
+import { emptyTranscriptState, applySessionEvents } from '../src/dsh/transcript-fold.js'
+import { event, resetFixtureSeq, turnEnd, turnStart } from './fixtures/events.js'
+
+function reason(kind: string): { kind: string } {
+  return { kind }
+}
+
+test('only completed is green; forked clears; every other reason is red', () => {
+  assert.equal(statusFromTurnEnd(reason('completed') as never), 'completed')
+  assert.equal(statusFromTurnEnd(reason('aborted') as never), 'failed')
+  assert.equal(statusFromTurnEnd(reason('interrupted') as never), 'failed')
+  assert.equal(statusFromTurnEnd(reason('error') as never), 'failed')
+  assert.equal(statusFromTurnEnd(reason('blocked') as never), 'failed')
+  assert.equal(statusFromTurnEnd(reason('max-tokens') as never), 'failed')
+  assert.equal(statusFromTurnEnd(reason('future-plugin-reason') as never), 'failed')
+  assert.equal(statusFromTurnEnd(reason('forked') as never), undefined)
+})
+
+test('the store follows turn events and never lets idle erase an outcome', () => {
+  resetFixtureSeq()
+  const store = new SessionStatusStore()
+  const seen: string[] = []
+  const unsubscribe = store.subscribe((sessionId) => seen.push(`${sessionId}:${store.get(sessionId) ?? 'none'}`))
+
+  store.applySessionEvent('a', turnStart())
+  assert.equal(store.get('a'), 'running')
+  store.applyAgentStatus('a', 'idle')
+  assert.equal(store.get('a'), 'running', 'idle alone does not claim an outcome')
+
+  store.applySessionEvent('a', turnEnd('completed'))
+  assert.equal(store.get('a'), 'completed')
+  store.applyAgentStatus('a', 'idle')
+  assert.equal(store.get('a'), 'completed', 'the turn outcome survives idle')
+
+  store.applySessionEvent('a', turnStart())
+  assert.equal(store.get('a'), 'running')
+  store.applySessionEvent('a', turnEnd('aborted'))
+  assert.equal(store.get('a'), 'failed')
+
+  store.applySessionEvent('a', event('turn/end', { turn: 2, reason: { kind: 'forked' } }))
+  assert.equal(store.get('a'), undefined)
+
+  assert.deepEqual(seen, [
+    'a:running',
+    'a:completed',
+    'a:running',
+    'a:failed',
+    'a:none',
+  ])
+  unsubscribe()
+  store.set('a', 'running')
+  assert.deepEqual(seen.at(-1), 'a:none', 'unsubscribe stops notifications')
+})
+
+test('setting the same value does not notify', () => {
+  const store = new SessionStatusStore()
+  let calls = 0
+  store.subscribe(() => {
+    calls += 1
+  })
+  store.set('a', 'running')
+  store.set('a', 'running')
+  store.set('a', undefined)
+  store.set('a', undefined)
+  assert.equal(calls, 2)
+})
+
+test('transcript seeding covers running, completed, failed and empty', () => {
+  resetFixtureSeq()
+  const base = emptyTranscriptState()
+  assert.equal(statusFromTranscript(base), undefined)
+
+  const open = applySessionEvents(base, [turnStart()])
+  assert.equal(statusFromTranscript(open), 'running')
+
+  const completed = applySessionEvents(base, [turnStart(), turnEnd('completed')])
+  assert.equal(statusFromTranscript(completed), 'completed')
+
+  const failed = applySessionEvents(base, [turnStart(), turnEnd('error')])
+  assert.equal(statusFromTranscript(failed), 'failed')
+
+  const stopped = applySessionEvents(base, [turnStart(), turnEnd('aborted')])
+  assert.equal(statusFromTranscript(stopped), 'failed')
+})
+
+test('workspace aggregation takes the worst child and ignores unmarked ones', () => {
+  assert.equal(aggregateStatus([]), undefined)
+  assert.equal(aggregateStatus([undefined, undefined]), undefined)
+  assert.equal(aggregateStatus([undefined, 'completed']), 'completed')
+  assert.equal(aggregateStatus(['completed', 'running']), 'running')
+  assert.equal(aggregateStatus(['running', 'failed', 'completed']), 'failed')
+  assert.equal(aggregateStatus(['failed', undefined]), 'failed')
+  assert.equal(aggregateStatus(['completed', 'completed']), 'completed')
+})
