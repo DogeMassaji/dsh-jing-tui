@@ -1070,7 +1070,15 @@ export class App {
   private refreshStatus(): void {
     this.syncSpinnerTimer()
     const snapshot = this.statusSnapshot
-    this.workingLabel.setVisible(snapshot?.phase === 'running' || snapshot?.phase === 'cancelling')
+    this.workingLabel.setIndicator(
+      snapshot?.compacting === true
+        ? 'compacting'
+        : snapshot?.phase === 'running' || snapshot?.phase === 'cancelling'
+          ? 'working'
+          : snapshot?.interrupted === true
+            ? 'interrupted'
+            : 'idle',
+    )
     this.statusBar.setData(this.statusData())
     this.tui.requestRender()
     if (snapshot?.phase === 'running') this.startStatusTimer()

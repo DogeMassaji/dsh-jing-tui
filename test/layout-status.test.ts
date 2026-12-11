@@ -199,7 +199,7 @@ test('working label keeps one row in idle and running states', () => {
   assert.equal(idle.some((line) => line.includes('Working…')), false)
   assert.ok(idle.some((line) => line.includes(i18n.t('status.idleHints'))), 'idle shows its shortcut row')
 
-  working.setVisible(true)
+  working.setIndicator('working')
   const running = layout.render(80).map(plain)
   assert.equal(running.length, idle.length, 'the row does not add height when a turn starts')
   const workingRow = running.findIndex((line) => line.includes('Working…'))
@@ -210,7 +210,7 @@ test('working label keeps one row in idle and running states', () => {
 
 test('a dock modal hides the editor, working label and status bar', () => {
   const working = new WorkingLabel(i18n, theme)
-  working.setVisible(true)
+  working.setIndicator('working')
   const layout = createStatusLayout(working)
   const lines = (): string[] => layout.render(80).map(plain)
   assert.equal(layout.modal, undefined)
@@ -247,7 +247,7 @@ test('dock modal stays width-bounded at 80 and 120 columns', () => {
 })
 
 test('working label shows a transient startup notice and yields to a running turn', () => {
-  const label = new WorkingLabel(i18n, theme)
+  const label = new WorkingLabel(i18n, theme, () => 0)
   const idle = label.render(40)[0] ?? ''
   assert.match(plain(idle), /ctrl\+o tools/u)
   assert.equal(visibleWidth(idle), 40)
@@ -257,13 +257,13 @@ test('working label shows a transient startup notice and yields to a running tur
   assert.doesNotMatch(plain(label.render(40)[0] ?? ''), /ctrl\+o tools/u, 'transient rows carry no hints')
 
   // A running turn owns the row; the transient notice waits behind it.
-  label.setVisible(true)
+  label.setIndicator('working')
   const runningRow = label.render(40)[0] ?? ''
-  assert.match(plain(runningRow), /^ Working…/u)
+  assert.match(plain(runningRow), /^ ⠋ Working…/u)
   assert.match(plain(runningRow), /ctrl\+o tools/u)
   assert.ok(visibleWidth(runningRow) <= 40)
 
-  label.setVisible(false)
+  label.setIndicator('idle')
   label.setTransient('DSH started.', 'success')
   assert.deepEqual(label.render(40), [` ${theme.success('DSH started.')}`])
 
@@ -272,21 +272,78 @@ test('working label shows a transient startup notice and yields to a running tur
 })
 
 test('working label shows the running shortcuts right-aligned within the dock width', () => {
-  const label = new WorkingLabel(i18n, theme)
-  label.setVisible(true)
+  const label = new WorkingLabel(i18n, theme, () => 0)
+  label.setIndicator('working')
   const hint = i18n.t('status.workingHints')
   for (const width of [80, 120]) {
     const line = label.render(width)[0] ?? ''
     const rendered = plain(line)
-    assert.match(rendered, /^ Working…/u)
+    assert.match(rendered, /^ ⠋ Working…/u)
     assert.ok(rendered.endsWith(hint), 'hint sits at the right edge')
     assert.equal(rendered.indexOf(hint), width - visibleWidth(hint))
     assert.equal(visibleWidth(line), width)
   }
 
   // Idle keeps the row but swaps in the idle hint set and drops the label.
-  label.setVisible(false)
+  label.setIndicator('idle')
   const idle = plain(label.render(80)[0] ?? '')
   assert.doesNotMatch(idle, /Working…/u)
   assert.match(idle, /ctrl\+d quit/u)
+})
+
+test('working and compacting rows animate with the thinking cadence', () => {
+  let now = 0
+  const label = new WorkingLabel(i18n, theme, () => now)
+  label.setIndicator('working')
+  assert.match(plain(label.render(80)[0] ?? ''), /^ ⠋ Working…/u)
+  assert.equal(label.needsAnimationTick, true)
+
+  now = 80
+  assert.match(plain(label.render(80)[0] ?? ''), /^ ⠙ Working…/u)
+
+  label.setIndicator('compacting')
+  now = 160
+  const compacting = plain(label.render(80)[0] ?? '')
+  assert.match(compacting, /^ ⠹ Compacting context…/u)
+  assert.match(compacting, /ctrl\+o tools/u)
+  assert.doesNotMatch(compacting, /Working…/u)
+  assert.equal(label.needsAnimationTick, true)
+})
+
+test('interrupted is a settled warning row without a spinner', () => {
+  const label = new WorkingLabel(i18n, theme)
+  label.setIndicator('interrupted')
+  const line = label.render(80)[0] ?? ''
+  const rendered = plain(line)
+  assert.match(rendered, /^ Interrupted/u)
+  assert.match(rendered, /ctrl\+d quit/u)
+  assert.doesNotMatch(rendered, /[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/u)
+  assert.ok(line.includes(theme.warning(i18n.t('status.interrupted'))))
+  assert.equal(label.needsAnimationTick, false)
+})
+
+test('transient notices defer to busy rows but not to interrupted', () => {
+  const label = new WorkingLabel(i18n, theme)
+  label.setIndicator('interrupted')
+  label.setTransient('DSH started.', 'success')
+  assert.match(plain(label.render(80)[0] ?? ''), /DSH started\./u)
+
+  label.setIndicator('working')
+  assert.doesNotMatch(plain(label.render(80)[0] ?? ''), /DSH started\./u)
+  assert.match(plain(label.render(80)[0] ?? ''), /Working…/u)
+
+  label.setIndicator('interrupted')
+  label.setTransient(undefined)
+  assert.match(plain(label.render(80)[0] ?? ''), /Interrupted/u)
+})
+
+test('working, compacting and interrupted rows fit 40, 80 and 120 columns', () => {
+  const label = new WorkingLabel(i18n, theme)
+  for (const indicator of ['working', 'compacting', 'interrupted'] as const) {
+    label.setIndicator(indicator)
+    for (const width of [40, 80, 120]) {
+      const line = label.render(width)[0] ?? ''
+      assert.ok(visibleWidth(line) <= width, `${indicator} at ${width} columns`)
+    }
+  }
 })
