@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { isAttachmentError } from '@deepseek-ai/dsh-attachment'
+import { isAttachmentError, type ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type { ContentBlock, MessageId, UserMessage } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type { SessionQueryEngine, SessionObservation } from '@deepseek-ai/dsh-session-query'
+import type { SendWhileRunning } from './defaults.js'
+import { contentImages, contentText } from './messages.js'
 import {
   admittedContent,
   buildPromptParts,
@@ -60,6 +62,14 @@ export interface SessionInteractions {
   close(): void
 }
 
+/** One submitted message DSH still holds in the live inbox. */
+export interface PendingSubmission {
+  messageId: MessageId
+  mode: SendWhileRunning
+  text: string
+  images: readonly ImageAttachmentRef[]
+}
+
 export interface SessionAdapterOptions {
   agent: Agent
   tools?: ToolRegistryLike
@@ -76,9 +86,13 @@ export interface SessionAdapterOptions {
   loadChunkSize?: number
   /** Test seam for the hydration yield; defaults to a macrotask. */
   yieldToLoop?: () => Promise<void>
+  /** Live read of the running-send preference; read once per submission. */
+  submissionMode?: () => SendWhileRunning
   onState: (state: TranscriptState) => void
   onDraft: (draft: StreamDraft | undefined) => void
   onStatus: (status: StatusSnapshot) => void
+  /** View-only projection of messages still pending in the DSH inbox. */
+  onPending?: (pending: readonly PendingSubmission[]) => void
 }
 
 /**
@@ -106,6 +120,10 @@ export class SessionAdapter {
   private readonly yieldToLoop: () => Promise<void>
   /** Serializes text/image submissions so an async admission cannot reorder turns. */
   private sendChain: Promise<void> = Promise.resolve()
+  /** Inbox-backed view rows, keyed by message id and kept in submission order. */
+  private readonly pending = new Map<MessageId, PendingSubmission>()
+  /** Mode selected for a submission before its inbox insertion event arrives. */
+  private readonly submissionModes = new Map<MessageId, SendWhileRunning>()
 
   constructor(options: SessionAdapterOptions) {
     this.options = options
@@ -139,6 +157,22 @@ export class SessionAdapter {
     return snapshotStatus(this.status, this.clock())
   }
 
+  /** Unsent messages in the exact order this UI learned about them. */
+  get pendingSubmissions(): readonly PendingSubmission[] {
+    return [...this.pending.values()]
+  }
+
+  /**
+   * Remove one still-pending message through the DSH-owned inbox. Returns
+   * false when DSH already claimed it; the local row is dropped either way.
+   */
+  removePending(messageId: MessageId): boolean {
+    const removed = this.agent.inbox.remove(messageId)
+    this.submissionModes.delete(messageId)
+    this.dropPending(messageId)
+    return removed
+  }
+
   setInteractions(interactions: SessionInteractions): void {
     this.interactions = interactions
   }
@@ -157,6 +191,7 @@ export class SessionAdapter {
       this.hydrated = true
       this.applyBuffered()
       this.pushNotice('warn', 'error.noSessionQuery')
+      this.seedPendingFromInbox()
       this.emit()
       return
     }
@@ -198,6 +233,7 @@ export class SessionAdapter {
     this.hydrated = true
     this.applyBuffered()
     this.refreshContext()
+    this.seedPendingFromInbox()
     this.emit()
   }
 
@@ -207,6 +243,7 @@ export class SessionAdapter {
     this.hydrated = true
     this.applyBuffered()
     this.pushNotice('error', 'error.session', { reason: errorMessage(error) })
+    this.seedPendingFromInbox()
     this.emit()
   }
 
@@ -245,8 +282,63 @@ export class SessionAdapter {
 
   private deliver(message: UserMessage): void {
     if (this.stopped) throw new Error('session is closed')
-    if (this.agent.status === 'running') this.agent.steer(message)
-    else this.agent.followup(message)
+    if (this.agent.status !== 'running') {
+      this.agent.followup(message)
+      return
+    }
+
+    const mode = this.options.submissionMode?.() ?? 'interject'
+    this.submissionModes.set(message.id, mode)
+    try {
+      if (mode === 'queue') this.agent.followup(message)
+      else this.agent.steer(message)
+      // The insertion event normally added the row already; this also covers a
+      // client whose event delivery is coalesced. Membership is the authority:
+      // a message claimed during the call must not surface as pending.
+      if (this.inboxContains(message.id)) this.addPending(message, mode)
+    } catch (error) {
+      this.submissionModes.delete(message.id)
+      throw error
+    }
+  }
+
+  /** Whether DSH still holds this exact message in either pending list. */
+  private inboxContains(messageId: MessageId): boolean {
+    return (
+      this.agent.inbox.nextStep.some((message) => message.id === messageId)
+      || this.agent.inbox.nextTurn.some((message) => message.id === messageId)
+    )
+  }
+
+  private addPending(message: UserMessage, mode: SendWhileRunning): void {
+    if (this.pending.has(message.id)) return
+    this.pending.set(message.id, {
+      messageId: message.id,
+      mode,
+      text: contentText(message.content),
+      images: contentImages(message.content),
+    })
+    this.emitPending()
+  }
+
+  private dropPending(messageId: MessageId): void {
+    if (!this.pending.delete(messageId)) return
+    this.emitPending()
+  }
+
+  private emitPending(): void {
+    this.options.onPending?.([...this.pending.values()])
+  }
+
+  /** Rebuild the view-only projection from the inbox after hydration. */
+  private seedPendingFromInbox(): void {
+    if (this.stopped) return
+    for (const message of this.agent.inbox.nextStep) {
+      if (message.source.kind === 'user') this.addPending(message, 'interject')
+    }
+    for (const message of this.agent.inbox.nextTurn) {
+      if (message.source.kind === 'user') this.addPending(message, 'queue')
+    }
   }
 
   private async assertImageSupport(images: readonly OutgoingImage[]): Promise<void> {
@@ -291,6 +383,9 @@ export class SessionAdapter {
    */
   detach(): void {
     if (this.stopped) return
+    this.pending.clear()
+    this.submissionModes.clear()
+    this.emitPending()
     this.stopped = true
     for (const unsubscribe of this.unsubscribers) unsubscribe()
     this.unsubscribers = []
@@ -346,6 +441,32 @@ export class SessionAdapter {
         if (this.stopped || payload.agent !== this.agent) return
         this.pushNotice('error', 'error.agent', { reason: errorMessage(payload.error) })
         this.emit()
+      }),
+    )
+
+    this.unsubscribers.push(
+      this.agent.ctx.on('agent/inbox/inserted', (payload) => {
+        if (this.stopped || payload.agent !== this.agent) return
+        const mode = this.submissionModes.get(payload.message.id)
+        // Only messages this adapter routed while running are projected live;
+        // an idle followup also inserts into the inbox but is a normal turn.
+        if (mode !== undefined) this.addPending(payload.message, mode)
+      }),
+    )
+
+    this.unsubscribers.push(
+      this.agent.ctx.on('agent/inbox/claimed', (payload) => {
+        if (this.stopped || payload.agent !== this.agent) return
+        this.submissionModes.delete(payload.message.id)
+        this.dropPending(payload.message.id)
+      }),
+    )
+
+    this.unsubscribers.push(
+      this.agent.ctx.on('agent/inbox/discarded', (payload) => {
+        if (this.stopped || payload.agent !== this.agent) return
+        this.submissionModes.delete(payload.message.id)
+        this.dropPending(payload.message.id)
       }),
     )
   }
