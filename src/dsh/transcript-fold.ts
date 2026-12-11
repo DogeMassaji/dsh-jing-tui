@@ -343,6 +343,7 @@ function foldOne(state: TranscriptState, event: SessionEvent, resolvers: ToolRes
           key: `user:${event.data.id}`,
           seq: event.seq,
           text,
+          time: event.time,
           ...(images.length === 0 ? {} : { images }),
         }
         entries.push(entry)

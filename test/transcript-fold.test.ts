@@ -23,14 +23,18 @@ import {
 test('folds user and assistant messages, including thinking and interruption', () => {
   resetFixtureSeq()
   let state = emptyTranscriptState()
-  state = applySessionEvent(state, userMessage('Read the README'))
+  const prompt = userMessage('Read the README')
+  state = applySessionEvent(state, prompt)
   state = applySessionEvent(state, assistantMessage('Three layers.', 'I should inspect first.', { interrupted: true }))
 
   assert.equal(state.entries.length, 2)
   const user = state.entries[0]
   const assistant = state.entries[1]
   assert.equal(user.kind, 'user')
-  if (user.kind === 'user') assert.equal(user.text, 'Read the README')
+  if (user.kind === 'user') {
+    assert.equal(user.text, 'Read the README')
+    assert.equal(user.time, prompt.time, 'the user entry keeps the event wall-clock time')
+  }
   assert.equal(assistant.kind, 'assistant')
   if (assistant.kind === 'assistant') {
     assert.equal(assistant.text, 'Three layers.')

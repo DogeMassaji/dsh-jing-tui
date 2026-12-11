@@ -65,6 +65,8 @@ export type TranscriptEntry =
       key: string
       seq: number
       text: string
+      /** Local wall-clock milliseconds; durable event time, or submit time for pending rows. */
+      time?: number
       images?: readonly ImageAttachmentRef[]
       /** View-only: rendered while DSH still holds this message in its inbox. */
       pending?: { mode: SendWhileRunning }
