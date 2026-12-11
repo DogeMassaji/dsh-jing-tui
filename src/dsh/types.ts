@@ -9,6 +9,7 @@ import type {
   AskUserQuestionRequest,
 } from '@deepseek-ai/dsh-user-questions'
 import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
+import type { SendWhileRunning } from './defaults.js'
 
 // Load the event-map augmentations this adapter folds.
 import type {} from '@deepseek-ai/dsh-session-title'
@@ -59,7 +60,15 @@ export interface SubCallSlot {
 }
 
 export type TranscriptEntry =
-  | { kind: 'user'; key: string; seq: number; text: string; images?: readonly ImageAttachmentRef[] }
+  | {
+      kind: 'user'
+      key: string
+      seq: number
+      text: string
+      images?: readonly ImageAttachmentRef[]
+      /** View-only: rendered while DSH still holds this message in its inbox. */
+      pending?: { mode: SendWhileRunning }
+    }
   | {
       kind: 'assistant'
       key: string

@@ -676,7 +676,7 @@ test('settings modal filters by typing, keeps a key/value column and explains th
     values: { stepsView: 'afterTurn', thinkingView: 'expand', toolsView: 'fold' },
     i18n,
     theme,
-    maxRows: () => 12,
+    maxRows: () => 14,
     onChange: (next) => changes.push(next),
     onCancel: () => {
       cancelled = true
@@ -689,9 +689,11 @@ test('settings modal filters by typing, keeps a key/value column and explains th
   const stepsRow = lines.find((line) => line.includes('steps view')) ?? ''
   const thinkingRow = lines.find((line) => line.includes('thinking view')) ?? ''
   const toolsRow = lines.find((line) => line.includes('tools view')) ?? ''
+  const sendRow = lines.find((line) => line.includes('send while running')) ?? ''
   // Key/value columns line up: all values start at the same column.
   assert.equal(stepsRow.indexOf('after turn'), thinkingRow.indexOf('expand'))
   assert.equal(thinkingRow.indexOf('expand'), toolsRow.indexOf('fold'))
+  assert.equal(toolsRow.indexOf('fold'), sendRow.indexOf('interject'))
 
   // The group-level step setting is first; move to thinking to read its hint.
   modal.handleInput('\u001b[B')
@@ -754,6 +756,34 @@ test('settings modal cycles steps view through three states', () => {
   ])
 })
 
+test('settings modal toggles send while running and filters to it', () => {
+  const changes: Array<Partial<GlobalSettings>> = []
+  const modal = new SettingsModal({
+    values: { stepsView: 'afterTurn', thinkingView: 'fold', toolsView: 'fold' },
+    i18n,
+    theme,
+    maxRows: () => 14,
+    onChange: (next) => changes.push(next),
+    onCancel: () => {},
+  })
+  const text = (): string => stripTerminalSequences(plainText(modal.render(80)))
+
+  assert.match(text(), / {2}send while running +interject/u)
+  for (const char of 'send') modal.handleInput(char)
+  assert.match(text(), /❯ send while running +interject/u)
+  assert.match(text(), /When the agent is busy/u)
+  assert.match(text(), /interject: next step · queue: next turn/u)
+
+  modal.handleInput('\u001b[C')
+  assert.match(text(), /❯ send while running +queue/u)
+  modal.handleInput('\u001b[C')
+  assert.match(text(), /❯ send while running +interject/u)
+  assert.deepEqual(changes, [
+    { sendWhileRunning: 'queue' },
+    { sendWhileRunning: 'interject' },
+  ])
+})
+
 test('settings modal reports no match and stays inside its row budget', () => {
   const modal = new SettingsModal({
     values: { stepsView: 'afterTurn', thinkingView: 'fold', toolsView: 'fold' },
@@ -773,6 +803,17 @@ test('settings modal reports no match and stays inside its row budget', () => {
       assert.ok(visibleWidth(line) <= width, `width ${width}: ${JSON.stringify(line)}`)
     }
   }
+
+  // Four visible rows exactly fill the 10-row floor once hint lines are gone.
+  const compact = new SettingsModal({
+    values: { stepsView: 'afterTurn', thinkingView: 'fold', toolsView: 'fold' },
+    i18n,
+    theme,
+    maxRows: () => 10,
+    onChange: () => {},
+    onCancel: () => {},
+  })
+  assert.ok(compact.render(80).length <= 10)
 })
 
 test('choice modal filters by label and description and reports no match', () => {

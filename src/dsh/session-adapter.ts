@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { isAttachmentError } from '@deepseek-ai/dsh-attachment'
+import { isAttachmentError, type ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type { ContentBlock, MessageId, UserMessage } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type { SessionQueryEngine, SessionObservation } from '@deepseek-ai/dsh-session-query'
+import type { SendWhileRunning } from './defaults.js'
+import { contentImages, contentText } from './messages.js'
 import {
   admittedContent,
   buildPromptParts,
@@ -60,6 +62,14 @@ export interface SessionInteractions {
   close(): void
 }
 
+/** One submitted message DSH still holds in the live inbox. */
+export interface PendingSubmission {
+  messageId: MessageId
+  mode: SendWhileRunning
+  text: string
+  images: readonly ImageAttachmentRef[]
+}
+
 export interface SessionAdapterOptions {
   agent: Agent
   tools?: ToolRegistryLike
@@ -76,9 +86,13 @@ export interface SessionAdapterOptions {
   loadChunkSize?: number
   /** Test seam for the hydration yield; defaults to a macrotask. */
   yieldToLoop?: () => Promise<void>
+  /** Live read of the running-send preference; read once per submission. */
+  submissionMode?: () => SendWhileRunning
   onState: (state: TranscriptState) => void
   onDraft: (draft: StreamDraft | undefined) => void
   onStatus: (status: StatusSnapshot) => void
+  /** View-only projection of messages still pending in the DSH inbox. */
+  onPending?: (pending: readonly PendingSubmission[]) => void
 }
 
 /**
@@ -106,6 +120,16 @@ export class SessionAdapter {
   private readonly yieldToLoop: () => Promise<void>
   /** Serializes text/image submissions so an async admission cannot reorder turns. */
   private sendChain: Promise<void> = Promise.resolve()
+  /** Inbox-backed view rows, keyed by message id and kept in submission order. */
+  private readonly pending = new Map<MessageId, PendingSubmission>()
+  /** Mode selected for a submission before its inbox insertion event arrives. */
+  private readonly submissionModes = new Map<MessageId, SendWhileRunning>()
+  /** Message ids from this adapter's idle followups; those are normal turns. */
+  private readonly transientFollowups = new Set<MessageId>()
+  /** Durable inbox insertion seq, used to seed cross-list order after hydration. */
+  private readonly pendingOrder = new Map<MessageId, number>()
+  /** Order tracking is only needed until the initial inbox projection is built. */
+  private seedOrder = true
 
   constructor(options: SessionAdapterOptions) {
     this.options = options
@@ -139,6 +163,23 @@ export class SessionAdapter {
     return snapshotStatus(this.status, this.clock())
   }
 
+  /** Unsent messages in the exact order this UI learned about them. */
+  get pendingSubmissions(): readonly PendingSubmission[] {
+    return [...this.pending.values()]
+  }
+
+  /**
+   * Remove one still-pending message through the DSH-owned inbox. Returns
+   * false when DSH already claimed it; the local row is dropped either way.
+   */
+  removePending(messageId: MessageId): boolean {
+    const removed = this.agent.inbox.remove(messageId)
+    this.submissionModes.delete(messageId)
+    this.transientFollowups.delete(messageId)
+    this.dropPending(messageId)
+    return removed
+  }
+
   setInteractions(interactions: SessionInteractions): void {
     this.interactions = interactions
   }
@@ -157,6 +198,7 @@ export class SessionAdapter {
       this.hydrated = true
       this.applyBuffered()
       this.pushNotice('warn', 'error.noSessionQuery')
+      this.seedPendingFromInbox()
       this.emit()
       return
     }
@@ -198,6 +240,7 @@ export class SessionAdapter {
     this.hydrated = true
     this.applyBuffered()
     this.refreshContext()
+    this.seedPendingFromInbox()
     this.emit()
   }
 
@@ -207,6 +250,7 @@ export class SessionAdapter {
     this.hydrated = true
     this.applyBuffered()
     this.pushNotice('error', 'error.session', { reason: errorMessage(error) })
+    this.seedPendingFromInbox()
     this.emit()
   }
 
@@ -245,8 +289,90 @@ export class SessionAdapter {
 
   private deliver(message: UserMessage): void {
     if (this.stopped) throw new Error('session is closed')
-    if (this.agent.status === 'running') this.agent.steer(message)
-    else this.agent.followup(message)
+    if (this.agent.status !== 'running') {
+      // An idle followup is a normal turn, not a pending row. Mark it so the
+      // insertion event cannot surface it while DSH wakes the driver.
+      this.transientFollowups.add(message.id)
+      try {
+        this.agent.followup(message)
+      } finally {
+        this.transientFollowups.delete(message.id)
+      }
+      return
+    }
+
+    const requested = this.options.submissionMode?.() ?? 'interject'
+    this.submissionModes.set(message.id, requested)
+    try {
+      if (requested === 'queue') this.agent.followup(message)
+      else this.agent.steer(message)
+      // Membership is the authority: DSH may redirect a steer to next-turn
+      // during cancellation, and a message claimed during the call must not
+      // surface as pending.
+      const mode = this.inboxMode(message.id)
+      if (mode !== undefined) this.addPending(message, mode)
+    } catch (error) {
+      this.submissionModes.delete(message.id)
+      throw error
+    }
+  }
+
+  /** Actual inbox list containing the message, if DSH still holds it. */
+  private inboxMode(messageId: MessageId): SendWhileRunning | undefined {
+    if (this.agent.inbox.nextStep.some((message) => message.id === messageId)) return 'interject'
+    if (this.agent.inbox.nextTurn.some((message) => message.id === messageId)) return 'queue'
+    return undefined
+  }
+
+  private addPending(message: UserMessage, mode: SendWhileRunning): void {
+    if (this.pending.has(message.id)) return
+    this.pending.set(message.id, {
+      messageId: message.id,
+      mode,
+      text: contentText(message.content),
+      images: contentImages(message.content),
+    })
+    this.emitPending()
+  }
+
+  private dropPending(messageId: MessageId): void {
+    this.pendingOrder.delete(messageId)
+    if (!this.pending.delete(messageId)) return
+    this.emitPending()
+  }
+
+  private emitPending(): void {
+    this.options.onPending?.([...this.pending.values()])
+  }
+
+  /**
+   * Rebuild the view-only projection from the inbox after hydration. The two
+   * inbox lists have no cross-list order, so durable `agent/inbox/spliced`
+   * sequence numbers decide which message is newer.
+   */
+  private seedPendingFromInbox(): void {
+    if (this.stopped) return
+    const candidates: Array<{ message: UserMessage; mode: SendWhileRunning; order: number }> = []
+    for (const message of this.agent.inbox.nextStep) {
+      if (message.source.kind !== 'user') continue
+      candidates.push({
+        message,
+        mode: 'interject',
+        order: this.pendingOrder.get(message.id) ?? Number.POSITIVE_INFINITY,
+      })
+    }
+    for (const message of this.agent.inbox.nextTurn) {
+      if (message.source.kind !== 'user') continue
+      candidates.push({
+        message,
+        mode: 'queue',
+        order: this.pendingOrder.get(message.id) ?? Number.POSITIVE_INFINITY,
+      })
+    }
+    candidates.sort((a, b) => a.order - b.order)
+    for (const candidate of candidates) this.addPending(candidate.message, candidate.mode)
+    this.pendingOrder.clear()
+    this.seedOrder = false
   }
 
   private async assertImageSupport(images: readonly OutgoingImage[]): Promise<void> {
@@ -291,6 +417,12 @@ export class SessionAdapter {
    */
   detach(): void {
     if (this.stopped) return
+    this.pending.clear()
+    this.pendingOrder.clear()
+    this.seedOrder = false
+    this.submissionModes.clear()
+    this.transientFollowups.clear()
+    this.emitPending()
     this.stopped = true
     for (const unsubscribe of this.unsubscribers) unsubscribe()
     this.unsubscribers = []
@@ -348,12 +480,58 @@ export class SessionAdapter {
         this.emit()
       }),
     )
+
+    this.unsubscribers.push(
+      this.agent.ctx.on('agent/inbox/inserted', (payload) => {
+        if (this.stopped || payload.agent !== this.agent) return
+        if (payload.message.source.kind !== 'user') return
+        if (this.transientFollowups.has(payload.message.id)) return
+        const requested = this.submissionModes.get(payload.message.id)
+        const mode = this.inboxMode(payload.message.id) ?? requested
+        // This adapter's running submissions and other clients' running
+        // insertions both surface; an idle followup is a normal turn.
+        if (mode !== undefined && (requested !== undefined || this.agent.status === 'running')) {
+          this.addPending(payload.message, mode)
+        }
+      }),
+    )
+
+    this.unsubscribers.push(
+      this.agent.ctx.on('agent/inbox/claimed', (payload) => {
+        if (this.stopped || payload.agent !== this.agent) return
+        this.submissionModes.delete(payload.message.id)
+        this.transientFollowups.delete(payload.message.id)
+        this.dropPending(payload.message.id)
+      }),
+    )
+
+    this.unsubscribers.push(
+      this.agent.ctx.on('agent/inbox/discarded', (payload) => {
+        if (this.stopped || payload.agent !== this.agent) return
+        this.submissionModes.delete(payload.message.id)
+        this.transientFollowups.delete(payload.message.id)
+        this.dropPending(payload.message.id)
+      }),
+    )
   }
 
   private applyBuffered(): void {
     const buffered = [...this.buffer].sort((a, b) => a.seq - b.seq)
     this.buffer = []
     for (const event of buffered) this.accept(event, false)
+  }
+
+  /** Record durable insertion order for messages that may still be pending. */
+  private trackInboxOrder(events: readonly SessionEvent[]): void {
+    if (!this.seedOrder) return
+    for (const event of events) {
+      if (event.type !== 'agent/inbox/spliced') continue
+      const data = event.data as { inserted?: readonly UserMessage[] } | undefined
+      const inserted = data?.inserted ?? []
+      for (const message of inserted) {
+        if (message.source.kind === 'user') this.pendingOrder.set(message.id, event.seq)
+      }
+    }
   }
 
   private accept(event: SessionEvent, emit: boolean): void {
@@ -371,6 +549,7 @@ export class SessionAdapter {
     if (this.stopped) return
     const fresh = events.filter((event) => !this.transcript.seenSeq.has(event.seq) && !this.badSeqs.has(event.seq))
     if (fresh.length === 0) return
+    this.trackInboxOrder(fresh)
     try {
       this.transcript = applySessionEvents(
         this.transcript,

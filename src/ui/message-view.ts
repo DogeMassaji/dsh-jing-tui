@@ -46,6 +46,7 @@ export function renderUserEntry(
   theme: Theme,
   cache: Map<string, CachedMarkdown>,
   images?: ImageBlockRenderer,
+  i18n?: I18n,
 ): string[] {
   const attached = entry.images ?? []
   const textLines =
@@ -60,9 +61,30 @@ export function renderUserEntry(
       ? renderImageFallback(attached, width, theme)
       : [...images(attached, width)]
   }
-  if (imageLines.length === 0) return textLines
-  if (textLines.length === 0) return imageLines
-  return [...textLines, '', ...imageLines]
+  const header =
+    entry.pending === undefined || i18n === undefined
+      ? []
+      : [renderPendingHeader(entry.pending.mode, width, i18n, theme)]
+  if (imageLines.length === 0) return [...header, ...textLines]
+  if (textLines.length === 0) return [...header, ...imageLines]
+  return [...header, ...textLines, '', ...imageLines]
+}
+
+/**
+ * One full-width neutral strip above an unsent user message. The text labels
+ * carry the state even when colour is disabled; the undo key is part of the
+ * affordance, not a hidden help entry.
+ */
+function renderPendingHeader(
+  mode: 'interject' | 'queue',
+  width: number,
+  i18n: I18n,
+  theme: Theme,
+): string {
+  const label = i18n.t(`transcript.pending.${mode}`)
+  const text = ` ${label} · ${i18n.t('transcript.pending.status')} · ${i18n.t('transcript.pending.undo', { key: 'Ctrl+Z' })}`
+  const fitted = truncateToWidth(text, Math.max(1, width - 1), '…')
+  return theme.overlayBg(`${fitted}${' '.repeat(Math.max(0, width - visibleWidth(fitted)))}`)
 }
 
 /**

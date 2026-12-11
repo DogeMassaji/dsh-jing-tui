@@ -70,9 +70,16 @@ const EMPTY_PLAN: StepPlan = {
  * normal separator.
  */
 function noSeparatorBefore(source: TranscriptEntry | typeof DRAFT_SOURCE, hasDivider: boolean): boolean {
-  // A text-only user message is a band with its own padding. An image-only
-  // message has no band, so it keeps the normal separator.
-  return !hasDivider && source !== DRAFT_SOURCE && source.kind === 'user' && (source.images?.length ?? 0) === 0
+  // A text-only settled user message is a band with its own padding. An
+  // image-only message and a pending row (which starts with a header strip)
+  // keep the normal separator.
+  return (
+    !hasDivider
+    && source !== DRAFT_SOURCE
+    && source.kind === 'user'
+    && source.pending === undefined
+    && (source.images?.length ?? 0) === 0
+  )
 }
 
 function sameBanner(a: StartupBannerData | undefined, b: StartupBannerData | undefined): boolean {
@@ -536,7 +543,10 @@ export class TranscriptView implements Component {
     let thinkingOffset: number | undefined
     let textOffset: number | undefined
     if (entry.kind === 'user') {
-      lines = [...divider, ...renderUserEntry(entry, width, this.theme, this.markdownCache, this.images)]
+      lines = [
+        ...divider,
+        ...renderUserEntry(entry, width, this.theme, this.markdownCache, this.images, this.i18n),
+      ]
     } else if (entry.kind === 'assistant') {
       const detailed = renderAssistantBlockDetailed({
         key: entry.key,

@@ -26,10 +26,10 @@ import { mergeLocalEntries, type LocalTranscriptEntry } from '../dsh/transcript-
 import { readGitBranch } from '../dsh/git-branch.js'
 import { skillCatalogForAgent } from '../dsh/skill-catalog.js'
 import { DshRuntime } from '../dsh/runtime.js'
-import { SessionAdapter } from '../dsh/session-adapter.js'
+import { SessionAdapter, type PendingSubmission } from '../dsh/session-adapter.js'
 import { statusFromTranscript } from '../dsh/session-status.js'
 import type { StreamDraft } from '../dsh/stream-draft.js'
-import type { StepsViewSetting } from '../dsh/defaults.js'
+import { DEFAULT_SETTINGS, type SendWhileRunning, type StepsViewSetting } from '../dsh/defaults.js'
 import type { StatusSnapshot } from '../dsh/status-projector.js'
 import type { TranscriptEntry, TranscriptState } from '../dsh/types.js'
 import { orderByVisit, workspaceLabel, SessionBrowser, type SessionRow } from '../dsh/session-browser.js'
@@ -154,6 +154,8 @@ export class App {
   private transcriptState: TranscriptState | undefined
   private mergedState: TranscriptState | undefined
   private localEntries: LocalTranscriptEntry[] = []
+  private pendingEntries = new Map<string, LocalTranscriptEntry>()
+  private pendingSubmissions: PendingSubmission[] = []
   private draft: StreamDraft | undefined
   private statusSnapshot: StatusSnapshot | undefined
   /** Adapter-default effort for the live model; display-only, never persisted. */
@@ -169,7 +171,8 @@ export class App {
   private beginPromise: Promise<void> | undefined
   private startupHintTimer: NodeJS.Timeout | undefined
   private lastTitle: string | undefined
-  private stepsView: StepsViewSetting = 'afterTurn'
+  private stepsView: StepsViewSetting = DEFAULT_SETTINGS.stepsView
+  private sendWhileRunning: SendWhileRunning = DEFAULT_SETTINGS.sendWhileRunning
 
   constructor(options: AppOptions) {
     this.options = options
@@ -191,7 +194,8 @@ export class App {
     this.imageRenderer = createImageBlockRenderer(this.imageCache, this.theme)
     this.transcriptView = new TranscriptView(this.i18n, this.theme, this.clock, this.imageRenderer)
     const persistedSettings = this.options.runtime.defaults?.settings()
-    this.stepsView = persistedSettings?.stepsView ?? 'afterTurn'
+    this.stepsView = persistedSettings?.stepsView ?? DEFAULT_SETTINGS.stepsView
+    this.sendWhileRunning = persistedSettings?.sendWhileRunning ?? DEFAULT_SETTINGS.sendWhileRunning
     this.transcriptView.setStepsView(this.stepsView)
     this.transcriptView.setThinkingExpanded(persistedSettings?.thinkingView === 'expand')
     this.transcriptView.setToolsExpanded(persistedSettings?.toolsView === 'expand')
@@ -439,6 +443,7 @@ export class App {
         ...(this.options.runtime.defaultModel === undefined ? {} : { defaultModel: this.options.runtime.defaultModel() }),
         ...(this.options.loadChunkSize === undefined ? {} : { loadChunkSize: this.options.loadChunkSize }),
         ...(this.options.yieldToLoop === undefined ? {} : { yieldToLoop: this.options.yieldToLoop }),
+        submissionMode: () => this.sendWhileRunning,
         onState: (state) => {
           if (this.adapter !== undefined && this.adapter !== created) return
           const previousTitle = this.lastTitle
@@ -459,6 +464,10 @@ export class App {
           if (this.adapter !== undefined && this.adapter !== created) return
           this.statusSnapshot = status
           this.refreshStatus()
+        },
+        onPending: (pending) => {
+          if (this.adapter !== undefined && this.adapter !== created) return
+          this.syncPending(pending)
         },
       })
       adapter = created
@@ -519,6 +528,8 @@ export class App {
       previousApproval?.close()
       previousQuestion?.close()
       this.localEntries = []
+      this.pendingEntries.clear()
+      this.pendingSubmissions = []
       this.mergedState = undefined
       this.transcriptView.reset()
       this.transcriptState = created.state
@@ -545,7 +556,7 @@ export class App {
       this.commands = this.buildCommands(prepared.agent)
       this.resolveEffectiveEffort()
       this.refreshStatus()
-      this.refreshTranscript()
+      this.syncPending(created.pendingSubmissions)
       this.guardServiceAvailability()
     } catch (error) {
       if (!committed) {
@@ -782,6 +793,11 @@ export class App {
       return undefined
     }
 
+    if (matchesKey(data, 'ctrl+z')) {
+      if (this.quitting || this.switching || this.pendingSubmissions.length === 0) return undefined
+      this.undoPending()
+      return { consume: true }
+    }
     if (matchesKey(data, 'alt+h')) {
       const hidden = this.fileCompletion.toggleHidden()
       this.pushNotice('info', hidden ? 'completion.file.hiddenOn' : 'completion.file.hiddenOff')
@@ -968,18 +984,71 @@ export class App {
     }
   }
 
+  /**
+   * Replace the view-only pending rows from the adapter projection. New rows
+   * are pinned to the current fold point so later streamed output cannot push
+   * them above the events that existed when they were submitted.
+   */
+  private syncPending(next: readonly PendingSubmission[]): void {
+    const ids = new Set(next.map((pending) => String(pending.messageId)))
+    for (const id of [...this.pendingEntries.keys()]) {
+      if (!ids.has(id)) this.pendingEntries.delete(id)
+    }
+    for (const pending of next) {
+      const id = String(pending.messageId)
+      if (this.pendingEntries.has(id)) continue
+      this.localSeq += 1
+      const entry: TranscriptEntry = {
+        kind: 'user',
+        key: `pending:${id}`,
+        seq: -this.localSeq,
+        text: pending.text,
+        ...(pending.images.length === 0 ? {} : { images: pending.images }),
+        pending: { mode: pending.mode },
+      }
+      this.pendingEntries.set(id, {
+        entry,
+        afterSeq: this.transcriptState?.lastSeq ?? 0,
+      })
+    }
+    this.pendingSubmissions = [...next]
+    this.mergedState = undefined
+    this.refreshTranscript()
+  }
+
+  /** Ctrl+Z: remove the newest message DSH still holds in the inbox. */
+  private undoPending(): void {
+    const adapter = this.adapter
+    const latest = this.pendingSubmissions.at(-1)
+    if (adapter === undefined || latest === undefined) return
+    try {
+      if (!adapter.removePending(latest.messageId)) {
+        this.pushNotice('warn', 'notice.interjection.gone')
+      }
+    } catch (error) {
+      this.pushNotice('error', 'error.interjection.undo', { reason: errorMessage(error) })
+    }
+    this.tui.requestRender()
+  }
+
   private refreshTranscript(): void {
     const state = this.transcriptState
     if (state === undefined) return
     if (this.mergedState === undefined) {
-      const entries = mergeLocalEntries(state.entries, this.localEntries)
-      if (this.localEntries.length > 0 && state.turnCount > 0) {
+      const locals = [...this.localEntries, ...this.pendingEntries.values()].sort(
+        (a, b) => a.afterSeq - b.afterSeq,
+      )
+      const entries = mergeLocalEntries(state.entries, locals)
+      if (locals.length > 0 && state.turnCount > 0) {
         const turnIndexByKey = new Map(state.turnIndexByKey)
         const turnAt = state.entries
           .map((entry) => ({ seq: entry.seq, turn: state.turnIndexByKey.get(entry.key) }))
           .filter((item): item is { seq: number; turn: number } => item.turn !== undefined)
           .sort((a, b) => a.seq - b.seq)
-        for (const local of this.localEntries) {
+        for (const local of locals) {
+          // A pending row is not part of the durable turn; assigning it would
+          // make /tree group an unsent prompt under the previous turn.
+          if (local.entry.key.startsWith('pending:')) continue
           if (turnIndexByKey.has(local.entry.key)) continue
           let turn: number | undefined
           for (const candidate of turnAt) {
@@ -1744,6 +1813,7 @@ export class App {
         stepsView: this.stepsView,
         thinkingView: this.transcriptView.isThinkingExpanded ? 'expand' : 'fold',
         toolsView: this.transcriptView.isToolsExpanded ? 'expand' : 'fold',
+        sendWhileRunning: this.sendWhileRunning,
       },
       i18n: this.i18n,
       theme: this.theme,
@@ -1758,6 +1828,9 @@ export class App {
         }
         if (next.toolsView !== undefined) {
           this.transcriptView.setToolsExpanded(next.toolsView === 'expand')
+        }
+        if (next.sendWhileRunning !== undefined) {
+          this.sendWhileRunning = next.sendWhileRunning
         }
         try {
           defaults?.setSettings(next)

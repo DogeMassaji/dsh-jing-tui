@@ -18,6 +18,10 @@ export const en = {
   'status.idleHints': 'ctrl+o tools · ctrl+t thinking · ctrl+c clear · ctrl+d quit',
 
   'transcript.thinkingCollapsed': 'Thinking...',
+  'transcript.pending.interject': 'Interjection',
+  'transcript.pending.queue': 'Queued',
+  'transcript.pending.status': 'pending',
+  'transcript.pending.undo': '{key} undo',
   'transcript.turnDivider': 'turn {index}',
   'transcript.stepsExpand': 'Show steps',
   'transcript.stepsCollapse': 'Hide steps',
@@ -140,6 +144,11 @@ export const en = {
   'modal.settings.thinkingView.description': 'Thinking blocks in the transcript: fold hides the reasoning, expand shows it.',
   'modal.settings.toolsView': 'tools view',
   'modal.settings.toolsView.description': 'Tool output cards: fold keeps only the summary line, expand shows the output.',
+  'modal.settings.sendWhileRunning': 'send while running',
+  'modal.settings.sendWhileRunning.description': 'When the agent is busy, interject delivers your message at the next step; queue saves it for the next turn.',
+  'modal.settings.sendValues': 'interject: next step · queue: next turn',
+  'modal.settings.interject': 'interject',
+  'modal.settings.queue': 'queue',
   'modal.settings.fold': 'fold',
   'modal.settings.expand': 'expand',
   'modal.tree.title': 'Session tree',
@@ -195,6 +204,8 @@ export const en = {
 
   'notice.badEvent': 'Skipped malformed event #{seq}: {reason}',
   'notice.rename': 'Session renamed to “{title}”.',
+  'notice.interjection.gone': 'That message was already sent; it cannot be undone.',
+  'error.interjection.undo': 'Could not undo the pending message: {reason}',
 
   'modal.resume.search': 'Search title or path',
   'modal.resume.noMatch': 'No matching sessions.',
