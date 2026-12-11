@@ -13,8 +13,13 @@ import type { I18n } from '../i18n/index.js'
 import { modalRows, MODAL_CHROME_ROWS } from './modal.js'
 import type { Theme } from './theme.js'
 
-/** Group-level step display first, then the two body-level view toggles. */
-const SETTINGS_ROWS: readonly SettingsKey[] = ['stepsView', 'thinkingView', 'toolsView']
+/** Group-level step display first, then the two body-level view toggles and submission. */
+const SETTINGS_ROWS: readonly SettingsKey[] = [
+  'stepsView',
+  'thinkingView',
+  'toolsView',
+  'sendWhileRunning',
+]
 
 export interface SettingsModalOptions {
   /** Current values; missing keys fall back to defaults inside the modal. */
@@ -133,19 +138,23 @@ export class SettingsModal implements Component, Focusable {
     const i18n = this.options.i18n
     const key = this.filtered[this.rowIndex]
     const description = key === undefined ? [] : wrap(i18n.t(`modal.settings.${key}.description`), inner)
-    const valuesKey = key === 'stepsView' ? 'modal.settings.stepsValues' : 'modal.settings.values'
-    const lines = [
-      ...description,
-      ...wrap(i18n.t(valuesKey), inner),
-      ...wrap(i18n.t('modal.settings.hint'), inner),
-    ]
+    const valuesKey =
+      key === 'stepsView'
+        ? 'modal.settings.stepsValues'
+        : key === 'sendWhileRunning'
+          ? 'modal.settings.sendValues'
+          : 'modal.settings.values'
+    const content = [...description, ...wrap(i18n.t(valuesKey), inner)]
+    const keys = wrap(i18n.t('modal.settings.hint'), inner)
     const maxRows = this.options.maxRows?.() ?? Number.POSITIVE_INFINITY
-    if (!Number.isFinite(maxRows)) return lines
+    if (!Number.isFinite(maxRows)) return [...content, ...keys]
     // Rule + title + blank, the search row and its blank, the visible rows, one
-    // blank, then the hint block.
+    // blank, then the hint block. Keep the key hints even when a narrow dock has
+    // to drop explanation lines: they are the only discoverable controls.
     const rows = Math.max(1, this.filtered.length)
     const budget = Math.max(1, Math.floor(maxRows) - MODAL_CHROME_ROWS - 2 - rows - 1)
-    return capLines(lines, budget, inner)
+    const contentBudget = Math.max(0, budget - keys.length)
+    return [...capLines(content, contentBudget, inner), ...keys.slice(0, budget - contentBudget)]
   }
 
   private valueLabel(key: SettingsKey): string {
@@ -165,11 +174,17 @@ export class SettingsModal implements Component, Focusable {
 
   private toggleValue(): void {
     const key = this.filtered[this.rowIndex]
-    if (key === undefined || key === 'sendWhileRunning') return
+    if (key === undefined) return
     if (key === 'stepsView') {
       const next = nextStepsView(this.values.stepsView)
       this.values.stepsView = next
       this.options.onChange({ stepsView: next })
+      return
+    }
+    if (key === 'sendWhileRunning') {
+      const next = this.values.sendWhileRunning === 'interject' ? 'queue' : 'interject'
+      this.values.sendWhileRunning = next
+      this.options.onChange({ sendWhileRunning: next })
       return
     }
     const next: ToggleSetting = this.values[key] === 'fold' ? 'expand' : 'fold'
@@ -215,6 +230,7 @@ function wrap(value: string, width: number): string[] {
 
 /** Keep at most `max` lines, marking a cut with a trailing ellipsis. */
 function capLines(lines: readonly string[], max: number, inner: number): string[] {
+  if (max <= 0) return []
   if (lines.length <= max) return [...lines]
   const kept = lines.slice(0, max)
   const last = kept[max - 1] ?? ''
