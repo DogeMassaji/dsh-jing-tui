@@ -61,9 +61,10 @@ export const en = {
   'tool.sources': '{count} sources',
   'tool.result': 'result',
 
-  'attachment.stripOne': '🖼 1 image · {images}',
-  'attachment.stripMany': '🖼 {count} images · {images}',
-  'attachment.removeHint': 'Backspace on an empty prompt removes the last',
+  'attachment.headingOne': '🖼 1 image',
+  'attachment.headingMany': '🖼 {count} images',
+  'attachment.manageHint': 'Shift+Tab to manage images',
+  'attachment.navHint': '↑/↓ select · Backspace/Delete remove · Shift+Tab/Esc back',
 
   'modal.approval.title': 'Confirmation needed',
   'modal.approval.reason': 'Reason: {reason}',

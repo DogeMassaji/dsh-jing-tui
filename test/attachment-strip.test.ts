@@ -14,6 +14,7 @@ const image = (name: string, bytes = 512): PendingImage => ({
   mediaType: 'image/png',
   name,
 })
+const plain = (lines: readonly string[]): string[] => lines.map((line) => stripTerminalSequences(line).trimEnd())
 
 test('renders nothing without pending images', () => {
   const strip = new AttachmentStrip(i18n, theme)
@@ -24,22 +25,124 @@ test('renders nothing without pending images', () => {
   assert.deepEqual(strip.render(80), [])
 })
 
-test('lists names, sizes and the removal hint on one row', () => {
+test('lists numbered rows and the Shift+Tab hint while unfocused', () => {
   const strip = new AttachmentStrip(i18n, theme)
   strip.setImages([image('a.png'), image('b.png', 2 * 1024 * 1024)])
-  const line = stripTerminalSequences(strip.render(100)[0] ?? '')
-  assert.match(line, /🖼 2 images/u)
-  assert.match(line, /a\.png \(512 B\)/u)
-  assert.match(line, /b\.png \(2\.0 MB\)/u)
-  assert.match(line, /Backspace on an empty prompt removes the last/u)
+  const lines = plain(strip.render(100))
+  assert.equal(lines[0], '🖼 2 images · Shift+Tab to manage images')
+  assert.equal(lines[1], '❯ 1 a.png (512 B)')
+  assert.equal(lines[2], '  2 b.png (2.0 MB)')
 })
 
-test('truncates to the viewport width', () => {
+test('shows previews and the navigation hint only while focused', () => {
+  const previews: string[] = []
+  const strip = new AttachmentStrip(i18n, theme, {
+    preview: (pending) => {
+      previews.push(pending.name)
+      return [`[thumb ${pending.name}]`]
+    },
+  })
+  strip.setImages([image('a.png'), image('b.png')])
+  assert.doesNotMatch(plain(strip.render(100)).join('\n'), /\[thumb/u)
+  assert.deepEqual(previews, [])
+
+  strip.focused = true
+  const lines = plain(strip.render(100))
+  assert.deepEqual(lines, [
+    '🖼 2 images',
+    '❯ 1 a.png (512 B)',
+    '[thumb a.png]',
+    '  2 b.png (512 B)',
+    '[thumb b.png]',
+    '↑/↓ select · Backspace/Delete remove · Shift+Tab/Esc back',
+  ])
+  assert.deepEqual(previews, ['a.png', 'b.png'])
+})
+
+test('moves the selection with up/down and wraps at the ends', () => {
+  let changes = 0
+  const strip = new AttachmentStrip(i18n, theme, { onChange: () => { changes += 1 } })
+  strip.setImages([image('a.png'), image('b.png'), image('c.png')])
+  strip.focused = true
+  assert.equal(strip.selected, 0)
+  strip.handleInput('\u001b[B')
+  assert.equal(strip.selected, 1)
+  strip.handleInput('\u001b[B')
+  strip.handleInput('\u001b[B')
+  assert.equal(strip.selected, 0, 'down wraps to the first row')
+  strip.handleInput('\u001b[A')
+  assert.equal(strip.selected, 2, 'up wraps to the last row')
+  assert.equal(changes, 4)
+})
+
+test('deletes the selected image and keeps the next position selected', () => {
+  let images = [image('a.png'), image('b.png'), image('c.png')]
+  const removed: number[] = []
+  const strip = new AttachmentStrip(i18n, theme, {
+    onRemove: (index) => {
+      removed.push(index)
+      images = images.filter((_, current) => current !== index)
+      strip.setImages(images)
+    },
+  })
+  strip.setImages(images)
+  strip.focused = true
+  strip.handleInput('\u001b[B')
+  strip.handleInput('\u007f')
+  assert.deepEqual(removed, [1])
+  assert.deepEqual(images.map((item) => item.name), ['a.png', 'c.png'])
+  assert.equal(strip.selected, 1, 'the row that followed the removed image is selected')
+
+  strip.handleInput('\u001b[3~')
+  assert.deepEqual(images.map((item) => item.name), ['a.png'])
+  assert.equal(strip.selected, 0, 'removing the tail clamps to the new tail')
+
+  strip.handleInput('\u007f')
+  assert.deepEqual(images, [])
+  assert.equal(strip.selected, 0)
+  assert.deepEqual(strip.render(80), [])
+})
+
+test('clamps the selection when the image list shrinks', () => {
   const strip = new AttachmentStrip(i18n, theme)
-  strip.setImages([image('very-long-name.png')])
-  assert.equal(strip.render(20).length, 1)
-  assert.ok(strip.render(20)[0]?.length !== undefined)
-  assert.ok(visibleWidth(strip.render(20)[0] ?? '') <= 20)
+  strip.setImages([image('a.png'), image('b.png'), image('c.png')])
+  strip.focused = true
+  strip.handleInput('\u001b[B')
+  strip.handleInput('\u001b[B')
+  assert.equal(strip.selected, 2)
+  strip.setImages([image('a.png')])
+  assert.equal(strip.selected, 0)
+})
+
+test('leaves the strip on Shift+Tab or Escape', () => {
+  let exits = 0
+  const strip = new AttachmentStrip(i18n, theme, { onExit: () => { exits += 1 } })
+  strip.setImages([image('a.png')])
+  strip.focused = true
+  strip.handleInput('\u001b[Z')
+  strip.handleInput('\u001b')
+  strip.handleInput('\t')
+  assert.equal(exits, 2, 'plain Tab does not exit')
+})
+
+test('truncates every text row to the viewport width', () => {
+  const strip = new AttachmentStrip(i18n, theme)
+  strip.setImages([image('very-long-name.png'), image('another-long-name.png')])
+  for (const width of [20, 40]) {
+    for (const line of strip.render(width)) assert.ok(visibleWidth(line) <= width)
+  }
+  strip.focused = true
+  for (const line of strip.render(20)) assert.ok(visibleWidth(line) <= 20)
+})
+
+test('emits no ANSI when colours are disabled', () => {
+  const strip = new AttachmentStrip(i18n, createTheme('256color', false))
+  strip.setImages([image('a.png'), image('b.png')])
+  strip.focused = true
+  const text = strip.render(80).join('\n')
+  assert.match(text, /❯ 1 a\.png/u)
+  assert.match(text, /Shift\+Tab/u)
+  assert.doesNotMatch(text, /\u001b/u)
 })
 
 test('formats bytes compactly', () => {
