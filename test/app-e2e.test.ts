@@ -2186,7 +2186,7 @@ test('workspace tab renames, creates and removes registrations', async () => {
   assert.ok(selected?.includes('newdir') ?? false, `new workspace selected: ${selected}`)
 
   // Remove the new registration (the current workspace is refused).
-  terminal.input('\u001bw')
+  terminal.input('\u001bd')
   await settle()
   terminal.input('\u001b[B')
   terminal.input('\r')
@@ -2462,7 +2462,7 @@ test('workspace guards, cancelled confirmations and failures stay non-destructiv
   // The current workspace registration cannot be removed.
   terminal.input('\u001b[D')
   await settle()
-  terminal.input('\u001bw')
+  terminal.input('\u001bd')
   await settle()
   tui.renderNow(true)
   assert.match(screen(), /Switch to a session in another workspace/u)

@@ -140,8 +140,24 @@ test('workspace renders one collapsible tree and hides archived sessions by defa
   assert.match(nested ?? '', /^\s{7}session\s+Write docs/u, `session row is indented: ${nested}`)
   assert.match(text, /\[current\]/u)
   assert.doesNotMatch(text, /Old notes/u, 'archived rows stay hidden until asked for')
-  assert.match(text, /Tab switch · ↑\/↓ move · → expand/u)
+  assert.match(text, /Alt\+N add workspace · Alt\+D remove workspace · Alt\+A show archived/u)
+  assert.match(text, /↑\/↓ move · → expand/u)
+  assert.match(text, /Tab switch · Esc close/u)
   assert.deepEqual(h.calls, ['workspace'])
+})
+
+test('the workspace hint advertises the lifecycle keys on narrow and wide screens', async () => {
+  const h = harness()
+  await tick()
+  for (const width of [120, 80]) {
+    const text = screen(h.modal, width)
+    assert.match(text, /Alt\+N add workspace/u, `add workspace key at ${width}`)
+    assert.match(text, /Alt\+D remove workspace/u, `remove workspace key at ${width}`)
+    assert.match(text, /Alt\+A show archived/u, `archived key at ${width}`)
+    assert.match(text, /\^R rename · \^D archive · \^P pin/u, `row keys at ${width}`)
+    assert.match(text, /Tab switch · Esc close/u, `escape and tab keys at ${width}`)
+    assert.doesNotMatch(text, /\^A archived/u, 'archived is an Alt key, not Ctrl+A')
+  }
 })
 
 test('Tab and Shift+Tab cycle the tabs and reload each one', async () => {
@@ -372,7 +388,7 @@ test('workspace actions dispatch from the row under the cursor', async () => {
     'createWorkspace',
     'newSession:/home/me/project',
   ])
-  h.modal.handleInput('\u001bw')
+  h.modal.handleInput('\u001bd')
   await tick()
   assert.equal(h.actions.at(-1), 'deleteWorkspace:project')
   h.modal.handleInput('\r')
@@ -577,7 +593,7 @@ test('a degraded board refuses registry actions with one notice', async () => {
   await tick()
   h.modal.handleInput('\u0012') // ctrl+r
   h.modal.handleInput('\u001bn') // alt+n
-  h.modal.handleInput('\u001bw') // alt+w
+  h.modal.handleInput('\u001bd') // alt+d
   h.modal.handleInput('\u000e') // ctrl+n
   h.modal.handleInput('\u001b[C')
   h.modal.handleInput('\u0004') // ctrl+d
@@ -720,7 +736,7 @@ test('maxVisible caps the workspace list and PgUp/PgDn move by one page', async 
   })
   await tick()
   const capped = h.modal.render(120)
-  assert.ok(capped.length <= 15, `maxVisible caps the list: ${capped.length}`)
+  assert.ok(capped.length <= 16, `maxVisible caps the list: ${capped.length}`)
   assert.match(screen(h.modal), /\(41\/41\)/u)
 
   h.modal.handleInput('\u001b[5~') // page up

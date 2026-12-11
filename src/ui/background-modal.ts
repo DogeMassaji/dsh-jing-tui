@@ -233,7 +233,7 @@ export class BackgroundModal implements Component, Focusable {
       this.runAction(() => this.options.actions?.createWorkspace())
       return
     }
-    if (matchesKey(data, 'alt+w')) {
+    if (matchesKey(data, 'alt+d')) {
       const row = this.selectedRow()
       if (row?.kind !== 'workspace' || row.workspace.synthetic) return
       if (!this.requiresRegistry()) return
@@ -439,12 +439,17 @@ export class BackgroundModal implements Component, Focusable {
     const key = this.board?.managed === false
       ? 'modal.bg.workspace.degradedHint'
       : 'modal.bg.workspace.hint'
-    const hints = wrap(this.options.i18n.t(key), inner)
+    // The hint is laid out as short logical lines so the workspace lifecycle
+    // keys stay visible instead of being pushed off the end by row actions.
+    const hints = this.options.i18n
+      .t(key)
+      .split('\n')
+      .flatMap((line) => wrap(line, inner))
     const maxRows = this.rowBudget()
-    if (!Number.isFinite(maxRows)) return hints.slice(0, 2)
+    if (!Number.isFinite(maxRows)) return hints.slice(0, 3)
     // Leave room for one list row and one pager row before spending on hints.
     const allowed = Math.max(0, maxRows - MODAL_FIXED_ROWS - 2)
-    return capLines(hints, Math.min(2, allowed), inner)
+    return capLines(hints, Math.min(3, allowed), inner)
   }
 
   private workspaceEmptyText(): string {

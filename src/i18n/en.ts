@@ -243,7 +243,9 @@ export const en = {
   'modal.bg.session.archived': '[archived]',
   'modal.bg.tree.workspace': 'workspace',
   'modal.bg.tree.session': 'session',
-  'modal.bg.workspace.hint': 'Tab switch · ↑/↓ move · → expand · ← collapse · Enter open · ^N new · ^R rename · ^D archive · ^P pin · ^A archived · Esc close',
+  'modal.bg.workspace.hint': 'Alt+N add workspace · Alt+D remove workspace · Alt+A show archived\n'
+    + '↑/↓ move · → expand · ← collapse · Enter open · ^N new session\n'
+    + '^R rename · ^D archive · ^P pin · Tab switch · Esc close',
   'modal.bg.workspace.degradedHint': 'Read-only · the workspace service is unavailable · Esc close',
   'modal.bg.workspace.unavailable': 'Session history is unavailable.',
   'modal.bg.workspace.untitled': '(untitled)',
