@@ -462,6 +462,7 @@ function foldOne(state: TranscriptState, event: SessionEvent, resolvers: ToolRes
           key: `turn:${event.seq}`,
           seq: event.seq,
           outcome,
+          reasonKind: event.data.reason.kind,
           ...(outcome === 'completed' && durationMs !== undefined ? { durationMs } : {}),
         }
         entries.push(footer)

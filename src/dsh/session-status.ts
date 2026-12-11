@@ -108,6 +108,10 @@ export function statusFromTranscript(
   for (let index = state.entries.length - 1; index >= 0; index -= 1) {
     const entry = state.entries[index]
     if (entry?.kind !== 'turn') continue
+    if (entry.reasonKind === 'completed') return 'completed'
+    if (entry.reasonKind === 'forked') return undefined
+    if (entry.reasonKind !== undefined) return 'failed'
+    // Entries folded before reasonKind existed fall back to the coarse outcome.
     return entry.outcome === 'completed' ? 'completed' : 'failed'
   }
   return undefined

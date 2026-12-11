@@ -89,6 +89,24 @@ test('transcript seeding covers running, completed, failed and empty', () => {
 
   const stopped = applySessionEvents(base, [turnStart(), turnEnd('aborted')])
   assert.equal(statusFromTranscript(stopped), 'failed')
+
+  const blocked = applySessionEvents(base, [
+    turnStart(),
+    event('turn/end', { turn: 1, reason: { kind: 'blocked' } }),
+  ])
+  assert.equal(statusFromTranscript(blocked), 'failed', 'blocked is abnormal even though the footer is completed')
+
+  const maxTokens = applySessionEvents(base, [
+    turnStart(),
+    event('turn/end', { turn: 1, reason: { kind: 'max-tokens' } }),
+  ])
+  assert.equal(statusFromTranscript(maxTokens), 'failed')
+
+  const forked = applySessionEvents(base, [
+    turnStart(),
+    event('turn/end', { turn: 1, reason: { kind: 'forked' } }),
+  ])
+  assert.equal(statusFromTranscript(forked), undefined)
 })
 
 test('workspace aggregation takes the worst child and ignores unmarked ones', () => {

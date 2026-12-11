@@ -74,6 +74,8 @@ export type TranscriptEntry =
       key: string
       seq: number
       outcome: TurnOutcome
+      /** Raw `turn/end` reason kind; keeps blocked/max-tokens/forked visible to status. */
+      reasonKind?: string
       /** Present only for completed turns whose start event was folded. */
       durationMs?: number
     }
