@@ -14,6 +14,8 @@ export const en = {
   'status.dshStarting': 'DSH starting…',
   'status.dshStarted': 'DSH started.',
   'status.working': 'Working…',
+  'status.compacting': 'Compacting context…',
+  'status.interrupted': 'Interrupted',
   'status.workingHints': 'ctrl+o tools · ctrl+t thinking · ctrl+c interrupt',
   'status.idleHints': 'ctrl+o tools · ctrl+t thinking · ctrl+c clear · ctrl+d quit',
 

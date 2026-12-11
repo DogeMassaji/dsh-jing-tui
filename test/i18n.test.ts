@@ -25,6 +25,8 @@ test('unknown keys remain visible instead of throwing', () => {
 test('english catalog contains the full v0.1.0-dev.1 UI surface', () => {
   const required = [
     'status.working',
+    'status.compacting',
+    'status.interrupted',
     'status.contextDetail',
     'status.unknown',
     'status.modelPending',

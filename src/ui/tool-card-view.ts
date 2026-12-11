@@ -22,6 +22,14 @@ const PADDING_X = 1
 
 /** pi-tui Loader's default frames; the transcript drives the frame from its clock. */
 export const SPINNER_FRAMES = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'] as const
+/** Frame cadence shared by thinking, running tools and the dock working label. */
+export const SPINNER_FRAME_MS = 80
+
+/** The spinner frame for one wall-clock instant, without owning a timer. */
+export function spinnerFrame(now: number): string {
+  const index = Math.floor(now / SPINNER_FRAME_MS) % SPINNER_FRAMES.length
+  return SPINNER_FRAMES[index] ?? SPINNER_FRAMES[0]
+}
 
 function statusLabel(i18n: I18n, status: ToolStatus): string {
   switch (status) {
