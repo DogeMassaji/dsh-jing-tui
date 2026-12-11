@@ -20,21 +20,23 @@ export interface SessionBrowserOptions {
   cwd: string
   /** Zero-I/O row metadata; the list degrades to headers when absent. */
   cache?: SessionProjectionCacheLike
-  /** Newest rows kept for the current workspace. */
+  /** Newest rows kept across all workspaces; unlimited when omitted. */
   maxSessions?: number
 }
 
 /**
- * Loads the current workspace's session corpus for `/resume`.
+ * Loads the top-level session corpus for `/resume`.
  *
  * One `listSessions()` read is the only I/O: titles come from the persisted
  * projection cache, so the list is complete on the first emission and no
  * background history read can compete with a session switch. A missing cache
  * or a stale record only costs a title.
  *
- * Rows are ordered by creation time: `lastPromptAt` would need the
- * `sessionListMetadata` projection, which only the web session controller
- * registers (see `docs/04-问题记录/缺陷记录.md` BUG-009).
+ * The browser keeps every workspace; the caller projects the rows it wants
+ * (the resume picker uses the in-memory visit order). Rows are ordered by
+ * creation time: `lastPromptAt` would need the `sessionListMetadata`
+ * projection, which only the web session controller registers (see
+ * `docs/04-问题记录/缺陷记录.md` BUG-009).
  */
 export class SessionBrowser {
   private readonly options: SessionBrowserOptions
@@ -91,12 +93,13 @@ export class SessionBrowser {
     this.errorText = undefined
     if (generation !== this.generation || this.disposed) return this.rows
 
-    this.rows = records
+    const rows = records
       .filter((record) => record.header.origin !== 'subagent')
-      .filter((record) => (record.header.cwd ?? this.options.cwd) === this.options.cwd)
       .map((record) => this.rowOf(record))
       .sort(compareRows)
-      .slice(0, this.options.maxSessions ?? 200)
+    this.rows = this.options.maxSessions === undefined
+      ? rows
+      : rows.slice(0, Math.max(0, this.options.maxSessions))
     this.emit()
     return this.rows
   }
@@ -186,7 +189,28 @@ function readTitle(values: Readonly<Record<string, unknown>> | undefined): strin
   return text === '' ? undefined : text
 }
 
-/** Filter rows for the resume list: one workspace, then the search text. */
+/** Project rows into the caller's visit order, with the current session first. */
+export function orderByVisit(
+  rows: readonly SessionRow[],
+  visited: readonly string[],
+  currentSessionId?: string,
+): SessionRow[] {
+  const byId = new Map(rows.map((row) => [row.id, row]))
+  const ordered: SessionRow[] = []
+  const seen = new Set<string>()
+  const push = (id: string | undefined): void => {
+    if (id === undefined || seen.has(id)) return
+    const row = byId.get(id)
+    if (row === undefined) return
+    seen.add(id)
+    ordered.push(row)
+  }
+  push(currentSessionId)
+  for (const id of visited) push(id)
+  return ordered
+}
+
+/** Filter rows for a picker: an optional workspace, then the search text. */
 export function filterSessionRows(rows: readonly SessionRow[], filter: SessionFilter): SessionRow[] {
   const query = filter.query?.trim().toLocaleLowerCase() ?? ''
   return rows.filter((row) => {

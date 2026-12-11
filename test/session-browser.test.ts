@@ -5,6 +5,7 @@ import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import type { ProjectionSnapshotLike, SessionProjectionCacheLike } from '../src/dsh/services.js'
 import {
   filterSessionRows,
+  orderByVisit,
   SessionBrowser,
   workspaceLabel,
 } from '../src/dsh/session-browser.js'
@@ -97,19 +98,20 @@ test('builds complete rows from the projection cache without reading a log', asy
   browser.subscribe((rows) => emissions.push(rows.length))
   const rows = await browser.load()
 
-  assert.deepEqual(rows.map((row) => row.id), ['s2', 's1'])
+  assert.deepEqual(rows.map((row) => row.id), ['other', 's2', 's1'])
   assert.equal(rows.find((row) => row.id === 's1')?.title, 'Parser fix')
   assert.equal(rows.find((row) => row.id === 's1')?.live, true)
   assert.equal(rows.find((row) => row.id === 's2')?.title, undefined)
   assert.equal(rows.find((row) => row.id === 's2')?.createdAt, 200)
-  assert.deepEqual(emissions, [0, 2])
+  assert.equal(rows.find((row) => row.id === 'other')?.cwd, '/w/b')
+  assert.deepEqual(emissions, [0, 3])
   assert.deepEqual(query.reads, [])
   assert.deepEqual(query.titleReads, [])
   assert.deepEqual(query.inspections, [])
   browser.dispose()
 })
 
-test('keeps only the current workspace and applies the limit after filtering', async () => {
+test('keeps every workspace and applies an explicit limit after ordering', async () => {
   const query = new FakeQuery([
     record('b1', 900, { cwd: '/w/b' }),
     record('b2', 800, { cwd: '/w/b' }),
@@ -119,7 +121,7 @@ test('keeps only the current workspace and applies the limit after filtering', a
   ])
   const browser = new SessionBrowser({ query: query.asQuery(), cwd: '/w/a', maxSessions: 2 })
   const rows = await browser.load()
-  assert.deepEqual(rows.map((row) => row.id), ['a1', 'a2'])
+  assert.deepEqual(rows.map((row) => row.id), ['b1', 'b2'])
   browser.dispose()
 })
 
@@ -264,6 +266,29 @@ test('filters by workspace, title and path', () => {
   assert.deepEqual(filterSessionRows(rows, { cwd: '/w/a', query: 'untitled' }).map((row) => row.id), ['3'])
   assert.deepEqual(filterSessionRows(rows, { cwd: '/w/b', query: 'design' }).map((row) => row.id), ['2'])
   assert.deepEqual(filterSessionRows(rows, { cwd: '/w/a', query: 'w/a' }).map((row) => row.id), ['1', '3'])
+})
+
+test('projects rows into visit order with the current session first', () => {
+  const rows = [
+    { id: 'a', cwd: '/w/a', createdAt: 1, live: false },
+    { id: 'b', cwd: '/w/b', createdAt: 2, live: false },
+    { id: 'c', cwd: '/w/a', createdAt: 3, live: false },
+  ]
+  assert.deepEqual(
+    orderByVisit(rows, ['c', 'a', 'b'], 'c').map((row) => row.id),
+    ['c', 'a', 'b'],
+  )
+  assert.deepEqual(
+    orderByVisit(rows, ['a', 'b'], 'c').map((row) => row.id),
+    ['c', 'a', 'b'],
+    'the current session is prepended even when it is absent from the visit list',
+  )
+  assert.deepEqual(
+    orderByVisit(rows, ['missing', 'b', 'b'], 'b').map((row) => row.id),
+    ['b'],
+    'unknown ids are skipped and the current id is not duplicated',
+  )
+  assert.deepEqual(orderByVisit(rows, []).map((row) => row.id), [])
 })
 
 test('shortens home paths for display', () => {
