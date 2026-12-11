@@ -75,6 +75,8 @@ test('english catalog contains the full v0.1.0-dev.1 UI surface', () => {
     'modal.permission.cancel',
     'completion.file.unavailable',
     'notice.badEvent',
+    'notice.interjection.gone',
+    'error.interjection.undo',
     'error.startup',
   ]
   for (const key of required) assert.ok(key in en, `missing ${key}`)

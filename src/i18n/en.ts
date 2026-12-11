@@ -203,6 +203,8 @@ export const en = {
 
   'notice.badEvent': 'Skipped malformed event #{seq}: {reason}',
   'notice.rename': 'Session renamed to “{title}”.',
+  'notice.interjection.gone': 'That message was already sent; it cannot be undone.',
+  'error.interjection.undo': 'Could not undo the pending message: {reason}',
 
   'modal.resume.search': 'Search title or path',
   'modal.resume.noMatch': 'No matching sessions.',

@@ -951,7 +951,7 @@ test('/settings persists a view preference and restores it on startup', async ()
     assert.match(first.screen(), /Settings/u)
     assert.match(first.screen(), /Search settings/u)
     assert.match(first.screen(), /❯ steps view +after turn/u)
-    assert.match(first.screen(), / {2}thinking view {2}fold/u)
+    assert.match(first.screen(), / +thinking view +fold/u)
     assert.match(first.screen(), / {2}tools view +fold/u)
 
     // Move to thinking to read its hint, then filter to tools.
@@ -976,7 +976,7 @@ test('/settings persists a view preference and restores it on startup', async ()
     first.terminal.input('\u001b[C')
     await settle()
     first.tui.renderNow(true)
-    assert.match(first.screen(), /❯ thinking view {2}expand/u)
+    assert.match(first.screen(), /❯ thinking view +expand/u)
 
     // ctrl+c closes the single-level modal.
     first.terminal.input('\u0003')
@@ -993,7 +993,7 @@ test('/settings persists a view preference and restores it on startup', async ()
     first.terminal.input('\u001b[B')
     await settle()
     first.tui.renderNow(true)
-    assert.match(first.screen(), /❯ thinking view {2}expand/u)
+    assert.match(first.screen(), /❯ thinking view +expand/u)
     assert.match(first.screen(), / {2}tools view +expand/u)
     first.terminal.input('\u001b')
     await settle()
@@ -1018,11 +1018,117 @@ test('/settings persists a view preference and restores it on startup', async ()
     second.terminal.input('\u001b[B')
     await settle()
     second.tui.renderNow(true)
-    assert.match(second.screen(), /❯ thinking view {2}expand/u)
+    assert.match(second.screen(), /❯ thinking view +expand/u)
     assert.match(second.screen(), / {2}tools view +expand/u)
     second.terminal.input('\u001b')
     await second.app.quit(0)
   } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('running sends show pending rows and ctrl+z follows the interjection setting', async () => {
+  resetFixtureSeq()
+  const dir = mkdtempSync(join(tmpdir(), 'jing-interject-'))
+  const path = join(dir, 'defaults.json')
+  const terminal = new FakeTerminal()
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const registry = new Registry()
+  const runtime = new DshRuntime({
+    agents: registry,
+    sessionQuery: fakeQuery(),
+    defaults: new DefaultsStore({ path }),
+    cwd: '/tmp/project',
+  })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+    startupHintMs: 0,
+  })
+  const screen = (): string => stripTerminalSequences(tui.getScreenLines().join('\n'))
+  const settle = async (): Promise<void> => {
+    for (let step = 0; step < 4; step += 1) await tick()
+  }
+  try {
+    await app.start()
+    const agent = await startLive(terminal, registry)
+    agent.mirrorInbox = true
+    agent.status = 'running'
+
+    terminal.input('interject one')
+    terminal.input('\r')
+    await settle()
+    tui.renderNow(true)
+    assert.equal(agent.steers.length, 1)
+    assert.match(screen(), /Interjection · pending · Ctrl\+Z undo/u)
+    assert.match(screen(), /interject one/u)
+
+    terminal.input('\u001a')
+    await settle()
+    tui.renderNow(true)
+    assert.equal(agent.inbox.nextStep.length, 0)
+    assert.doesNotMatch(screen(), /Interjection · pending/u)
+
+    terminal.input('first')
+    terminal.input('\r')
+    await settle()
+    terminal.input('second')
+    terminal.input('\r')
+    await settle()
+    tui.renderNow(true)
+    assert.equal(agent.inbox.nextStep.length, 2)
+
+    terminal.input('\u001a')
+    await settle()
+    tui.renderNow(true)
+    assert.equal(agent.inbox.nextStep.length, 1)
+    assert.match(screen(), /first/u)
+    assert.doesNotMatch(screen(), /second/u)
+
+    const claimed = agent.inbox.nextStep[0]
+    assert.ok(claimed !== undefined)
+    agent.claimInbox(claimed.id)
+    await settle()
+    tui.renderNow(true)
+    assert.doesNotMatch(screen(), /pending/u)
+
+    terminal.input('/settings')
+    terminal.input('\r')
+    await settle()
+    for (const char of 'send') terminal.input(char)
+    terminal.input('\u001b[C')
+    await settle()
+    terminal.input('\u001b')
+    await settle()
+    const saved = JSON.parse(readFileSync(path, 'utf8')) as {
+      settings: { sendWhileRunning: string }
+    }
+    assert.equal(saved.settings.sendWhileRunning, 'queue')
+
+    terminal.input('queued next')
+    terminal.input('\r')
+    await settle()
+    tui.renderNow(true)
+    assert.equal(agent.followups.length, 1)
+    assert.match(screen(), /Queued · pending · Ctrl\+Z undo/u)
+    assert.match(screen(), /queued next/u)
+
+    terminal.input('\u001a')
+    await settle()
+    assert.equal(agent.inbox.nextTurn.length, 0)
+    assert.equal(agent.followups.length, 1)
+
+    terminal.input('/new')
+    terminal.input('\r')
+    await settle()
+    tui.renderNow(true)
+    assert.doesNotMatch(screen(), /pending/u)
+  } finally {
+    await app.quit(0)
     rmSync(dir, { recursive: true, force: true })
   }
 })

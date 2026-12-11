@@ -98,6 +98,7 @@ fullscreen 期间宿主写入 stderr 的日志会改道到 `$DSH_HOME/logs/dsh-j
 | `Enter` | 发送 |
 | `Ctrl+J` | 换行 |
 | `Ctrl+V` | 读取系统剪贴板：图片进入待发送附件，文件路径 / 文本插入编辑器 |
+| `Ctrl+Z` | 撤销最新一条尚未发送的插话 / 排队消息 |
 | `↑` / `↓` | 历史 / 模态内选择 |
 | `Ctrl+T` | 展开 / 折叠 thinking（同时写入设置） |
 | `Ctrl+O` | 展开 / 折叠工具输出（同时写入设置） |
@@ -118,7 +119,7 @@ fullscreen 期间宿主写入 stderr 的日志会改道到 `$DSH_HOME/logs/dsh-j
 
 ### 命令
 
-`/new`、`/resume`、`/model`、`/provider`、`/effort`、`/bg`、`/tree`、`/tasks`、`/subagents`、`/permission`、`/preset`、`/settings`、`/rename <title>`、`/compact`、`/help`、`/quit`。`/compact` 与已注册的 DSH 远端命令交给 DSH 命令服务；本地命令优先。不匹配本地命令或远端命令的 `/` 行会作为普通消息发给 Agent，而不是报「未知命令」——用户调用技能（`~/.dsh/skills/` 等技能根目录中的 `SKILL.md`）就是靠这条通道：`/dev`、`/rush` 这类行由 `dsh-tool-skill` 的用户手势注入技能，并非 DSH 命令。`/new` 会立即创建下一条会话并把当前会话按需 park 或释放，新会话重置为全局默认。`/` 补全会列出 agent 作用域的 user-invocable 技能（`ctx.skills`，含 `~/.dsh/skills/`、项目 `.dsh/skills/` 与内置技能），以 `/name` 形式补全；会话启动后立即可用，技能发现失败时静默保留上一份列表，不影响命令补全。`/permission` 与 `/preset` 无参时打开 dock 列表，输入可过滤，方向键选择、Enter 应用到当前会话、Esc 取消；带参时直接切换。`/settings` 打开设置列表：输入检索，`↑`/`↓` 选项，`←`/`→` 直接改 `steps view` / `thinking view` / `tools view` 并立即持久化，提示区解释当前项与取值；`Ctrl+T` / `Ctrl+O` 的会话内切换也会写入同一份设置。`steps view` 支持 `after turn`（默认，轮结束收起）、`always fold`（进行中只留一行）与 `always show`（始终逐条显示）。
+`/new`、`/resume`、`/model`、`/provider`、`/effort`、`/bg`、`/tree`、`/tasks`、`/subagents`、`/permission`、`/preset`、`/settings`、`/rename <title>`、`/compact`、`/help`、`/quit`。`/compact` 与已注册的 DSH 远端命令交给 DSH 命令服务；本地命令优先。不匹配本地命令或远端命令的 `/` 行会作为普通消息发给 Agent，而不是报「未知命令」——用户调用技能（`~/.dsh/skills/` 等技能根目录中的 `SKILL.md`）就是靠这条通道：`/dev`、`/rush` 这类行由 `dsh-tool-skill` 的用户手势注入技能，并非 DSH 命令。`/new` 会立即创建下一条会话并把当前会话按需 park 或释放，新会话重置为全局默认。`/` 补全会列出 agent 作用域的 user-invocable 技能（`ctx.skills`，含 `~/.dsh/skills/`、项目 `.dsh/skills/` 与内置技能），以 `/name` 形式补全；会话启动后立即可用，技能发现失败时静默保留上一份列表，不影响命令补全。`/permission` 与 `/preset` 无参时打开 dock 列表，输入可过滤，方向键选择、Enter 应用到当前会话、Esc 取消；带参时直接切换。`/settings` 打开设置列表：输入检索，`↑`/`↓` 选项，`←`/`→` 直接改 `steps view` / `thinking view` / `tools view` / `send while running` 并立即持久化，提示区解释当前项与取值；`Ctrl+T` / `Ctrl+O` 的会话内切换也会写入同一份设置。`steps view` 支持 `after turn`（默认，轮结束收起）、`always fold`（进行中只留一行）与 `always show`（始终逐条显示）。`send while running` 默认 `interject`：运行中的输入在下一个步骤边界插话；切到 `queue` 则排到下一轮。待发送消息会在 transcript 中显示 `Interjection` / `Queued · pending` 状态条，按 `Ctrl+Z` 撤销最新一条；消息被 DSH 消费后状态条消失。
 
 `/provider` 先选 provider、再选该 provider 下的模型与 effort，选择结果同时写入全局默认；`/effort` 只改当前模型的推理强度，并持久化为全局默认。`/bg` 打开后台视图（workspace 可写，tasks / subagents 只读）：workspace 标签是单列可折叠树，接入 DSH 原生工作区注册表（与 web 共用同一份数据），支持工作区重命名、登记已有目录、移除登记，以及会话打开、在光标所在工作区新建会话、归档 / 取消归档、置顶 / 取消置顶；检索覆盖工作区名与会话名，打开时自动展开当前工作区并选中当前会话；`/tasks` 与 `/subagents` 复用同一视图并直接落在对应标签。归档只把会话从列表隐藏，不删除日志；物理删除会话与跨工作区移动会话不提供。
 
@@ -133,6 +134,7 @@ fullscreen 期间宿主写入 stderr 的日志会改道到 `$DSH_HOME/logs/dsh-j
 - `/preset` 与 `/permission` 列表里，`·` 表示当前会话值，`(default)` 表示全局默认；Enter 应用到当前会话，Shift+Enter 把它设为全局默认（不改变当前会话）。
 - 初始默认是 preset `standard`、permission `workspace-write`；两者持久化在 `$DSH_HOME/dsh-jing-tui.defaults.json`（默认 `~/.dsh/dsh-jing-tui.defaults.json`）。
 - `steps view` / `thinking view` / `tools view` 存在同一文件的 `settings` 字段：`steps view` 初始 `afterTurn`，两个 view 初始 `fold`；`/settings`、`Ctrl+E`（临时）与 `Ctrl+T` / `Ctrl+O` 共用这套显示状态。
+- `send while running` 存在同一 `settings` 字段，初始 `interject`；可选 `queue`。它只影响 Agent 运行中的提交，空闲时仍按普通轮发送。
 - `model+effort` 走 DSH 的全局默认模型设置，但没有初始默认；选择模型时强制选 effort，所选即默认，之后模型列表与 effort 步骤会标 `(default)`。
 
 ### 权限预设
