@@ -27,6 +27,7 @@ import { readGitBranch } from '../dsh/git-branch.js'
 import { skillCatalogForAgent } from '../dsh/skill-catalog.js'
 import { DshRuntime } from '../dsh/runtime.js'
 import { SessionAdapter } from '../dsh/session-adapter.js'
+import { statusFromTranscript } from '../dsh/session-status.js'
 import type { StreamDraft } from '../dsh/stream-draft.js'
 import type { StepsViewSetting } from '../dsh/defaults.js'
 import type { StatusSnapshot } from '../dsh/status-projector.js'
@@ -490,6 +491,7 @@ export class App {
       const previousQuestion = this.questionBroker
       this.stopStatusTimer()
       this.adapter = created
+      this.options.runtime.sessionStatus?.seed(created.sessionId, statusFromTranscript(created.state))
       this.approvalBroker = approvalBroker
       this.questionBroker = questionBroker
       // The new session is committed and live. Old-session teardown is best

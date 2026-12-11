@@ -12,6 +12,7 @@ import type {
 } from './dsh/services.js'
 import { DshRuntime } from './dsh/runtime.js'
 import { reclaimUnusedSession } from './dsh/session-reclaim.js'
+import { SessionStatusStore } from './dsh/session-status.js'
 import {
   gateStartup,
   SERVICE_WAIT_MS,
@@ -138,7 +139,11 @@ export function sessionTitleProbe(ctx: Context): SessionTitleLike {
  * gate input if a service that arrives during the wait is visible afterwards.
  * The cache, title and permission probes keep their own late-arrival shape.
  */
-export function runtimeServices(ctx: Context, cwd: string): RuntimeServices {
+export function runtimeServices(
+  ctx: Context,
+  cwd: string,
+  sessionStatus?: SessionStatusStore,
+): RuntimeServices {
   const sessionTitle = sessionTitleProbe(ctx)
   const sessionProjectionCache = projectionCacheProbe(ctx)
   const permissionPresets = permissionPresetsProbe(ctx)
@@ -187,8 +192,24 @@ export function runtimeServices(ctx: Context, cwd: string): RuntimeServices {
     },
     permissionPresets,
     defaults,
+    ...(sessionStatus === undefined ? {} : { sessionStatus }),
     cwd,
   }
+}
+
+/**
+ * Feed the in-memory status view from the two lifecycle sources. `agent/status`
+ * supplies the running/idle transition, while `session/event` carries the
+ * settled turn outcome. Only live sessions emit these, which is exactly the
+ * scope the pickers mark.
+ */
+export function installSessionStatusEvents(ctx: Context, sessionStatus: SessionStatusStore): void {
+  ctx.on('agent/status', ({ agent, status }) => {
+    sessionStatus.applyAgentStatus(String(agent.session.id), status)
+  })
+  ctx.on('session/event', (session, event) => {
+    sessionStatus.applySessionEvent(String(session.id), event)
+  })
 }
 
 /** The app surface the startup gate drives; kept narrow for tests. */
@@ -254,7 +275,13 @@ class Lifecycle {
     const tui = new TuiAltScreen(terminal)
     this.tui = tui
 
-    const services = runtimeServices(this.ctx, this.config?.cwd ?? process.cwd())
+    const status = new SessionStatusStore()
+    installSessionStatusEvents(this.ctx, status)
+    const services = runtimeServices(
+      this.ctx,
+      this.config?.cwd ?? process.cwd(),
+      status,
+    )
     const sessionsRoot = join(defaultDshHome(), 'sessions')
     const runtime = new DshRuntime(services, {
       reclaim: (sessionId) => reclaimUnusedSession(sessionId, { root: sessionsRoot }),

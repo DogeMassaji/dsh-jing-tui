@@ -5,6 +5,7 @@ import type { SessionObservation, SessionQueryEngine } from '@deepseek-ai/dsh-se
 import type { CommandRuntime } from '@deepseek-ai/dsh-commands'
 import type { DefaultsStore } from './defaults.js'
 import type { ReclaimResult } from './session-reclaim.js'
+import type { SessionStatusStore } from './session-status.js'
 import type { ContextPressureService } from './session-adapter.js'
 import type {
   AgentPresetsLike,
@@ -76,6 +77,8 @@ export interface RuntimeServices {
   subagents?: SubagentsLike
   /** Durable workspace registry; absent when the composition mounts no workspace row. */
   workspaceRegistry?: WorkspaceRegistryLike
+  /** Live session status observed by this process; absent in bare test compositions. */
+  sessionStatus?: SessionStatusStore
   /** Persisted defaults for future sessions (agent preset and permission). */
   defaults?: DefaultsStore
   cwd?: string
@@ -178,6 +181,11 @@ export class DshRuntime {
 
   get sessionQuery(): SessionQueryEngine | undefined {
     return this.services.sessionQuery
+  }
+
+  /** Live status view shared by the pickers; absent in bare test compositions. */
+  get sessionStatus(): SessionStatusStore | undefined {
+    return this.services.sessionStatus
   }
 
   get commands(): CommandRuntime | undefined {
