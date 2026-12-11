@@ -3060,6 +3060,7 @@ test('Shift+Tab focuses the attachment strip, selects and deletes images', async
     assert.match(screen(), /Shift\+Tab to manage images/u)
     assert.match(screen(), /image-1\.png/u)
     assert.match(screen(), /image-2\.png/u)
+    assert.doesNotMatch(screen(), /❯ 1 image-1/u, 'the editor-focused list has no selection pointer')
     assert.doesNotMatch(screen(), /↑\/↓ select/u)
 
     // The editor no longer deletes a pending image on Backspace.

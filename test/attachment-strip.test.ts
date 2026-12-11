@@ -30,8 +30,9 @@ test('lists numbered rows and the Shift+Tab hint while unfocused', () => {
   strip.setImages([image('a.png'), image('b.png', 2 * 1024 * 1024)])
   const lines = plain(strip.render(100))
   assert.equal(lines[0], '🖼 2 images · Shift+Tab to manage images')
-  assert.equal(lines[1], '❯ 1 a.png (512 B)')
+  assert.equal(lines[1], '  1 a.png (512 B)', 'unfocused rows have no selection pointer')
   assert.equal(lines[2], '  2 b.png (2.0 MB)')
+  assert.doesNotMatch(strip.render(100)[1] ?? '', /\u001b\[1m/u, 'unfocused rows have no highlighted number')
 })
 
 test('shows previews and the navigation hint only while focused', () => {

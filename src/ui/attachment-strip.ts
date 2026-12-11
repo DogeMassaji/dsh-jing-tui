@@ -107,7 +107,9 @@ export class AttachmentStrip implements Component {
     lines.push(truncateToWidth(this.theme.muted(header), Math.max(1, width), '…'))
 
     for (const [index, image] of this.images.entries()) {
-      const selected = index === this.selectedIndex
+      // The selection marker and highlighted number belong to the focused strip;
+      // with the editor focused every row stays a plain muted list.
+      const selected = this.focusedFlag && index === this.selectedIndex
       const pointer = selected ? this.theme.accent('❯') : ' '
       const number = selected ? this.theme.selected(String(index + 1)) : this.theme.muted(String(index + 1))
       const detail = this.theme.muted(` ${sanitizeLine(image.name)} (${formatImageBytes(image.data.byteLength)})`)
