@@ -68,6 +68,8 @@ export interface PendingSubmission {
   mode: SendWhileRunning
   text: string
   images: readonly ImageAttachmentRef[]
+  /** Local wall-clock milliseconds captured when the UI learned about this row. */
+  time: number
 }
 
 export interface SessionAdapterOptions {
@@ -331,6 +333,7 @@ export class SessionAdapter {
       mode,
       text: contentText(message.content),
       images: contentImages(message.content),
+      time: this.clock(),
     })
     this.emitPending()
   }

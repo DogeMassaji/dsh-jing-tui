@@ -187,6 +187,7 @@ test('routes running submissions by mode and projects inbox membership', async (
   assert.equal(agent.steers.length, 1)
   assert.equal(snapshots.at(-1)?.[0]?.mode, 'interject')
   assert.equal(snapshots.at(-1)?.[0]?.text, 'steer me')
+  assert.equal(snapshots.at(-1)?.[0]?.time, 10_000, 'pending rows carry the injected clock time')
 
   mode = 'queue'
   await adapter.send('queue me')

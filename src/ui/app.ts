@@ -1004,6 +1004,7 @@ export class App {
         key: `pending:${id}`,
         seq: -this.localSeq,
         text: pending.text,
+        time: pending.time,
         ...(pending.images.length === 0 ? {} : { images: pending.images }),
         pending: { mode: pending.mode },
       }
