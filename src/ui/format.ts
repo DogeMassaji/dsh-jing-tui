@@ -46,3 +46,22 @@ export function formatDate(timestamp: number): string {
   const pad = (value: number): string => String(value).padStart(2, '0')
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
+
+/**
+ * User-message clock: `HH:MM:SS` for today, `YYYY/MM/DD HH:MM:SS` otherwise.
+ * Local time, 24-hour clock, no locale dependency. An unusable timestamp yields
+ * an empty string so the caller can omit the clock instead of printing `NaN`.
+ */
+export function formatMessageTime(timestamp: number, now: number): string {
+  if (!Number.isFinite(timestamp) || !Number.isFinite(now)) return ''
+  const date = new Date(timestamp)
+  const current = new Date(now)
+  const pad = (value: number): string => String(value).padStart(2, '0')
+  const clock = `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+  const sameDay =
+    date.getFullYear() === current.getFullYear() &&
+    date.getMonth() === current.getMonth() &&
+    date.getDate() === current.getDate()
+  if (sameDay) return clock
+  return `${date.getFullYear()}/${pad(date.getMonth() + 1)}/${pad(date.getDate())} ${clock}`
+}
