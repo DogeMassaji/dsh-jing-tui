@@ -289,7 +289,7 @@ export const en = {
   'modal.bg.activity.inactive': 'inactive',
   'modal.bg.unknown': 'unknown',
   'modal.bg.diagnostic': '⚠ {name}',
-  'command.bg.description': 'Open the background view: workspaces, jobs, team, subagents',
+  'command.bg.description': 'Open the background view: workspaces, jobs, subagents, team',
   'command.tree.description': 'Show the current session tree',
   'command.bg.serviceMissing': 'The workspace service is not available; this view is read-only.',
   'command.bg.failed': 'Could not update the workspace: {reason}',
