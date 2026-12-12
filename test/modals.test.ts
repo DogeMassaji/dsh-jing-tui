@@ -1035,3 +1035,22 @@ test('text prompt stays inside 80/120 columns and the dock row budget', () => {
     assert.ok(lines.length <= 10, `modal fits the budget: ${lines.length}`)
   }
 })
+
+test('modalRows keeps a right-aligned aside and clips it before the title', async () => {
+  const { modalRows } = await import('../src/ui/modal.js')
+  const aside = `${theme.selected(' workspace ')} ${theme.muted(' jobs ')}`
+  const wide = modalRows('Background', ['body'], 40, theme, aside)
+  const wideTitle = stripTerminalSequences(wide[1] ?? '')
+  assert.match(wideTitle, /^ Background\s+workspace\s+jobs\s*$/u)
+  assert.equal(visibleWidth(wide[1] ?? ''), 39, 'the aside sits at the inner right edge')
+
+  const narrow = modalRows('Background', [], 20, theme, aside)
+  const narrowTitle = stripTerminalSequences(narrow[1] ?? '')
+  assert.match(narrowTitle, /^ Background\s+/u)
+  assert.match(narrowTitle, /…/u, 'the aside is clipped, not the title')
+  assert.ok(visibleWidth(narrow[1] ?? '') <= 20)
+
+  const tiny = modalRows('Background', [], 12, theme, aside)
+  assert.match(stripTerminalSequences(tiny[1] ?? ''), /^ Background$/u)
+  assert.equal(visibleWidth(tiny[1] ?? ''), 11)
+})

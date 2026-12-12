@@ -2,6 +2,7 @@ import {
   Input,
   matchesKey,
   truncateToWidth,
+  visibleWidth,
   wrapTextWithAnsi,
   type Component,
   type Focusable,
@@ -31,19 +32,45 @@ export const MODAL_CHROME_ROWS = 3
  * Dock modal layout: one full-width rule that separates the modal from the
  * transcript, a bold title, a blank separator and the body. No box, no
  * background — the rule is the only border the modal draws.
+ *
+ * `aside` is optional right-aligned title content (the background tabs). It is
+ * clipped before it can push the title off the row; when even the two-column
+ * gap does not fit, the aside is dropped and the title keeps the full width.
  */
-export function modalRows(title: string, body: readonly string[], width: number, theme: Theme): string[] {
+export function modalRows(
+  title: string,
+  body: readonly string[],
+  width: number,
+  theme: Theme,
+  aside?: string,
+): string[] {
   if (width <= 0) return ['']
   const rule = theme.border('─'.repeat(width))
   // Too narrow for a margin on both sides: fall back to the rule and the title.
   if (width < 8) return [rule, theme.bold(fit(title, width))]
   const inner = width - 2
+  const titleLine = titleRow(title, aside, inner, theme)
   return [
     rule,
-    ...( [theme.bold(fit(title, inner)), '', ...body.map((line) => fit(line, inner))].map(
+    ...([titleLine, '', ...body.map((line) => fit(line, inner))].map(
       (line) => ` ${line}`,
     )),
   ]
+}
+
+/** Left title plus right-aligned aside, clipped to `width` visible columns. */
+function titleRow(title: string, aside: string | undefined, width: number, theme: Theme): string {
+  const titleText = theme.bold(fit(title, width))
+  if (aside === undefined || aside === '') return titleText
+  const titleWidth = visibleWidth(titleText)
+  const gap = 2
+  const room = width - titleWidth - gap
+  // Keep a couple of readable aside columns; below that the tabs only add noise.
+  if (room < 2) return titleText
+  const clipped = truncateToWidth(aside, room, '…')
+  const asideWidth = visibleWidth(clipped)
+  if (asideWidth === 0) return titleText
+  return `${titleText}${' '.repeat(Math.max(gap, width - titleWidth - asideWidth))}${clipped}`
 }
 
 /** Keep at most `max` lines, marking a cut with a trailing ellipsis row. */
