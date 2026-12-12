@@ -37,7 +37,6 @@ export interface FileCompletionOptions {
   files?: WorkspaceFilesSource
   scope: WorkspaceFileScope
   i18n: I18n
-  maxResults?: number
   ttlMs?: number
   now?: () => number
   onDiagnostic?: (
@@ -216,11 +215,12 @@ export class FileCompletionProvider {
       entries = found.matches.map((match) => ({ path: match.path, type: match.type }))
     }
 
+    // The service already bounds one listing/search; keep every match so the
+    // scrollable completion list can reach files beyond its visible rows.
     const ranked = entries
       .filter((entry) => entry.type === 'file' || entry.type === 'directory')
       .map((entry) => ({ ...entry, score: scoreEntry(entry.path, query) }))
       .sort((a, b) => a.score - b.score || a.path.localeCompare(b.path))
-      .slice(0, this.options.maxResults ?? 8)
 
     const items: AutocompleteItem[] = ranked.map((entry) => {
       const directory = entry.type === 'directory'

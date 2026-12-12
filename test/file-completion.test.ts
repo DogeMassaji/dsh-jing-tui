@@ -207,7 +207,14 @@ test('picks up a workspace file service that arrives after construction', async 
   assert.deepEqual(result?.items.map((item) => item.value), ['app.ts'])
 })
 
-test('returns the first batch quickly in a 200-file / 20-level repository', async () => {
+test('lists every directory entry, not only the visible rows', async () => {
+  const names = Array.from({ length: 20 }, (_, index) => `file-${index}.ts`)
+  const completion = provider(new FakeFiles(names))
+  const result = await completion.getSuggestions(['@'], 0, 1, { signal: new AbortController().signal })
+  assert.equal(result?.items.length, 20)
+})
+
+test('returns every match quickly in a 200-file / 20-level repository', async () => {
   const files: string[] = []
   for (let index = 0; index < 200; index += 1) {
     const depth = index % 20
@@ -220,7 +227,7 @@ test('returns the first batch quickly in a 200-file / 20-level repository', asyn
   const result = await completion.getSuggestions(['@file-1'], 0, 7, { signal: new AbortController().signal })
   const elapsed = performance.now() - started
   assert.ok(result !== null)
-  assert.ok(result.items.length <= 8)
+  assert.ok(result.items.length > 8, 'matches beyond the visible rows are returned')
   assert.ok(elapsed < 200, `first batch took ${elapsed}ms`)
 })
 
