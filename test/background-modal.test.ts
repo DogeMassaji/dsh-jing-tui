@@ -88,6 +88,7 @@ function harness(options: {
   status?: SessionStatusSource
   now?: () => number
   hintsVisible?: boolean
+  refreshIntervalMs?: number
 } = {}): Harness {
   const calls: BackgroundTab[] = []
   const signals: Array<AbortSignal | undefined> = []
@@ -112,6 +113,7 @@ function harness(options: {
     home: '/home/me',
     now: options.now ?? (() => 3000),
     ...(options.hintsVisible === undefined ? {} : { hintsVisible: options.hintsVisible }),
+    ...(options.refreshIntervalMs === undefined ? {} : { refreshIntervalMs: options.refreshIntervalMs }),
     ...(options.maxRows === undefined ? {} : { maxRows: options.maxRows }),
     ...(options.maxVisible === undefined ? {} : { maxVisible: options.maxVisible }),
     ...(options.status === undefined ? {} : { status: options.status }),
@@ -1079,4 +1081,63 @@ test('a hidden hint block still fits every width and respects the initial flag',
       assert.ok(visibleWidth(stripTerminalSequences(line)) <= width)
     }
   }
+})
+
+test('hiding hints gives the list its rows back instead of only shrinking the modal', async () => {
+  const items = Array.from({ length: 30 }, (_, index) => ({
+    id: `bash-${index}`,
+    label: `job ${index}`,
+    status: 'completed',
+  }))
+  const h = harness({
+    tab: 'jobs',
+    maxRows: () => 12,
+    maxVisible: 3,
+    data: { jobs: { kind: 'jobs', items } },
+  })
+  await tick()
+  const listRows = (): number => h.modal
+    .render(120)
+    .filter((line) => /bash-\d+/u.test(stripTerminalSequences(line))).length
+  const visibleRows = listRows()
+  const visibleHeight = h.modal.render(120).length
+
+  h.modal.handleInput('\x1b[59;5u')
+  const hiddenRows = listRows()
+  const hiddenHeight = h.modal.render(120).length
+  assert.ok(hiddenRows > visibleRows, `list grows: ${visibleRows} -> ${hiddenRows}`)
+  assert.equal(hiddenRows, visibleRows + 2, 'the two hint rows become list rows')
+  assert.equal(hiddenHeight, visibleHeight, 'the modal itself stays the same height')
+  for (const line of h.modal.render(80)) {
+    assert.ok(visibleWidth(stripTerminalSequences(line)) <= 80)
+  }
+})
+
+test('a running read-only tab re-reads until the dot settles and then stops', async (t) => {
+  let loads = 0
+  const h = harness({
+    tab: 'jobs',
+    refreshIntervalMs: 25,
+    load: async () => {
+      loads += 1
+      return {
+        kind: 'jobs',
+        items: [{ id: 'bash-1', label: 'npm test', status: loads === 1 ? 'running' : 'completed' }],
+      }
+    },
+  })
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  await tick()
+  assert.equal(h.modal.needsAnimationTick, true)
+  assert.equal(loads, 1)
+
+  t.mock.timers.tick(25)
+  await tick()
+  assert.equal(loads, 2, 'the running tab re-reads')
+  assert.equal(h.modal.needsAnimationTick, false, 'the completed snapshot settles the dot')
+
+  t.mock.timers.tick(100)
+  await tick()
+  assert.equal(loads, 2, 'a settled tab stops the refresh timer')
+  h.modal.handleInput('\u001b')
 })

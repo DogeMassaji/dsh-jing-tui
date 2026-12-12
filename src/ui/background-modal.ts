@@ -97,6 +97,8 @@ export interface BackgroundModalOptions {
   hintsVisible?: boolean
   /** Called when `Ctrl+;` flips the hint block. */
   onHintsVisibleChange?: (visible: boolean) => void
+  /** Re-read a running read-only tab at this cadence; 0 disables the refresh. */
+  refreshIntervalMs?: number
   /** Workspace mutations; absent when the composition has no registry. */
   actions?: BackgroundWorkspaceActions
   onCancel: () => void
@@ -142,6 +144,9 @@ export class BackgroundModal implements Component, Focusable {
   private selectAfterReload: string | undefined
   private showArchived = false
   private hintsVisible: boolean
+  /** Re-read timer for jobs / team / subagents while a working dot is shown. */
+  private refreshTimer: NodeJS.Timeout | undefined
+  private readonly refreshIntervalMs: number
   private readonly unsubscribeStatus: () => void
 
   constructor(private readonly options: BackgroundModalOptions) {
@@ -149,6 +154,7 @@ export class BackgroundModal implements Component, Focusable {
     this.maxVisible = options.maxVisible ?? 8
     this.maxRows = options.maxRows
     this.hintsVisible = options.hintsVisible ?? true
+    this.refreshIntervalMs = options.refreshIntervalMs ?? 1_000
     this.input = new Input({
       placeholder: options.i18n.t('modal.bg.search'),
       placeholderStyle: options.theme.muted,
@@ -427,10 +433,11 @@ export class BackgroundModal implements Component, Focusable {
     if (rows.length === 0) {
       return [theme.muted(fit(this.workspaceEmptyText(), inner))]
     }
+    const windowLimit = this.rowWindow() + this.hintBlockReserve(inner)
     const maxRows = this.rowBudget()
     const budget = Number.isFinite(maxRows)
-      ? Math.max(1, Math.min(this.rowWindow(), Math.floor(maxRows) - MODAL_FIXED_ROWS - hintRows))
-      : Math.max(1, this.rowWindow())
+      ? Math.max(1, Math.min(windowLimit, Math.floor(maxRows) - MODAL_FIXED_ROWS - hintRows))
+      : Math.max(1, windowLimit)
     const windowed = rows.length > budget && budget >= 2
     const available = windowed ? budget - 1 : budget
     const index = this.workspaceCursorIndex()
@@ -521,8 +528,8 @@ export class BackgroundModal implements Component, Focusable {
     return sanitizeLine(`${prefix}${star}${title}  ·  ${time}`)
   }
 
-  private workspaceHintLines(inner: number): string[] {
-    if (!this.hintsVisible) return []
+  private workspaceHintLines(inner: number, visible = this.hintsVisible): string[] {
+    if (!visible) return []
     const key = this.board?.managed === false
       ? 'modal.bg.workspace.degradedHint'
       : 'modal.bg.workspace.hint'
@@ -662,6 +669,10 @@ export class BackgroundModal implements Component, Focusable {
         })
         this.syncRows()
       })
+      .finally(() => {
+        if (this.inflight === controller) this.inflight = undefined
+        this.syncRefreshTimer()
+      })
   }
 
   /** Close from any state: cancel the in-flight read, then hand off to the dock. */
@@ -670,6 +681,7 @@ export class BackgroundModal implements Component, Focusable {
     this.closed = true
     this.inflight?.abort()
     this.unsubscribeStatus()
+    this.stopRefreshTimer()
     this.options.onCancel()
   }
 
@@ -689,6 +701,7 @@ export class BackgroundModal implements Component, Focusable {
       data !== undefined && data.kind !== 'workspace' ? this.formatRows(data) : []
     if (this.tab === 'workspace') this.refreshWorkspace()
     this.recompute()
+    this.syncRefreshTimer()
     this.options.onChange?.()
   }
 
@@ -771,10 +784,11 @@ export class BackgroundModal implements Component, Focusable {
     }
     // One row is held back for the pager: reserving it is cheaper than
     // recomputing the window after the fact, and an unused row is harmless.
+    const windowLimit = this.rowWindow() + this.hintBlockReserve(inner)
     const budget = Number.isFinite(this.rowBudget())
       ? Math.max(1, this.rowBudget() - MODAL_FIXED_ROWS - hintRows - 1)
-      : this.rowWindow()
-    const { start, end } = this.window(Math.min(this.rowWindow(), budget))
+      : windowLimit
+    const { start, end } = this.window(Math.min(windowLimit, budget))
     const lines: string[] = []
     for (let index = start; index < end; index += 1) {
       const row = this.filtered[index]
@@ -799,8 +813,8 @@ export class BackgroundModal implements Component, Focusable {
    * Hints are cut before the list: the static key guidance keeps priority and
    * one list row always survives the half-screen budget.
    */
-  private hintLines(inner: number): string[] {
-    if (!this.hintsVisible) return []
+  private hintLines(inner: number, visible = this.hintsVisible): string[] {
+    if (!visible) return []
     const maxRows = this.rowBudget()
     // Hints give way to one list row and one pager row after their blank.
     const allowed = Number.isFinite(maxRows)
@@ -810,6 +824,52 @@ export class BackgroundModal implements Component, Focusable {
     const text = this.options.i18n.t('modal.bg.hint')
     const lines = wrap(text, inner)
     return capLines(lines, Math.min(2, allowed), inner)
+  }
+
+  /**
+   * Keep a low-frequency read alive only while a non-workspace tab shows a
+   * working dot. Workspace rows already follow the live status subscription;
+   * jobs, Team tasks and subagent activity are snapshots, so without this the
+   * dot (and the App's 80 ms repaint timer) would run forever on stale data.
+   */
+  private syncRefreshTimer(): void {
+    const shouldRefresh = !this.closed
+      && this.tab !== 'workspace'
+      && this.refreshIntervalMs > 0
+      && this.needsAnimationTick
+    if (!shouldRefresh) {
+      this.stopRefreshTimer()
+      return
+    }
+    if (this.refreshTimer !== undefined) return
+    const timer = setInterval(() => {
+      if (this.closed || this.tab === 'workspace' || !this.needsAnimationTick) {
+        this.stopRefreshTimer()
+        return
+      }
+      if (this.inflight === undefined) this.request(this.tab, true)
+    }, this.refreshIntervalMs)
+    timer.unref?.()
+    this.refreshTimer = timer
+  }
+
+  private stopRefreshTimer(): void {
+    if (this.refreshTimer === undefined) return
+    clearInterval(this.refreshTimer)
+    this.refreshTimer = undefined
+  }
+
+  /**
+   * Rows the hidden hint block would occupy, used to widen the list window.
+   * `maxVisible` is a static dock budget that already accounts for the hint
+   * block; without this reserve, hiding hints would only shorten the modal.
+   */
+  private hintBlockReserve(inner: number): number {
+    if (this.hintsVisible) return 0
+    const hints = this.tab === 'workspace'
+      ? this.workspaceHintLines(inner, true)
+      : this.hintLines(inner, true)
+    return hintBlockRows(hints)
   }
 
   private formatRows(data: BackgroundData): Row[] {
