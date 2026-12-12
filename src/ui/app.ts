@@ -1558,6 +1558,7 @@ export class App {
   private showBackground(tab: BackgroundTab): void {
     const runtime = this.options.runtime
     const adapter = this.adapter
+    const subagentOutcomeCache = new Map<string, 'completed' | 'failed'>()
     let entry: ActiveDockModal | undefined
     const modal = new BackgroundModal({
       tab,
@@ -1590,6 +1591,7 @@ export class App {
             ? {}
             : { workspaceRegistry: runtime.workspaceRegistry }),
           currentCwd: this.currentCwd,
+          subagentOutcomeCache,
           ...(adapter === undefined ? {} : { currentSessionId: adapter.sessionId }),
         })
       },

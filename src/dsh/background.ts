@@ -89,6 +89,8 @@ export interface BackgroundLoadOptions {
   currentSessionId?: string
   /** Directory used when there is no live session yet (draft). */
   currentCwd?: string
+  /** Per-modal cache so a refresh does not re-read every inactive child. */
+  subagentOutcomeCache?: Map<string, 'completed' | 'failed'>
   signal?: AbortSignal
 }
 
@@ -127,7 +129,12 @@ export async function loadBackgroundData(options: BackgroundLoadOptions): Promis
       if (options.subagents === undefined) return { kind: 'unavailable', reason: 'service' }
       if (options.sessionId === undefined) return { kind: 'unavailable', reason: 'noSession' }
       const rows = await options.subagents.listDescendants(options.sessionId, options.signal)
-      const outcomes = await readSubagentOutcomes(rows, options.query, options.signal)
+      const outcomes = await readSubagentOutcomes(
+        rows,
+        options.query,
+        options.subagentOutcomeCache,
+        options.signal,
+      )
       return { kind: 'subagents', items: summarizeSubagents(rows, outcomes) }
     }
   }
@@ -185,16 +192,26 @@ export function summarizeSubagents(
 async function readSubagentOutcomes(
   rows: readonly SubagentDescendantLike[],
   query: SessionQueryEngine | undefined,
+  cache: Map<string, 'completed' | 'failed'> | undefined,
   signal?: AbortSignal,
 ): Promise<ReadonlyMap<string, 'completed' | 'failed'>> {
   const outcomes = new Map<string, 'completed' | 'failed'>()
   if (query === undefined || typeof query.observeSession !== 'function') return outcomes
   const observe = query.observeSession.bind(query)
+  for (const row of rows) {
+    // A child that ran again has a new last turn; its cached result is stale.
+    if (row.kind === 'child' && row.activity === 'running') cache?.delete(row.id)
+  }
   const children = rows.filter(
     (row) => row.kind === 'child' && row.activity !== 'running',
   )
   for (let start = 0; start < children.length; start += SUBAGENT_READ_CONCURRENCY) {
     await Promise.all(children.slice(start, start + SUBAGENT_READ_CONCURRENCY).map(async (row) => {
+      const cached = cache?.get(row.id)
+      if (cached !== undefined) {
+        outcomes.set(row.id, cached)
+        return
+      }
       try {
         const observation = await observe(row.id as SessionId, {
           projectionMode: 'all',
@@ -207,7 +224,9 @@ async function readSubagentOutcomes(
             | { lastTurnCompleted?: boolean }
             | undefined
           if (timing?.lastTurnCompleted !== undefined) {
-            outcomes.set(row.id, timing.lastTurnCompleted ? 'completed' : 'failed')
+            const outcome = timing.lastTurnCompleted ? 'completed' : 'failed'
+            outcomes.set(row.id, outcome)
+            cache?.set(row.id, outcome)
           }
         } finally {
           observation[Symbol.dispose]()

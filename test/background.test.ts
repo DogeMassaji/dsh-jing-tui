@@ -401,3 +401,54 @@ test('an unexpected or aborted observation failure escapes instead of looking em
     /observation aborted/u,
   )
 })
+
+test('a refresh reuses inactive outcomes and invalidates a child that ran again', async () => {
+  const rows: SubagentDescendantLike[] = [
+    { kind: 'child', id: 'c1', mode: 'one-shot', activity: 'inactive' },
+  ]
+  const cache = new Map<string, 'completed' | 'failed'>()
+  let observations = 0
+  const sessionQuery = {
+    observeSession: async (): Promise<unknown> => {
+      observations += 1
+      return {
+        projections: { values: { subagentTiming: { lastTurnCompleted: true } } },
+        [Symbol.dispose]: () => {},
+      }
+    },
+  } as unknown as SessionQueryEngine
+  const load = (activity: 'running' | 'inactive') => loadBackgroundData({
+    tab: 'subagents',
+    subagents: {
+      listDescendants: async () => [{ ...rows[0]!, activity }],
+    },
+    sessionId: 's1',
+    query: sessionQuery,
+    subagentOutcomeCache: cache,
+  })
+
+  const first = await load('inactive')
+  assert.equal(first.kind, 'subagents')
+  if (first.kind !== 'subagents') return
+  assert.equal(first.items[0]?.outcome, 'completed')
+  assert.equal(observations, 1)
+  assert.equal(cache.get('c1'), 'completed')
+
+  const second = await load('inactive')
+  assert.equal(second.kind, 'subagents')
+  if (second.kind !== 'subagents') return
+  assert.equal(second.items[0]?.outcome, 'completed', 'a cached outcome still renders')
+  assert.equal(observations, 1, 'an unchanged inactive child is not read again')
+
+  const running = await load('running')
+  assert.equal(running.kind, 'subagents')
+  if (running.kind !== 'subagents') return
+  assert.equal(running.items[0]?.outcome, undefined, 'a running child drops the cached outcome')
+  assert.equal(cache.has('c1'), false, 'the cache is invalidated when the child runs again')
+
+  const again = await load('inactive')
+  assert.equal(again.kind, 'subagents')
+  if (again.kind !== 'subagents') return
+  assert.equal(again.items[0]?.outcome, 'completed')
+  assert.equal(observations, 2, 'the new turn is read once')
+})
