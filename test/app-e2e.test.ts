@@ -2259,12 +2259,12 @@ test('/bg degrades every tab when the host services are missing', async () => {
   terminal.input('\t')
   await settle()
   tui.renderNow(true)
-  assert.match(screen(), /The Team service is not available\./u)
+  assert.match(screen(), /The subagent service is not available\./u)
 
   terminal.input('\t')
   await settle()
   tui.renderNow(true)
-  assert.match(screen(), /The subagent service is not available\./u)
+  assert.match(screen(), /The Team service is not available\./u)
 
   terminal.input('\u001b')
   await settle()
@@ -2317,12 +2317,12 @@ test('/jobs shows a job read error while the other tabs stay usable', async () =
   terminal.input('\t')
   await settle()
   tui.renderNow(true)
-  assert.match(screen(), /No Team tasks in this session\./u)
+  assert.match(screen(), /No subagents in this session\./u)
 
   terminal.input('\t')
   await settle()
   tui.renderNow(true)
-  assert.match(screen(), /No subagents in this session\./u)
+  assert.match(screen(), /No Team tasks in this session\./u)
 
   terminal.input('\u001b')
   await settle()
