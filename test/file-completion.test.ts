@@ -40,10 +40,15 @@ class FakeFiles implements WorkspaceFilesLike {
     return { matches, truncated: false, incomplete: false }
   }
 
-  async list(_scope: unknown, path: string): Promise<WorkspaceDirectoryListing> {
+  async list(scope: unknown, path: string): Promise<WorkspaceDirectoryListing> {
     if (this.fail) throw new Error('listing failed')
+    // Match the host service: an empty listing path is a bad request.
+    if (path === '') throw new Error('path is required')
     this.listings.push(path)
-    const prefix = path === '' ? '' : `${path}/`
+    // The top level is addressed by the absolute workspace root.
+    const root = (scope as { workspaceRoot: string }).workspaceRoot
+    const dir = path === root ? '' : path
+    const prefix = dir === '' ? '' : `${dir}/`
     const names = new Map<string, 'file' | 'directory'>()
     for (const file of this.files) {
       if (!file.startsWith(prefix)) continue
@@ -61,7 +66,7 @@ class FakeFiles implements WorkspaceFilesLike {
       names.set(rest, 'directory')
     }
     return {
-      path,
+      path: dir,
       entries: [...names.entries()].map(([name, type]) => ({ name, type })),
       truncated: false,
     }
@@ -82,7 +87,7 @@ test('lists the root and filters hidden entries by default', async () => {
   const completion = provider(files)
   const result = await completion.getSuggestions(['@'], 0, 1, { signal: new AbortController().signal })
   assert.deepEqual(result?.items.map((item) => item.value).sort(), ['README.md', 'ignored/', 'src/', '我的 文件.md'].sort())
-  assert.deepEqual(files.listings, [''])
+  assert.deepEqual(files.listings, ['/w'])
 
   const ignoredBefore = await completion.getSuggestions(['@secret'], 0, 7, { signal: new AbortController().signal })
   assert.equal(ignoredBefore, null)
@@ -92,6 +97,24 @@ test('lists the root and filters hidden entries by default', async () => {
   assert.ok(hidden?.items.some((item) => item.value === '.env'))
   const ignored = await completion.getSuggestions(['@secret'], 0, 7, { signal: new AbortController().signal })
   assert.deepEqual(ignored?.items.map((item) => item.value), ['ignored/secret.ts'])
+})
+
+test('lists the top level with the absolute workspace root', async () => {
+  const paths: string[] = []
+  const files: WorkspaceFilesLike = {
+    search: async () => ({ matches: [], truncated: false, incomplete: false }),
+    list: async (scope, path) => {
+      // The host service rejects an empty path; the root is the absolute cwd.
+      if (path === '') throw new Error('path is required')
+      if (path !== scope.workspaceRoot) throw new Error(`unexpected path: ${path}`)
+      paths.push(path)
+      return { path: '', entries: [{ name: 'README.md', type: 'file' }], truncated: false }
+    },
+  }
+  const completion = provider(files)
+  const result = await completion.getSuggestions(['@'], 0, 1, { signal: new AbortController().signal })
+  assert.deepEqual(paths, ['/w'])
+  assert.deepEqual(result?.items.map((item) => item.value), ['README.md'])
 })
 
 test('lists a directory after a trailing slash and searches deeper paths', async () => {

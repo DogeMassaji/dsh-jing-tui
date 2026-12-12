@@ -176,7 +176,10 @@ export class FileCompletionProvider {
     let entries: Array<{ path: string; type: WorkspaceEntryType }>
     if (query === '' || query.endsWith('/')) {
       const dir = query.endsWith('/') ? query.slice(0, -1) : ''
-      const listing = await files.list(this.options.scope, dir, signal)
+      // The service rejects an empty list path; the workspace root itself is
+      // the valid path for the top level.
+      const servicePath = dir === '' ? this.options.scope.workspaceRoot : dir
+      const listing = await files.list(this.options.scope, servicePath, signal)
       entries = listing.entries
         .filter((entry) => this.hidden || !entry.name.startsWith('.'))
         .map((entry) => ({
