@@ -12,6 +12,7 @@ import type {
   AgentTeamsLike,
   JobsLike,
   SessionProjectionCacheLike,
+  SubagentDescendantLike,
   SubagentsLike,
   WorkspaceEntityLike,
   WorkspaceRegistryLike,
@@ -285,4 +286,68 @@ test('subagents walk the catalog from the live session id', async () => {
     loadBackgroundData({ tab: 'subagents', subagents: broken, sessionId: 's1' }),
     /roster offline/u,
   )
+})
+
+test('inactive subagents read their last closed turn for the dot', async () => {
+  const rows: SubagentDescendantLike[] = [
+    { kind: 'child', id: 'c1', path: 'reviewer', mode: 'one-shot', activity: 'inactive' },
+    { kind: 'child', id: 'c2', path: 'builder', mode: 'one-shot', activity: 'inactive' },
+    { kind: 'child', id: 'c3', path: 'runner', mode: 'continuable', activity: 'running' },
+    { kind: 'diagnostic', id: 'c4', reason: 'corrupt' },
+  ]
+  const calls: string[] = []
+  const failing = new Set(['c2'])
+  const sessionQuery = {
+    inspectSession: async (
+      id: string,
+      read: (session: unknown) => unknown,
+    ): Promise<unknown> => {
+      calls.push(id)
+      if (failing.has(id)) throw new Error('cold session unavailable')
+      return read({
+        projections: {
+          values: {
+            subagentTiming: { lastTurnCompleted: id === 'c1' },
+          },
+        },
+      })
+    },
+  } as unknown as SessionQueryEngine
+
+  const data = await loadBackgroundData({
+    tab: 'subagents',
+    subagents: { listDescendants: async () => rows },
+    sessionId: 's1',
+    query: sessionQuery,
+  })
+  assert.equal(data.kind, 'subagents')
+  if (data.kind !== 'subagents') return
+  assert.deepEqual(data.items, [
+    { kind: 'child', id: 'c1', path: 'reviewer', mode: 'one-shot', activity: 'inactive', outcome: 'completed' },
+    { kind: 'child', id: 'c2', path: 'builder', mode: 'one-shot', activity: 'inactive' },
+    { kind: 'child', id: 'c3', path: 'runner', mode: 'continuable', activity: 'running' },
+    { kind: 'diagnostic', id: 'c4', reason: 'corrupt' },
+  ])
+  assert.deepEqual(calls, ['c1', 'c2'], 'only inactive children are inspected')
+})
+
+test('a missing or non-object timing projection keeps the subagent unmarked', async () => {
+  const rows: SubagentDescendantLike[] = [
+    { kind: 'child', id: 'c1', mode: 'one-shot', activity: 'inactive' },
+  ]
+  const sessionQuery = {
+    inspectSession: async (
+      _id: string,
+      read: (session: unknown) => unknown,
+    ): Promise<unknown> => read({}),
+  } as unknown as SessionQueryEngine
+  const data = await loadBackgroundData({
+    tab: 'subagents',
+    subagents: { listDescendants: async () => rows },
+    sessionId: 's1',
+    query: sessionQuery,
+  })
+  assert.equal(data.kind, 'subagents')
+  if (data.kind !== 'subagents') return
+  assert.equal(data.items[0]?.outcome, undefined)
 })

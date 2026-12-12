@@ -8,6 +8,7 @@
  * @module dsh/background
  */
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type {
   AgentTeamsLike,
   JobLike,
@@ -22,9 +23,9 @@ import type { SessionQueryEngine } from './types.js'
 import { loadWorkspaceBoard, type WorkspaceBoard } from './workspaces.js'
 
 /** Tabs of the background view, in render order. */
-export type BackgroundTab = 'workspace' | 'jobs' | 'team' | 'subagents'
+export type BackgroundTab = 'workspace' | 'jobs' | 'subagents' | 'team'
 
-export const BACKGROUND_TABS: readonly BackgroundTab[] = ['workspace', 'jobs', 'team', 'subagents']
+export const BACKGROUND_TABS: readonly BackgroundTab[] = ['workspace', 'jobs', 'subagents', 'team']
 
 /** One background job row. */
 export interface JobSummary {
@@ -51,6 +52,8 @@ export interface SubagentSummary {
   label?: string
   mode?: string
   activity?: 'running' | 'inactive'
+  /** Last closed turn for an inactive child; absent when it never closed one. */
+  outcome?: 'completed' | 'failed'
   reason?: string
 }
 
@@ -121,7 +124,8 @@ export async function loadBackgroundData(options: BackgroundLoadOptions): Promis
       if (options.subagents === undefined) return { kind: 'unavailable', reason: 'service' }
       if (options.sessionId === undefined) return { kind: 'unavailable', reason: 'noSession' }
       const rows = await options.subagents.listDescendants(options.sessionId, options.signal)
-      return { kind: 'subagents', items: summarizeSubagents(rows) }
+      const outcomes = await readSubagentOutcomes(rows, options.query, options.signal)
+      return { kind: 'subagents', items: summarizeSubagents(rows, outcomes) }
     }
   }
 }
@@ -146,7 +150,10 @@ export function summarizeTasks(tasks: readonly TeamTaskLike[]): TaskSummary[] {
 }
 
 /** Keep the fields the subagents tab renders, diagnostics included. */
-export function summarizeSubagents(rows: readonly SubagentDescendantLike[]): SubagentSummary[] {
+export function summarizeSubagents(
+  rows: readonly SubagentDescendantLike[],
+  outcomes?: ReadonlyMap<string, 'completed' | 'failed'>,
+): SubagentSummary[] {
   return rows.map((row) => {
     const summary: SubagentSummary = { kind: row.kind, id: row.id }
     if (row.path !== undefined) summary.path = row.path
@@ -154,7 +161,45 @@ export function summarizeSubagents(rows: readonly SubagentDescendantLike[]): Sub
     if (row.label !== undefined) summary.label = row.label
     if (row.mode !== undefined) summary.mode = row.mode
     if (row.activity !== undefined) summary.activity = row.activity
+    const outcome = row.kind === 'child' ? outcomes?.get(row.id) : undefined
+    if (outcome !== undefined) summary.outcome = outcome
     if (row.reason !== undefined) summary.reason = row.reason
     return summary
   })
+}
+
+/**
+ * Read the durable last-turn outcome for inactive children.
+ *
+ * `listDescendants()` only reports whether a child Session is resident; the
+ * green / red dot needs `subagentTiming.lastTurnCompleted`. A running child is
+ * blinking yellow regardless of its last turn, so it is skipped. Every read is
+ * best-effort: a corrupt or unreadable child keeps the empty status column
+ * instead of failing the whole tab.
+ */
+async function readSubagentOutcomes(
+  rows: readonly SubagentDescendantLike[],
+  query: SessionQueryEngine | undefined,
+  signal?: AbortSignal,
+): Promise<ReadonlyMap<string, 'completed' | 'failed'>> {
+  const outcomes = new Map<string, 'completed' | 'failed'>()
+  if (query === undefined || typeof query.inspectSession !== 'function') return outcomes
+  const inspect = query.inspectSession.bind(query)
+  const children = rows.filter(
+    (row) => row.kind === 'child' && row.activity !== 'running',
+  )
+  await Promise.all(children.map(async (row) => {
+    try {
+      const completed = await inspect(row.id as SessionId, (session) => {
+        const projections = (session as {
+          projections?: { values?: { subagentTiming?: { lastTurnCompleted?: boolean } } }
+        }).projections
+        return projections?.values?.subagentTiming?.lastTurnCompleted
+      }, signal)
+      if (completed !== undefined) outcomes.set(row.id, completed ? 'completed' : 'failed')
+    } catch {
+      // An unreadable child stays unmarked; the diagnostic row explains itself.
+    }
+  }))
+  return outcomes
 }
