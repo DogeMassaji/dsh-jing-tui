@@ -2081,7 +2081,7 @@ test('/bg lists workspaces, jobs, team tasks and subagents and reloads each tab'
   await settle()
   tui.renderNow(true)
   assert.match(screen(), /Background/u)
-  assert.match(screen(), /workspace\s+jobs\s+team\s+subagents/u)
+  assert.match(screen(), /workspace\s+jobs\s+subagents\s+team/u)
   assert.match(screen(), /project\s+·\s+2/u)
   assert.match(screen(), /other\s+·\s+1/u)
   assertFits(tui, 120)
@@ -2097,15 +2097,6 @@ test('/bg lists workspaces, jobs, team tasks and subagents and reloads each tab'
   assert.deepEqual(jobCalls, ['session-test'])
   assertFits(tui, 120)
 
-  // Tab → team: the Team board is read for the live agent.
-  terminal.input('\t')
-  await settle()
-  tui.renderNow(true)
-  assert.match(screen(), /T1\s+·\s+in progress\s+·\s+Fix the flaky test/u)
-  assert.equal(teamCalls.length, 1)
-  assert.deepEqual(teamCalls, ['session-test'])
-  assertFits(tui, 120)
-
   // Tab → subagents: the catalog walk starts at the live session.
   terminal.input('\t')
   await settle()
@@ -2113,6 +2104,15 @@ test('/bg lists workspaces, jobs, team tasks and subagents and reloads each tab'
   assert.match(screen(), /reviewer\/checker\s+·\s+continuable\s+·\s+running/u)
   assert.match(screen(), /corrupt/u)
   assert.deepEqual(rosterCalls, ['session-test'])
+  assertFits(tui, 120)
+
+  // Tab → team: the Team board is read for the live agent.
+  terminal.input('\t')
+  await settle()
+  tui.renderNow(true)
+  assert.match(screen(), /T1\s+·\s+in progress\s+·\s+Fix the flaky test/u)
+  assert.equal(teamCalls.length, 1)
+  assert.deepEqual(teamCalls, ['session-test'])
   assertFits(tui, 120)
 
   // Tab → workspace: switching back reloads the corpus.
@@ -3476,6 +3476,113 @@ test('file completion shows long names beyond the default 32-column cap', async 
   await settle()
   tui.renderNow(true)
   assert.match(screen(), new RegExp(longName.replaceAll('.', '\\.'), 'u'))
+
+  await app.quit(0)
+})
+
+test('/jobs running dots drive the shared repaint timer and stop on close', async (t) => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  terminal.columns = 120
+  terminal.rows = 40
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const registry = new Registry()
+  const runtime = new DshRuntime({
+    agents: registry,
+    sessionQuery: fakeQuery(),
+    jobs: {
+      list: () => [{ id: 'bash-1', label: 'npm test', status: 'running' }],
+    },
+    cwd: '/tmp/project',
+  })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+    startupHintMs: 0,
+  })
+  const settle = async (): Promise<void> => {
+    for (let step = 0; step < 4; step += 1) await tick()
+  }
+  await app.start()
+  await startLive(terminal, registry)
+
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  terminal.input('/jobs')
+  terminal.input('\r')
+  await settle()
+
+  let renders = 0
+  tui.requestRender = () => {
+    renders += 1
+  }
+  t.mock.timers.tick(80)
+  assert.ok(renders > 0, 'a running job requests a frame')
+
+  terminal.input('\u001b')
+  await settle()
+  const closed = renders
+  t.mock.timers.tick(240)
+  assert.equal(renders, closed, 'closing the modal stops the bg animation timer')
+
+  await app.quit(0)
+})
+
+test('Ctrl+; hides bg hints and the App keeps that choice across reopen', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  terminal.columns = 80
+  terminal.rows = 24
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const registry = new Registry()
+  const runtime = new DshRuntime({
+    agents: registry,
+    sessionQuery: fakeQuery(),
+    cwd: '/tmp/project',
+  })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+    startupHintMs: 0,
+  })
+  const settle = async (): Promise<void> => {
+    for (let step = 0; step < 4; step += 1) await tick()
+  }
+  const screen = (): string => stripTerminalSequences(tui.getScreenLines().join('\n'))
+
+  await app.start()
+  await startLive(terminal, registry)
+
+  terminal.input('/bg')
+  terminal.input('\r')
+  await settle()
+  tui.renderNow(true)
+  assert.match(screen(), /Read-only/u)
+
+  terminal.input('\u001b[59;5u')
+  await settle()
+  tui.renderNow(true)
+  assert.doesNotMatch(screen(), /Read-only/u)
+
+  terminal.input('\u001b')
+  await settle()
+  terminal.input('/bg')
+  terminal.input('\r')
+  await settle()
+  tui.renderNow(true)
+  assert.doesNotMatch(screen(), /↑\/↓ move/u, 'the hidden state survives a reopen')
+
+  terminal.input('\u001b[59;5u')
+  await settle()
+  tui.renderNow(true)
+  assert.match(screen(), /Read-only/u)
 
   await app.quit(0)
 })
