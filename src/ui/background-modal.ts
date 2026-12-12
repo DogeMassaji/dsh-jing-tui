@@ -105,10 +105,10 @@ export interface BackgroundModalOptions {
 }
 
 /**
- * Background view: one dock modal with workspace / jobs / team / subagents
+ * Background view: one dock modal with workspace / jobs / subagents / team
  * tabs. The workspace tab is a single collapsible tree (workspaces as parents,
  * sessions as indented children) whose mutations are delegated to the App;
- * jobs, team and subagents keep the read-only single searchable list.
+ * jobs, subagents and team keep the read-only single searchable list.
  *
  * Each tab owns its load state. Switching tabs reloads that tab and resets the
  * query, and a stale response can never overwrite a newer tab because every
@@ -127,6 +127,8 @@ export class BackgroundModal implements Component, Focusable {
   private generation = 0
   /** Controller of the in-flight read; aborted on switch and on close. */
   private inflight: AbortController | undefined
+  /** Whether a read is still pending; the refresh timer must not overlap it. */
+  private loadPending = false
   private closed = false
 
   private board: WorkspaceBoard | undefined
@@ -649,6 +651,7 @@ export class BackgroundModal implements Component, Focusable {
     this.inflight?.abort()
     const controller = new AbortController()
     this.inflight = controller
+    this.loadPending = true
     const ready = this.states.get(tab)?.phase === 'ready'
     if (!keepData || !ready) {
       this.states.set(tab, { phase: 'loading' })
@@ -670,7 +673,7 @@ export class BackgroundModal implements Component, Focusable {
         this.syncRows()
       })
       .finally(() => {
-        if (this.inflight === controller) this.inflight = undefined
+        if (this.inflight === controller) this.loadPending = false
         this.syncRefreshTimer()
       })
   }
@@ -847,7 +850,7 @@ export class BackgroundModal implements Component, Focusable {
         this.stopRefreshTimer()
         return
       }
-      if (this.inflight === undefined) this.request(this.tab, true)
+      if (!this.loadPending) this.request(this.tab, true)
     }, this.refreshIntervalMs)
     timer.unref?.()
     this.refreshTimer = timer
