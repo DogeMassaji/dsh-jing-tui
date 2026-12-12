@@ -3566,6 +3566,14 @@ test('Ctrl+; hides bg hints and the App keeps that choice across reopen', async 
   tui.renderNow(true)
   assert.match(screen(), /Read-only/u)
 
+  // A plain semicolon is search text, not the enhanced Ctrl+; sequence.
+  terminal.input(';')
+  await settle()
+  tui.renderNow(true)
+  assert.match(screen(), /;/u, 'ordinary ; reaches the search box')
+  assert.match(screen(), /Read-only/u, 'ordinary ; does not toggle the hints')
+  terminal.input('\u007f')
+
   terminal.input('\u001b[59;5u')
   await settle()
   tui.renderNow(true)
@@ -3577,12 +3585,23 @@ test('Ctrl+; hides bg hints and the App keeps that choice across reopen', async 
   terminal.input('\r')
   await settle()
   tui.renderNow(true)
-  assert.doesNotMatch(screen(), /↑\/↓ move/u, 'the hidden state survives a reopen')
+  assert.doesNotMatch(screen(), /Read-only/u, 'the hidden state survives a reopen')
 
   terminal.input('\u001b[59;5u')
   await settle()
   tui.renderNow(true)
   assert.match(screen(), /Read-only/u)
+
+  // With no modal open, Ctrl+; is inert: the editor still reads "ab", not "a;b".
+  terminal.input('\u001b')
+  await settle()
+  terminal.input('a')
+  terminal.input('\u001b[59;5u')
+  terminal.input('b')
+  await settle()
+  tui.renderNow(true)
+  assert.match(screen(), /ab/u)
+  assert.doesNotMatch(screen(), /a;b/u)
 
   await app.quit(0)
 })
