@@ -1558,7 +1558,7 @@ export class App {
   private showBackground(tab: BackgroundTab): void {
     const runtime = this.options.runtime
     const adapter = this.adapter
-    const subagentOutcomeCache = new Map<string, 'completed' | 'failed'>()
+    const subagentOutcomeCache = new Map<string, 'completed' | 'failed' | 'none'>()
     let entry: ActiveDockModal | undefined
     const modal = new BackgroundModal({
       tab,

@@ -90,7 +90,7 @@ export interface BackgroundLoadOptions {
   /** Directory used when there is no live session yet (draft). */
   currentCwd?: string
   /** Per-modal cache so a refresh does not re-read every inactive child. */
-  subagentOutcomeCache?: Map<string, 'completed' | 'failed'>
+  subagentOutcomeCache?: Map<string, 'completed' | 'failed' | 'none'>
   signal?: AbortSignal
 }
 
@@ -192,7 +192,7 @@ export function summarizeSubagents(
 async function readSubagentOutcomes(
   rows: readonly SubagentDescendantLike[],
   query: SessionQueryEngine | undefined,
-  cache: Map<string, 'completed' | 'failed'> | undefined,
+  cache: Map<string, 'completed' | 'failed' | 'none'> | undefined,
   signal?: AbortSignal,
 ): Promise<ReadonlyMap<string, 'completed' | 'failed'>> {
   const outcomes = new Map<string, 'completed' | 'failed'>()
@@ -208,6 +208,7 @@ async function readSubagentOutcomes(
   for (let start = 0; start < children.length; start += SUBAGENT_READ_CONCURRENCY) {
     await Promise.all(children.slice(start, start + SUBAGENT_READ_CONCURRENCY).map(async (row) => {
       const cached = cache?.get(row.id)
+      if (cached === 'none') return
       if (cached !== undefined) {
         outcomes.set(row.id, cached)
         return
@@ -223,7 +224,9 @@ async function readSubagentOutcomes(
             | undefined)?.subagentTiming as
             | { lastTurnCompleted?: boolean }
             | undefined
-          if (timing?.lastTurnCompleted !== undefined) {
+          if (timing?.lastTurnCompleted === undefined) {
+            cache?.set(row.id, 'none')
+          } else {
             const outcome = timing.lastTurnCompleted ? 'completed' : 'failed'
             outcomes.set(row.id, outcome)
             cache?.set(row.id, outcome)

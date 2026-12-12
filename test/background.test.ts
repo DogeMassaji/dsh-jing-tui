@@ -452,3 +452,41 @@ test('a refresh reuses inactive outcomes and invalidates a child that ran again'
   assert.equal(again.items[0]?.outcome, 'completed')
   assert.equal(observations, 2, 'the new turn is read once')
 })
+
+test('a child with no closed turn caches the empty result instead of re-reading', async () => {
+  const cache = new Map<string, 'completed' | 'failed' | 'none'>()
+  let observations = 0
+  const sessionQuery = {
+    observeSession: async (): Promise<unknown> => {
+      observations += 1
+      return {
+        projections: { values: {} },
+        [Symbol.dispose]: () => {},
+      }
+    },
+  } as unknown as SessionQueryEngine
+  const load = () => loadBackgroundData({
+    tab: 'subagents',
+    subagents: {
+      listDescendants: async () => [
+        { kind: 'child', id: 'never', mode: 'one-shot', activity: 'inactive' },
+      ],
+    },
+    sessionId: 's1',
+    query: sessionQuery,
+    subagentOutcomeCache: cache,
+  })
+
+  const first = await load()
+  assert.equal(first.kind, 'subagents')
+  if (first.kind !== 'subagents') return
+  assert.equal(first.items[0]?.outcome, undefined)
+  assert.equal(observations, 1)
+  assert.equal(cache.get('never'), 'none')
+
+  const second = await load()
+  assert.equal(second.kind, 'subagents')
+  if (second.kind !== 'subagents') return
+  assert.equal(second.items[0]?.outcome, undefined)
+  assert.equal(observations, 1, 'the empty result is cached until the child runs')
+})
