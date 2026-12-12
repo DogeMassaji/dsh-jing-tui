@@ -25,7 +25,7 @@ import type { I18n } from '../i18n/index.js'
 import { formatRelativeTime } from './format.js'
 import { modalRows, MODAL_CHROME_ROWS } from './modal.js'
 import { sanitizeLine } from './sanitize.js'
-import { statusDot } from './status-dot.js'
+import { statusDot, type StatusDotState } from './status-dot.js'
 import type { Theme } from './theme.js'
 import {
   buildWorkspaceTree,
@@ -34,16 +34,18 @@ import {
 } from './workspace-tree.js'
 
 /**
- * Rows outside the list and the hint: title chrome (rule, title, blank), the
- * tab bar, its blank, the search row, its blank and the blank above the hint.
+ * Rows outside the list: title chrome (rule, title, blank), the search row and
+ * its blank. The hint block is variable and counted separately.
  */
-const MODAL_FIXED_ROWS = MODAL_CHROME_ROWS + 5
+const MODAL_FIXED_ROWS = MODAL_CHROME_ROWS + 2
 
 /** One rendered list row. `muted` marks a diagnostic that is not a child. */
 interface Row {
   id: string
   text: string
   muted?: boolean
+  /** Status cell; absent leaves the single-column slot blank. */
+  dot?: StatusDotState
 }
 
 interface TabState {
@@ -91,6 +93,10 @@ export interface BackgroundModalOptions {
   status?: SessionStatusSource
   /** Clock for relative timestamps; injectable for tests. */
   now?: () => number
+  /** Whether the hint block starts visible; the App keeps this across reopen. */
+  hintsVisible?: boolean
+  /** Called when `Ctrl+;` flips the hint block. */
+  onHintsVisibleChange?: (visible: boolean) => void
   /** Workspace mutations; absent when the composition has no registry. */
   actions?: BackgroundWorkspaceActions
   onCancel: () => void
@@ -135,12 +141,14 @@ export class BackgroundModal implements Component, Focusable {
   private lastQuery = ''
   private selectAfterReload: string | undefined
   private showArchived = false
+  private hintsVisible: boolean
   private readonly unsubscribeStatus: () => void
 
   constructor(private readonly options: BackgroundModalOptions) {
     this.tab = options.tab
     this.maxVisible = options.maxVisible ?? 8
     this.maxRows = options.maxRows
+    this.hintsVisible = options.hintsVisible ?? true
     this.input = new Input({
       placeholder: options.i18n.t('modal.bg.search'),
       placeholderStyle: options.theme.muted,
@@ -167,7 +175,37 @@ export class BackgroundModal implements Component, Focusable {
     this.input.invalidate()
   }
 
+  /**
+   * True while the active tab contains a working (blinking) dot. The App owns
+   * the repaint timer and reads this after every read, status event and tab
+   * switch, so the timer stops as soon as the last running row settles.
+   */
+  get needsAnimationTick(): boolean {
+    if (this.closed) return false
+    const state = this.states.get(this.tab)
+    const data = state?.phase === 'ready' ? state.data : undefined
+    if (data === undefined) return false
+    if (data.kind === 'workspace') {
+      const status = this.options.status
+      if (status === undefined) return false
+      for (const sessions of data.board.sessions.values()) {
+        for (const session of sessions) {
+          if (status.get(session.id) === 'running') return true
+        }
+      }
+      return false
+    }
+    if (data.kind === 'jobs') return data.items.some((item) => jobDot(item.status) === 'running')
+    if (data.kind === 'team') return data.items.some((item) => taskDot(item.status) === 'running')
+    if (data.kind === 'subagents') return data.items.some((item) => subagentDot(item) === 'running')
+    return false
+  }
+
   handleInput(data: string): void {
+    if (matchesKey(data, 'ctrl+;')) {
+      this.toggleHints()
+      return
+    }
     if (matchesKey(data, 'escape')) {
       this.cancel()
       return
@@ -209,22 +247,29 @@ export class BackgroundModal implements Component, Focusable {
 
   render(width: number): readonly string[] {
     const inner = Math.max(1, width - 2)
+    const now = this.options.now?.() ?? Date.now()
     const body: string[] = []
-    body.push(this.tabBar(inner))
-    body.push('')
     body.push(this.options.theme.muted(fit(this.input.render(inner).join(' '), inner)))
     body.push('')
 
     if (this.tab === 'workspace') {
-      body.push(...this.renderWorkspace(inner))
+      body.push(...this.renderWorkspace(inner, now))
     } else {
       const state = this.states.get(this.tab)
       const hints = this.hintLines(inner)
-      body.push(...this.stateLines(state, inner, hints.length))
-      body.push('')
-      for (const line of hints) body.push(this.options.theme.muted(line))
+      body.push(...this.stateLines(state, inner, hintBlockRows(hints), now))
+      if (hints.length > 0) {
+        body.push('')
+        for (const line of hints) body.push(this.options.theme.muted(line))
+      }
     }
-    return modalRows(this.options.i18n.t('modal.bg.title'), body, width, this.options.theme)
+    return modalRows(
+      this.options.i18n.t('modal.bg.title'),
+      body,
+      width,
+      this.options.theme,
+      this.tabBar(),
+    )
   }
 
   // ---- workspace tab -------------------------------------------------------
@@ -350,7 +395,7 @@ export class BackgroundModal implements Component, Focusable {
     this.workspaceCursorId = workspaceTreeNodeId(workspaceKey(row.workspace))
   }
 
-  private renderWorkspace(inner: number): string[] {
+  private renderWorkspace(inner: number, now: number): string[] {
     const i18n = this.options.i18n
     const theme = this.options.theme
     const state = this.states.get('workspace')
@@ -367,14 +412,16 @@ export class BackgroundModal implements Component, Focusable {
     }
 
     const hints = this.workspaceHintLines(inner)
-    const lines = this.workspaceListLines(inner, hints.length)
-    lines.push('')
-    for (const line of hints) lines.push(theme.muted(line))
+    const lines = this.workspaceListLines(inner, hintBlockRows(hints), now)
+    if (hints.length > 0) {
+      lines.push('')
+      for (const line of hints) lines.push(theme.muted(line))
+    }
     return lines
   }
 
   /** The flat tree rows, windowed around the cursor, plus a pager when cut. */
-  private workspaceListLines(inner: number, hintRows: number): string[] {
+  private workspaceListLines(inner: number, hintRows: number, now: number): string[] {
     const theme = this.options.theme
     const rows = this.workspaceRows
     if (rows.length === 0) {
@@ -393,7 +440,7 @@ export class BackgroundModal implements Component, Focusable {
     for (let cursor = start; cursor < end; cursor += 1) {
       const row = rows[cursor]
       if (row === undefined) continue
-      lines.push(this.workspaceRowLine(row, cursor === index, inner))
+      lines.push(this.workspaceRowLine(row, cursor === index, inner, now))
     }
     if (windowed) {
       lines.push(theme.muted(`  (${index + 1}/${rows.length})`))
@@ -401,7 +448,12 @@ export class BackgroundModal implements Component, Focusable {
     return lines
   }
 
-  private workspaceRowLine(row: WorkspaceTreeRow, selected: boolean, inner: number): string {
+  private workspaceRowLine(
+    row: WorkspaceTreeRow,
+    selected: boolean,
+    inner: number,
+    now: number,
+  ): string {
     const theme = this.options.theme
     const i18n = this.options.i18n
     const indent = '  '.repeat(row.depth)
@@ -415,11 +467,11 @@ export class BackgroundModal implements Component, Focusable {
       : i18n.t('modal.bg.tree.session'))
     const text = row.kind === 'workspace'
       ? this.workspaceText(row.workspace)
-      : this.sessionText(row.session)
+      : this.sessionText(row.session, now)
     const state = row.kind === 'workspace'
       ? this.workspaceStatus(row.workspace)
       : this.options.status?.get(row.session.id)
-    const dot = statusDot(state, theme)
+    const dot = statusDot(state, theme, now)
     if (selected) {
       return truncateToWidth(
         `${theme.selected(prefix)}${dot} ${theme.selected(label)}  ${theme.selected(text)}`,
@@ -456,11 +508,10 @@ export class BackgroundModal implements Component, Focusable {
     return sanitizeLine(`${prefix}${row.title}  ·  ${row.sessionCount}  ·  ${path}`)
   }
 
-  private sessionText(row: WorkspaceSessionRow): string {
+  private sessionText(row: WorkspaceSessionRow, now: number): string {
     const i18n = this.options.i18n
     const star = row.pinned ? '★ ' : '  '
     const title = row.title ?? i18n.t('modal.bg.workspace.untitled')
-    const now = this.options.now?.() ?? Date.now()
     const time = formatRelativeTime(row.createdAt, now, i18n)
     const tags = [
       row.current ? i18n.t('modal.bg.session.current') : '',
@@ -471,6 +522,7 @@ export class BackgroundModal implements Component, Focusable {
   }
 
   private workspaceHintLines(inner: number): string[] {
+    if (!this.hintsVisible) return []
     const key = this.board?.managed === false
       ? 'modal.bg.workspace.degradedHint'
       : 'modal.bg.workspace.hint'
@@ -482,8 +534,8 @@ export class BackgroundModal implements Component, Focusable {
       .flatMap((line) => wrap(line, inner))
     const maxRows = this.rowBudget()
     if (!Number.isFinite(maxRows)) return hints.slice(0, 3)
-    // Leave room for one list row and one pager row before spending on hints.
-    const allowed = Math.max(0, maxRows - MODAL_FIXED_ROWS - 2)
+    // Reserve one list row and one pager row after the hint block's blank.
+    const allowed = Math.max(0, maxRows - MODAL_FIXED_ROWS - 3)
     return capLines(hints, Math.min(3, allowed), inner)
   }
 
@@ -621,6 +673,13 @@ export class BackgroundModal implements Component, Focusable {
     this.options.onCancel()
   }
 
+  /** `Ctrl+;`: hide every hint block and give its rows back to the list. */
+  private toggleHints(): void {
+    this.hintsVisible = !this.hintsVisible
+    this.options.onHintsVisibleChange?.(this.hintsVisible)
+    this.options.onChange?.()
+  }
+
   /** Rebuild the formatted rows of the active tab and notify the dock. */
   private syncRows(): void {
     const state = this.states.get(this.tab)
@@ -673,17 +732,21 @@ export class BackgroundModal implements Component, Focusable {
     this.request(this.tab)
   }
 
-  private tabBar(inner: number): string {
+  private tabBar(): string {
     const theme = this.options.theme
     const i18n = this.options.i18n
-    const line = BACKGROUND_TABS.map((tab) => {
+    return BACKGROUND_TABS.map((tab) => {
       const label = ` ${i18n.t(`modal.bg.tab.${tab}`)} `
       return tab === this.tab ? theme.selected(label) : theme.muted(label)
     }).join(' ')
-    return fit(line, inner)
   }
 
-  private stateLines(state: TabState | undefined, inner: number, hintRows: number): string[] {
+  private stateLines(
+    state: TabState | undefined,
+    inner: number,
+    hintRows: number,
+    now: number,
+  ): string[] {
     const theme = this.options.theme
     const i18n = this.options.i18n
     if (state === undefined || state.phase === 'loading') {
@@ -717,10 +780,14 @@ export class BackgroundModal implements Component, Focusable {
       const row = this.filtered[index]
       if (row === undefined) continue
       const cursor = index === this.selected
-      const line = fit(`${cursor ? '❯ ' : '  '}${row.text}`, inner)
-      if (cursor) lines.push(theme.selected(line))
-      else if (row.muted === true) lines.push(theme.muted(line))
-      else lines.push(line)
+      const pointer = cursor ? theme.selected('❯ ') : '  '
+      const dot = statusDot(row.dot, theme, now)
+      const text = cursor
+        ? theme.selected(row.text)
+        : row.muted === true
+          ? theme.muted(row.text)
+          : row.text
+      lines.push(fit(`${pointer}${dot} ${text}`, inner))
     }
     if (start > 0 || end < this.filtered.length) {
       lines.push(theme.muted(`  (${this.selected + 1}/${this.filtered.length})`))
@@ -733,10 +800,11 @@ export class BackgroundModal implements Component, Focusable {
    * one list row always survives the half-screen budget.
    */
   private hintLines(inner: number): string[] {
+    if (!this.hintsVisible) return []
     const maxRows = this.rowBudget()
-    // Hints give way to one list row and one pager row before they are cut.
+    // Hints give way to one list row and one pager row after their blank.
     const allowed = Number.isFinite(maxRows)
-      ? Math.max(0, maxRows - MODAL_FIXED_ROWS - 2)
+      ? Math.max(0, maxRows - MODAL_FIXED_ROWS - 3)
       : 2
     if (allowed <= 0) return []
     const text = this.options.i18n.t('modal.bg.hint')
@@ -747,15 +815,33 @@ export class BackgroundModal implements Component, Focusable {
   private formatRows(data: BackgroundData): Row[] {
     switch (data.kind) {
       case 'jobs':
-        return data.items.map((item) => ({ id: item.id, text: this.jobText(item) }))
+        return data.items.map((item) => {
+          const dot = jobDot(item.status)
+          return {
+            id: item.id,
+            text: this.jobText(item),
+            ...(dot === undefined ? {} : { dot }),
+          }
+        })
       case 'team':
-        return data.items.map((item) => ({ id: item.id, text: this.taskText(item) }))
+        return data.items.map((item) => {
+          const dot = taskDot(item.status)
+          return {
+            id: item.id,
+            text: this.taskText(item),
+            ...(dot === undefined ? {} : { dot }),
+          }
+        })
       case 'subagents':
-        return data.items.map((item) => ({
-          id: item.id,
-          text: this.subagentText(item),
-          ...(item.kind === 'diagnostic' ? { muted: true } : {}),
-        }))
+        return data.items.map((item) => {
+          const dot = subagentDot(item)
+          return {
+            id: item.id,
+            text: this.subagentText(item),
+            ...(item.kind === 'diagnostic' ? { muted: true } : {}),
+            ...(dot === undefined ? {} : { dot }),
+          }
+        })
       case 'workspace':
       case 'unavailable':
         return []
@@ -852,6 +938,51 @@ function wrap(value: string, width: number): string[] {
   }
   if (current !== '') lines.push(current)
   return lines
+}
+
+/** Rows the optional hint block spends: its blank separator plus the hints. */
+function hintBlockRows(hints: readonly string[]): number {
+  return hints.length === 0 ? 0 : hints.length + 1
+}
+
+/** Job lifecycle to the shared dot state; unknown values keep the empty column. */
+function jobDot(status: string): StatusDotState | undefined {
+  switch (status) {
+    case 'completed':
+      return 'completed'
+    case 'running':
+    case 'stopping':
+      return 'running'
+    case 'failed':
+    case 'killed':
+      return 'failed'
+    default:
+      return undefined
+  }
+}
+
+/** Team task state to the shared dot state; deleted and unknown stay blank. */
+function taskDot(status: string): StatusDotState | undefined {
+  switch (status) {
+    case 'completed':
+      return 'completed'
+    case 'pending':
+      return 'pending'
+    case 'in_progress':
+      return 'running'
+    case 'failed':
+    case 'cancelled':
+      return 'failed'
+    default:
+      return undefined
+  }
+}
+
+/** Running wins over a stale last-turn result; diagnostics never animate. */
+function subagentDot(item: SubagentSummary): StatusDotState | undefined {
+  if (item.kind === 'diagnostic') return undefined
+  if (item.activity === 'running') return 'running'
+  return item.outcome
 }
 
 /** Keep at most `max` lines, marking a cut with a trailing ellipsis. */

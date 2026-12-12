@@ -73,6 +73,7 @@ interface Harness {
   signals: Array<AbortSignal | undefined>
   actions: ActionLog
   notices: string[]
+  hints: boolean[]
   cancels: number
   renders: number
 }
@@ -85,6 +86,8 @@ function harness(options: {
   maxRows?: () => number
   maxVisible?: number
   status?: SessionStatusSource
+  now?: () => number
+  hintsVisible?: boolean
 } = {}): Harness {
   const calls: BackgroundTab[] = []
   const signals: Array<AbortSignal | undefined> = []
@@ -96,6 +99,7 @@ function harness(options: {
     signals,
     actions,
     notices,
+    hints: [],
     cancels: 0,
     renders: 0,
   }
@@ -106,7 +110,8 @@ function harness(options: {
     i18n,
     theme,
     home: '/home/me',
-    now: () => 3000,
+    now: options.now ?? (() => 3000),
+    ...(options.hintsVisible === undefined ? {} : { hintsVisible: options.hintsVisible }),
     ...(options.maxRows === undefined ? {} : { maxRows: options.maxRows }),
     ...(options.maxVisible === undefined ? {} : { maxVisible: options.maxVisible }),
     ...(options.status === undefined ? {} : { status: options.status }),
@@ -116,6 +121,7 @@ function harness(options: {
       return options.load === undefined ? data[tab] : options.load(tab, signal)
     },
     onChange: () => { state.renders += 1 },
+    onHintsVisibleChange: (visible) => { state.hints.push(visible) },
     notify: (key) => { notices.push(key) },
     actions: {
       renameWorkspace: (row) => { log(`renameWorkspace:${row.title}`) },
@@ -287,27 +293,27 @@ test('Tab and Shift+Tab cycle the tabs and reload each one', async () => {
 
   h.modal.handleInput('\t')
   await tick()
-  assert.deepEqual(h.calls, ['workspace', 'jobs', 'team'])
-  assert.match(screen(h.modal), /T1\s+·\s+in progress\s+·\s+Fix the flaky test/u)
-
-  h.modal.handleInput('\t')
-  await tick()
-  assert.deepEqual(h.calls, ['workspace', 'jobs', 'team', 'subagents'])
+  assert.deepEqual(h.calls, ['workspace', 'jobs', 'subagents'])
   assert.match(screen(h.modal), /reviewer\/checker\s+·\s+continuable\s+·\s+running/u)
 
   h.modal.handleInput('\t')
   await tick()
-  assert.deepEqual(h.calls, ['workspace', 'jobs', 'team', 'subagents', 'workspace'])
+  assert.deepEqual(h.calls, ['workspace', 'jobs', 'subagents', 'team'])
+  assert.match(screen(h.modal), /T1\s+·\s+in progress\s+·\s+Fix the flaky test/u)
+
+  h.modal.handleInput('\t')
+  await tick()
+  assert.deepEqual(h.calls, ['workspace', 'jobs', 'subagents', 'team', 'workspace'])
 
   h.modal.handleInput('\u001b[Z')
   await tick()
   assert.deepEqual(h.calls, [
     'workspace',
     'jobs',
+    'subagents',
     'team',
-    'subagents',
     'workspace',
-    'subagents',
+    'team',
   ])
 })
 
@@ -943,4 +949,134 @@ test('filtering is case-insensitive and reports no matches', async () => {
 
   h.modal.handleInput('zzz')
   assert.match(screen(h.modal), /No matches\./u)
+})
+
+test('all four tabs put one status dot before the row text', async () => {
+  let now = 3000
+  const h = harness({
+    now: () => now,
+    data: {
+      subagents: {
+        kind: 'subagents',
+        items: [
+          { kind: 'child', id: 'done', path: 'done', mode: 'continuable', activity: 'inactive', outcome: 'completed' },
+          { kind: 'child', id: 'bad', path: 'bad', mode: 'continuable', activity: 'inactive', outcome: 'failed' },
+          { kind: 'child', id: 'run', path: 'run', mode: 'continuable', activity: 'running' },
+          { kind: 'diagnostic', id: 'diag', reason: 'corrupt' },
+        ],
+      },
+    },
+  })
+  await tick()
+
+  const lineWith = (needle: string): string => {
+    const line = h.modal.render(120).find((candidate) =>
+      stripTerminalSequences(candidate).includes(needle))
+    assert.ok(line !== undefined, `missing row: ${needle}`)
+    return line
+  }
+
+  h.modal.handleInput('\t') // jobs
+  await tick()
+  assert.ok(lineWith('bash-1').includes(theme.warning('●')), 'running job is yellow')
+  assert.ok(lineWith('bash-2').includes(theme.error('●')), 'failed job is red')
+
+  h.modal.handleInput('\t') // subagents
+  await tick()
+  assert.ok(lineWith('done').includes(theme.success('●')), 'completed subagent is green')
+  assert.ok(lineWith('bad').includes(theme.error('●')), 'failed subagent is red')
+  assert.ok(lineWith('run').includes(theme.warning('●')), 'running subagent is yellow')
+  assert.doesNotMatch(stripTerminalSequences(lineWith('diag')), /●/u, 'a diagnostic stays blank')
+
+  now = 3500
+  h.modal.handleInput('\t') // team
+  await tick()
+  const runningTask = lineWith('T1')
+  const pendingTask = lineWith('T2')
+  assert.doesNotMatch(stripTerminalSequences(runningTask), /●/u, 'in-progress blinks off at 3500 ms')
+  assert.ok(pendingTask.includes(theme.warning('●')), 'pending stays static yellow')
+
+  now = 3000
+  assert.ok(lineWith('T1').includes(theme.warning('●')), 'in-progress blinks on at 3000 ms')
+})
+
+test('needsAnimationTick follows the active tab and stops on close', async () => {
+  const running = new SessionStatusStore()
+  running.set('s1', 'running')
+  const workspace = harness({ status: running })
+  await tick()
+  assert.equal(workspace.modal.needsAnimationTick, true)
+  running.set('s1', 'completed')
+  assert.equal(workspace.modal.needsAnimationTick, false)
+  workspace.modal.handleInput('\u001b')
+  assert.equal(workspace.modal.needsAnimationTick, false)
+
+  const jobs = harness({ tab: 'jobs' })
+  await tick()
+  assert.equal(jobs.modal.needsAnimationTick, true, 'a running job animates')
+
+  const pendingOnly = harness({
+    tab: 'team',
+    data: { team: { kind: 'team', items: [{ id: 'T2', status: 'pending', subject: 'Later' }] } },
+  })
+  await tick()
+  assert.equal(pendingOnly.modal.needsAnimationTick, false, 'pending is static')
+})
+
+test('the four tabs sit on the title row in the new order and leave the body alone', async () => {
+  const h = harness()
+  await tick()
+  for (const width of [80, 120]) {
+    const lines = h.modal.render(width)
+    const title = stripTerminalSequences(lines[1] ?? '')
+    assert.match(title, /^ Background\s+workspace\s+jobs\s+subagents\s+team\s*$/u)
+    assert.ok(title.indexOf('Background') < title.indexOf('workspace'))
+    assert.ok(title.indexOf('workspace') < title.indexOf('jobs'))
+    assert.ok(title.indexOf('jobs') < title.indexOf('subagents'))
+    assert.ok(title.indexOf('subagents') < title.indexOf('team'))
+    assert.match(lines[1] ?? '', /\u001b\[1m/u, 'the selected tab keeps bold')
+    assert.doesNotMatch(stripTerminalSequences(lines[3] ?? ''), /workspace\s+jobs/u, 'no second tab row')
+    for (const line of lines) {
+      assert.ok(visibleWidth(stripTerminalSequences(line)) <= width, `width ${width}`)
+    }
+  }
+})
+
+test('Ctrl+; hides the hint block, gives its rows back and keeps search backspace', async () => {
+  const h = harness()
+  await tick()
+  const visible = h.modal.render(120)
+  assert.match(screen(h.modal), /↑\/↓ move/u)
+  assert.match(screen(h.modal), /Alt\+N add workspace/u)
+
+  h.modal.handleInput('\x1b[59;5u')
+  assert.deepEqual(h.hints, [false])
+  const hidden = h.modal.render(120)
+  assert.doesNotMatch(screen(h.modal), /↑\/↓ move/u)
+  assert.ok(hidden.length < visible.length, 'the hint block returns rows to the list')
+
+  h.modal.handleInput('\x1b[27;5;59~')
+  assert.deepEqual(h.hints, [false, true])
+  assert.match(screen(h.modal), /↑\/↓ move/u)
+
+  h.modal.handleInput('zzz')
+  h.modal.handleInput('\x1b[59;5u')
+  h.modal.handleInput('\u007f')
+  const search = stripTerminalSequences(h.modal.render(120)[3] ?? '')
+  assert.match(search, /zz/u)
+  assert.doesNotMatch(search, /zzz/u, 'Ctrl+; never swallows the following Backspace')
+})
+
+test('a hidden hint block still fits every width and respects the initial flag', async () => {
+  const h = harness({ hintsVisible: false, maxRows: () => 10, maxVisible: 3 })
+  await tick()
+  assert.deepEqual(h.hints, [])
+  for (const width of [80, 120]) {
+    const lines = h.modal.render(width)
+    assert.ok(lines.length <= 10, `modal fits ${width}`)
+    assert.doesNotMatch(screen(h.modal, width), /↑\/↓ move/u)
+    for (const line of lines) {
+      assert.ok(visibleWidth(stripTerminalSequences(line)) <= width)
+    }
+  }
 })
