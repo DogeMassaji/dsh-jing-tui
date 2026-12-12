@@ -27,6 +27,9 @@ export type BackgroundTab = 'workspace' | 'jobs' | 'subagents' | 'team'
 
 export const BACKGROUND_TABS: readonly BackgroundTab[] = ['workspace', 'jobs', 'subagents', 'team']
 
+/** Cap concurrent cold observations so a large subagent tree cannot burst disk reads. */
+const SUBAGENT_READ_CONCURRENCY = 4
+
 /** One background job row. */
 export interface JobSummary {
   id: string
@@ -172,10 +175,12 @@ export function summarizeSubagents(
  * Read the durable last-turn outcome for inactive children.
  *
  * `listDescendants()` only reports whether a child Session is resident; the
- * green / red dot needs `subagentTiming.lastTurnCompleted`. A running child is
- * blinking yellow regardless of its last turn, so it is skipped. Every read is
- * best-effort: a corrupt or unreadable child keeps the empty status column
- * instead of failing the whole tab.
+ * green / red dot needs the `subagentTiming` projection, which requires an
+ * observation with `projectionMode: 'all'`. A running child is blinking yellow
+ * regardless of its last turn, so it is skipped. Reads are bounded and
+ * best-effort: an expected not-found / corrupt child keeps the empty status
+ * column, while an abort or an unexpected error is rethrown so it is not
+ * silently mistaken for "no result".
  */
 async function readSubagentOutcomes(
   rows: readonly SubagentDescendantLike[],
@@ -183,23 +188,42 @@ async function readSubagentOutcomes(
   signal?: AbortSignal,
 ): Promise<ReadonlyMap<string, 'completed' | 'failed'>> {
   const outcomes = new Map<string, 'completed' | 'failed'>()
-  if (query === undefined || typeof query.inspectSession !== 'function') return outcomes
-  const inspect = query.inspectSession.bind(query)
+  if (query === undefined || typeof query.observeSession !== 'function') return outcomes
+  const observe = query.observeSession.bind(query)
   const children = rows.filter(
     (row) => row.kind === 'child' && row.activity !== 'running',
   )
-  await Promise.all(children.map(async (row) => {
-    try {
-      const completed = await inspect(row.id as SessionId, (session) => {
-        const projections = (session as {
-          projections?: { values?: { subagentTiming?: { lastTurnCompleted?: boolean } } }
-        }).projections
-        return projections?.values?.subagentTiming?.lastTurnCompleted
-      }, signal)
-      if (completed !== undefined) outcomes.set(row.id, completed ? 'completed' : 'failed')
-    } catch {
-      // An unreadable child stays unmarked; the diagnostic row explains itself.
-    }
-  }))
+  for (let start = 0; start < children.length; start += SUBAGENT_READ_CONCURRENCY) {
+    await Promise.all(children.slice(start, start + SUBAGENT_READ_CONCURRENCY).map(async (row) => {
+      try {
+        const observation = await observe(row.id as SessionId, {
+          projectionMode: 'all',
+          ...(signal === undefined ? {} : { signal }),
+        })
+        try {
+          const timing = (observation.projections?.values as
+            | Readonly<Record<string, unknown>>
+            | undefined)?.subagentTiming as
+            | { lastTurnCompleted?: boolean }
+            | undefined
+          if (timing?.lastTurnCompleted !== undefined) {
+            outcomes.set(row.id, timing.lastTurnCompleted ? 'completed' : 'failed')
+          }
+        } finally {
+          observation[Symbol.dispose]()
+        }
+      } catch (error: unknown) {
+        if (signal?.aborted === true || !isObservationFailure(error)) throw error
+        // An unreadable child stays unmarked; the diagnostic row explains itself.
+      }
+    }))
+  }
   return outcomes
+}
+
+/** Expected per-session observation failures keep the row blank instead of failing the tab. */
+function isObservationFailure(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null || !('code' in error)) return false
+  const code = (error as { code?: unknown }).code
+  return typeof code === 'string' && code.startsWith('SESSION_QUERY_')
 }

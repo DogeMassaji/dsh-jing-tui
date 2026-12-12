@@ -288,29 +288,33 @@ test('subagents walk the catalog from the live session id', async () => {
   )
 })
 
-test('inactive subagents read their last closed turn for the dot', async () => {
+test('inactive subagents read the timing projection and dispose every lease', async () => {
   const rows: SubagentDescendantLike[] = [
     { kind: 'child', id: 'c1', path: 'reviewer', mode: 'one-shot', activity: 'inactive' },
     { kind: 'child', id: 'c2', path: 'builder', mode: 'one-shot', activity: 'inactive' },
     { kind: 'child', id: 'c3', path: 'runner', mode: 'continuable', activity: 'running' },
+    { kind: 'child', id: 'c5', path: 'cold', mode: 'one-shot', activity: 'inactive' },
     { kind: 'diagnostic', id: 'c4', reason: 'corrupt' },
   ]
-  const calls: string[] = []
-  const failing = new Set(['c2'])
+  const calls: Array<{ id: string; projectionMode?: string }> = []
+  const disposed: string[] = []
   const sessionQuery = {
-    inspectSession: async (
+    observeSession: async (
       id: string,
-      read: (session: unknown) => unknown,
+      options: { projectionMode?: string },
     ): Promise<unknown> => {
-      calls.push(id)
-      if (failing.has(id)) throw new Error('cold session unavailable')
-      return read({
+      calls.push({ id, ...(options.projectionMode === undefined ? {} : { projectionMode: options.projectionMode }) })
+      if (id === 'c5') {
+        throw Object.assign(new Error('cold session unavailable'), { code: 'SESSION_QUERY_SESSION_NOT_FOUND' })
+      }
+      return {
         projections: {
           values: {
             subagentTiming: { lastTurnCompleted: id === 'c1' },
           },
         },
-      })
+        [Symbol.dispose]: () => { disposed.push(id) },
+      }
     },
   } as unknown as SessionQueryEngine
 
@@ -324,22 +328,29 @@ test('inactive subagents read their last closed turn for the dot', async () => {
   if (data.kind !== 'subagents') return
   assert.deepEqual(data.items, [
     { kind: 'child', id: 'c1', path: 'reviewer', mode: 'one-shot', activity: 'inactive', outcome: 'completed' },
-    { kind: 'child', id: 'c2', path: 'builder', mode: 'one-shot', activity: 'inactive' },
+    { kind: 'child', id: 'c2', path: 'builder', mode: 'one-shot', activity: 'inactive', outcome: 'failed' },
     { kind: 'child', id: 'c3', path: 'runner', mode: 'continuable', activity: 'running' },
+    { kind: 'child', id: 'c5', path: 'cold', mode: 'one-shot', activity: 'inactive' },
     { kind: 'diagnostic', id: 'c4', reason: 'corrupt' },
   ])
-  assert.deepEqual(calls, ['c1', 'c2'], 'only inactive children are inspected')
+  assert.deepEqual(calls, [
+    { id: 'c1', projectionMode: 'all' },
+    { id: 'c2', projectionMode: 'all' },
+    { id: 'c5', projectionMode: 'all' },
+  ], 'only inactive children are observed, with projections on')
+  assert.deepEqual(disposed, ['c1', 'c2'], 'every successful observation lease is disposed')
 })
 
-test('a missing or non-object timing projection keeps the subagent unmarked', async () => {
+test('a missing timing projection keeps the subagent unmarked', async () => {
   const rows: SubagentDescendantLike[] = [
     { kind: 'child', id: 'c1', mode: 'one-shot', activity: 'inactive' },
   ]
+  const disposed: string[] = []
   const sessionQuery = {
-    inspectSession: async (
-      _id: string,
-      read: (session: unknown) => unknown,
-    ): Promise<unknown> => read({}),
+    observeSession: async (id: string): Promise<unknown> => ({
+      projections: { values: {} },
+      [Symbol.dispose]: () => { disposed.push(id) },
+    }),
   } as unknown as SessionQueryEngine
   const data = await loadBackgroundData({
     tab: 'subagents',
@@ -350,4 +361,43 @@ test('a missing or non-object timing projection keeps the subagent unmarked', as
   assert.equal(data.kind, 'subagents')
   if (data.kind !== 'subagents') return
   assert.equal(data.items[0]?.outcome, undefined)
+  assert.deepEqual(disposed, ['c1'])
+})
+
+test('an unexpected or aborted observation failure escapes instead of looking empty', async () => {
+  const rows: SubagentDescendantLike[] = [
+    { kind: 'child', id: 'c1', mode: 'one-shot', activity: 'inactive' },
+  ]
+  const unexpected = {
+    observeSession: async () => {
+      throw new TypeError('projection bug')
+    },
+  } as unknown as SessionQueryEngine
+  await assert.rejects(
+    loadBackgroundData({
+      tab: 'subagents',
+      subagents: { listDescendants: async () => rows },
+      sessionId: 's1',
+      query: unexpected,
+    }),
+    /projection bug/u,
+  )
+
+  const controller = new AbortController()
+  controller.abort()
+  const aborted = {
+    observeSession: async () => {
+      throw Object.assign(new Error('observation aborted'), { code: 'SESSION_QUERY_ABORTED' })
+    },
+  } as unknown as SessionQueryEngine
+  await assert.rejects(
+    loadBackgroundData({
+      tab: 'subagents',
+      subagents: { listDescendants: async () => rows },
+      sessionId: 's1',
+      query: aborted,
+      signal: controller.signal,
+    }),
+    /observation aborted/u,
+  )
 })
