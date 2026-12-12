@@ -20,6 +20,7 @@ import type {
   AgentPresetsLike,
   SubagentDescendantLike,
   WorkspaceEntityLike,
+  WorkspaceFilesLike,
   WorkspaceRegistryLike,
 } from '../src/dsh/services.js'
 import { DefaultsStore } from '../src/dsh/defaults.js'
@@ -3302,5 +3303,63 @@ test('/tree opens the session tree and Enter reveals a folded tool', async () =>
   assert.doesNotMatch(screen(), /Session tree/u)
   assert.match(screen(), /npm test/u)
   assert.match(screen(), /Hide steps \(1\)/u)
+  await app.quit(0)
+})
+
+test('typing @ opens the root file completion list', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  terminal.columns = 120
+  terminal.rows = 40
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const registry = new Registry()
+  const listedPaths: string[] = []
+  const workspaceFiles: WorkspaceFilesLike = {
+    search: async () => ({ matches: [], truncated: false, incomplete: false }),
+    list: async (scope, path) => {
+      // The host service rejects an empty path, so the root must be absolute.
+      assert.equal(path, scope.workspaceRoot)
+      listedPaths.push(path)
+      return {
+        path: '',
+        entries: [
+          { name: 'README.md', type: 'file' },
+          { name: 'src', type: 'directory' },
+        ],
+        truncated: false,
+      }
+    },
+  }
+  const runtime = new DshRuntime({
+    agents: registry,
+    sessionQuery: fakeQuery(),
+    workspaceFiles,
+    cwd: '/tmp/project',
+  })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+  })
+  const settle = async (): Promise<void> => {
+    for (let step = 0; step < 4; step += 1) await tick()
+  }
+  const screen = (): string => stripTerminalSequences(tui.getScreenLines().join('\n'))
+
+  await app.start()
+  await startLive(terminal, registry)
+
+  terminal.input('@')
+  // pi-tui debounces `@` by 20ms before asking the provider.
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  await settle()
+  tui.renderNow(true)
+  assert.deepEqual(listedPaths, ['/tmp/project'])
+  assert.match(screen(), /README\.md/u)
+  assert.match(screen(), /src\//u)
+
   await app.quit(0)
 })
