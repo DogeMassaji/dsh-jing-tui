@@ -204,7 +204,7 @@ process.stdout.write(yaml.dump(patch[0].insert[0].config.plugins, { schema: entr
 
 ### `@` 文件补全
 
-在 token 起始输入 `@`，继续输入作为查询；`↑/↓` 选择，`Tab` / `Enter` 接受，`Esc` 关闭。只插入相对路径，不读取文件内容；目录追加 `/` 后继续补全。默认遵守 ignore 且隐藏隐藏文件；`Alt+H` 切换为包含隐藏与 ignored 路径。目录列举本身不带 ignore 过滤，键入路径时按 ignore 搜索。数据来自本 bundle 挂载的 `workspaceFiles` 服务（`@deepseek-ai/dsh-api-workspace-files`）；混合 profile 已挂载官方 `workspace-files` 行时复用该行。服务晚于 App 构造就绪时，补全会在服务可用后自动恢复，不会整个会话保持降级。
+在 token 起始输入 `@`，继续输入作为查询；`↑/↓` 选择，`Tab` / `Enter` 接受，`Esc` 关闭。只插入相对路径，不读取文件内容；文件接受后自动补一个空格，目录追加 `/` 后继续补全。默认遵守 ignore 且隐藏隐藏文件；`Alt+H` 切换为包含隐藏与 ignored 路径。目录列举本身不带 ignore 过滤，键入路径时按 ignore 搜索。`@ ` 这类纯空白 token 按普通文本处理，不触发搜索。数据来自本 bundle 挂载的 `workspaceFiles` 服务（`@deepseek-ai/dsh-api-workspace-files`）；混合 profile 已挂载官方 `workspace-files` 行时复用该行。服务晚于 App 构造就绪时，补全会在服务可用后自动恢复，不会整个会话保持降级。
 
 ### 语法高亮
 

@@ -3361,5 +3361,12 @@ test('typing @ opens the root file completion list', async () => {
   assert.match(screen(), /README\.md/u)
   assert.match(screen(), /src\//u)
 
+  // `@ ` is ordinary prompt text, not a search: the list closes quietly.
+  terminal.input(' ')
+  await settle()
+  tui.renderNow(true)
+  assert.doesNotMatch(screen(), /Workspace file search failed|path is required/u)
+  assert.doesNotMatch(screen(), /README\.md/u)
+
   await app.quit(0)
 })

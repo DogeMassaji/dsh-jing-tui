@@ -31,6 +31,8 @@ class FakeFiles implements WorkspaceFilesLike {
     request: WorkspaceFileSearchRequest,
   ): Promise<WorkspaceFileSearchResult> {
     if (this.fail) throw new Error('rg failed')
+    // Match the host service: a blank query is a bad request.
+    if (request.query.trim() === '') throw new Error('query must not be blank')
     this.searches.push(request)
     const query = request.query.toLocaleLowerCase()
     const matches = [...this.directories.map((path) => ({ path, type: 'directory' as const })), ...this.files.map((path) => ({ path, type: 'file' as const }))]
@@ -136,8 +138,12 @@ test('ranks basename prefixes and applies file or directory completions', async 
   assert.deepEqual(result?.items.map((item) => item.value).slice(0, 2).sort(), ['docs/main.md', 'src/main.ts'])
 
   const file = completion.applyCompletion(['please @ma'], 0, 10, { value: 'src/main.ts', label: 'src/main.ts' }, '@ma')
-  assert.equal(file.lines[0], 'please @src/main.ts')
-  assert.equal(file.cursorCol, 'please @src/main.ts'.length)
+  assert.equal(file.lines[0], 'please @src/main.ts ')
+  assert.equal(file.cursorCol, 'please @src/main.ts '.length)
+
+  // A space already after the cursor is not doubled.
+  const spacedAfter = completion.applyCompletion(['@ma next'], 0, 3, { value: 'src/main.ts', label: 'src/main.ts' })
+  assert.equal(spacedAfter.lines[0], '@src/main.ts next')
 
   const directory = completion.applyCompletion(['@sr'], 0, 3, { value: 'src/', label: 'src/' }, '@sr')
   assert.equal(directory.lines[0], '@src/')
@@ -167,6 +173,18 @@ test('missing or failing services return null and diagnose once', async () => {
   const broken = provider(failing, errors)
   assert.equal(await broken.getSuggestions(['@x'], 0, 2, { signal: new AbortController().signal }), null)
   assert.equal(errors[0]?.key, 'completion.file.failed')
+})
+
+test('a whitespace-only @ token closes completion without a diagnostic', async () => {
+  const diagnostics: Array<{ level: string; key: string }> = []
+  const files = new FakeFiles(['README.md'])
+  const completion = provider(files, diagnostics)
+  const signal = new AbortController().signal
+
+  assert.equal(await completion.getSuggestions(['@ '], 0, 2, { signal }), null)
+  assert.equal(await completion.getSuggestions(['@   '], 0, 4, { signal }), null)
+  assert.deepEqual(diagnostics, [])
+  assert.deepEqual(files.searches, [], 'a blank query never reaches the search service')
 })
 
 test('picks up a workspace file service that arrives after construction', async () => {
@@ -225,11 +243,11 @@ test('inserts Chinese, space and emoji paths as visible text and continues after
   const files = new FakeFiles(['我的 文件.md', 'emoji-🚀.ts', 'src/main.ts'], ['src'])
   const completion = provider(files)
   const spaced = completion.applyCompletion(['@我的 文'], 0, 5, { value: '我的 文件.md', label: '我的 文件.md' })
-  assert.equal(spaced.lines[0], '@"我的 文件.md"')
-  assert.equal(spaced.cursorCol, '@"我的 文件.md"'.length)
+  assert.equal(spaced.lines[0], '@"我的 文件.md" ')
+  assert.equal(spaced.cursorCol, '@"我的 文件.md" '.length)
 
   const emoji = completion.applyCompletion(['@emoji'], 0, 6, { value: 'emoji-🚀.ts', label: 'emoji-🚀.ts' })
-  assert.equal(emoji.lines[0], '@emoji-🚀.ts')
+  assert.equal(emoji.lines[0], '@emoji-🚀.ts ')
 
   const spacedDirectory = completion.applyCompletion(['@my'], 0, 3, { value: 'my dir/', label: 'my dir/' })
   assert.equal(spacedDirectory.lines[0], '@"my dir/')

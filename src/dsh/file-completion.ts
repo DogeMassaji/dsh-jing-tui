@@ -115,11 +115,14 @@ export class FileCompletionProvider {
     const token = findFileToken(line, cursorCol)
     const directory = item.value.endsWith('/')
     // Spaces require pi-tui's quoted form. A directory leaves the quote open so
-    // typing can continue inside the same token; a file closes it.
+    // typing can continue inside the same token; a file closes it and gets a
+    // trailing space so prose can follow immediately.
     const needsQuotes = token?.quoted === true || /\s/u.test(item.value) || item.value.includes('"')
+    const needsSpace = !directory && !/\s/u.test(line[cursorCol] ?? '')
+    const suffix = needsSpace ? ' ' : ''
     const insertion = needsQuotes
-      ? `@"${item.value}${directory ? '' : '"'}`
-      : `@${item.value}`
+      ? `@"${item.value}${directory ? '' : '"'}${suffix}`
+      : `@${item.value}${suffix}`
     if (token === undefined) {
       const next = [...lines]
       next[cursorLine] = `${line.slice(0, cursorCol)}${insertion}${line.slice(cursorCol)}`
@@ -136,6 +139,10 @@ export class FileCompletionProvider {
 
   private async complete(query: string, signal: AbortSignal): Promise<FileCompletionResult | null> {
     if (signal.aborted) return null
+    // `@ ` is a legal prompt token, not a file query. Treat a whitespace-only
+    // query as "no completion" instead of sending it to the search service,
+    // which rejects a blank query.
+    if (query !== '' && query.trim() === '') return null
     const source = this.options.files
     const files = typeof source === 'function' ? source() : source
     if (files === undefined) {
@@ -177,8 +184,10 @@ export class FileCompletionProvider {
     if (query === '' || query.endsWith('/')) {
       const dir = query.endsWith('/') ? query.slice(0, -1) : ''
       // The service rejects an empty list path; the workspace root itself is
-      // the valid path for the top level.
+      // the valid path for the top level. A composition without a root cannot
+      // list anything, so it degrades to no completion instead of an error.
       const servicePath = dir === '' ? this.options.scope.workspaceRoot : dir
+      if (servicePath === '') return null
       const listing = await files.list(this.options.scope, servicePath, signal)
       entries = listing.entries
         .filter((entry) => this.hidden || !entry.name.startsWith('.'))
