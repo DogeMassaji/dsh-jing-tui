@@ -13,6 +13,13 @@
     - id: dsh-jing-tui-workspace
       name: '@deepseek-ai/dsh-workspace'
       disabled: !!js "[...ctx.loader.entries()].some(entry => entry.options.id === 'workspace' && entry.options.name === '@deepseek-ai/dsh-workspace' && !entry.disabled)"
+    # Workspace file service: directory listing and workspace-wide search
+    # behind `@` completion. The web bundle mounts it for its browser clients;
+    # a TUI-only profile composites it here, while a mixed profile that already
+    # mounts the official row keeps that one.
+    - id: dsh-jing-tui-workspace-files
+      name: '@deepseek-ai/dsh-api-workspace-files'
+      disabled: !!js "[...ctx.loader.entries()].some(entry => entry.options.id === 'workspace-files' && entry.options.name === '@deepseek-ai/dsh-api-workspace-files' && !entry.disabled)"
     - id: preset-host
       name: './dist/presets/host.js'
       config:

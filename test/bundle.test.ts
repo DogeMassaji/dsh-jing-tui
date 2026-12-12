@@ -13,6 +13,10 @@ test('package exposes a DSH bundle and pi-tui runtime dependency', async () => {
   })
   assert.equal((manifest.engines as Record<string, string>).node, '>=22.19.0')
   assert.equal((manifest.dependencies as Record<string, string>)['@earendil-works/pi-tui'], '1.6.1')
+  assert.equal(
+    (manifest.dependencies as Record<string, string>)['@deepseek-ai/dsh-api-workspace-files'],
+    '0.2.2-rc.5',
+  )
 })
 
 const HOST_OWNED_ROWS = [
@@ -40,7 +44,7 @@ const HOST_OWNED_ROWS = [
   'tool-web',
 ]
 
-test('bundle patch inserts the preset host then the TUI row', async () => {
+test('bundle patch inserts workspace services, the preset host, then the TUI row', async () => {
   const patch = parse(await readFile(new URL('../cordis.patch.yml', import.meta.url), 'utf8')) as Array<Record<string, unknown>>
   assert.deepEqual(patch[0], {
     insert: [
@@ -49,6 +53,11 @@ test('bundle patch inserts the preset host then the TUI row', async () => {
         name: '@deepseek-ai/dsh-workspace',
         // The `!!js` tag is evaluated by the host loader; yaml yields the code.
         disabled: "[...ctx.loader.entries()].some(entry => entry.options.id === 'workspace' && entry.options.name === '@deepseek-ai/dsh-workspace' && !entry.disabled)",
+      },
+      {
+        id: 'dsh-jing-tui-workspace-files',
+        name: '@deepseek-ai/dsh-api-workspace-files',
+        disabled: "[...ctx.loader.entries()].some(entry => entry.options.id === 'workspace-files' && entry.options.name === '@deepseek-ai/dsh-api-workspace-files' && !entry.disabled)",
       },
       { id: 'preset-host', name: './dist/presets/host.js', config: { default: 'standard' } },
       { id: 'dsh-jing-tui', name: 'dsh-jing-tui' },

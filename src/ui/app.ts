@@ -217,7 +217,10 @@ export class App {
     })
 
     this.fileCompletion = new FileCompletionProvider({
-      ...(options.runtime.workspaceFiles === undefined ? {} : { files: options.runtime.workspaceFiles }),
+      // Read through the runtime on every lookup: the service may finish its
+      // async init after construction, and a snapshot would disable `@` for
+      // the rest of the session.
+      files: () => options.runtime.workspaceFiles,
       scope: { sessionId: '', workspaceRoot: this.currentCwd },
       i18n: this.i18n,
       now: this.clock,

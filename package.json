@@ -28,6 +28,7 @@
     "prune": "tsx scripts/prune-empty-sessions.ts"
   },
   "dependencies": {
+    "@deepseek-ai/dsh-api-workspace-files": "0.2.2-rc.5",
     "@deepseek-ai/dsh-attachment": "0.2.2-rc.5",
     "@deepseek-ai/dsh-workspace": "0.2.2-rc.5",
     "@earendil-works/pi-tui": "1.6.1",

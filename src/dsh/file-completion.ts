@@ -25,8 +25,16 @@ export interface FileCompletionResult {
   prefix: string
 }
 
+/**
+ * A concrete file service, or a thunk that re-reads it per call.
+ *
+ * The DSH service can finish its own async init after the App is constructed,
+ * so the TUI passes the live runtime getter instead of a startup snapshot.
+ */
+export type WorkspaceFilesSource = WorkspaceFilesLike | (() => WorkspaceFilesLike | undefined)
+
 export interface FileCompletionOptions {
-  files?: WorkspaceFilesLike
+  files?: WorkspaceFilesSource
   scope: WorkspaceFileScope
   i18n: I18n
   maxResults?: number
@@ -128,7 +136,8 @@ export class FileCompletionProvider {
 
   private async complete(query: string, signal: AbortSignal): Promise<FileCompletionResult | null> {
     if (signal.aborted) return null
-    const files = this.options.files
+    const source = this.options.files
+    const files = typeof source === 'function' ? source() : source
     if (files === undefined) {
       this.diagnose('warn', 'completion.file.unavailable')
       return null

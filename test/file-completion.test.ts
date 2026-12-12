@@ -146,6 +146,26 @@ test('missing or failing services return null and diagnose once', async () => {
   assert.equal(errors[0]?.key, 'completion.file.failed')
 })
 
+test('picks up a workspace file service that arrives after construction', async () => {
+  const diagnostics: Array<{ level: string; key: string }> = []
+  let files: WorkspaceFilesLike | undefined
+  const completion = new FileCompletionProvider({
+    files: () => files,
+    scope: { sessionId: 's', workspaceRoot: '/w' },
+    i18n,
+    onDiagnostic: (level, key) => diagnostics.push({ level, key }),
+  })
+  const signal = new AbortController().signal
+
+  assert.equal(await completion.getSuggestions(['@app'], 0, 4, { signal }), null)
+  assert.deepEqual(diagnostics, [{ level: 'warn', key: 'completion.file.unavailable' }])
+
+  // The DSH service finishes its async init after the App was constructed.
+  files = new FakeFiles(['app.ts'])
+  const result = await completion.getSuggestions(['@app'], 0, 4, { signal })
+  assert.deepEqual(result?.items.map((item) => item.value), ['app.ts'])
+})
+
 test('returns the first batch quickly in a 200-file / 20-level repository', async () => {
   const files: string[] = []
   for (let index = 0; index < 200; index += 1) {

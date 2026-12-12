@@ -77,7 +77,7 @@ TUI 不写死 provider / model。模型路由由 profile 决定；例如：
 
 把 provider / model 换成你的 DSH 环境里可用的路由。凭据沿用 `$DSH_HOME/.credentials.yaml` 或环境变量，TUI 不另建登录。
 
-TUI 软探测以下可选服务，缺失时对应能力降级为空态或诊断，不影响主对话：`workspaceFiles`（`@` 补全）、`sessionTitle`（`/rename`）、`llm`（`/model`）。
+TUI 软探测以下可选服务，缺失时对应能力降级为空态或诊断，不影响主对话：`workspaceFiles`（`@` 补全，由本 bundle 的 patch 挂载 `@deepseek-ai/dsh-api-workspace-files`）、`sessionTitle`（`/rename`）、`llm`（`/model`）。
 
 ## 启动
 
@@ -202,7 +202,7 @@ process.stdout.write(yaml.dump(patch[0].insert[0].config.plugins, { schema: entr
 
 ### `@` 文件补全
 
-在 token 起始输入 `@`，继续输入作为查询；`↑/↓` 选择，`Tab` / `Enter` 接受，`Esc` 关闭。只插入相对路径，不读取文件内容；目录追加 `/` 后继续补全。默认遵守 ignore 且隐藏隐藏文件；`Alt+H` 切换为包含隐藏与 ignored 路径。目录列举本身不带 ignore 过滤，键入路径时按 ignore 搜索。
+在 token 起始输入 `@`，继续输入作为查询；`↑/↓` 选择，`Tab` / `Enter` 接受，`Esc` 关闭。只插入相对路径，不读取文件内容；目录追加 `/` 后继续补全。默认遵守 ignore 且隐藏隐藏文件；`Alt+H` 切换为包含隐藏与 ignored 路径。目录列举本身不带 ignore 过滤，键入路径时按 ignore 搜索。数据来自本 bundle 挂载的 `workspaceFiles` 服务（`@deepseek-ai/dsh-api-workspace-files`）；混合 profile 已挂载官方 `workspace-files` 行时复用该行。服务晚于 App 构造就绪时，补全会在服务可用后自动恢复，不会整个会话保持降级。
 
 ### 语法高亮
 
