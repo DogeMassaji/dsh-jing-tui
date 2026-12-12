@@ -207,7 +207,11 @@ async function readSubagentOutcomes(
   )
   for (let start = 0; start < children.length; start += SUBAGENT_READ_CONCURRENCY) {
     await Promise.all(children.slice(start, start + SUBAGENT_READ_CONCURRENCY).map(async (row) => {
-      const cached = cache?.get(row.id)
+      // Only a terminal one-shot child is safe to cache: a continuable child
+      // can run and settle between two refreshes without ever being observed
+      // as running, so its last-turn result must be re-read.
+      const cacheable = row.mode === 'one-shot'
+      const cached = cacheable ? cache?.get(row.id) : undefined
       if (cached === 'none') return
       if (cached !== undefined) {
         outcomes.set(row.id, cached)
@@ -225,11 +229,11 @@ async function readSubagentOutcomes(
             | { lastTurnCompleted?: boolean }
             | undefined
           if (timing?.lastTurnCompleted === undefined) {
-            cache?.set(row.id, 'none')
+            if (cacheable) cache?.set(row.id, 'none')
           } else {
             const outcome = timing.lastTurnCompleted ? 'completed' : 'failed'
             outcomes.set(row.id, outcome)
-            cache?.set(row.id, outcome)
+            if (cacheable) cache?.set(row.id, outcome)
           }
         } finally {
           observation[Symbol.dispose]()

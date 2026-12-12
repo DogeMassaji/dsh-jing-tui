@@ -490,3 +490,55 @@ test('a child with no closed turn caches the empty result instead of re-reading'
   assert.equal(second.items[0]?.outcome, undefined)
   assert.equal(observations, 1, 'the empty result is cached until the child runs')
 })
+
+test('a continuable child is re-read because a new turn can settle unobserved', async () => {
+  const cache = new Map<string, 'completed' | 'failed' | 'none'>()
+  let lastTurnCompleted: boolean | undefined
+  let observations = 0
+  const sessionQuery = {
+    observeSession: async (): Promise<unknown> => {
+      observations += 1
+      return {
+        projections: {
+          values: {
+            subagentTiming: lastTurnCompleted === undefined
+              ? {}
+              : { lastTurnCompleted },
+          },
+        },
+        [Symbol.dispose]: () => {},
+      }
+    },
+  } as unknown as SessionQueryEngine
+  const load = () => loadBackgroundData({
+    tab: 'subagents',
+    subagents: {
+      listDescendants: async () => [
+        { kind: 'child', id: 'c1', mode: 'continuable', activity: 'inactive' },
+      ],
+    },
+    sessionId: 's1',
+    query: sessionQuery,
+    subagentOutcomeCache: cache,
+  })
+
+  const never = await load()
+  assert.equal(never.kind, 'subagents')
+  if (never.kind !== 'subagents') return
+  assert.equal(never.items[0]?.outcome, undefined)
+
+  lastTurnCompleted = true
+  const completed = await load()
+  assert.equal(completed.kind, 'subagents')
+  if (completed.kind !== 'subagents') return
+  assert.equal(completed.items[0]?.outcome, 'completed')
+
+  lastTurnCompleted = false
+  const failed = await load()
+  assert.equal(failed.kind, 'subagents')
+  if (failed.kind !== 'subagents') return
+  assert.equal(failed.items[0]?.outcome, 'failed', 'the new turn is not hidden by a stale cache')
+
+  assert.equal(observations, 3, 'a continuable child is never cached')
+  assert.equal(cache.size, 0)
+})
