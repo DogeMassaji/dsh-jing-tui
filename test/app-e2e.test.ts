@@ -3432,3 +3432,50 @@ test('selecting a directory reopens completion inside it', async () => {
 
   await app.quit(0)
 })
+
+test('file completion shows long names beyond the default 32-column cap', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  terminal.columns = 120
+  terminal.rows = 40
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const registry = new Registry()
+  const longName = 'a-very-long-file-name-that-is-over-thirty-two-columns.ts'
+  const workspaceFiles: WorkspaceFilesLike = {
+    search: async () => ({ matches: [], truncated: false, incomplete: false }),
+    list: async () => ({
+      path: '',
+      entries: [{ name: longName, type: 'file' }],
+      truncated: false,
+    }),
+  }
+  const runtime = new DshRuntime({
+    agents: registry,
+    sessionQuery: fakeQuery(),
+    workspaceFiles,
+    cwd: '/tmp/project',
+  })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+  })
+  const settle = async (): Promise<void> => {
+    for (let step = 0; step < 4; step += 1) await tick()
+  }
+  const screen = (): string => stripTerminalSequences(tui.getScreenLines().join('\n'))
+
+  await app.start()
+  await startLive(terminal, registry)
+
+  terminal.input('@')
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  await settle()
+  tui.renderNow(true)
+  assert.match(screen(), new RegExp(longName.replaceAll('.', '\\.'), 'u'))
+
+  await app.quit(0)
+})

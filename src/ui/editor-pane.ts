@@ -6,6 +6,7 @@ import {
   type AutocompleteProvider,
   type EditorOptions,
   type EditorTheme,
+  type SelectListLayoutOptions,
   type TUI,
 } from '@earendil-works/pi-tui'
 import type { I18n } from '../i18n/index.js'
@@ -116,7 +117,10 @@ export class EditorPane {
       createAutocompleteList?: (
         prefix: string,
         items: readonly unknown[],
-      ) => { render: (width: number) => string[] }
+      ) => {
+        render: (width: number) => string[]
+        layout?: SelectListLayoutOptions
+      }
       tryTriggerAutocomplete?: (explicitTab?: boolean) => void
     }
     const createList = internals.createAutocompleteList
@@ -125,6 +129,12 @@ export class EditorPane {
         const list = createList.call(this.editor, prefix, items)
         const render = list.render.bind(list)
         list.render = (width: number) => render(width).map(swapAutocompletePointer)
+        // pi-tui's default SelectList layout caps the primary column at 32
+        // whenever the items carry a description. File names need the available
+        // editor width, so relax the cap for `@` completions only.
+        if (prefix.startsWith('@')) {
+          list.layout = { minPrimaryColumnWidth: 12, maxPrimaryColumnWidth: 1_000 }
+        }
         return list
       }
     }
