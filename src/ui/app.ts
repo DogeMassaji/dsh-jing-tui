@@ -175,7 +175,7 @@ export class App {
   private lastTitle: string | undefined
   private stepsView: StepsViewSetting = DEFAULT_SETTINGS.stepsView
   private sendWhileRunning: SendWhileRunning = DEFAULT_SETTINGS.sendWhileRunning
-  /** Process-local `Ctrl+;` state; reopened bg modals inherit it. */
+  /** Process-local `F1` state; reopened bg modals inherit it. */
   private bgHintsVisible = true
 
   constructor(options: AppOptions) {
@@ -997,7 +997,6 @@ export class App {
       this.syncEditor()
       this.tui.setFocus(top.component)
     }
-    this.syncSpinnerTimer()
     this.tui.requestRender(true)
   }
 
@@ -1159,13 +1158,7 @@ export class App {
 
   /** Start/stop the 80 ms repaint loop that advances spinners. */
   private syncSpinnerTimer(): void {
-    const modal = this.activeDockModal?.component as
-      | { needsAnimationTick?: boolean }
-      | undefined
-    const active =
-      this.transcriptView.needsAnimationTick
-      || this.workingLabel.needsAnimationTick
-      || modal?.needsAnimationTick === true
+    const active = this.transcriptView.needsAnimationTick || this.workingLabel.needsAnimationTick
     if (active && this.spinnerTimer === undefined) {
       this.spinnerTimer = setInterval(() => this.tui.requestRender(), SPINNER_FRAME_MS)
       this.spinnerTimer.unref?.()
@@ -1605,10 +1598,7 @@ export class App {
       },
       notify: (messageKey) => this.pushNotice('warn', messageKey),
       actions: this.backgroundActions(),
-      onChange: () => {
-        this.syncSpinnerTimer()
-        this.tui.requestRender()
-      },
+      onChange: () => this.tui.requestRender(),
       onCancel: () => {
         if (entry !== undefined) this.finishDockModal(entry)
       },

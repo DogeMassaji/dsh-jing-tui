@@ -152,7 +152,7 @@ test('workspace renders one collapsible tree and hides archived sessions by defa
   const raw = h.modal.render(120).join('\n')
   const text = screen(h.modal)
   assert.ok(raw.includes(theme.selected(' workspace ')), 'the initial tab is highlighted')
-  assert.doesNotMatch(text, /│/u, 'the two-pane separator is gone')
+  assert.doesNotMatch(text.split('\n').slice(2).join('\n'), /│/u, 'the two-pane separator is gone')
   assert.match(text, /▾\s+workspace\s+\[current\]\s+project/u)
   assert.match(text, /▸\s+workspace\s+other/u)
   assert.match(text, /❯\s+session\s+(?:\[current\]\s+)?★ Fix login page/u)
@@ -651,7 +651,7 @@ test('a degraded board renders a read-only tree without session rows', async () 
   })
   await tick()
   const text = screen(h.modal)
-  assert.doesNotMatch(text, /│/u)
+  assert.doesNotMatch(text.split('\n').slice(2).join('\n'), /│/u)
   assert.match(text, /Read-only/u)
   assert.match(text, /a\s+·\s+1/u)
   assert.doesNotMatch(text, /session\s+One/u, 'a degraded board has no session children')
@@ -667,7 +667,7 @@ test('narrow widths keep the single tree bounded', async () => {
   await tick()
   for (const width of [40, 80]) {
     const text = screen(h.modal, width)
-    assert.doesNotMatch(text, /│/u)
+    assert.doesNotMatch(text.split('\n').slice(2).join('\n'), /│/u, 'only the title separator uses a rule')
     assert.match(text, /Fix log/u)
     for (const line of h.modal.render(width)) {
       assert.ok(
@@ -953,10 +953,8 @@ test('filtering is case-insensitive and reports no matches', async () => {
   assert.match(screen(h.modal), /No matches\./u)
 })
 
-test('all four tabs put one status dot before the row text', async () => {
-  let now = 3000
+test('all four tabs put one static status dot before the row text', async () => {
   const h = harness({
-    now: () => now,
     data: {
       subagents: {
         kind: 'subagents',
@@ -990,39 +988,10 @@ test('all four tabs put one status dot before the row text', async () => {
   assert.ok(lineWith('run').includes(theme.warning('●')), 'running subagent is yellow')
   assert.doesNotMatch(stripTerminalSequences(lineWith('diag')), /●/u, 'a diagnostic stays blank')
 
-  now = 3500
   h.modal.handleInput('\t') // team
   await tick()
-  const runningTask = lineWith('T1')
-  const pendingTask = lineWith('T2')
-  assert.doesNotMatch(stripTerminalSequences(runningTask), /●/u, 'in-progress blinks off at 3500 ms')
-  assert.ok(pendingTask.includes(theme.warning('●')), 'pending stays static yellow')
-
-  now = 3000
-  assert.ok(lineWith('T1').includes(theme.warning('●')), 'in-progress blinks on at 3000 ms')
-})
-
-test('needsAnimationTick follows the active tab and stops on close', async () => {
-  const running = new SessionStatusStore()
-  running.set('s1', 'running')
-  const workspace = harness({ status: running })
-  await tick()
-  assert.equal(workspace.modal.needsAnimationTick, true)
-  running.set('s1', 'completed')
-  assert.equal(workspace.modal.needsAnimationTick, false)
-  workspace.modal.handleInput('\u001b')
-  assert.equal(workspace.modal.needsAnimationTick, false)
-
-  const jobs = harness({ tab: 'jobs' })
-  await tick()
-  assert.equal(jobs.modal.needsAnimationTick, true, 'a running job animates')
-
-  const pendingOnly = harness({
-    tab: 'team',
-    data: { team: { kind: 'team', items: [{ id: 'T2', status: 'pending', subject: 'Later' }] } },
-  })
-  await tick()
-  assert.equal(pendingOnly.modal.needsAnimationTick, false, 'pending is static')
+  assert.ok(lineWith('T1').includes(theme.warning('●')), 'in-progress is static yellow')
+  assert.ok(lineWith('T2').includes(theme.warning('●')), 'pending is static yellow')
 })
 
 test('the four tabs sit on the title row in the new order and leave the body alone', async () => {
@@ -1031,7 +1000,7 @@ test('the four tabs sit on the title row in the new order and leave the body alo
   for (const width of [80, 120]) {
     const lines = h.modal.render(width)
     const title = stripTerminalSequences(lines[1] ?? '')
-    assert.match(title, /^ Background\s+workspace\s+jobs\s+subagents\s+team\s*$/u)
+    assert.match(title, /^ Background │ workspace\s+jobs\s+subagents\s+team\s*$/u)
     assert.ok(title.indexOf('Background') < title.indexOf('workspace'))
     assert.ok(title.indexOf('workspace') < title.indexOf('jobs'))
     assert.ok(title.indexOf('jobs') < title.indexOf('subagents'))
@@ -1044,29 +1013,29 @@ test('the four tabs sit on the title row in the new order and leave the body alo
   }
 })
 
-test('Ctrl+; hides the hint block, gives its rows back and keeps search backspace', async () => {
+test('F1 hides the hint block, gives its rows back and keeps search backspace', async () => {
   const h = harness()
   await tick()
   const visible = h.modal.render(120)
   assert.match(screen(h.modal), /↑\/↓ move/u)
   assert.match(screen(h.modal), /Alt\+N add workspace/u)
 
-  h.modal.handleInput('\x1b[59;5u')
+  h.modal.handleInput('\x1bOP')
   assert.deepEqual(h.hints, [false])
   const hidden = h.modal.render(120)
   assert.doesNotMatch(screen(h.modal), /↑\/↓ move/u)
   assert.ok(hidden.length < visible.length, 'the hint block returns rows to the list')
 
-  h.modal.handleInput('\x1b[27;5;59~')
+  h.modal.handleInput('\x1bOP')
   assert.deepEqual(h.hints, [false, true])
   assert.match(screen(h.modal), /↑\/↓ move/u)
 
   h.modal.handleInput('zzz')
-  h.modal.handleInput('\x1b[59;5u')
+  h.modal.handleInput('\x1bOP')
   h.modal.handleInput('\u007f')
   const search = stripTerminalSequences(h.modal.render(120)[3] ?? '')
   assert.match(search, /zz/u)
-  assert.doesNotMatch(search, /zzz/u, 'Ctrl+; never swallows the following Backspace')
+  assert.doesNotMatch(search, /zzz/u, 'F1 never swallows the following Backspace')
 })
 
 test('a hidden hint block still fits every width and respects the initial flag', async () => {
@@ -1102,7 +1071,7 @@ test('hiding hints gives the list its rows back instead of only shrinking the mo
   const visibleRows = listRows()
   const visibleHeight = h.modal.render(120).length
 
-  h.modal.handleInput('\x1b[59;5u')
+  h.modal.handleInput('\x1bOP')
   const hiddenRows = listRows()
   const hiddenHeight = h.modal.render(120).length
   assert.ok(hiddenRows > visibleRows, `list grows: ${visibleRows} -> ${hiddenRows}`)
@@ -1128,13 +1097,18 @@ test('a running read-only tab re-reads until the dot settles and then stops', as
   })
   t.mock.timers.enable({ apis: ['setInterval'] })
   await tick()
-  assert.equal(h.modal.needsAnimationTick, true)
   assert.equal(loads, 1)
+  assert.ok(h.modal.render(120).some((line) => line.includes(theme.warning('●'))))
 
   t.mock.timers.tick(25)
   await tick()
   assert.equal(loads, 2, 'the running tab re-reads')
-  assert.equal(h.modal.needsAnimationTick, false, 'the completed snapshot settles the dot')
+  assert.ok(h.modal.render(120).some((line) => line.includes(theme.success('●'))))
+  assert.equal(
+    h.modal.render(120).some((line) => line.includes(theme.warning('●'))),
+    false,
+    'the completed snapshot settles the dot',
+  )
 
   t.mock.timers.tick(100)
   await tick()

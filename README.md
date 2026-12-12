@@ -108,6 +108,7 @@ fullscreen 期间宿主写入 stderr 的日志会改道到 `$DSH_HOME/logs/dsh-j
 | `Ctrl+C` | 模态打开时取消；运行中中断；空闲有文本时清空；空闲空文本时退出 |
 | `Ctrl+D` | 空闲空文本时退出（有文本时交给编辑器删除字符） |
 | `Esc` | 关闭模态 |
+| `F1` | `/bg` 内隐藏 / 显示底部提示 |
 | `←` / `→` | `/tree` 内收起 / 展开步骤；`↑` / `↓` 移动，`Enter` 跳转 |
 | `PgUp` / `PgDn` | 滚动 transcript |
 | `Alt+H` | `@` 补全时切换隐藏 / ignored 文件 |
@@ -116,7 +117,7 @@ fullscreen 期间宿主写入 stderr 的日志会改道到 `$DSH_HOME/logs/dsh-j
 
 如果当前 profile 没有挂载 attachment store，粘贴图片会回退到 pi 的临时路径方案：写入 `os.tmpdir()/jing-clipboard-*.png` 并插入路径，由模型调用 `read_image`。
 
-`/bg` 的 workspace 标签是一棵单列可折叠树：工作区是父行（`▸` / `▾`），会话缩进为子行；`←` / `→` 收起 / 展开（`→` 在已展开工作区上进入第一个会话，`←` 在会话行上回到父工作区），`↑` / `↓` 移动，`Enter` 只在会话行打开会话，`Ctrl+N` 在光标所在工作区（或会话所属工作区）新建会话，`Ctrl+R` 按行类型重命名工作区 / 会话（会话行只对当前会话生效），`Ctrl+D` 归档 / 取消归档会话，`Ctrl+P` 置顶 / 取消置顶，`Alt+N` 登记新工作区，`Alt+D` 移除工作区登记，`Alt+A` 显示 / 隐藏归档会话，`Tab` / `Shift+Tab` 仍切换 `workspace` / `jobs` / `subagents` / `team` 标签，标签栏与 `Background` 同处标题行右侧；`Ctrl+;` 隐藏 / 显示底部提示，隐藏后的行数还给列表，开关在本次进程内保持。检索同时匹配工作区标题 / 路径与会话标题 / id；打开标签时自动展开当前工作区并选中当前会话。当前工作区与会话在标题前用 `[current]` 标记（窄屏不会被长路径截掉）；未登记目录用 `(unregistered)`。
+`/bg` 的 workspace 标签是一棵单列可折叠树：工作区是父行（`▸` / `▾`），会话缩进为子行；`←` / `→` 收起 / 展开（`→` 在已展开工作区上进入第一个会话，`←` 在会话行上回到父工作区），`↑` / `↓` 移动，`Enter` 只在会话行打开会话，`Ctrl+N` 在光标所在工作区（或会话所属工作区）新建会话，`Ctrl+R` 按行类型重命名工作区 / 会话（会话行只对当前会话生效），`Ctrl+D` 归档 / 取消归档会话，`Ctrl+P` 置顶 / 取消置顶，`Alt+N` 登记新工作区，`Alt+D` 移除工作区登记，`Alt+A` 显示 / 隐藏归档会话，`Tab` / `Shift+Tab` 仍切换 `workspace` / `jobs` / `subagents` / `team` 标签，标签栏紧贴 `Background` 标题右侧并以竖线 `│` 分隔；`F1` 隐藏 / 显示底部提示，隐藏后的行数还给列表，开关在本次进程内保持。检索同时匹配工作区标题 / 路径与会话标题 / id；打开标签时自动展开当前工作区并选中当前会话。当前工作区与会话在标题前用 `[current]` 标记（窄屏不会被长路径截掉）；未登记目录用 `(unregistered)`。
 
 ### 命令
 
@@ -128,7 +129,7 @@ fullscreen 期间宿主写入 stderr 的日志会改道到 `$DSH_HOME/logs/dsh-j
 
 `/resume` 列出**本次 jing-tui 进程启动后成功切换过**的会话，跨工作区，按最近访问倒序，当前会话置顶并标 `[current]`；检索匹配标题与工作区路径。访问历史只保存在内存里，重启后清空，不会列出本次启动从未进入过的会话。
 
-`/bg` 四标签的每一行前置状态点（`/resume` 的会话行沿用同一套绿 / 黄 / 红，黄点不闪）：绿色 = 最后一次 turn 正常 `completed`；静态黄 = 排队 / 未开始（如 Team `pending`）；闪烁黄 = 正在工作（session / job running、Team `in_progress`、subagent running）；红色 = 被取消 / 打断 / 报错等非正常结束（含 `blocked`、`max-tokens`）；空列 = 从未运行、没有结果或不在本进程内的冷会话。`/bg` 的 workspace 点取子会话的最坏状态（红 > 黄 > 绿）。会话状态由进程内 `agent/status` 与 `session/event` 实时推送；jobs / subagents / team 在存在运行中行时每秒重读当前标签，结束后停表。其它 DSH 进程里的会话不会显示实时状态。
+`/bg` 四标签的每一行前置静态状态点（`/resume` 的会话行沿用同一套绿 / 黄 / 红）：绿色 = 最后一次 turn 正常 `completed`；黄色 = 正在工作（session / job running、Team `in_progress`、subagent running）或排队 / 未开始（如 Team `pending`）；红色 = 被取消 / 打断 / 报错等非正常结束（含 `blocked`、`max-tokens`）；空列 = 从未运行、没有结果或不在本进程内的冷会话。所有黄点都不闪烁。`/bg` 的 workspace 点取子会话的最坏状态（红 > 黄 > 绿）。会话状态由进程内 `agent/status` 与 `session/event` 实时推送；jobs / subagents / team 在存在运行中行时每秒重读当前标签，结束后停表。其它 DSH 进程里的会话不会显示实时状态。
 
 `/tree` 打开当前会话树：默认只显示用户输入与模型输出，`→` 展开该轮的思考 / 工具 / notice，`←` 收起；`Enter` 跳到 transcript，目标被步骤组、工具正文或思考正文折叠时会先展开。树是打开时的快照，不做实时刷新，也不显示 fork/分支。
 

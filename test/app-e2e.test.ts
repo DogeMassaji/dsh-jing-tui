@@ -2081,7 +2081,7 @@ test('/bg lists workspaces, jobs, team tasks and subagents and reloads each tab'
   await settle()
   tui.renderNow(true)
   assert.match(screen(), /Background/u)
-  assert.match(screen(), /workspace\s+jobs\s+subagents\s+team/u)
+  assert.match(screen(), /Background │ workspace\s+jobs\s+subagents\s+team/u)
   assert.match(screen(), /project\s+·\s+2/u)
   assert.match(screen(), /other\s+·\s+1/u)
   assertFits(tui, 120)
@@ -3480,7 +3480,7 @@ test('file completion shows long names beyond the default 32-column cap', async 
   await app.quit(0)
 })
 
-test('/jobs running dots drive the shared repaint timer and stop on close', async (t) => {
+test('/jobs static running dots do not start the bg repaint timer', async (t) => {
   resetFixtureSeq()
   const terminal = new FakeTerminal()
   terminal.columns = 120
@@ -3520,18 +3520,18 @@ test('/jobs running dots drive the shared repaint timer and stop on close', asyn
     renders += 1
   }
   t.mock.timers.tick(80)
-  assert.ok(renders > 0, 'a running job requests a frame')
+  assert.equal(renders, 0, 'a static running dot requests no animation frame')
 
   terminal.input('\u001b')
   await settle()
   const closed = renders
   t.mock.timers.tick(240)
-  assert.equal(renders, closed, 'closing the modal stops the bg animation timer')
+  assert.equal(renders, closed, 'closing the modal leaves no repaint timer behind')
 
   await app.quit(0)
 })
 
-test('Ctrl+; hides bg hints and the App keeps that choice across reopen', async () => {
+test('F1 hides bg hints and the App keeps that choice across reopen', async () => {
   resetFixtureSeq()
   const terminal = new FakeTerminal()
   terminal.columns = 80
@@ -3566,7 +3566,7 @@ test('Ctrl+; hides bg hints and the App keeps that choice across reopen', async 
   tui.renderNow(true)
   assert.match(screen(), /Read-only/u)
 
-  // A plain semicolon is search text, not the enhanced Ctrl+; sequence.
+  // A plain semicolon is search text and must not toggle the hints.
   terminal.input(';')
   await settle()
   tui.renderNow(true)
@@ -3574,7 +3574,7 @@ test('Ctrl+; hides bg hints and the App keeps that choice across reopen', async 
   assert.match(screen(), /Read-only/u, 'ordinary ; does not toggle the hints')
   terminal.input('\u007f')
 
-  terminal.input('\u001b[59;5u')
+  terminal.input('\u001bOP')
   await settle()
   tui.renderNow(true)
   assert.doesNotMatch(screen(), /Read-only/u)
@@ -3587,16 +3587,16 @@ test('Ctrl+; hides bg hints and the App keeps that choice across reopen', async 
   tui.renderNow(true)
   assert.doesNotMatch(screen(), /Read-only/u, 'the hidden state survives a reopen')
 
-  terminal.input('\u001b[59;5u')
+  terminal.input('\u001bOP')
   await settle()
   tui.renderNow(true)
   assert.match(screen(), /Read-only/u)
 
-  // With no modal open, Ctrl+; is inert: the editor still reads "ab", not "a;b".
+  // With no modal open, F1 is inert: the editor still reads "ab", not "a;b".
   terminal.input('\u001b')
   await settle()
   terminal.input('a')
-  terminal.input('\u001b[59;5u')
+  terminal.input('\u001bOP')
   terminal.input('b')
   await settle()
   tui.renderNow(true)

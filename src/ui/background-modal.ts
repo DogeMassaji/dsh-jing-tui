@@ -95,7 +95,7 @@ export interface BackgroundModalOptions {
   now?: () => number
   /** Whether the hint block starts visible; the App keeps this across reopen. */
   hintsVisible?: boolean
-  /** Called when `Ctrl+;` flips the hint block. */
+  /** Called when `F1` flips the hint block. */
   onHintsVisibleChange?: (visible: boolean) => void
   /** Re-read a running read-only tab at this cadence; 0 disables the refresh. */
   refreshIntervalMs?: number
@@ -184,11 +184,11 @@ export class BackgroundModal implements Component, Focusable {
   }
 
   /**
-   * True while the active tab contains a working (blinking) dot. The App owns
-   * the repaint timer and reads this after every read, status event and tab
-   * switch, so the timer stops as soon as the last running row settles.
+   * Whether the active tab still contains a working row. The refresh timer
+   * uses this to stop reading a read-only tab once nothing is running; dots
+   * themselves are static and do not need a repaint timer.
    */
-  get needsAnimationTick(): boolean {
+  private hasRunning(): boolean {
     if (this.closed) return false
     const state = this.states.get(this.tab)
     const data = state?.phase === 'ready' ? state.data : undefined
@@ -210,7 +210,7 @@ export class BackgroundModal implements Component, Focusable {
   }
 
   handleInput(data: string): void {
-    if (matchesKey(data, 'ctrl+;')) {
+    if (matchesKey(data, 'f1')) {
       this.toggleHints()
       return
     }
@@ -265,7 +265,7 @@ export class BackgroundModal implements Component, Focusable {
     } else {
       const state = this.states.get(this.tab)
       const hints = this.hintLines(inner)
-      body.push(...this.stateLines(state, inner, hintBlockRows(hints), now))
+      body.push(...this.stateLines(state, inner, hintBlockRows(hints)))
       if (hints.length > 0) {
         body.push('')
         for (const line of hints) body.push(this.options.theme.muted(line))
@@ -480,7 +480,7 @@ export class BackgroundModal implements Component, Focusable {
     const state = row.kind === 'workspace'
       ? this.workspaceStatus(row.workspace)
       : this.options.status?.get(row.session.id)
-    const dot = statusDot(state, theme, now)
+    const dot = statusDot(state, theme)
     if (selected) {
       return truncateToWidth(
         `${theme.selected(prefix)}${dot} ${theme.selected(label)}  ${theme.selected(text)}`,
@@ -688,7 +688,7 @@ export class BackgroundModal implements Component, Focusable {
     this.options.onCancel()
   }
 
-  /** `Ctrl+;`: hide every hint block and give its rows back to the list. */
+  /** `F1`: hide every hint block and give its rows back to the list. */
   private toggleHints(): void {
     this.hintsVisible = !this.hintsVisible
     this.options.onHintsVisibleChange?.(this.hintsVisible)
@@ -761,7 +761,6 @@ export class BackgroundModal implements Component, Focusable {
     state: TabState | undefined,
     inner: number,
     hintRows: number,
-    now: number,
   ): string[] {
     const theme = this.options.theme
     const i18n = this.options.i18n
@@ -798,7 +797,7 @@ export class BackgroundModal implements Component, Focusable {
       if (row === undefined) continue
       const cursor = index === this.selected
       const pointer = cursor ? theme.selected('❯ ') : '  '
-      const dot = statusDot(row.dot, theme, now)
+      const dot = statusDot(row.dot, theme)
       const text = cursor
         ? theme.selected(row.text)
         : row.muted === true
@@ -839,14 +838,14 @@ export class BackgroundModal implements Component, Focusable {
     const shouldRefresh = !this.closed
       && this.tab !== 'workspace'
       && this.refreshIntervalMs > 0
-      && this.needsAnimationTick
+      && this.hasRunning()
     if (!shouldRefresh) {
       this.stopRefreshTimer()
       return
     }
     if (this.refreshTimer !== undefined) return
     const timer = setInterval(() => {
-      if (this.closed || this.tab === 'workspace' || !this.needsAnimationTick) {
+      if (this.closed || this.tab === 'workspace' || !this.hasRunning()) {
         this.stopRefreshTimer()
         return
       }

@@ -33,9 +33,10 @@ export const MODAL_CHROME_ROWS = 3
  * transcript, a bold title, a blank separator and the body. No box, no
  * background — the rule is the only border the modal draws.
  *
- * `aside` is optional right-aligned title content (the background tabs). It is
- * clipped before it can push the title off the row; when even the two-column
- * gap does not fit, the aside is dropped and the title keeps the full width.
+ * `aside` is optional content placed directly beside the title (the background
+ * tabs), separated by a vertical rule. It is clipped before it can push the
+ * title off the row; when the separator and a couple of columns do not fit,
+ * the aside is dropped and the title keeps its space.
  */
 export function modalRows(
   title: string,
@@ -58,19 +59,17 @@ export function modalRows(
   ]
 }
 
-/** Left title plus right-aligned aside, clipped to `width` visible columns. */
+/** Title, a vertical separator and the aside, clipped to `width` columns. */
 function titleRow(title: string, aside: string | undefined, width: number, theme: Theme): string {
   const titleText = theme.bold(fit(title, width))
   if (aside === undefined || aside === '') return titleText
-  const titleWidth = visibleWidth(titleText)
-  const gap = 2
-  const room = width - titleWidth - gap
+  const separator = ` ${theme.border('│')}`
+  const room = width - visibleWidth(titleText) - visibleWidth(separator)
   // Keep a couple of readable aside columns; below that the tabs only add noise.
   if (room < 2) return titleText
   const clipped = truncateToWidth(aside, room, '…')
-  const asideWidth = visibleWidth(clipped)
-  if (asideWidth === 0) return titleText
-  return `${titleText}${' '.repeat(Math.max(gap, width - titleWidth - asideWidth))}${clipped}`
+  if (visibleWidth(clipped) === 0) return titleText
+  return `${titleText}${separator}${clipped}`
 }
 
 /** Keep at most `max` lines, marking a cut with a trailing ellipsis row. */
