@@ -368,6 +368,7 @@ test('every optional capability follows the live source object', () => {
   let tokenMeter: RuntimeServices['tokenMeter']
   let agentDefaultModel: RuntimeServices['agentDefaultModel']
   let workspaceFiles: RuntimeServices['workspaceFiles']
+  let jobs: RuntimeServices['jobs']
   let agentPresets: RuntimeServices['agentPresets']
   const runtime = new DshRuntime({
     get agents() {
@@ -388,6 +389,9 @@ test('every optional capability follows the live source object', () => {
     get workspaceFiles() {
       return workspaceFiles
     },
+    get jobs() {
+      return jobs
+    },
     get agentPresets() {
       return agentPresets
     },
@@ -399,6 +403,7 @@ test('every optional capability follows the live source object', () => {
   assert.equal(runtime.tokenMeter, undefined)
   assert.equal(runtime.agentDefaultModel, undefined)
   assert.equal(runtime.workspaceFiles, undefined)
+  assert.equal(runtime.jobs, undefined)
   assert.equal(runtime.agentPresets, undefined)
 
   commands = {} as NonNullable<RuntimeServices['commands']>
@@ -406,6 +411,7 @@ test('every optional capability follows the live source object', () => {
   tokenMeter = {} as NonNullable<RuntimeServices['tokenMeter']>
   agentDefaultModel = {} as NonNullable<RuntimeServices['agentDefaultModel']>
   workspaceFiles = {} as NonNullable<RuntimeServices['workspaceFiles']>
+  jobs = {} as NonNullable<RuntimeServices['jobs']>
   agentPresets = {} as NonNullable<RuntimeServices['agentPresets']>
 
   assert.equal(runtime.commands, commands)
@@ -413,6 +419,7 @@ test('every optional capability follows the live source object', () => {
   assert.equal(runtime.tokenMeter, tokenMeter)
   assert.equal(runtime.agentDefaultModel, agentDefaultModel)
   assert.equal(runtime.workspaceFiles, workspaceFiles)
+  assert.equal(runtime.jobs, jobs)
   assert.equal(runtime.agentPresets, agentPresets)
 })
 

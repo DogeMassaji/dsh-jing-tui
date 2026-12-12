@@ -4,11 +4,13 @@ import type { SessionHeader } from '@deepseek-ai/dsh-session'
 import type { SessionRecord } from '@deepseek-ai/dsh-session-query'
 import {
   loadBackgroundData,
+  summarizeJobs,
   summarizeSubagents,
   summarizeTasks,
 } from '../src/dsh/background.js'
 import type {
   AgentTeamsLike,
+  JobsLike,
   SessionProjectionCacheLike,
   SubagentsLike,
   WorkspaceEntityLike,
@@ -89,7 +91,21 @@ function registry(
   }
 }
 
-test('tasks keep id, status and subject', () => {
+test('jobs keep id, kind, label, status and optional notes', () => {
+  assert.deepEqual(
+    summarizeJobs([
+      { id: 'bash-1', label: 'npm test', status: 'running', progress: '3/10' },
+      { id: 'bash-2', label: 'build', status: 'failed', detail: 'exit code: 1' },
+    ]),
+    [
+      { id: 'bash-1', label: 'npm test', status: 'running', progress: '3/10' },
+      { id: 'bash-2', label: 'build', status: 'failed', detail: 'exit code: 1' },
+    ],
+  )
+  assert.deepEqual(summarizeJobs([]), [])
+})
+
+test('team tasks keep id, status and subject', () => {
   assert.deepEqual(
     summarizeTasks([
       { id: 'T1', status: 'in_progress', subject: 'Fix the flaky test' },
@@ -161,7 +177,47 @@ test('workspace data joins the registry and marks the live session', async () =>
   assert.equal(data.board.sessions.get('id:w1')?.[1]?.current, true)
 })
 
-test('tasks read the Team board for a live agent only', async () => {
+test('jobs read the session roster and fenced caller', async () => {
+  const calls: Array<string | undefined> = []
+  const jobs: JobsLike = {
+    list: (caller) => {
+      calls.push(caller)
+      return [
+        { id: 'bash-1', label: 'npm test', status: 'running' },
+        { id: 'bash-2', label: 'build', status: 'completed' },
+      ]
+    },
+  }
+  assert.deepEqual(await loadBackgroundData({ tab: 'jobs' }), {
+    kind: 'unavailable',
+    reason: 'service',
+  })
+  assert.deepEqual(await loadBackgroundData({ tab: 'jobs', jobs }), {
+    kind: 'unavailable',
+    reason: 'noSession',
+  })
+
+  assert.deepEqual(await loadBackgroundData({ tab: 'jobs', jobs, sessionId: 's1' }), {
+    kind: 'jobs',
+    items: [
+      { id: 'bash-1', label: 'npm test', status: 'running' },
+      { id: 'bash-2', label: 'build', status: 'completed' },
+    ],
+  })
+  assert.deepEqual(calls, ['s1'])
+
+  const broken: JobsLike = {
+    list: () => {
+      throw new Error('jobs offline')
+    },
+  }
+  await assert.rejects(
+    loadBackgroundData({ tab: 'jobs', jobs: broken, sessionId: 's1' }),
+    /jobs offline/u,
+  )
+})
+
+test('team reads the Team board for a live agent only', async () => {
   const calls: unknown[] = []
   const agentTeams: AgentTeamsLike = {
     listTasks: (caller) => {
@@ -169,18 +225,18 @@ test('tasks read the Team board for a live agent only', async () => {
       return [{ id: 'T1', status: 'pending', subject: 'Do it' }]
     },
   }
-  assert.deepEqual(await loadBackgroundData({ tab: 'tasks' }), {
+  assert.deepEqual(await loadBackgroundData({ tab: 'team' }), {
     kind: 'unavailable',
     reason: 'service',
   })
-  assert.deepEqual(await loadBackgroundData({ tab: 'tasks', agentTeams }), {
+  assert.deepEqual(await loadBackgroundData({ tab: 'team', agentTeams }), {
     kind: 'unavailable',
     reason: 'noSession',
   })
 
   const live = agent()
-  assert.deepEqual(await loadBackgroundData({ tab: 'tasks', agentTeams, agent: live }), {
-    kind: 'tasks',
+  assert.deepEqual(await loadBackgroundData({ tab: 'team', agentTeams, agent: live }), {
+    kind: 'team',
     items: [{ id: 'T1', status: 'pending', subject: 'Do it' }],
   })
   assert.deepEqual(calls, [live])
@@ -191,7 +247,7 @@ test('tasks read the Team board for a live agent only', async () => {
     },
   }
   await assert.rejects(
-    loadBackgroundData({ tab: 'tasks', agentTeams: broken, agent: live }),
+    loadBackgroundData({ tab: 'team', agentTeams: broken, agent: live }),
     /team offline/u,
   )
 })

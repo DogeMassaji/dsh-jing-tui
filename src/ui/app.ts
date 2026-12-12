@@ -1541,10 +1541,10 @@ export class App {
   }
 
   /**
-   * `/bg`, `/tasks`, `/subagents`: one read-only modal, opened on the requested
-   * tab. Each tab is loaded by the modal when it is opened or first shown, and
-   * the live agent/session is captured at open time; a session switch closes
-   * every dock modal, so a stale view never outlives its session.
+   * `/bg`, `/jobs`, `/team`, `/subagents`: one read-only modal, opened on the
+   * requested tab. Each tab is loaded by the modal when it is opened or first
+   * shown, and the live agent/session is captured at open time; a session
+   * switch closes every dock modal, so a stale view never outlives its session.
    */
   private showBackground(tab: BackgroundTab): void {
     const runtime = this.options.runtime
@@ -1571,6 +1571,7 @@ export class App {
           ...(runtime.sessionProjectionCache === undefined
             ? {}
             : { cache: runtime.sessionProjectionCache }),
+          ...(runtime.jobs === undefined ? {} : { jobs: runtime.jobs }),
           ...(runtime.agentTeams === undefined ? {} : { agentTeams: runtime.agentTeams }),
           ...(runtime.subagents === undefined ? {} : { subagents: runtime.subagents }),
           ...(adapter === undefined

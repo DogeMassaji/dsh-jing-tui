@@ -11,6 +11,7 @@ import type {
   AgentPresetsLike,
   AgentTeamsLike,
   AttachmentsLike,
+  JobsLike,
   LlmLike,
   PermissionPresetsLike,
   SessionProjectionCacheLike,
@@ -67,6 +68,8 @@ export interface RuntimeServices {
   llm?: LlmLike
   /** Durable attachment read capability; absent when the profile mounts no store. */
   attachments?: AttachmentsLike
+  /** Background job roster (`ctx.jobs`); present in the base composition. */
+  jobs?: JobsLike
   /** Preset capability from the bundle's `preset-host` row. */
   agentPresets?: AgentPresetsLike
   /** Permission-preset service from the host layer; absent when uncomposed. */
@@ -222,6 +225,10 @@ export class DshRuntime {
 
   get attachments(): AttachmentsLike | undefined {
     return this.services.attachments
+  }
+
+  get jobs(): JobsLike | undefined {
+    return this.services.jobs
   }
 
   get agentPresets(): AgentPresetsLike | undefined {

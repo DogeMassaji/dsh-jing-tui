@@ -191,6 +191,31 @@ export interface TeamTaskLike {
 }
 
 /**
+ * One background job row; only the fields the jobs tab renders.
+ *
+ * `status` is the job lifecycle (`running` / `stopping` / `completed` /
+ * `killed` / `failed`); `progress` and `detail` are optional producer notes.
+ */
+export interface JobLike {
+  readonly id: string
+  readonly label: string
+  readonly status: string
+  readonly progress?: string
+  readonly detail?: string
+}
+
+/**
+ * Background job roster (`ctx.jobs`).
+ *
+ * `list(caller)` returns the caller session's jobs plus unowned ones, which
+ * is exactly the set the jobs tab shows. Declared structurally because the
+ * concrete registry belongs to the host composition.
+ */
+export interface JobsLike {
+  list(caller?: string): readonly JobLike[]
+}
+
+/**
  * Agent Teams task board (`ctx.agentTeams`), read-only for this TUI.
  *
  * The concrete package belongs to a host composition, so only the fields the

@@ -1997,7 +1997,7 @@ function fakeCache(titles: Readonly<Record<string, string>>) {
   }
 }
 
-test('/bg lists workspaces, tasks and subagents and reloads each tab', async () => {
+test('/bg lists workspaces, jobs, team tasks and subagents and reloads each tab', async () => {
   resetFixtureSeq()
   const terminal = new FakeTerminal()
   terminal.columns = 120
@@ -2014,6 +2014,7 @@ test('/bg lists workspaces, tasks and subagents and reloads each tab', async () 
   let listings = 0
   const listingSignals: Array<AbortSignal | undefined> = []
   const rosterSignals: Array<AbortSignal | undefined> = []
+  const jobCalls: string[] = []
   const teamCalls: string[] = []
   const rosterCalls: string[] = []
   const roster: SubagentDescendantLike[] = [
@@ -2031,6 +2032,15 @@ test('/bg lists workspaces, tasks and subagents and reloads each tab', async () 
       },
     } as unknown as SessionQueryEngine,
     sessionProjectionCache: fakeCache({ s1: 'Fix login', s3: 'Other work' }),
+    jobs: {
+      list: (caller?: string) => {
+        jobCalls.push(caller ?? '(all)')
+        return [
+          { id: 'bash-1', label: 'npm test', status: 'running', progress: '3/10' },
+          { id: 'bash-2', label: 'build', status: 'completed' },
+        ]
+      },
+    },
     agentTeams: {
       listTasks: (caller: Agent) => {
         teamCalls.push(caller.id)
@@ -2070,14 +2080,23 @@ test('/bg lists workspaces, tasks and subagents and reloads each tab', async () 
   await settle()
   tui.renderNow(true)
   assert.match(screen(), /Background/u)
-  assert.match(screen(), /workspace\s+tasks\s+subagents/u)
+  assert.match(screen(), /workspace\s+jobs\s+team\s+subagents/u)
   assert.match(screen(), /project\s+·\s+2/u)
   assert.match(screen(), /other\s+·\s+1/u)
   assertFits(tui, 120)
   assertModalHeight(tui, 40)
   assert.equal(listings, 1)
 
-  // Tab → tasks: the Team board is read for the live agent.
+  // Tab → jobs: this session's background jobs, not the Team board.
+  terminal.input('\t')
+  await settle()
+  tui.renderNow(true)
+  assert.match(screen(), /bash-1\s+·\s+running\s+·\s+npm test/u)
+  assert.match(screen(), /bash-2\s+·\s+completed\s+·\s+build/u)
+  assert.deepEqual(jobCalls, ['session-test'])
+  assertFits(tui, 120)
+
+  // Tab → team: the Team board is read for the live agent.
   terminal.input('\t')
   await settle()
   tui.renderNow(true)
@@ -2124,16 +2143,23 @@ test('/bg lists workspaces, tasks and subagents and reloads each tab', async () 
   await app.quit(0)
 })
 
-test('/tasks and /subagents query the live session and show their empty states', async () => {
+test('/jobs, /team and /subagents query the live session and show their empty states', async () => {
   resetFixtureSeq()
   const terminal = new FakeTerminal()
   const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
   const registry = new Registry()
+  const jobCalls: string[] = []
   const teamCalls: string[] = []
   const rosterCalls: string[] = []
   const runtime = new DshRuntime({
     agents: registry,
     sessionQuery: fakeQuery(),
+    jobs: {
+      list: (caller?: string) => {
+        jobCalls.push(caller ?? '(all)')
+        return []
+      },
+    },
     agentTeams: {
       listTasks: (caller: Agent) => {
         teamCalls.push(caller.id)
@@ -2163,7 +2189,15 @@ test('/tasks and /subagents query the live session and show their empty states',
 
   await app.start()
 
-  terminal.input('/tasks')
+  terminal.input('/jobs')
+  terminal.input('\r')
+  await settle()
+  tui.renderNow(true)
+  assert.match(screen(), /No background jobs in this session\./u)
+
+  terminal.input('\u001b')
+  await settle()
+  terminal.input('/team')
   terminal.input('\r')
   await settle()
   tui.renderNow(true)
@@ -2178,6 +2212,7 @@ test('/tasks and /subagents query the live session and show their empty states',
   assert.match(screen(), /No subagents in this session\./u)
 
   const liveId = String(registry.agent?.id)
+  assert.deepEqual(jobCalls, [liveId])
   assert.deepEqual(teamCalls, [liveId])
   assert.deepEqual(rosterCalls, [liveId])
   await app.quit(0)
@@ -2218,6 +2253,11 @@ test('/bg degrades every tab when the host services are missing', async () => {
   terminal.input('\t')
   await settle()
   tui.renderNow(true)
+  assert.match(screen(), /The background job service is not available\./u)
+
+  terminal.input('\t')
+  await settle()
+  tui.renderNow(true)
   assert.match(screen(), /The Team service is not available\./u)
 
   terminal.input('\t')
@@ -2230,7 +2270,7 @@ test('/bg degrades every tab when the host services are missing', async () => {
   await app.quit(0)
 })
 
-test('/tasks shows a read error while the other tabs stay usable', async () => {
+test('/jobs shows a job read error while the other tabs stay usable', async () => {
   resetFixtureSeq()
   const terminal = new FakeTerminal()
   const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
@@ -2238,10 +2278,13 @@ test('/tasks shows a read error while the other tabs stay usable', async () => {
   const runtime = new DshRuntime({
     agents: registry,
     sessionQuery: fakeQuery(),
-    agentTeams: {
-      listTasks: () => {
-        throw new Error('team offline')
+    jobs: {
+      list: () => {
+        throw new Error('jobs offline')
       },
+    },
+    agentTeams: {
+      listTasks: () => [],
     },
     subagents: {
       listDescendants: async () => [],
@@ -2264,11 +2307,16 @@ test('/tasks shows a read error while the other tabs stay usable', async () => {
   await app.start()
   await startLive(terminal, registry)
 
-  terminal.input('/tasks')
+  terminal.input('/jobs')
   terminal.input('\r')
   await settle()
   tui.renderNow(true)
-  assert.match(screen(), /Could not read this view: team offline/u)
+  assert.match(screen(), /Could not read this view: jobs offline/u)
+
+  terminal.input('\t')
+  await settle()
+  tui.renderNow(true)
+  assert.match(screen(), /No Team tasks in this session\./u)
 
   terminal.input('\t')
   await settle()

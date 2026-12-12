@@ -134,6 +134,7 @@ test('runtimeServices forwards every optional capability from the live context',
     tokenMeter: { measure: () => undefined },
     agentDefaultModel: { currentSelection: () => ({}) },
     workspaceFiles: { search: async () => ({ matches: [], truncated: false, incomplete: true }) },
+    jobs: { list: () => [] },
     llm: { listProviders: () => [], listModels: async () => [], resolveModelInfo: async () => ({}) },
     jingTuiAgentPresets: { list: () => [] },
     agentTeams: { listTasks: () => [] },
@@ -148,6 +149,7 @@ test('runtimeServices forwards every optional capability from the live context',
   assert.equal(services.tokenMeter, values.tokenMeter as never)
   assert.equal(services.agentDefaultModel, values.agentDefaultModel as never)
   assert.equal(services.workspaceFiles, values.workspaceFiles as never)
+  assert.equal(services.jobs, values.jobs as never)
   assert.equal(services.llm, values.llm as never)
   assert.equal(services.agentPresets, values.jingTuiAgentPresets as never)
   assert.equal(services.agentTeams, values.agentTeams as never)
@@ -177,6 +179,7 @@ test('runtimeServices reads the documented injection names', () => {
   void services.tokenMeter
   void services.agentDefaultModel
   void services.workspaceFiles
+  void services.jobs
   void services.llm
   void services.agentPresets
   void services.agentTeams
@@ -190,6 +193,7 @@ test('runtimeServices reads the documented injection names', () => {
     'tokenMeter',
     'agentDefaultModel',
     'workspaceFiles',
+    'jobs',
     'llm',
     'jingTuiAgentPresets',
     'agentTeams',

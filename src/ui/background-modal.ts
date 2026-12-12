@@ -9,6 +9,7 @@ import {
   BACKGROUND_TABS,
   type BackgroundData,
   type BackgroundTab,
+  type JobSummary,
   type SubagentSummary,
   type TaskSummary,
 } from '../dsh/background.js'
@@ -70,7 +71,7 @@ export interface BackgroundWorkspaceActions {
 }
 
 export interface BackgroundModalOptions {
-  /** Tab shown first; `/tasks` and `/subagents` land on their own tab. */
+  /** Tab shown first; `/jobs`, `/team` and `/subagents` land on their own tab. */
   tab: BackgroundTab
   i18n: I18n
   theme: Theme
@@ -96,10 +97,10 @@ export interface BackgroundModalOptions {
 }
 
 /**
- * Background view: one dock modal with workspace / tasks / subagents tabs.
- * The workspace tab is a single collapsible tree (workspaces as parents,
+ * Background view: one dock modal with workspace / jobs / team / subagents
+ * tabs. The workspace tab is a single collapsible tree (workspaces as parents,
  * sessions as indented children) whose mutations are delegated to the App;
- * tasks and subagents keep the read-only single searchable list.
+ * jobs, team and subagents keep the read-only single searchable list.
  *
  * Each tab owns its load state. Switching tabs reloads that tab and resets the
  * query, and a stale response can never overwrite a newer tab because every
@@ -745,7 +746,9 @@ export class BackgroundModal implements Component, Focusable {
 
   private formatRows(data: BackgroundData): Row[] {
     switch (data.kind) {
-      case 'tasks':
+      case 'jobs':
+        return data.items.map((item) => ({ id: item.id, text: this.jobText(item) }))
+      case 'team':
         return data.items.map((item) => ({ id: item.id, text: this.taskText(item) }))
       case 'subagents':
         return data.items.map((item) => ({
@@ -757,6 +760,16 @@ export class BackgroundModal implements Component, Focusable {
       case 'unavailable':
         return []
     }
+  }
+
+  private jobText(item: JobSummary): string {
+    const i18n = this.options.i18n
+    const key = `modal.bg.jobStatus.${item.status}`
+    const status = i18n.has(key) ? i18n.t(key) : item.status
+    const extra = item.progress ?? item.detail
+    return sanitizeLine(
+      `${item.id}  ·  ${status}  ·  ${item.label}${extra === undefined ? '' : `  ·  ${extra}`}`,
+    )
   }
 
   private taskText(item: TaskSummary): string {

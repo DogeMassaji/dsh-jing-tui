@@ -16,7 +16,8 @@ const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0
 
 interface Fixture {
   workspace: BackgroundData
-  tasks: BackgroundData
+  jobs: BackgroundData
+  team: BackgroundData
   subagents: BackgroundData
 }
 
@@ -41,8 +42,15 @@ const fixture: Fixture = {
       managed: true,
     },
   },
-  tasks: {
-    kind: 'tasks',
+  jobs: {
+    kind: 'jobs',
+    items: [
+      { id: 'bash-1', label: 'npm test', status: 'running', progress: '3/10' },
+      { id: 'bash-2', label: 'build', status: 'failed', detail: 'exit code: 1' },
+    ],
+  },
+  team: {
+    kind: 'team',
     items: [
       { id: 'T1', status: 'in_progress', subject: 'Fix the flaky test' },
       { id: 'T2', status: 'pending', subject: 'Write docs' },
@@ -274,21 +282,33 @@ test('Tab and Shift+Tab cycle the tabs and reload each one', async () => {
 
   h.modal.handleInput('\t')
   await tick()
-  assert.deepEqual(h.calls, ['workspace', 'tasks'])
+  assert.deepEqual(h.calls, ['workspace', 'jobs'])
+  assert.match(screen(h.modal), /bash-1\s+·\s+running\s+·\s+npm test/u)
+
+  h.modal.handleInput('\t')
+  await tick()
+  assert.deepEqual(h.calls, ['workspace', 'jobs', 'team'])
   assert.match(screen(h.modal), /T1\s+·\s+in progress\s+·\s+Fix the flaky test/u)
 
   h.modal.handleInput('\t')
   await tick()
-  assert.deepEqual(h.calls, ['workspace', 'tasks', 'subagents'])
+  assert.deepEqual(h.calls, ['workspace', 'jobs', 'team', 'subagents'])
   assert.match(screen(h.modal), /reviewer\/checker\s+·\s+continuable\s+·\s+running/u)
 
   h.modal.handleInput('\t')
   await tick()
-  assert.deepEqual(h.calls, ['workspace', 'tasks', 'subagents', 'workspace'])
+  assert.deepEqual(h.calls, ['workspace', 'jobs', 'team', 'subagents', 'workspace'])
 
   h.modal.handleInput('\u001b[Z')
   await tick()
-  assert.deepEqual(h.calls, ['workspace', 'tasks', 'subagents', 'workspace', 'subagents'])
+  assert.deepEqual(h.calls, [
+    'workspace',
+    'jobs',
+    'team',
+    'subagents',
+    'workspace',
+    'subagents',
+  ])
 })
 
 test('the current workspace opens expanded with its current session selected', async () => {
@@ -712,13 +732,17 @@ test('a degraded board refuses registry actions with one notice', async () => {
 })
 
 test('empty, unavailable and error states are per tab', async () => {
-  const empty = harness({ tab: 'tasks', data: { tasks: { kind: 'tasks', items: [] } } })
+  const empty = harness({ tab: 'team', data: { team: { kind: 'team', items: [] } } })
   await tick()
   assert.match(screen(empty.modal), /No Team tasks in this session\./u)
 
-  const service = harness({ tab: 'tasks', data: { tasks: { kind: 'unavailable', reason: 'service' } } })
+  const service = harness({ tab: 'team', data: { team: { kind: 'unavailable', reason: 'service' } } })
   await tick()
   assert.match(screen(service.modal), /The Team service is not available\./u)
+
+  const jobs = harness({ tab: 'jobs', data: { jobs: { kind: 'unavailable', reason: 'service' } } })
+  await tick()
+  assert.match(screen(jobs.modal), /The background job service is not available\./u)
 
   const noSession = harness({
     tab: 'subagents',
@@ -745,11 +769,11 @@ test('empty, unavailable and error states are per tab', async () => {
 
 test('the list scrolls, pages and renders the pager within the row budget', async () => {
   const many = harness({
-    tab: 'tasks',
+    tab: 'team',
     maxRows: () => 10,
     data: {
-      tasks: {
-        kind: 'tasks',
+      team: {
+        kind: 'team',
         items: Array.from({ length: 20 }, (_, index) => ({
           id: `T${index + 1}`,
           status: 'pending',
@@ -870,17 +894,17 @@ test('a slow tab cannot overwrite the tab the user switched to', async () => {
 
   h.modal.handleInput('\t')
   await tick()
-  assert.match(screen(h.modal), /Write docs/u)
+  assert.match(screen(h.modal), /npm test/u)
   assert.equal(h.signals[0]?.aborted, true, 'the stale read is cancelled')
 
   resolveWorkspace?.(fixture.workspace)
   await tick()
-  assert.match(screen(h.modal), /Write docs/u)
+  assert.match(screen(h.modal), /npm test/u)
   assert.doesNotMatch(screen(h.modal), /Fix login page/u)
 })
 
 test('Enter is inert on a read-only tab and Esc cancels', async () => {
-  const h = harness({ tab: 'tasks' })
+  const h = harness({ tab: 'jobs' })
   await tick()
   const loads = h.calls.length
   h.modal.handleInput('\r')
@@ -895,7 +919,7 @@ test('Enter is inert on a read-only tab and Esc cancels', async () => {
 })
 
 test('switching tabs resets the filter so the new view starts whole', async () => {
-  const h = harness({ tab: 'tasks' })
+  const h = harness({ tab: 'team' })
   await tick()
   h.modal.handleInput('docs')
   assert.match(screen(h.modal), /Write docs/u)
@@ -911,7 +935,7 @@ test('switching tabs resets the filter so the new view starts whole', async () =
 })
 
 test('filtering is case-insensitive and reports no matches', async () => {
-  const h = harness({ tab: 'tasks' })
+  const h = harness({ tab: 'team' })
   await tick()
   h.modal.handleInput('DOCS')
   assert.match(screen(h.modal), /Write docs/u)

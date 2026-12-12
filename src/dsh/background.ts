@@ -1,7 +1,7 @@
 /**
- * Read-only data behind `/bg`, `/tasks` and `/subagents`.
+ * Read-only data behind `/bg`, `/jobs`, `/team` and `/subagents`.
  *
- * The three views share one dock modal; this module turns each host service
+ * The four views share one dock modal; this module turns each host service
  * into detached summaries so the modal stays a pure renderer and every branch
  * is testable without a terminal, a live agent or a real service.
  *
@@ -10,6 +10,8 @@
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {
   AgentTeamsLike,
+  JobLike,
+  JobsLike,
   SessionProjectionCacheLike,
   SubagentDescendantLike,
   SubagentsLike,
@@ -20,9 +22,18 @@ import type { SessionQueryEngine } from './types.js'
 import { loadWorkspaceBoard, type WorkspaceBoard } from './workspaces.js'
 
 /** Tabs of the background view, in render order. */
-export type BackgroundTab = 'workspace' | 'tasks' | 'subagents'
+export type BackgroundTab = 'workspace' | 'jobs' | 'team' | 'subagents'
 
-export const BACKGROUND_TABS: readonly BackgroundTab[] = ['workspace', 'tasks', 'subagents']
+export const BACKGROUND_TABS: readonly BackgroundTab[] = ['workspace', 'jobs', 'team', 'subagents']
+
+/** One background job row. */
+export interface JobSummary {
+  id: string
+  label: string
+  status: string
+  progress?: string
+  detail?: string
+}
 
 /** One Team task row. */
 export interface TaskSummary {
@@ -50,7 +61,8 @@ export interface SubagentSummary {
  */
 export type BackgroundData =
   | { readonly kind: 'workspace'; readonly board: WorkspaceBoard }
-  | { readonly kind: 'tasks'; readonly items: readonly TaskSummary[] }
+  | { readonly kind: 'jobs'; readonly items: readonly JobSummary[] }
+  | { readonly kind: 'team'; readonly items: readonly TaskSummary[] }
   | { readonly kind: 'subagents'; readonly items: readonly SubagentSummary[] }
   | { readonly kind: 'unavailable'; readonly reason: 'service' | 'noSession' }
 
@@ -58,11 +70,12 @@ export interface BackgroundLoadOptions {
   tab: BackgroundTab
   query?: SessionQueryEngine
   cache?: SessionProjectionCacheLike
+  jobs?: JobsLike
   agentTeams?: AgentTeamsLike
   subagents?: SubagentsLike
   /** Live agent for the Team task board. */
   agent?: Agent
-  /** Root session id for the subagent catalog walk. */
+  /** Root session id for the subagent catalog walk and the jobs roster. */
   sessionId?: string
   /** Durable workspace registry; absent in a TUI-only composition without it. */
   workspaceRegistry?: WorkspaceRegistryLike
@@ -94,10 +107,15 @@ export async function loadBackgroundData(options: BackgroundLoadOptions): Promis
       })
       return { kind: 'workspace', board }
     }
-    case 'tasks': {
+    case 'jobs': {
+      if (options.jobs === undefined) return { kind: 'unavailable', reason: 'service' }
+      if (options.sessionId === undefined) return { kind: 'unavailable', reason: 'noSession' }
+      return { kind: 'jobs', items: summarizeJobs(options.jobs.list(options.sessionId)) }
+    }
+    case 'team': {
       if (options.agentTeams === undefined) return { kind: 'unavailable', reason: 'service' }
       if (options.agent === undefined) return { kind: 'unavailable', reason: 'noSession' }
-      return { kind: 'tasks', items: summarizeTasks(options.agentTeams.listTasks(options.agent)) }
+      return { kind: 'team', items: summarizeTasks(options.agentTeams.listTasks(options.agent)) }
     }
     case 'subagents': {
       if (options.subagents === undefined) return { kind: 'unavailable', reason: 'service' }
@@ -108,7 +126,21 @@ export async function loadBackgroundData(options: BackgroundLoadOptions): Promis
   }
 }
 
-/** Keep only the fields the tasks tab renders. */
+/** Keep only the fields the jobs tab renders. */
+export function summarizeJobs(jobs: readonly JobLike[]): JobSummary[] {
+  return jobs.map((job) => {
+    const summary: JobSummary = {
+      id: job.id,
+      label: job.label,
+      status: job.status,
+    }
+    if (job.progress !== undefined) summary.progress = job.progress
+    if (job.detail !== undefined) summary.detail = job.detail
+    return summary
+  })
+}
+
+/** Keep only the fields the team tab renders. */
 export function summarizeTasks(tasks: readonly TeamTaskLike[]): TaskSummary[] {
   return tasks.map((task) => ({ id: task.id, status: task.status, subject: task.subject }))
 }

@@ -178,6 +178,9 @@ export function runtimeServices(
     get attachments(): RuntimeServices['attachments'] {
       return ctx.get('attachments') as RuntimeServices['attachments']
     },
+    get jobs(): RuntimeServices['jobs'] {
+      return ctx.get('jobs') as RuntimeServices['jobs']
+    },
     get agentPresets(): RuntimeServices['agentPresets'] {
       return ctx.get('jingTuiAgentPresets') as RuntimeServices['agentPresets']
     },

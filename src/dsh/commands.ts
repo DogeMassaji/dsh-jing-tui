@@ -110,7 +110,8 @@ const LOCAL = new Set([
   'settings',
   'bg',
   'tree',
-  'tasks',
+  'jobs',
+  'team',
   'subagents',
 ])
 
@@ -167,7 +168,8 @@ export class CommandController {
       { name: 'settings', description: this.i18n.t('command.settings.description') },
       { name: 'bg', description: this.i18n.t('command.bg.description') },
       { name: 'tree', description: this.i18n.t('command.tree.description') },
-      { name: 'tasks', description: this.i18n.t('command.tasks.description') },
+      { name: 'jobs', description: this.i18n.t('command.jobs.description') },
+      { name: 'team', description: this.i18n.t('command.team.description') },
       { name: 'subagents', description: this.i18n.t('command.subagents.description') },
       {
         name: 'rename',
@@ -263,8 +265,11 @@ export class CommandController {
       case 'tree':
         this.host.tree()
         return true
-      case 'tasks':
-        await this.host.background('tasks')
+      case 'jobs':
+        await this.host.background('jobs')
+        return true
+      case 'team':
+        await this.host.background('team')
         return true
       case 'subagents':
         await this.host.background('subagents')
