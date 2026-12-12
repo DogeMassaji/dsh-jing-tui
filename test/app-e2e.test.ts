@@ -3370,3 +3370,65 @@ test('typing @ opens the root file completion list', async () => {
 
   await app.quit(0)
 })
+
+test('selecting a directory reopens completion inside it', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  terminal.columns = 120
+  terminal.rows = 40
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const registry = new Registry()
+  const listed: string[] = []
+  const workspaceFiles: WorkspaceFilesLike = {
+    search: async () => ({ matches: [], truncated: false, incomplete: false }),
+    list: async (_scope, path) => {
+      listed.push(path)
+      if (path === '/tmp/project') {
+        return { path: '', entries: [{ name: 'src', type: 'directory' }], truncated: false }
+      }
+      if (path === 'src') {
+        return { path: 'src', entries: [{ name: 'main.ts', type: 'file' }], truncated: false }
+      }
+      throw new Error(`unexpected list path: ${path}`)
+    },
+  }
+  const runtime = new DshRuntime({
+    agents: registry,
+    sessionQuery: fakeQuery(),
+    workspaceFiles,
+    cwd: '/tmp/project',
+  })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+  })
+  const settle = async (): Promise<void> => {
+    for (let step = 0; step < 4; step += 1) await tick()
+  }
+  const afterDebounce = async (): Promise<void> => {
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    await settle()
+  }
+  const screen = (): string => stripTerminalSequences(tui.getScreenLines().join('\n'))
+
+  await app.start()
+  await startLive(terminal, registry)
+
+  terminal.input('@')
+  await afterDebounce()
+  tui.renderNow(true)
+  assert.match(screen(), /src\//u)
+
+  terminal.input('\r')
+  await afterDebounce()
+  tui.renderNow(true)
+  assert.deepEqual(listed, ['/tmp/project', 'src'])
+  assert.match(screen(), /main\.ts/u)
+  assert.doesNotMatch(screen(), /path is required/u)
+
+  await app.quit(0)
+})

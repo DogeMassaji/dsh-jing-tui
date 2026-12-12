@@ -237,6 +237,8 @@ test('router prefers file completion for @ and slash commands otherwise', async 
   assert.ok(file?.items.some((item) => item.value === 'src/'))
   const applied = router.applyCompletion(['@src'], 0, 4, { value: 'src/', label: 'src/' }, '@src')
   assert.equal(applied.lines[0], '@src/')
+  assert.equal(router.shouldTriggerFileCompletion(['@src'], 0, 4), true)
+  assert.equal(router.shouldTriggerFileCompletion(['plain text'], 0, 10), false)
 })
 
 test('inserts Chinese, space and emoji paths as visible text and continues after directories', async () => {

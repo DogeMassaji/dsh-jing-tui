@@ -113,7 +113,11 @@ export class EditorPane {
     // The editor builds its completion list internally; wrap the factory so the
     // rendered rows can use the dock's pointer glyph.
     const internals = this.editor as unknown as {
-      createAutocompleteList?: (prefix: string, items: readonly unknown[]) => { render: (width: number) => string[] }
+      createAutocompleteList?: (
+        prefix: string,
+        items: readonly unknown[],
+      ) => { render: (width: number) => string[] }
+      tryTriggerAutocomplete?: (explicitTab?: boolean) => void
     }
     const createList = internals.createAutocompleteList
     if (createList !== undefined) {
@@ -137,9 +141,31 @@ export class EditorPane {
         options.onFocusChange?.(value)
       },
     })
-    this.editor.setAutocompleteProvider(
-      options.autocomplete ?? new SlashCommandProvider(options.commands),
-    )
+    const provider = options.autocomplete ?? new SlashCommandProvider(options.commands)
+    const shouldTrigger = provider.shouldTriggerFileCompletion
+    this.editor.setAutocompleteProvider({
+      ...(provider.triggerCharacters === undefined
+        ? {}
+        : { triggerCharacters: provider.triggerCharacters }),
+      getSuggestions: (lines, cursorLine, cursorCol, autocompleteOptions) =>
+        provider.getSuggestions(lines, cursorLine, cursorCol, autocompleteOptions),
+      applyCompletion: (lines, cursorLine, cursorCol, item, prefix) => {
+        const result = provider.applyCompletion(lines, cursorLine, cursorCol, item, prefix)
+        // pi-tui closes the menu after applying a completion. A directory
+        // ends in `/`, so immediately ask for its children instead of making
+        // the user type another character.
+        if (item.value.endsWith('/')) {
+          queueMicrotask(() => internals.tryTriggerAutocomplete?.())
+        }
+        return result
+      },
+      ...(shouldTrigger === undefined
+        ? {}
+        : {
+            shouldTriggerFileCompletion: (lines: string[], cursorLine: number, cursorCol: number) =>
+              shouldTrigger.call(provider, lines, cursorLine, cursorCol),
+          }),
+    })
     this.editor.onSubmit = (text) => {
       void this.submit(text).catch((error: unknown) => {
         this.options.onError?.(error)

@@ -96,7 +96,7 @@ export class TuiAutocompleteProvider implements AutocompleteProvider {
     return this.commands.applyCompletion(lines, cursorLine, cursorCol, item, prefix)
   }
 
-  shouldTriggerFileCompletion(): boolean {
-    return false
+  shouldTriggerFileCompletion(lines: string[], cursorLine: number, cursorCol: number): boolean {
+    return this.files.shouldTriggerFileCompletion(lines, cursorLine, cursorCol)
   }
 }

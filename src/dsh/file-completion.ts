@@ -133,8 +133,13 @@ export class FileCompletionProvider {
     return { lines: next, cursorLine, cursorCol: token.start + insertion.length }
   }
 
-  shouldTriggerFileCompletion(): boolean {
-    return false
+  shouldTriggerFileCompletion(
+    lines: string[],
+    cursorLine: number,
+    cursorCol: number,
+  ): boolean {
+    const line = lines[cursorLine]
+    return line !== undefined && findFileToken(line, cursorCol) !== undefined
   }
 
   private async complete(query: string, signal: AbortSignal): Promise<FileCompletionResult | null> {
