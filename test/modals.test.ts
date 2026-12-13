@@ -833,6 +833,24 @@ test('settings modal scrolls the rows around the cursor on a short terminal', ()
   assert.ok(modal.render(80).length <= 10, `scrolled modal is ${modal.render(80).length} rows`)
 })
 
+test('settings modal keeps the fifth setting reachable on a 12-row dock', () => {
+  const modal = new SettingsModal({
+    values: { stepsView: 'afterTurn', thinkingView: 'fold', toolsView: 'fold' },
+    i18n,
+    theme,
+    maxRows: () => 12,
+    onChange: () => {},
+    onCancel: () => {},
+  })
+  const text = (): string => stripTerminalSequences(plainText(modal.render(80)))
+  assert.match(text(), /steps view/u)
+  assert.doesNotMatch(text(), /notify when focus unknown/u, 'the list scrolls instead of overflowing')
+
+  for (let step = 0; step < 4; step += 1) modal.handleInput('\u001b[B')
+  assert.match(text(), /❯ notify when focus unknown +off/u)
+  assert.ok(modal.render(80).length <= 12, `12-row modal is ${modal.render(80).length} rows`)
+})
+
 test('settings modal reports no match and stays inside its row budget', () => {
   const modal = new SettingsModal({
     values: { stepsView: 'afterTurn', thinkingView: 'fold', toolsView: 'fold' },
