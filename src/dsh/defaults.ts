@@ -7,6 +7,9 @@ export const DEFAULT_AGENT_PRESET = 'standard'
 /** Initial permission preset ('write'); also the fallback for a missing file. */
 export const DEFAULT_PERMISSION_PRESET = 'workspace-write'
 
+/** Resume entries kept on disk, the current session included. */
+export const RESUME_HISTORY_LIMIT = 20
+
 /** A fold/expand preference; any other stored value falls back to the default. */
 export type ToggleSetting = 'fold' | 'expand'
 
@@ -45,6 +48,12 @@ export interface GlobalDefaults {
   permission: string
   /** Written only after the user changes a setting. */
   settings?: GlobalSettings
+  /**
+   * Recently visited session ids, newest first. Only ids are stored: titles and
+   * workspace paths are re-read from the session services so they cannot go
+   * stale, and a deleted entry is never a tombstone.
+   */
+  resumeHistory?: string[]
 }
 
 export interface DefaultsStoreOptions {
@@ -90,6 +99,7 @@ export class DefaultsStore {
       preset: readId(parsed, 'preset') ?? DEFAULT_AGENT_PRESET,
       permission: readId(parsed, 'permission') ?? DEFAULT_PERMISSION_PRESET,
       ...this.readSettings(parsed),
+      ...this.readResumeHistory(parsed),
     }
     return { ...this.cached }
   }
@@ -122,6 +132,26 @@ export class DefaultsStore {
   setSettings(next: Partial<GlobalSettings>): void {
     const merged = { ...this.settings(), ...next }
     this.write({ ...this.load(), settings: merged })
+  }
+
+  /**
+   * Recently visited session ids, newest first. A missing, malformed or
+   * hand-edited value degrades to an empty list so a bad file cannot block
+   * `/resume`.
+   */
+  resumeHistory(): string[] {
+    return [...(this.load().resumeHistory ?? [])]
+  }
+
+  /** Replace the persisted history; deduped, trimmed and capped at 20 ids. */
+  setResumeHistory(ids: readonly string[]): void {
+    this.write({ ...this.load(), resumeHistory: normalizeResumeHistory(ids) })
+  }
+
+  private readResumeHistory(parsed: unknown): { resumeHistory?: string[] } {
+    const raw = (parsed as Record<string, unknown> | null)?.['resumeHistory']
+    if (!Array.isArray(raw)) return {}
+    return { resumeHistory: normalizeResumeHistory(raw) }
   }
 
   private readSettings(parsed: unknown): { settings?: GlobalSettings } {
@@ -173,6 +203,24 @@ function readSendWhileRunning(value: unknown): SendWhileRunning | undefined {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/**
+ * A resume entry is a non-empty session id. Foreign values are dropped instead
+ * of rejecting the whole list, so one hand-edited row only costs that row.
+ */
+function normalizeResumeHistory(ids: readonly unknown[]): string[] {
+  const seen = new Set<string>()
+  const kept: string[] = []
+  for (const id of ids) {
+    if (typeof id !== 'string') continue
+    const trimmed = id.trim()
+    if (trimmed === '' || seen.has(trimmed)) continue
+    seen.add(trimmed)
+    kept.push(trimmed)
+    if (kept.length >= RESUME_HISTORY_LIMIT) break
+  }
+  return kept
 }
 
 function requireId(id: string): string {

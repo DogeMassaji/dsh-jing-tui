@@ -8,6 +8,7 @@ import {
   DEFAULT_PERMISSION_PRESET,
   DEFAULT_SETTINGS,
   DefaultsStore,
+  RESUME_HISTORY_LIMIT,
   type GlobalSettings,
 } from '../src/dsh/defaults.js'
 
@@ -159,5 +160,77 @@ test('writes preserve unknown top-level fields from other versions', () => {
     assert.equal(written.preset, 'minimal')
     assert.equal(written.permission, 'read-only')
     assert.deepEqual(written.settings, settings({ thinkingView: 'expand' }))
+  })
+})
+
+test('resume history round-trips trimmed ids in visit order', () => {
+  withStore((store, dir) => {
+    store.setSettings({ toolsView: 'expand' })
+    store.setResumeHistory([' beta ', 'alpha', 'beta', '   ', 'gamma'])
+
+    assert.deepEqual(store.resumeHistory(), ['beta', 'alpha', 'gamma'])
+    const reloaded = new DefaultsStore({ path: join(dir, 'defaults.json') })
+    assert.deepEqual(reloaded.resumeHistory(), ['beta', 'alpha', 'gamma'])
+    assert.equal(reloaded.settings().toolsView, 'expand', 'the history write keeps settings')
+    assert.deepEqual(JSON.parse(readFileSync(join(dir, 'defaults.json'), 'utf8')).resumeHistory, [
+      'beta',
+      'alpha',
+      'gamma',
+    ])
+  })
+})
+
+test('resume history keeps at most the newest 20 ids', () => {
+  withStore((store) => {
+    const ids = Array.from({ length: RESUME_HISTORY_LIMIT + 5 }, (_, index) => `s${index}`)
+    store.setResumeHistory(ids)
+    assert.deepEqual(store.resumeHistory(), ids.slice(0, RESUME_HISTORY_LIMIT))
+  })
+})
+
+test('missing or malformed resume history degrades to an empty list', () => {
+  withStore((store, dir) => {
+    assert.deepEqual(store.resumeHistory(), [])
+
+    writeFileSync(store.path, JSON.stringify({ preset: 'minimal', resumeHistory: 'oops' }), 'utf8')
+    const malformed = new DefaultsStore({ path: join(dir, 'defaults.json') })
+    assert.deepEqual(malformed.resumeHistory(), [])
+    assert.equal(malformed.preset(), 'minimal')
+
+    writeFileSync(
+      store.path,
+      JSON.stringify({ resumeHistory: [' a ', 7, '', 'a', 'b', null] }),
+      'utf8',
+    )
+    assert.deepEqual(new DefaultsStore({ path: join(dir, 'defaults.json') }).resumeHistory(), [
+      'a',
+      'b',
+    ])
+
+    writeFileSync(store.path, JSON.stringify({ resumeHistory: [1, 2, 3] }), 'utf8')
+    assert.deepEqual(new DefaultsStore({ path: join(dir, 'defaults.json') }).resumeHistory(), [])
+  })
+})
+
+test('resume history writes preserve unknown fields and vice versa', () => {
+  withStore((store, dir) => {
+    writeFileSync(
+      store.path,
+      JSON.stringify({ preset: 'minimal', permission: 'read-only', futureFlag: true }),
+      'utf8',
+    )
+    const loaded = new DefaultsStore({ path: join(dir, 'defaults.json') })
+    loaded.setResumeHistory(['a', 'b'])
+    loaded.setPreset('ptc')
+
+    const written = JSON.parse(readFileSync(join(dir, 'defaults.json'), 'utf8'))
+    assert.equal(written.futureFlag, true)
+    assert.equal(written.preset, 'ptc')
+    assert.equal(written.permission, 'read-only')
+    assert.deepEqual(written.resumeHistory, ['a', 'b'])
+    assert.deepEqual(new DefaultsStore({ path: join(dir, 'defaults.json') }).resumeHistory(), [
+      'a',
+      'b',
+    ])
   })
 })
