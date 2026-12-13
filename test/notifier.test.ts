@@ -284,3 +284,40 @@ test('Linux creates the notify-send notifier', () => {
   assert.equal(calls.length, 1)
   notifier.dispose()
 })
+
+test('Ghostty uses one native OSC 777 notification instead of notify-send', async () => {
+  const writes: string[] = []
+  const { spawn, calls } = fakeSpawn()
+  const notifier = createNotifier({
+    platform: 'linux',
+    env: { TERM_PROGRAM: 'ghostty' },
+    write: (data) => writes.push(data),
+    spawn,
+  })
+
+  const handle = notifier.notify({
+    sessionId: 's1',
+    summary: 'Fix; login',
+    body: 'Turn\ncompleted\u001b[31m',
+  })
+
+  assert.equal(calls.length, 0, 'the native transport never spawns notify-send')
+  assert.equal(writes.length, 1)
+  assert.equal(writes[0], '\u001b]777;notify;Fix  login;Turn completed\u0007')
+  assert.equal(await handle.result, undefined)
+  notifier.dispose()
+})
+
+test('the native OSC payload stays under the terminal byte limit', () => {
+  const writes: string[] = []
+  const notifier = createNotifier({
+    platform: 'linux',
+    env: { TERM_PROGRAM: 'ghostty' },
+    write: (data) => writes.push(data),
+  })
+  notifier.notify({ sessionId: 's1', summary: 'x'.repeat(4_000), body: 'y'.repeat(4_000) })
+  const payload = writes[0] ?? ''
+  assert.ok(Buffer.byteLength(payload) <= 2_048, `${Buffer.byteLength(payload)} bytes`)
+  assert.match(payload, /…\u0007$/u)
+  notifier.dispose()
+})

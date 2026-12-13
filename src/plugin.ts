@@ -373,6 +373,8 @@ class Lifecycle {
       focus,
       i18n,
       notifier: createNotifier({
+        env: process.env,
+        write: (data) => focus.write(data),
         onDiagnostic: (message) => process.stderr.write(`dsh-jing-tui: ${message}\n`),
       }),
       windowFocus,

@@ -31,6 +31,10 @@ export interface NotifierOptions {
 
 export interface CreateNotifierOptions extends NotifierOptions {
   readonly platform?: NodeJS.Platform
+  /** Terminal identity; defaults to `process.env`. */
+  readonly env?: Readonly<Record<string, string | undefined>>
+  /** Raw terminal write used by the native OSC transport. */
+  readonly write?: (data: string) => void
 }
 
 /**
@@ -45,6 +49,10 @@ const OPEN_ACTION = '--action=default=Open'
 // A desktop notification only needs the action line; cap hostile or broken
 // helper output so a chatty child cannot grow this process's memory.
 const MAX_OUTPUT = 4 * 1024
+// Ghostty caps one OSC payload at 2048 UTF-8 bytes. Reserve room for the
+// introducer/terminator and split the rest between the title and body.
+const OSC_TITLE_BUDGET = 512
+const OSC_BODY_BUDGET = 1400
 // stdin and stderr are unused; stdout carries the action selected by the user.
 const SPAWN_OPTIONS: SpawnOptionsLike = {
   stdio: ['ignore', 'pipe', 'ignore'],
@@ -197,14 +205,58 @@ export class NullNotifier implements Notifier {
   dispose(): void {}
 }
 
+export interface TerminalNotifierOptions {
+  readonly write: (data: string) => void
+}
+
 /**
- * Pick the platform adapter. Only Linux is implemented for now; every other
- * platform degrades to the null notifier so the TUI never depends on a desktop
- * notification service being present.
+ * Native terminal notification (OSC 777), used on Ghostty.
+ *
+ * Ghostty owns this notification and therefore its click focuses the terminal
+ * (and the originating surface) with a real activation token; a background
+ * `notify-send` process cannot request that focus on Wayland. The tradeoff is
+ * that OSC 777 has no action callback, so the app cannot switch sessions from
+ * the click; the terminal comes forward with the current session on screen.
+ *
+ * Fire-and-forget: the returned handle settles immediately and the controller
+ * does not keep it in its active map.
+ */
+export class TerminalNotifier implements Notifier {
+  private readonly write: (data: string) => void
+
+  constructor(options: TerminalNotifierOptions) {
+    this.write = options.write
+  }
+
+  notify(request: NotificationRequest): NotificationHandle {
+    const title = truncateOsc(
+      notificationText(request.summary).replaceAll(';', ' '),
+      OSC_TITLE_BUDGET,
+    )
+    const body = truncateOsc(notificationText(request.body), OSC_BODY_BUDGET)
+    try {
+      this.write(`\u001b]777;notify;${title};${body}\u0007`)
+    } catch {
+      // A terminal write failure must never break the turn.
+    }
+    return settledHandle()
+  }
+
+  dispose(): void {}
+}
+
+/**
+ * Pick the platform adapter. Ghostty gets its native OSC 777 notification so
+ * the click can focus the terminal on Wayland. Other Linux desktops use
+ * `notify-send`; unsupported platforms degrade to the null notifier.
  */
 export function createNotifier(options: CreateNotifierOptions = {}): Notifier {
   const platform = options.platform ?? process.platform
   if (platform !== 'linux') return new NullNotifier()
+  const env = options.env ?? process.env
+  if (env['TERM_PROGRAM'] === 'ghostty' && options.write !== undefined) {
+    return new TerminalNotifier({ write: options.write })
+  }
   return new NotifySendNotifier(options)
 }
 
@@ -223,4 +275,20 @@ function firstNonEmptyLine(value: string): string | undefined {
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
+}
+
+/** Clip a notification field on code-point boundaries to a UTF-8 byte budget. */
+function truncateOsc(value: string, maxBytes: number): string {
+  if (Buffer.byteLength(value) <= maxBytes) return value
+  const suffix = '…'
+  const budget = Math.max(0, maxBytes - Buffer.byteLength(suffix))
+  let out = ''
+  let bytes = 0
+  for (const character of value) {
+    const size = Buffer.byteLength(character)
+    if (bytes + size > budget) break
+    out += character
+    bytes += size
+  }
+  return `${out}${suffix}`
 }

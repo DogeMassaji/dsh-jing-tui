@@ -56,7 +56,7 @@ test('non-Linux platforms are a no-op', () => {
 
 test('focus-in records the active window, then raise activates it', () => {
   const { spawn, calls, children } = recordingSpawn()
-  const focus = createWindowFocus({ platform: 'linux', spawn, env: {} })
+  const focus = createWindowFocus({ platform: 'linux', spawn })
 
   focus.raise()
   assert.equal(calls.length, 0, 'no remembered window yet')
@@ -76,7 +76,7 @@ test('focus-in records the active window, then raise activates it', () => {
 
 test('rapid raise calls share one in-flight activation', () => {
   const { spawn, calls, children } = recordingSpawn()
-  const focus = createWindowFocus({ platform: 'linux', spawn, env: {} })
+  const focus = createWindowFocus({ platform: 'linux', spawn })
 
   focus.remember()
   children[0]?.finish(0, '12345')
@@ -91,7 +91,7 @@ test('rapid raise calls share one in-flight activation', () => {
 
 test('a chatty capture is capped and still yields the window id', () => {
   const { spawn, calls, children } = recordingSpawn()
-  const focus = createWindowFocus({ platform: 'linux', spawn, env: {} })
+  const focus = createWindowFocus({ platform: 'linux', spawn })
 
   focus.remember()
   children[0]?.finish(0, `12345\n${'x'.repeat(100_000)}`)
@@ -104,7 +104,7 @@ test('a chatty capture is capped and still yields the window id', () => {
 
 test('a failed capture is never retried and leaves raise empty', () => {
   const { spawn, calls, children } = recordingSpawn()
-  const focus = createWindowFocus({ platform: 'linux', spawn, env: {} })
+  const focus = createWindowFocus({ platform: 'linux', spawn })
 
   focus.remember()
   children[0]?.fail(new Error('spawn xdotool ENOENT'))
@@ -115,7 +115,7 @@ test('a failed capture is never retried and leaves raise empty', () => {
 
 test('an invalid capture output is treated as unavailable', () => {
   const { spawn, calls, children } = recordingSpawn()
-  const focus = createWindowFocus({ platform: 'linux', spawn, env: {} })
+  const focus = createWindowFocus({ platform: 'linux', spawn })
 
   focus.remember()
   children[0]?.finish(0, 'not-a-number\n')
@@ -125,7 +125,7 @@ test('an invalid capture output is treated as unavailable', () => {
 
 test('xdotool activation failure falls back to wmctrl with a hex window id', () => {
   const { spawn, calls, children } = recordingSpawn()
-  const focus = createWindowFocus({ platform: 'linux', spawn, env: {} })
+  const focus = createWindowFocus({ platform: 'linux', spawn })
 
   focus.remember()
   children[0]?.finish(0, '12345')
@@ -138,7 +138,7 @@ test('xdotool activation failure falls back to wmctrl with a hex window id', () 
 
 test('an xdotool spawn error also falls back to wmctrl', () => {
   const { spawn, calls, children } = recordingSpawn()
-  const focus = createWindowFocus({ platform: 'linux', spawn, env: {} })
+  const focus = createWindowFocus({ platform: 'linux', spawn })
 
   focus.remember()
   children[0]?.finish(0, '777')
@@ -150,7 +150,7 @@ test('an xdotool spawn error also falls back to wmctrl', () => {
 
 test('dispose kills an in-flight helper and stops further spawns', () => {
   const { spawn, calls, children } = recordingSpawn()
-  const focus = createWindowFocus({ platform: 'linux', spawn, env: {} })
+  const focus = createWindowFocus({ platform: 'linux', spawn })
 
   focus.remember()
   focus.dispose()
@@ -164,7 +164,7 @@ test('dispose kills an in-flight helper and stops further spawns', () => {
 
 test('a capture renderer finish after dispose is ignored', () => {
   const { spawn, calls, children } = recordingSpawn()
-  const focus = createWindowFocus({ platform: 'linux', spawn, env: {} })
+  const focus = createWindowFocus({ platform: 'linux', spawn })
 
   focus.remember()
   children[0]?.finish(0, '12345')
@@ -175,7 +175,7 @@ test('a capture renderer finish after dispose is ignored', () => {
 
 test('wmctrl is not retried after it fails once', () => {
   const { spawn, calls, children } = recordingSpawn()
-  const focus = createWindowFocus({ platform: 'linux', spawn, env: {} })
+  const focus = createWindowFocus({ platform: 'linux', spawn })
 
   focus.remember()
   children[0]?.finish(0, '12345')
@@ -188,61 +188,3 @@ test('wmctrl is not retried after it fails once', () => {
   assert.equal(calls.filter((call) => call.command === 'wmctrl').length, 1)
 })
 
-test('Ghostty presents its own surface through the GTK action', () => {
-  const { spawn, calls, children } = recordingSpawn()
-  const surface = '0xf62d1ac4ca953a53'
-  const focus = createWindowFocus({
-    platform: 'linux',
-    spawn,
-    env: { TERM_PROGRAM: 'ghostty', GHOSTTY_SURFACE_ID: surface },
-  })
-
-  focus.raise()
-  assert.deepEqual(calls[0], {
-    command: 'gdbus',
-    args: [
-      'call',
-      '--session',
-      '--dest',
-      'com.mitchellh.ghostty',
-      '--object-path',
-      '/com/mitchellh/ghostty',
-      '--method',
-      'org.gtk.Actions.Activate',
-      'present-surface',
-      `[<uint64 ${surface}>]`,
-      '{}',
-    ],
-  })
-  children[0]?.finish(0)
-})
-
-test('a failed Ghostty activation falls back to the X11 window', () => {
-  const { spawn, calls, children } = recordingSpawn()
-  const focus = createWindowFocus({
-    platform: 'linux',
-    spawn,
-    env: { TERM_PROGRAM: 'ghostty', GHOSTTY_SURFACE_ID: '0x1234' },
-  })
-
-  focus.remember()
-  children[0]?.finish(0, '12345')
-  focus.raise()
-  children[1]?.finish(1)
-  assert.deepEqual(calls[2], {
-    command: 'xdotool',
-    args: ['windowactivate', '--sync', '12345'],
-  })
-})
-
-test('an invalid Ghostty surface id is ignored', () => {
-  const { spawn, calls } = recordingSpawn()
-  const focus = createWindowFocus({
-    platform: 'linux',
-    spawn,
-    env: { TERM_PROGRAM: 'ghostty', GHOSTTY_SURFACE_ID: '$(touch /tmp/pwned)' },
-  })
-
-  focus.raise()
-  assert.equal(calls.length, 0)
-})
