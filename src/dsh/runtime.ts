@@ -1,6 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import type { Agent, AgentHandle, AgentOptions, AgentSetup } from '@deepseek-ai/dsh-agent'
-import type { SessionId } from '@deepseek-ai/dsh-session'
+import {
+  buildForkSeed,
+  SessionLogOffset,
+  SessionSeq,
+  type SessionEvent,
+  type SessionId,
+} from '@deepseek-ai/dsh-session'
 import type { SessionObservation, SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import type { CommandRuntime } from '@deepseek-ai/dsh-commands'
 import type { DefaultsStore } from './defaults.js'
@@ -26,7 +32,16 @@ import type { ToolRegistryLike } from './tool-presenters.js'
 export interface AgentRegistryLike {
   create(options: {
     sessionId: SessionId
-    meta?: { cwd?: string }
+    meta?: {
+      cwd?: string
+      parentSession?: SessionId
+      isSeeded?: boolean
+      agentPreset?: string
+    }
+    /** Exact fork-inherited prefix length when the session metadata sets `isSeeded`. */
+    inheritedEventCount?: SessionLogOffset
+    /** Initial replay/fork history; contiguous from seq 0. */
+    seed?: readonly SessionEvent[]
     agentOptions?: AgentOptions
     setup?: AgentSetup
   }): Promise<AgentHandle>
@@ -321,6 +336,65 @@ export class DshRuntime {
       handle,
       ...(attachWarning === undefined ? {} : { attachWarning }),
     }
+  }
+
+  /**
+   * Prepare a child session forked from the live session at an inclusive
+   * event boundary. `null` means "before the first event": the child starts
+   * with empty history but still records its parent lineage.
+   *
+   * The returned handle follows the same prepare → commit → rollback contract
+   * as {@link prepare}; the caller owns it until commit or rollback.
+   */
+  async prepareFork(boundary: number | null): Promise<PreparedSession> {
+    const current = this.handle
+    if (current === undefined) throw new Error('no live session to branch from')
+    const session = current.agent.session
+    const parentSession = session.id
+    const cwd = sessionCwd(current.agent) ?? this.cwd
+    // The seed replays the parent's preset and permission events, so the child
+    // must compose the same preset. The header is durable; the log fallback
+    // covers a legacy session that predates it.
+    const presetId = session.header.agentPreset ?? (await this.presetForResume(String(parentSession)))
+    const setup = this.presetSetup(presetId)
+    const seed = boundary === null ? undefined : this.forkSeed(session, boundary)
+    const agentOptions = this.agentOptions()
+    const handle = await this.agents.create({
+      sessionId: `session-${randomUUID()}` as SessionId,
+      meta: {
+        cwd,
+        parentSession,
+        ...(seed === undefined ? {} : { isSeeded: true }),
+        ...(presetId === undefined ? {} : { agentPreset: presetId }),
+      },
+      ...(seed === undefined || boundary === null
+        ? {}
+        : { seed, inheritedEventCount: SessionLogOffset(boundary + 1) }),
+      ...(agentOptions === undefined ? {} : { agentOptions }),
+      ...(setup === undefined ? {} : { setup }),
+    })
+    const createdId = String(handle.agent.id)
+    this.created.add(createdId)
+    const attachWarning = await this.attachCreatedSession(createdId, sessionCwd(handle.agent) ?? cwd)
+    return {
+      agent: handle.agent,
+      owned: true,
+      handle,
+      ...(attachWarning === undefined ? {} : { attachWarning }),
+    }
+  }
+
+  /**
+   * Validate one exact contiguous event boundary and build the fork seed.
+   * `buildForkSeed` closes any open tool call / step / turn in the tail.
+   */
+  private forkSeed(session: Agent['session'], boundary: number): readonly SessionEvent[] {
+    if (!Number.isSafeInteger(boundary) || boundary < 0) throw new Error('invalid fork boundary')
+    const events = session.snapshotEvents()
+    if (boundary >= events.length || events[boundary]?.seq !== boundary) {
+      throw new Error('invalid fork boundary')
+    }
+    return buildForkSeed(events, SessionSeq(boundary))
   }
 
   /**

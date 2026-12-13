@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
+import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import { DefaultsStore } from '../src/dsh/defaults.js'
 import { DshRuntime, type AgentRegistryLike, type RuntimeServices } from '../src/dsh/runtime.js'
 import type {
@@ -16,12 +17,23 @@ import { FakeTerminal } from './fake-terminal.js'
 
 function fakeAgent(
   id: string,
-  overrides: { status?: 'idle' | 'running'; inbox?: { nextTurn?: unknown[]; nextStep?: unknown[] } } = {},
+  overrides: {
+    status?: 'idle' | 'running'
+    inbox?: { nextTurn?: unknown[]; nextStep?: unknown[] }
+    preset?: string
+    events?: readonly SessionEvent[]
+  } = {},
 ): Agent {
+  const events = overrides.events ?? []
   return {
     id,
     status: overrides.status ?? 'idle',
-    session: { id, seq: 0 },
+    session: {
+      id,
+      seq: events.length,
+      header: { agentPreset: overrides.preset, cwd: '/tmp/project' },
+      snapshotEvents: () => events,
+    },
     inbox: {
       nextTurn: overrides.inbox?.nextTurn ?? [],
       nextStep: overrides.inbox?.nextStep ?? [],
@@ -40,6 +52,7 @@ class FakeRegistry implements AgentRegistryLike {
   readonly live = new Map<string, Agent>()
   disposed = 0
   failDispose: Error | undefined
+  failCreate: Error | undefined
   turnBoundary: ((session: Agent['session']) => { openTurnStartSeq: number | null; lastTurn: number }) | undefined
 
   get turnBoundaryOf(): typeof this.turnBoundary {
@@ -47,6 +60,7 @@ class FakeRegistry implements AgentRegistryLike {
   }
 
   async create(options: Parameters<AgentRegistryLike['create']>[0]): Promise<AgentHandle> {
+    if (this.failCreate !== undefined) throw this.failCreate
     this.created.push(options as unknown as Record<string, unknown>)
     const agent = fakeAgent(String(options.sessionId))
     return { agent, dispose: async () => this.disposeHandle() }
@@ -747,4 +761,108 @@ test('a failing handle release is logged and still attempts reclaim', async (t) 
     warn.mock.calls.some((call) => String(call.arguments[0]).includes('close failed')),
     'the dispose failure must leave a diagnostic',
   )
+})
+
+function genericEvents(count: number): SessionEvent[] {
+  return Array.from({ length: count }, (_, seq) => ({
+    type: 'custom/event',
+    seq,
+    time: 1_000 + seq,
+    data: {},
+  }) as unknown as SessionEvent)
+}
+
+async function liveRuntime(
+  events: readonly SessionEvent[],
+  preset?: string,
+): Promise<{ runtime: DshRuntime; registry: FakeRegistry; agent: Agent }> {
+  const registry = new FakeRegistry()
+  const agent = fakeAgent('parent', { events, ...(preset === undefined ? {} : { preset }) })
+  registry.live.set('parent', agent)
+  const runtime = new DshRuntime({ agents: registry, cwd: '/tmp/project' })
+  await runtime.open('parent')
+  return { runtime, registry, agent }
+}
+
+test('forks at an inclusive boundary with lineage and the parent preset', async () => {
+  const events = genericEvents(5)
+  const { runtime, registry } = await liveRuntime(events, 'ptc')
+  const prepared = await runtime.prepareFork(2)
+
+  assert.equal(registry.created.length, 1)
+  const options = registry.created[0] as {
+    meta: Record<string, unknown>
+    seed: SessionEvent[]
+    inheritedEventCount: number
+  }
+  assert.equal(options.seed.length, 4, 'three inherited events plus the seed marker')
+  assert.equal(options.seed[2]?.seq, 2)
+  assert.equal(options.seed[3]?.type, 'session/end-seed')
+  assert.equal(options.inheritedEventCount, 3)
+  assert.equal(options.meta['parentSession'], 'parent')
+  assert.equal(options.meta['isSeeded'], true)
+  assert.equal(options.meta['agentPreset'], 'ptc')
+  assert.equal(options.meta['cwd'], '/tmp/project')
+  assert.deepEqual(events.map((event) => event.seq), [0, 1, 2, 3, 4], 'the parent log is untouched')
+  await runtime.rollback(prepared)
+})
+
+test('an empty-history fork keeps lineage without a seed', async () => {
+  const { runtime, registry } = await liveRuntime(genericEvents(3), 'standard')
+  const prepared = await runtime.prepareFork(null)
+
+  const options = registry.created[0] as Record<string, unknown>
+  assert.equal('seed' in options, false)
+  assert.equal('inheritedEventCount' in options, false)
+  const meta = options['meta'] as Record<string, unknown>
+  assert.equal(meta['parentSession'], 'parent')
+  assert.equal('isSeeded' in meta, false)
+  assert.equal(meta['agentPreset'], 'standard')
+  await runtime.rollback(prepared)
+})
+
+test('fork seed closes an open turn with a forked ending', async () => {
+  const events = [
+    { type: 'turn/start', seq: 0, time: 1_000, data: { turn: 1 } },
+    { type: 'assistant/message', seq: 1, time: 1_100, data: { turn: 1, step: 1, message: { content: [] }, stream: [] } },
+  ] as unknown as SessionEvent[]
+  const { runtime, registry } = await liveRuntime(events)
+  const prepared = await runtime.prepareFork(1)
+
+  const options = registry.created[0] as { seed: SessionEvent[] }
+  const last = options.seed.at(-1)
+  assert.equal(last?.type, 'turn/end')
+  assert.deepEqual((last?.data as { reason?: { kind?: string } }).reason, { kind: 'forked' })
+  await runtime.rollback(prepared)
+})
+
+test('invalid fork boundaries are rejected before creating an agent', async () => {
+  const { runtime, registry } = await liveRuntime(genericEvents(3))
+  for (const boundary of [-1, 3, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+    await assert.rejects(runtime.prepareFork(boundary), /invalid fork boundary/u)
+  }
+  assert.equal(registry.created.length, 0)
+
+  registry.live.get('parent')!.session = {
+    id: 'parent',
+    seq: 2,
+    header: { cwd: '/tmp/project' },
+    snapshotEvents: () => [
+      { type: 'custom/event', seq: 0, time: 1, data: {} },
+      { type: 'custom/event', seq: 5, time: 2, data: {} },
+    ],
+  } as unknown as Agent['session']
+  await assert.rejects(runtime.prepareFork(1), /invalid fork boundary/u)
+  assert.equal(registry.created.length, 0)
+})
+
+test('prepareFork needs a live session and a create failure leaves the parent bound', async () => {
+  const empty = new DshRuntime({ agents: new FakeRegistry(), cwd: '/tmp/project' })
+  await assert.rejects(empty.prepareFork(0), /no live session/u)
+
+  const { runtime, registry, agent } = await liveRuntime(genericEvents(3))
+  registry.failCreate = new Error('agent factory offline')
+  await assert.rejects(runtime.prepareFork(1), /agent factory offline/u)
+  assert.equal((runtime as unknown as { handle?: { agent: Agent } }).handle?.agent, agent)
+  assert.equal(registry.created.length, 0)
 })
