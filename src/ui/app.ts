@@ -66,6 +66,8 @@ import { ResumeModal } from './resume-modal.js'
 import { SettingsModal } from './settings-modal.js'
 import { SessionTreeModal } from './session-tree-modal.js'
 import type { TreeRow, TreeTarget } from './session-tree.js'
+import { forkSessionTitle } from '../dsh/session-title.js'
+import { sanitizeLine } from './sanitize.js'
 import { StatusBar, type StatusBarData } from './status-bar.js'
 import { TextPromptModal } from './text-prompt-modal.js'
 import { workspaceKey, type WorkspaceRow, type WorkspaceSessionRow } from '../dsh/workspaces.js'
@@ -1976,6 +1978,7 @@ export class App {
     this.editor.setDisabled(true)
     try {
       const prepared = await this.options.runtime.prepareFork(boundary < 0 ? null : boundary)
+      this.renameForkedSession(prepared.agent.session)
       await this.openPreparedSession(prepared)
       this.cancelDockModals()
       if (refill !== undefined) this.editor.setText(refill)
@@ -1988,6 +1991,34 @@ export class App {
       // instead of the editor, or Esc/Enter would silently go to the prompt.
       this.renderDockModal()
     }
+  }
+
+  /**
+   * Name the child `Fork: <parent title>` before it becomes visible. A missing
+   * title service or a rejected title never blocks the branch itself.
+   */
+  private renameForkedSession(session: Agent['session']): void {
+    const service = this.options.runtime.sessionTitle
+    if (service === undefined || service.available?.() === false) return
+    const title = forkSessionTitle(this.transcriptState?.title ?? this.firstUserLine())
+    if (title === undefined) return
+    try {
+      service.rename(session, title)
+    } catch {
+      // Naming is a convenience; the child is still usable without it.
+    }
+  }
+
+  /** Fallback branch name when the parent has no generated title yet. */
+  private firstUserLine(): string | undefined {
+    const entry = this.transcriptState?.entries.find(
+      (candidate) => candidate.kind === 'user' && candidate.text.trim() !== '',
+    )
+    if (entry === undefined || entry.kind !== 'user') return undefined
+    return sanitizeLine(entry.text)
+      .split('\n')
+      .map((line) => line.trim())
+      .find((line) => line !== '')
   }
 
   /** Full text of the selected user entry; the picker row only keeps its first line. */

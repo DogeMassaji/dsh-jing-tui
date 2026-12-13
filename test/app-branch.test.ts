@@ -65,6 +65,7 @@ interface Harness {
   registry: Registry
   parent: FakeAgent
   now: { value: number }
+  renamed: Array<{ title: string }>
   screen: () => string
 }
 
@@ -80,14 +81,29 @@ function conversation(agent: FakeAgent): void {
   agent.emitSession(at(turnEnd('completed'), 7))
 }
 
-async function harness(columns = 120, rows = 40): Promise<Harness> {
+async function harness(
+  columns = 120,
+  rows = 40,
+  options: { failRename?: boolean } = {},
+): Promise<Harness> {
   const terminal = new FakeTerminal()
   terminal.columns = columns
   terminal.rows = rows
   const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
   const parent = new FakeAgent('parent', 'standard')
   const registry = new Registry(parent)
-  const runtime = new DshRuntime({ agents: registry, cwd: '/tmp/project' })
+  const renamed: Array<{ title: string }> = []
+  const runtime = new DshRuntime({
+    agents: registry,
+    sessionTitle: {
+      rename: (_session, title) => {
+        if (options.failRename === true) throw new Error('title service offline')
+        renamed.push({ title })
+        return { title }
+      },
+    },
+    cwd: '/tmp/project',
+  })
   const now = { value: 0 }
   const app = new App({
     tui,
@@ -108,6 +124,7 @@ async function harness(columns = 120, rows = 40): Promise<Harness> {
     registry,
     parent,
     now,
+    renamed,
     screen: () => stripTerminalSequences(tui.getScreenLines().join('\n')),
   }
 }
@@ -342,5 +359,43 @@ test('opening and closing a dock modal clears a stale lone-Esc timestamp', async
   await tick(20)
   h.tui.renderNow(true)
   assert.doesNotMatch(h.screen(), /Branch session/u)
+  await h.app.quit(0)
+})
+
+test('a forked session is renamed Fork: parent title before the switch', async () => {
+  const h = await harness()
+  conversation(h.parent)
+  await openBranch(h)
+  h.terminal.input('\u001b[A')
+  h.terminal.input('\r')
+  await tick(60)
+  h.tui.renderNow(true)
+  assert.deepEqual(h.renamed, [{ title: 'Fork: first question' }])
+  await h.app.quit(0)
+})
+
+test('the generated parent title wins over the first user line', async () => {
+  const h = await harness()
+  conversation(h.parent)
+  h.parent.emitSession({ type: 'session/title', seq: 8, time: 9_000, data: { title: 'Parent title', messageSeqs: [], source: { kind: 'user' } } } as never)
+  await tick(10)
+  await openBranch(h)
+  h.terminal.input('\r')
+  await tick(60)
+  assert.deepEqual(h.renamed, [{ title: 'Fork: Parent title' }])
+  await h.app.quit(0)
+})
+
+test('a title failure never blocks the branch', async () => {
+  const h = await harness(120, 40, { failRename: true })
+  conversation(h.parent)
+  await openBranch(h)
+  h.terminal.input('\u001b[A')
+  h.terminal.input('\r')
+  await tick(60)
+  h.tui.renderNow(true)
+  assert.equal(h.registry.created.length, 1)
+  assert.equal(editorText(h.app), 'second question')
+  assert.deepEqual(h.renamed, [])
   await h.app.quit(0)
 })
