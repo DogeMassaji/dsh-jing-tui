@@ -28,6 +28,7 @@ class Registry implements AgentRegistryLike {
   readonly created: Array<Parameters<AgentRegistryLike['create']>[0]> = []
   readonly live = new Map<string, FakeAgent>()
   failCreate: Error | undefined
+  slowCreate = false
 
   constructor(agent: FakeAgent) {
     this.live.set(agent.id, agent)
@@ -35,6 +36,7 @@ class Registry implements AgentRegistryLike {
 
   async create(options: Parameters<AgentRegistryLike['create']>[0]): Promise<AgentHandle> {
     if (this.failCreate !== undefined) throw this.failCreate
+    if (this.slowCreate) await new Promise((resolve) => setTimeout(resolve, 50))
     this.created.push(options)
     const agent = new FakeAgent(String(options.sessionId), options.meta?.agentPreset)
     for (const event of options.seed ?? []) agent.log.push(event)
@@ -223,6 +225,8 @@ test('a user row forks before the message and refills it without sending', async
   assert.equal(editorText(h.app), 'second question')
   const childId = String(options.sessionId)
   assert.equal(h.registry.live.get(childId)?.followups.length, 0, 'the refill is not auto-sent')
+  assert.equal(h.parent.log.length, 8, 'the parent log is untouched')
+  assert.ok(h.registry.get('parent') !== undefined, 'the parent stays live for /resume')
   assert.doesNotMatch(h.screen(), /Branch session/u, 'the picker closes after success')
   await h.app.quit(0)
 })
@@ -259,7 +263,7 @@ test('the first user message becomes an empty-history branch that refills the te
   await h.app.quit(0)
 })
 
-test('a failed fork keeps the picker open and the current session bound', async () => {
+test('a failed fork keeps the picker interactive and the current session bound', async () => {
   const h = await harness()
   conversation(h.parent)
   await openBranch(h)
@@ -270,5 +274,73 @@ test('a failed fork keeps the picker open and the current session bound', async 
   assert.equal(h.registry.created.length, 0)
   assert.match(h.screen(), /Branch session/u)
   assert.match(h.screen(), /Could not create branch/u)
+
+  // The modal still owns the keyboard: Enter retries, it does not reach the editor.
+  h.registry.failCreate = undefined
+  h.terminal.input('\r')
+  await tick(80)
+  h.tui.renderNow(true)
+  assert.equal(h.registry.created.length, 1)
+  assert.doesNotMatch(h.screen(), /Branch session/u)
+  await h.app.quit(0)
+})
+
+test('a second Enter while the first fork is still creating does not branch twice', async () => {
+  const h = await harness()
+  conversation(h.parent)
+  await openBranch(h)
+  h.registry.slowCreate = true
+  h.terminal.input('\r')
+  h.terminal.input('\r')
+  await tick(120)
+  h.tui.renderNow(true)
+  assert.equal(h.registry.created.length, 1)
+  await h.app.quit(0)
+})
+
+test('pending messages and pending images both refuse to open the picker', async () => {
+  const h = await harness()
+  conversation(h.parent)
+  ;(h.app as unknown as { pendingSubmissions: unknown[] }).pendingSubmissions = [{}]
+  await openBranch(h)
+  assert.doesNotMatch(h.screen(), /Branch session/u)
+  assert.match(h.screen(), /Finish or interrupt the current turn/u)
+  ;(h.app as unknown as { pendingSubmissions: unknown[] }).pendingSubmissions = []
+
+  ;(h.app as unknown as { pendingImages: unknown[] }).pendingImages = [{}]
+  await openBranch(h)
+  assert.doesNotMatch(h.screen(), /Branch session/u)
+  assert.match(h.screen(), /Finish or interrupt the current turn/u)
+  await h.app.quit(0)
+})
+
+test('the branch picker fits an 80x24 terminal', async () => {
+  const h = await harness(80, 24)
+  conversation(h.parent)
+  await openBranch(h)
+  for (const line of h.tui.getScreenLines()) {
+    assert.ok(stripTerminalSequences(line).length <= 80, `too wide: ${line}`)
+  }
+  await h.app.quit(0)
+})
+
+test('opening and closing a dock modal clears a stale lone-Esc timestamp', async () => {
+  const h = await harness()
+  conversation(h.parent)
+  h.now.value = 1_000
+  h.terminal.input('\u001b')
+
+  const internals = h.app as unknown as {
+    openDockModal(component: unknown, cancel: () => void, kind: 'picker'): unknown
+    finishDockModal(entry: unknown): void
+  }
+  const entry = internals.openDockModal({ render: () => [], invalidate() {} }, () => {}, 'picker')
+  internals.finishDockModal(entry)
+
+  h.now.value = 1_100
+  h.terminal.input('\u001b')
+  await tick(20)
+  h.tui.renderNow(true)
+  assert.doesNotMatch(h.screen(), /Branch session/u)
   await h.app.quit(0)
 })

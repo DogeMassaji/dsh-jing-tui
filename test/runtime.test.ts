@@ -866,3 +866,44 @@ test('prepareFork needs a live session and a create failure leaves the parent bo
   assert.equal((runtime as unknown as { handle?: { agent: Agent } }).handle?.agent, agent)
   assert.equal(registry.created.length, 0)
 })
+
+test('fork boundaries must form a contiguous prefix from seq zero', async () => {
+  const gapped = [
+    { type: 'custom/event', seq: 0, time: 1, data: {} },
+    { type: 'custom/event', seq: 2, time: 2, data: {} },
+    { type: 'custom/event', seq: 2, time: 3, data: {} },
+  ] as unknown as SessionEvent[]
+  const gappedRun = await liveRuntime(gapped)
+  await assert.rejects(gappedRun.runtime.prepareFork(2), /invalid fork boundary/u)
+  assert.equal(gappedRun.registry.created.length, 0)
+
+  const emptyRun = await liveRuntime([])
+  await assert.rejects(emptyRun.runtime.prepareFork(0), /invalid fork boundary/u)
+  assert.equal(emptyRun.registry.created.length, 0)
+
+  const zeroRun = await liveRuntime(genericEvents(1))
+  const prepared = await zeroRun.runtime.prepareFork(0)
+  assert.equal(zeroRun.registry.created.length, 1)
+  assert.equal((zeroRun.registry.created[0] as { inheritedEventCount: number }).inheritedEventCount, 1)
+  await zeroRun.runtime.rollback(prepared)
+})
+
+test('an attach failure warns but keeps the forked child usable', async () => {
+  const registry = new FakeRegistry()
+  const agent = fakeAgent('parent', { events: genericEvents(3), preset: 'standard' })
+  registry.live.set('parent', agent)
+  const workspace = fakeWorkspace()
+  workspace.entity.attachSession = async () => {
+    throw new Error('workspace offline')
+  }
+  const runtime = new DshRuntime({
+    agents: registry,
+    workspaceRegistry: workspace.registry,
+    cwd: '/tmp/project',
+  })
+  await runtime.open('parent')
+  const prepared = await runtime.prepareFork(1)
+  assert.match(prepared.attachWarning ?? '', /workspace offline/u)
+  assert.equal(registry.created.length, 1)
+  await runtime.rollback(prepared)
+})

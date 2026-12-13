@@ -1047,6 +1047,7 @@ export class App {
     kind: DockModalKind,
     owner?: object,
   ): ActiveDockModal {
+    this.lastEscapeAt = undefined
     const entry: ActiveDockModal = { component, cancel, kind, ...(owner === undefined ? {} : { owner }) }
     const priority = DOCK_MODAL_PRIORITY[kind]
     // Bottom-to-top: lower kinds first, so the last entry is the visible one.
@@ -1060,6 +1061,7 @@ export class App {
   private finishDockModal(entry: ActiveDockModal): void {
     const index = this.dockModals.indexOf(entry)
     if (index === -1) return
+    this.lastEscapeAt = undefined
     this.dockModals.splice(index, 1)
     this.renderDockModal()
   }
@@ -1982,9 +1984,9 @@ export class App {
     } finally {
       this.branching = false
       this.switching = false
-      this.editor.setDisabled(false)
-      this.focusChat()
-      this.tui.requestRender()
+      // A failed fork keeps its picker open: hand focus back to the modal
+      // instead of the editor, or Esc/Enter would silently go to the prompt.
+      this.renderDockModal()
     }
   }
 

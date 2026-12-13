@@ -268,3 +268,32 @@ test('branch mode stays inside 80 and 120 columns with long text', () => {
     }
   }
 })
+
+test('branch mode renders without ANSI when colours are off', () => {
+  const modal = new SessionTreeModal({
+    state: settledTurn(),
+    i18n,
+    theme: createTheme('256color', false),
+    mode: 'branch',
+    maxRows: () => 16,
+    onBranch: () => {},
+    onCancel: () => {},
+  })
+  for (const width of [80, 120]) {
+    for (const line of modal.render(width)) {
+      assert.equal(line.includes('\u001b'), false, 'no ANSI without colors')
+    }
+  }
+})
+
+test('a branch row without a seq reports instead of branching', () => {
+  let picked = 0
+  const modal = createBranch(settledTurn(), () => {
+    picked += 1
+  })
+  const internals = modal as unknown as { rows: Array<Record<string, unknown>> }
+  internals.rows = internals.rows.map((row) => ({ ...row, seq: undefined }))
+  modal.handleInput('\r')
+  assert.equal(picked, 0)
+  assert.match(plain(modal.render(80)), /no branch point/i)
+})

@@ -352,12 +352,14 @@ export class DshRuntime {
     const session = current.agent.session
     const parentSession = session.id
     const cwd = sessionCwd(current.agent) ?? this.cwd
+    // Validate the cut before any optional session I/O, so an invalid boundary
+    // cannot leave a preset warning behind for the next open.
+    const seed = boundary === null ? undefined : this.forkSeed(session, boundary)
     // The seed replays the parent's preset and permission events, so the child
     // must compose the same preset. The header is durable; the log fallback
     // covers a legacy session that predates it.
     const presetId = session.header.agentPreset ?? (await this.presetForResume(String(parentSession)))
     const setup = this.presetSetup(presetId)
-    const seed = boundary === null ? undefined : this.forkSeed(session, boundary)
     const agentOptions = this.agentOptions()
     const handle = await this.agents.create({
       sessionId: `session-${randomUUID()}` as SessionId,
@@ -391,8 +393,11 @@ export class DshRuntime {
   private forkSeed(session: Agent['session'], boundary: number): readonly SessionEvent[] {
     if (!Number.isSafeInteger(boundary) || boundary < 0) throw new Error('invalid fork boundary')
     const events = session.snapshotEvents()
-    if (boundary >= events.length || events[boundary]?.seq !== boundary) {
-      throw new Error('invalid fork boundary')
+    if (boundary >= events.length) throw new Error('invalid fork boundary')
+    // buildForkSeed assumes a contiguous prefix from seq 0; validate the whole
+    // inherited range, not just the cut, before borrowing the events.
+    for (let index = 0; index <= boundary; index += 1) {
+      if (events[index]?.seq !== index) throw new Error('invalid fork boundary')
     }
     return buildForkSeed(events, SessionSeq(boundary))
   }
