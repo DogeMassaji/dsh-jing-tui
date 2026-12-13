@@ -100,6 +100,20 @@ test('one chunk uses its last focus report', () => {
   assert.equal(tracker.terminalFocused, true, 'no report leaves the state alone')
 })
 
+test('a focus sequence inside bracketed paste is not a report', () => {
+  const terminal = new FakeTerminal()
+  const tracker = new TerminalFocusTracker(terminal)
+  tracker.start(() => {}, () => {})
+
+  terminal.input(`\u001b[200~pasted ${FOCUS_OUT} text${FOCUS_IN}\u001b[201~`)
+  assert.equal(tracker.terminalFocused, true, 'the paste content is not a focus-out')
+  assert.equal(tracker.focusKnown, false, 'the paste content is not a focus report')
+
+  terminal.input(FOCUS_OUT)
+  assert.equal(tracker.terminalFocused, false)
+  assert.equal(tracker.focusKnown, true)
+})
+
 test('forwards every chunk byte-for-byte and passes resize through', () => {
   const terminal = new FakeTerminal()
   const tracker = new TerminalFocusTracker(terminal)

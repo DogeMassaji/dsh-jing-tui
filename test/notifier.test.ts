@@ -69,6 +69,8 @@ test('notificationText strips newlines, controls and every ANSI sequence', () =>
   assert.equal(notificationText('a\u001b[2Jb'), 'ab')
   assert.equal(notificationText('a\u0007b'), 'a b')
   assert.equal(notificationText('a\u001b]8;;https://example.com\u0007link\u001b]8;;\u0007b'), 'alinkb')
+  assert.equal(notificationText('\u001b[?25mhi'), 'hi', 'non-SGR CSI parameters do not leak')
+  assert.equal(notificationText('\u001b[1 mhi'), 'hi', 'intermediate bytes do not leak')
 
   const cleaned = notificationText('\u001b[31m  title \u001b[39m\n')
   assert.equal(cleaned, 'title')
@@ -92,14 +94,41 @@ test('notify-send receives the exact argv as data, never as a shell command', ()
     'dsh-jing-tui',
     '--action=default=Open',
     '--wait',
+    '--',
     '$(touch /tmp/notify-pwned) `id`',
     'completed; rm -rf ~',
   ])
-  assert.equal(call.args.length, 6, 'summary and body stay separate arguments')
+  assert.equal(call.args.length, 7, 'summary and body stay separate arguments after --')
   assert.deepEqual(call.options, {
     stdio: ['ignore', 'pipe', 'ignore'],
     shell: false,
   })
+  notifier.dispose()
+})
+
+test('an option-looking title stays behind the -- terminator', () => {
+  const { spawn, calls } = fakeSpawn()
+  const notifier = new NotifySendNotifier({ spawn })
+
+  notifier.notify({ sessionId: 's1', summary: '--version', body: '-u critical' })
+
+  const args = calls[0]!.args
+  assert.equal(args[args.length - 2], '--version')
+  assert.equal(args[args.length - 1], '-u critical')
+  assert.equal(args.indexOf('--'), args.length - 3)
+  notifier.dispose()
+})
+
+test('a chatty child is capped and still yields the first action line', async () => {
+  const { spawn, children } = fakeSpawn()
+  const notifier = new NotifySendNotifier({ spawn })
+
+  const handle = notifier.notify(REQUEST)
+  children[0]!.emitOutput(`default\n${'x'.repeat(100_000)}`)
+  children[0]!.emitOutput('ignored')
+  children[0]!.emitClose(0)
+
+  assert.equal(await handle.result, 'default')
   notifier.dispose()
 })
 

@@ -33,10 +33,18 @@ export interface CreateNotifierOptions extends NotifierOptions {
   readonly platform?: NodeJS.Platform
 }
 
-const SGR = /\u001b\[[0-9;:]*m/gu
+/**
+ * Every CSI/OSC/APC sequence and lone ESC. Notifications strip all of them
+ * before `sanitizeLine`, whose renderer-friendly rule keeps any sequence that
+ * ends in `m` — including non-SGR CSI such as `\x1b[?25m`.
+ */
+const ESCAPE_SEQUENCE = /\u001b(?:\[[0-?]*[ -/]*[@-~]|\][\s\S]*?(?:\u0007|\u001b\\|$)|_[\s\S]*?(?:\u001b\\|$)|[@-_])/gu
 const NOTIFY_SEND = 'notify-send'
 const APP_NAME = 'dsh-jing-tui'
 const OPEN_ACTION = '--action=default=Open'
+// A desktop notification only needs the action line; cap hostile or broken
+// helper output so a chatty child cannot grow this process's memory.
+const MAX_OUTPUT = 4 * 1024
 // stdin and stderr are unused; stdout carries the action selected by the user.
 const SPAWN_OPTIONS: SpawnOptionsLike = {
   stdio: ['ignore', 'pipe', 'ignore'],
@@ -47,11 +55,13 @@ const SPAWN_OPTIONS: SpawnOptionsLike = {
  * One line of plain text safe for a desktop notification.
  *
  * `sanitizeLine` keeps SGR styling for the TUI renderer, so notifications strip
- * it afterwards. Trimming last also removes whitespace that tab expansion left
- * at the edges; an empty input intentionally stays empty.
+ * every escape first (a forged `\x1b[?25m` must not leave `[?25m` visible text)
+ * and then reuse `sanitizeLine` for newlines, tabs and control bytes. Trimming
+ * last also removes whitespace that tab expansion left at the edges; an empty
+ * input intentionally stays empty.
  */
 export function notificationText(value: string): string {
-  return sanitizeLine(value).replace(SGR, '').trim()
+  return sanitizeLine(value.replace(ESCAPE_SEQUENCE, '')).trim()
 }
 
 /**
@@ -83,6 +93,9 @@ export class NotifySendNotifier implements Notifier {
       APP_NAME,
       OPEN_ACTION,
       '--wait',
+      // End option parsing: a model-generated title starting with `-` must stay
+      // a positional summary instead of becoming a notify-send flag.
+      '--',
       notificationText(request.summary),
       notificationText(request.body),
     ]
@@ -108,7 +121,6 @@ export class NotifySendNotifier implements Notifier {
       this.diagnose(message)
       finish(undefined)
     }
-
     const handle: NotificationHandle = {
       result,
       close: () => {
@@ -132,7 +144,9 @@ export class NotifySendNotifier implements Notifier {
 
     child.stdout?.on('data', (chunk) => {
       if (settled) return
-      output += typeof chunk === 'string' ? chunk : chunk.toString('utf8')
+      const text = typeof chunk === 'string' ? chunk : chunk.toString('utf8')
+      if (output.length >= MAX_OUTPUT) return
+      output += text.slice(0, MAX_OUTPUT - output.length)
     })
 
     // A spawn failure emits `error` and often `close` too; the settled guard
@@ -160,7 +174,7 @@ export class NotifySendNotifier implements Notifier {
   }
 
   private diagnose(message: string): void {
-    if (this.diagnosed) return
+    if (this.diagnosed || this.disposed) return
     this.diagnosed = true
     try {
       this.onDiagnostic?.(message)

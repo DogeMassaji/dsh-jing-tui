@@ -13,6 +13,8 @@ export interface FocusTrackerOptions {
 
 const FOCUS_IN = '\u001b[I'
 const FOCUS_OUT = '\u001b[O'
+const PASTE_START = '\u001b[200~'
+const PASTE_END = '\u001b[201~'
 
 /**
  * Observe terminal focus without modifying pi-tui.
@@ -145,13 +147,32 @@ export class TerminalFocusTracker implements Terminal, FocusSource {
 }
 
 /**
- * Kind of the last focus report in one input chunk. pi-tui delivers a whole
- * read as one chunk, so several reports may arrive together; only the final
- * one describes the current state.
+ * Kind of the last focus report outside bracketed paste. pi-tui delivers a
+ * paste as one chunk containing its markers, so a pasted literal `\x1b[O` must
+ * not be mistaken for the terminal losing focus. An unterminated paste is
+ * ignored from its start: the report is unobservable there.
  */
 function lastFocusReport(data: string): 'in' | 'out' | undefined {
-  const focusIn = data.lastIndexOf(FOCUS_IN)
-  const focusOut = data.lastIndexOf(FOCUS_OUT)
+  const scanned = withoutBracketedPaste(data)
+  const focusIn = scanned.lastIndexOf(FOCUS_IN)
+  const focusOut = scanned.lastIndexOf(FOCUS_OUT)
   if (focusIn === -1 && focusOut === -1) return undefined
   return focusIn > focusOut ? 'in' : 'out'
+}
+
+function withoutBracketedPaste(data: string): string {
+  let visible = ''
+  let index = 0
+  while (index < data.length) {
+    const start = data.indexOf(PASTE_START, index)
+    if (start === -1) {
+      visible += data.slice(index)
+      break
+    }
+    visible += data.slice(index, start)
+    const end = data.indexOf(PASTE_END, start + PASTE_START.length)
+    if (end === -1) break
+    index = end + PASTE_END.length
+  }
+  return visible
 }
