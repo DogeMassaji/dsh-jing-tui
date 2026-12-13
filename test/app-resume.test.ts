@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import test from 'node:test'
 import { stripTerminalSequences, TuiAltScreen } from '@earendil-works/pi-tui'
 import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
@@ -9,6 +12,7 @@ import type {
   WorkspaceFilesLike,
 } from '../src/dsh/services.js'
 import { DshRuntime, type AgentRegistryLike } from '../src/dsh/runtime.js'
+import { DefaultsStore } from '../src/dsh/defaults.js'
 import { SessionStatusStore } from '../src/dsh/session-status.js'
 import { I18n } from '../src/i18n/index.js'
 import { en } from '../src/i18n/en.js'
@@ -168,6 +172,7 @@ async function harness(
     startupHintMs?: number
     mountOnly?: boolean
     sessions?: SessionHeaderShape[]
+    defaults?: DefaultsStore
   } = {},
 ): Promise<Harness> {
   const terminal = new FakeTerminal()
@@ -216,6 +221,7 @@ async function harness(
       }),
     },
     ...(titleService === undefined ? {} : { sessionTitle: titleService }),
+    ...(options.defaults === undefined ? {} : { defaults: options.defaults }),
     cwd: '/tmp/project',
   })
   const app = new App({
@@ -375,29 +381,212 @@ test('resume lists only visited sessions across workspaces in MRU order', async 
   await app.quit(0)
 })
 
-test('resume visit history does not survive the process', async () => {
-  const first = await harness(120, 40, 0, {}, {
-    sessions: [
+test('resume visit history survives a restart and keeps the MRU order', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'jing-resume-'))
+  try {
+    const path = join(dir, 'defaults.json')
+    const sessions = [
       { id: 'session-test', createdAt: 1, cwd: '/tmp/project' },
       { id: 'other-ws', createdAt: 2, cwd: '/tmp/other' },
-    ],
-  })
-  await switchTo(first.app, 'other-ws')
-  await first.app.quit(0)
+    ]
+    const first = await harness(120, 40, 0, {}, {
+      sessions,
+      defaults: new DefaultsStore({ path }),
+    })
+    await switchTo(first.app, 'other-ws')
+    await first.app.quit(0)
+    assert.deepEqual(new DefaultsStore({ path }).resumeHistory(), ['other-ws', 'session-test'])
 
-  const second = await harness(120, 40, 0, {}, {
-    sessions: [
+    const second = await harness(120, 40, 0, {}, {
+      sessions,
+      defaults: new DefaultsStore({ path }),
+    })
+    second.terminal.input('/resume')
+    second.terminal.input('\r')
+    await tick(50)
+    second.tui.renderNow(true)
+    const lines = second.screen().split('\n')
+    const current = lines.findIndex((line) => line.includes('[current]'))
+    const other = lines.findIndex((line) => line.includes('title other-ws'))
+    assert.ok(current >= 0, 'the startup session is listed')
+    assert.ok(other > current, `persisted order puts the current session first: ${lines.join('|')}`)
+    assert.match(lines[current] ?? '', /title session-test/u)
+    await second.app.quit(0)
+    assert.deepEqual(
+      new DefaultsStore({ path }).resumeHistory(),
+      ['session-test', 'other-ws'],
+      'opening the current session records it first',
+    )
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('Delete removes one entry from disk and a later visit records it again', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'jing-resume-'))
+  try {
+    const path = join(dir, 'defaults.json')
+    const sessions = [
       { id: 'session-test', createdAt: 1, cwd: '/tmp/project' },
       { id: 'other-ws', createdAt: 2, cwd: '/tmp/other' },
-    ],
-  })
-  second.terminal.input('/resume')
-  second.terminal.input('\r')
-  await tick(50)
-  second.tui.renderNow(true)
-  assert.match(second.screen(), /title session-test/)
-  assert.doesNotMatch(second.screen(), /title other-ws/)
-  await second.app.quit(0)
+    ]
+    const first = await harness(120, 40, 0, {}, {
+      sessions,
+      defaults: new DefaultsStore({ path }),
+    })
+    await switchTo(first.app, 'other-ws')
+    await switchTo(first.app, 'session-test')
+    first.terminal.input('/resume')
+    first.terminal.input('\r')
+    await tick(50)
+    first.tui.renderNow(true)
+    first.terminal.input('\u001b[B') // other-ws, second row
+    first.terminal.input('\u001b[3~') // Delete
+    await tick(10)
+    first.tui.renderNow(true)
+    assert.doesNotMatch(first.screen(), /title other-ws/)
+    first.terminal.input('\u001b')
+    await tick(20)
+    assert.deepEqual(new DefaultsStore({ path }).resumeHistory(), ['session-test'])
+    await first.app.quit(0)
+
+    const second = await harness(120, 40, 0, {}, {
+      sessions,
+      defaults: new DefaultsStore({ path }),
+    })
+    second.terminal.input('/resume')
+    second.terminal.input('\r')
+    await tick(50)
+    second.tui.renderNow(true)
+    assert.doesNotMatch(second.screen(), /title other-ws/, 'the removal survives a restart')
+    second.terminal.input('\u001b')
+    await tick(20)
+    await switchTo(second.app, 'other-ws')
+    await second.app.quit(0)
+    assert.deepEqual(
+      new DefaultsStore({ path }).resumeHistory(),
+      ['other-ws', 'session-test'],
+      'visiting a cleared session records it again',
+    )
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('current-row Delete is inert and Ctrl+X keeps only the current session', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'jing-resume-'))
+  try {
+    const path = join(dir, 'defaults.json')
+    const sessions = [
+      { id: 'session-test', createdAt: 1, cwd: '/tmp/project' },
+      { id: 'other-ws', createdAt: 2, cwd: '/tmp/other' },
+    ]
+    const first = await harness(120, 40, 0, {}, {
+      sessions,
+      defaults: new DefaultsStore({ path }),
+    })
+    await switchTo(first.app, 'other-ws')
+    await switchTo(first.app, 'session-test')
+    first.terminal.input('/resume')
+    first.terminal.input('\r')
+    await tick(50)
+    first.tui.renderNow(true)
+    first.terminal.input('\u001b[3~') // Delete on the current row
+    await tick(10)
+    first.tui.renderNow(true)
+    assert.match(first.screen(), /The current session stays in the list/)
+    assert.deepEqual(new DefaultsStore({ path }).resumeHistory(), ['session-test', 'other-ws'])
+    assert.match(first.screen(), /title other-ws/, 'the current row stays protected')
+
+    first.terminal.input('\u0018') // Ctrl+X
+    await tick(10)
+    first.tui.renderNow(true)
+    assert.match(first.screen(), /title session-test/)
+    assert.doesNotMatch(first.screen(), /title other-ws/)
+    first.terminal.input('\u001b')
+    await tick(20)
+    assert.deepEqual(new DefaultsStore({ path }).resumeHistory(), ['session-test'])
+    await first.app.quit(0)
+
+    const second = await harness(120, 40, 0, {}, {
+      sessions,
+      defaults: new DefaultsStore({ path }),
+    })
+    second.terminal.input('/resume')
+    second.terminal.input('\r')
+    await tick(50)
+    second.tui.renderNow(true)
+    assert.match(second.screen(), /title session-test/)
+    assert.doesNotMatch(second.screen(), /title other-ws/, 'the clear survives a restart')
+    await second.app.quit(0)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('a session missing from the corpus is pruned from persisted history', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'jing-resume-'))
+  try {
+    const path = join(dir, 'defaults.json')
+    writeFileSync(
+      path,
+      JSON.stringify({
+        preset: 'standard',
+        permission: 'workspace-write',
+        resumeHistory: ['ghost', 'session-test'],
+      }),
+      'utf8',
+    )
+    const { app, terminal, tui } = await harness(120, 40, 0, {}, {
+      sessions: [{ id: 'session-test', createdAt: 1, cwd: '/tmp/project' }],
+      defaults: new DefaultsStore({ path }),
+    })
+    terminal.input('/resume')
+    terminal.input('\r')
+    await tick(50)
+    tui.renderNow(true)
+    assert.deepEqual(new DefaultsStore({ path }).resumeHistory(), ['session-test'])
+    await app.quit(0)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('a failed switch is not written to persisted history', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'jing-resume-'))
+  try {
+    const path = join(dir, 'defaults.json')
+    const { app, registry } = await harness(120, 40, 0, {}, {
+      sessions: [
+        { id: 'session-test', createdAt: 1, cwd: '/tmp/project' },
+        { id: 'older', createdAt: 2, cwd: '/tmp/project' },
+      ],
+      defaults: new DefaultsStore({ path }),
+    })
+    registry.resume = async () => {
+      throw new Error('workspace offline')
+    }
+    await switchTo(app, 'older')
+    assert.deepEqual(new DefaultsStore({ path }).resumeHistory(), ['session-test'])
+    await app.quit(0)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('a history write failure never blocks switching or quitting', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'jing-resume-'))
+  try {
+    const blocker = join(dir, 'blocker')
+    writeFileSync(blocker, 'not a directory', 'utf8')
+    const store = new DefaultsStore({ path: join(blocker, 'defaults.json') })
+    const { app, registry } = await harness(120, 40, 0, {}, { defaults: store })
+    await switchTo(app, 'older')
+    assert.deepEqual(registry.resumed, ['older'])
+    await app.quit(0)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
 
 test('a failed switch does not enter the visit list', async () => {

@@ -29,7 +29,7 @@ import { DshRuntime } from '../dsh/runtime.js'
 import { SessionAdapter, type PendingSubmission } from '../dsh/session-adapter.js'
 import { statusFromTranscript } from '../dsh/session-status.js'
 import type { StreamDraft } from '../dsh/stream-draft.js'
-import { DEFAULT_SETTINGS, type SendWhileRunning, type StepsViewSetting } from '../dsh/defaults.js'
+import { DEFAULT_SETTINGS, RESUME_HISTORY_LIMIT, type SendWhileRunning, type StepsViewSetting } from '../dsh/defaults.js'
 import type { StatusSnapshot } from '../dsh/status-projector.js'
 import type { TranscriptEntry, TranscriptState } from '../dsh/types.js'
 import { orderByVisit, workspaceLabel, SessionBrowser, type SessionRow } from '../dsh/session-browser.js'
@@ -140,7 +140,7 @@ export class App {
   private pendingImages: PendingImage[] = []
   private imageCounter = 0
   private sessionBrowser: SessionBrowser | undefined
-  /** Session ids in most-recently-used order; in-memory only. */
+  /** Session ids in most-recently-used order; current first, persisted on success. */
   private readonly visitedSessionIds: string[] = []
   private readonly fileCompletion: FileCompletionProvider
   private modelCatalog: ModelCatalog | undefined
@@ -203,6 +203,9 @@ export class App {
     this.transcriptView.setStepsView(this.stepsView)
     this.transcriptView.setThinkingExpanded(persistedSettings?.thinkingView === 'expand')
     this.transcriptView.setToolsExpanded(persistedSettings?.toolsView === 'expand')
+    // The switch that recorded each entry already wrote the file; seed the
+    // in-memory MRU order before the first picker opens.
+    this.visitedSessionIds.push(...(this.options.runtime.defaults?.resumeHistory() ?? []))
     if (options.banner !== undefined) this.transcriptView.setBanner(options.banner)
     this.statusBar = new StatusBar(this.i18n, this.theme, {
       workspace: workspaceLabel(this.currentCwd),
@@ -339,7 +342,43 @@ export class App {
     const index = this.visitedSessionIds.indexOf(sessionId)
     if (index >= 0) this.visitedSessionIds.splice(index, 1)
     this.visitedSessionIds.unshift(sessionId)
-    if (this.visitedSessionIds.length > 200) this.visitedSessionIds.length = 200
+    if (this.visitedSessionIds.length > RESUME_HISTORY_LIMIT) {
+      this.visitedSessionIds.length = RESUME_HISTORY_LIMIT
+    }
+    // Writing here is the crash-safe equivalent of a quit-time save; a broken
+    // defaults file must never block the session that just opened.
+    this.persistResumeHistory()
+  }
+
+  /** Best-effort history flush; a failure only logs once and never throws. */
+  private persistResumeHistory(): void {
+    const defaults = this.options.runtime.defaults
+    if (defaults === undefined) return
+    try {
+      defaults.setResumeHistory(this.visitedSessionIds)
+    } catch (error) {
+      if (resumeHistoryFailureReported) return
+      resumeHistoryFailureReported = true
+      process.stderr.write(`dsh-jing-tui: resume history not saved: ${errorMessage(error)}\n`)
+    }
+  }
+
+  /** Drop one cleared id from the durable order; the modal already hid the row. */
+  private removeResumeHistory(id: string): void {
+    if (id === this.adapter?.sessionId) return
+    const index = this.visitedSessionIds.indexOf(id)
+    if (index < 0) return
+    this.visitedSessionIds.splice(index, 1)
+    this.persistResumeHistory()
+  }
+
+  /** Clear all but the live session; a missing current id clears everything. */
+  private clearResumeHistory(): void {
+    const current = this.adapter?.sessionId
+    const keepCurrent = current !== undefined && this.visitedSessionIds.includes(current)
+    this.visitedSessionIds.length = 0
+    if (keepCurrent && current !== undefined) this.visitedSessionIds.push(current)
+    this.persistResumeHistory()
   }
 
   /** Build the picker once the query service is injectable; returns it. */
@@ -384,6 +423,9 @@ export class App {
     this.stopSpinnerTimer()
     if (this.quitting) return
     this.quitting = true
+    // Flush before any teardown that could throw, so the last visit order
+    // survives even if a service shutdown fails below.
+    this.persistResumeHistory()
     this.pasteGeneration += 1
     this.pasteAbort?.abort()
     this.stopStatusTimer()
@@ -410,6 +452,7 @@ export class App {
   async dispose(): Promise<void> {
     if (this.quitting) return
     this.quitting = true
+    this.persistResumeHistory()
     this.pasteGeneration += 1
     this.pasteAbort?.abort()
     this.stopStatusTimer()
@@ -1957,6 +2000,8 @@ export class App {
       onSelect: (row) => finish(row),
       onCancel: () => finish(undefined),
       onChange: () => this.tui.requestRender(),
+      onRemove: (id) => this.removeResumeHistory(id),
+      onClear: () => this.clearResumeHistory(),
     })
     unsubscribe = browser.subscribe((rows) => {
       if (done || this.quitting) return
@@ -1972,8 +2017,22 @@ export class App {
     const wanted = [...new Set([
       ...(this.adapter === undefined ? [] : [this.adapter.sessionId]),
       ...this.visitedSessionIds,
-    ])]
+    ])].slice(0, RESUME_HISTORY_LIMIT)
     await browser.load(wanted)
+    // A successful corpus read is the existence check: drop ids the session
+    // service no longer lists so ghosts cannot occupy the 20-entry budget.
+    // A failed read keeps the history untouched.
+    if (!done && !this.quitting && !browser.hasError) {
+      const listed = new Set(browser.currentRows.map((row) => row.id))
+      const current = this.adapter?.sessionId
+      const kept = this.visitedSessionIds.filter((id) => id === current || listed.has(id))
+      if (kept.length !== this.visitedSessionIds.length) {
+        this.visitedSessionIds.length = 0
+        this.visitedSessionIds.push(...kept)
+        this.persistResumeHistory()
+        modal.setRows(resumeRows(browser.currentRows))
+      }
+    }
   }
 
   /**
@@ -2046,6 +2105,7 @@ function errorMessage(error: unknown): string {
 }
 
 let attemptFailureReported = false
+let resumeHistoryFailureReported = false
 
 /**
  * Read an optional service; a broken or missing capability degrades to
