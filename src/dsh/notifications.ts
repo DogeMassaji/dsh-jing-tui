@@ -35,7 +35,6 @@ export interface DesktopNotificationsOptions {
   /** Setting read at trigger time, so toggling `/settings` needs no restart. */
   readonly notifyWhenFocusUnknown: () => boolean
   readonly isQuitting: () => boolean
-  readonly maxActive?: number
 }
 
 /**
@@ -60,10 +59,14 @@ export class DesktopNotifications {
 
   /** Feed one live session event; unrelated events are ignored. */
   observe(session: NotificationSessionLike, event: SessionEvent): void {
-    if (this.disposed) return
+    // A turn can settle during shutdown (cancel/dispose); by then the user has
+    // asked to leave, so even an unfocused terminal must stay silent.
+    if (this.disposed || this.options.isQuitting()) return
     const sessionId = String(session.id)
 
     if (event.type === 'session/title') {
+      // Subagent turns never notify, so their titles are not worth retaining.
+      if (session.header?.origin === 'subagent') return
       const title = event.data.title
       if (typeof title === 'string' && title.trim() !== '') this.titles.set(sessionId, title)
       return
@@ -133,8 +136,7 @@ export class DesktopNotifications {
   }
 
   private trimActive(): void {
-    const limit = Math.max(1, Math.floor(this.options.maxActive ?? MAX_ACTIVE_NOTIFICATIONS))
-    while (this.active.size > limit) {
+    while (this.active.size > MAX_ACTIVE_NOTIFICATIONS) {
       const oldest = this.active.entries().next().value
       if (oldest === undefined) return
       const [sessionId, handle] = oldest

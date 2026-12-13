@@ -28,6 +28,8 @@ const ACTIVATE_OPTIONS: SpawnOptionsLike = {
   stdio: ['ignore', 'ignore', 'ignore'],
   shell: false,
 }
+/** Helper stdout is a window id or nothing; cap a misbehaving binary. */
+const MAX_OUTPUT = 4 * 1024
 
 /** Empty implementation for platforms and sessions without window tools. */
 export class NullWindowFocus implements WindowFocus {
@@ -48,9 +50,10 @@ export class X11WindowFocus implements WindowFocus {
   private readonly spawn: SpawnLike
   private readonly children = new Set<SpawnedProcess>()
   private windowId: number | undefined
-  private xdotoolMissing = false
+  private captureUnavailable = false
   private wmctrlMissing = false
   private capturing = false
+  private raising = false
   private disposed = false
 
   constructor(spawn: SpawnLike = systemSpawn) {
@@ -58,14 +61,14 @@ export class X11WindowFocus implements WindowFocus {
   }
 
   remember(): void {
-    if (this.disposed || this.capturing || this.xdotoolMissing || this.windowId !== undefined) return
+    if (this.disposed || this.capturing || this.captureUnavailable || this.windowId !== undefined) return
     this.capturing = true
     this.run('xdotool', ['getactivewindow'], (code, output) => {
       this.capturing = false
       if (this.disposed) return
       const id = code === 0 ? Number.parseInt(output.trim(), 10) : Number.NaN
       if (!Number.isSafeInteger(id) || id <= 0) {
-        this.xdotoolMissing = true
+        this.captureUnavailable = true
         return
       }
       this.windowId = id
@@ -73,21 +76,30 @@ export class X11WindowFocus implements WindowFocus {
   }
 
   raise(): void {
-    if (this.disposed || this.windowId === undefined) return
-    if (this.xdotoolMissing) {
-      this.raiseWithWmctrl()
+    if (this.disposed || this.windowId === undefined || this.raising) return
+    this.raising = true
+    if (this.captureUnavailable) {
+      this.raiseWithWmctrl(() => {
+        this.raising = false
+      })
       return
     }
     this.run('xdotool', ['windowactivate', '--sync', String(this.windowId)], (code) => {
-      if (this.disposed || code === 0) return
+      if (this.disposed || code === 0) {
+        this.raising = false
+        return
+      }
       // xdotool exists but the window manager rejected it; wmctrl may still work.
-      this.raiseWithWmctrl()
+      this.raiseWithWmctrl(() => {
+        this.raising = false
+      })
     })
   }
 
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    this.raising = false
     for (const child of [...this.children]) {
       try {
         child.kill()
@@ -98,11 +110,15 @@ export class X11WindowFocus implements WindowFocus {
     this.children.clear()
   }
 
-  private raiseWithWmctrl(): void {
-    if (this.disposed || this.wmctrlMissing || this.windowId === undefined) return
+  private raiseWithWmctrl(done: () => void): void {
+    if (this.disposed || this.wmctrlMissing || this.windowId === undefined) {
+      done()
+      return
+    }
     const id = `0x${this.windowId.toString(16)}`
     this.run('wmctrl', ['-i', '-a', id], (code) => {
       if (code !== 0) this.wmctrlMissing = true
+      done()
     })
   }
 
@@ -134,14 +150,16 @@ export class X11WindowFocus implements WindowFocus {
     }
 
     child.stdout?.on('data', (chunk) => {
-      output += typeof chunk === 'string' ? chunk : chunk.toString('utf8')
+      if (output.length >= MAX_OUTPUT) return
+      const text = typeof chunk === 'string' ? chunk : chunk.toString('utf8')
+      output += text.slice(0, MAX_OUTPUT - output.length)
     })
     child.on('error', () => finish(null, true))
     child.on('close', (code) => finish(code, false))
   }
 
   private markMissing(command: string): void {
-    if (command === 'xdotool') this.xdotoolMissing = true
+    if (command === 'xdotool') this.captureUnavailable = true
     else if (command === 'wmctrl') this.wmctrlMissing = true
   }
 }

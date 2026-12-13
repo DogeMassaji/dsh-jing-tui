@@ -228,6 +228,25 @@ test('a second end for the same session closes the previous notification first',
   assert.equal(harness.notifier.handles[1]?.closes, 0)
 })
 
+test('a repeated turn/end after one start notifies only once', () => {
+  const harness = setup()
+  harness.focus.terminalFocused = false
+  const target = session()
+  harness.notifications.observe(target, turnStart())
+  harness.notifications.observe(target, turnEnd('completed'))
+  harness.notifications.observe(target, event('turn/end', { turn: 1, reason: { kind: 'error' } }))
+
+  assert.equal(harness.notifier.requests.length, 1)
+})
+
+test('a turn settled during quit stays silent', () => {
+  const harness = setup()
+  harness.focus.terminalFocused = false
+  harness.setQuitting(true)
+  runTurn(harness.notifications)
+  assert.equal(harness.notifier.requests.length, 0)
+})
+
 test('at most five notifications stay active, oldest closed first', () => {
   const harness = setup()
   harness.focus.terminalFocused = false
@@ -273,8 +292,8 @@ test('clicking the current session only raises the window; other actions do noth
 test('a click during quit is ignored', async () => {
   const harness = setup()
   harness.focus.terminalFocused = false
-  harness.setQuitting(true)
   runTurn(harness.notifications, { id: 's2' })
+  harness.setQuitting(true)
   harness.notifier.handles[0]?.click()
   await tick()
   assert.deepEqual(harness.switched, [])

@@ -3,10 +3,8 @@ import test from 'node:test'
 import type { Context } from '@deepseek-ai/cordis'
 import type { NotificationHandle, NotificationRequest, Notifier } from '../src/dsh/notifier.js'
 import { TerminalFocusTracker } from '../src/dsh/focus-tracker.js'
-import {
-  DesktopNotifications,
-  installNotificationEvents,
-} from '../src/dsh/notifications.js'
+import { installDesktopNotifications } from '../src/plugin.js'
+import type { WindowFocus } from '../src/dsh/window-focus.js'
 import { I18n } from '../src/i18n/index.js'
 import { en } from '../src/i18n/en.js'
 import { FakeTerminal } from './fake-terminal.js'
@@ -34,7 +32,7 @@ function fire(handlers: Map<string, Handler[]>, name: string, ...args: unknown[]
   ;(handler as unknown as (...values: unknown[]) => void)(...args)
 }
 
-class Handle implements NotificationHandle {
+class FakeHandle implements NotificationHandle {
   closes = 0
   private done = false
   private readonly settle: (action: string | undefined) => void
@@ -49,8 +47,9 @@ class Handle implements NotificationHandle {
   }
 
   close(): void {
-    this.closes += 1
+    if (this.done) return
     this.done = true
+    this.closes += 1
     this.settle(undefined)
   }
 
@@ -61,13 +60,13 @@ class Handle implements NotificationHandle {
   }
 }
 
-class Notifier implements Notifier {
+class FakeNotifier implements Notifier {
   readonly requests: NotificationRequest[] = []
-  readonly handles: Handle[] = []
+  readonly handles: FakeHandle[] = []
 
   notify(request: NotificationRequest): NotificationHandle {
     this.requests.push(request)
-    const handle = new Handle()
+    const handle = new FakeHandle()
     this.handles.push(handle)
     return handle
   }
@@ -75,30 +74,61 @@ class Notifier implements Notifier {
   dispose(): void {}
 }
 
+class FakeWindowFocus implements WindowFocus {
+  remembers = 0
+  raises = 0
+  disposals = 0
+
+  remember(): void {
+    this.remembers += 1
+  }
+
+  raise(): void {
+    this.raises += 1
+  }
+
+  dispose(): void {
+    this.disposals += 1
+  }
+}
+
 const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
 
-test('session events reach the controller and a click switches the app session', async () => {
+function harness(options: { quitting?: () => boolean } = {}): {
+  handlers: Map<string, Handler[]>
+  notifier: FakeNotifier
+  windowFocus: FakeWindowFocus
+  switched: string[]
+  installed: ReturnType<typeof installDesktopNotifications>
+} {
   resetFixtureSeq()
   const terminal = new FakeTerminal()
   const focus = new TerminalFocusTracker(terminal)
   focus.start(() => {}, () => {})
   terminal.input('\u001b[O')
 
-  const notifier = new Notifier()
+  const notifier = new FakeNotifier()
+  const windowFocus = new FakeWindowFocus()
   const switched: string[] = []
-  const notifications = new DesktopNotifications({
+  const { ctx, handlers } = recordingContext()
+  const installed = installDesktopNotifications({
+    ctx,
     focus,
-    notifier,
     i18n: new I18n(en),
+    notifier,
+    windowFocus,
     titleOf: () => undefined,
     currentSessionId: () => 'current',
     switchTo: (id) => switched.push(id),
-    raiseWindow: () => {},
     notifyWhenFocusUnknown: () => false,
-    isQuitting: () => false,
+    isQuitting: options.quitting ?? (() => false),
   })
-  const { ctx, handlers } = recordingContext()
-  installNotificationEvents(ctx, notifications)
+  return { handlers, notifier, windowFocus, switched, installed }
+}
+
+test('the production wiring records the window at startup and switches on click', async () => {
+  const { handlers, notifier, windowFocus, switched, installed } = harness()
+  assert.equal(windowFocus.remembers, 1, 'startup capture does not wait for focus-in')
 
   const session = { id: 's1', header: {} }
   fire(handlers, 'session/event', session, event('session/title', { title: 'Fix login' }))
@@ -115,34 +145,61 @@ test('session events reach the controller and a click switches the app session',
   notifier.handles[0]?.click()
   await tick()
   assert.deepEqual(switched, ['s1'])
-  notifications.dispose()
+  assert.equal(windowFocus.raises, 1)
+
+  installed.dispose()
+  assert.equal(windowFocus.disposals, 1)
 })
 
-test('a focused terminal swallows the notification at the wiring layer too', () => {
+test('the wiring stays silent while the terminal is focused', () => {
   resetFixtureSeq()
   const terminal = new FakeTerminal()
   const focus = new TerminalFocusTracker(terminal)
   focus.start(() => {}, () => {})
   terminal.input('\u001b[I')
 
-  const notifier = new Notifier()
-  const notifications = new DesktopNotifications({
+  const notifier = new FakeNotifier()
+  const { ctx, handlers } = recordingContext()
+  const installed = installDesktopNotifications({
+    ctx,
     focus,
-    notifier,
     i18n: new I18n(en),
+    notifier,
+    windowFocus: new FakeWindowFocus(),
     titleOf: () => undefined,
     currentSessionId: () => 'current',
     switchTo: () => {},
-    raiseWindow: () => {},
     notifyWhenFocusUnknown: () => false,
     isQuitting: () => false,
   })
-  const { ctx, handlers } = recordingContext()
-  installNotificationEvents(ctx, notifications)
 
   const session = { id: 's1', header: {} }
   fire(handlers, 'session/event', session, turnStart())
   fire(handlers, 'session/event', session, turnEnd('completed'))
   assert.equal(notifier.requests.length, 0)
-  notifications.dispose()
+  installed.dispose()
+})
+
+test('a turn settled while quitting never reaches the notifier', () => {
+  const { handlers, notifier, installed } = harness({ quitting: () => true })
+  const session = { id: 's1', header: {} }
+  fire(handlers, 'session/event', session, turnStart())
+  fire(handlers, 'session/event', session, turnEnd('completed'))
+  assert.equal(notifier.requests.length, 0)
+  installed.dispose()
+})
+
+test('dispose closes active notifications and the window helper', () => {
+  const { handlers, notifier, windowFocus, installed } = harness()
+  const first = { id: 's1', header: {} }
+  const second = { id: 's2', header: {} }
+  for (const session of [first, second]) {
+    fire(handlers, 'session/event', session, turnStart())
+    fire(handlers, 'session/event', session, turnEnd('completed'))
+  }
+  assert.equal(notifier.handles.length, 2)
+
+  installed.dispose()
+  assert.deepEqual(notifier.handles.map((handle) => handle.closes), [1, 1])
+  assert.equal(windowFocus.disposals, 1)
 })

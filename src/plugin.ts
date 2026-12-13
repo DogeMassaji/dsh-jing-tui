@@ -4,9 +4,9 @@ import { join } from 'node:path'
 import { ProcessTerminal, TuiAltScreen } from '@earendil-works/pi-tui'
 import type { Context } from '@deepseek-ai/cordis'
 import { DefaultsStore } from './dsh/defaults.js'
-import { TerminalFocusTracker } from './dsh/focus-tracker.js'
+import { TerminalFocusTracker, type FocusSource } from './dsh/focus-tracker.js'
 import { DesktopNotifications, installNotificationEvents } from './dsh/notifications.js'
-import { createNotifier } from './dsh/notifier.js'
+import { createNotifier, type Notifier } from './dsh/notifier.js'
 import type { RuntimeServices } from './dsh/runtime.js'
 import type {
   PermissionPresetsLike,
@@ -16,7 +16,7 @@ import type {
 import { DshRuntime } from './dsh/runtime.js'
 import { reclaimUnusedSession } from './dsh/session-reclaim.js'
 import { SessionStatusStore } from './dsh/session-status.js'
-import { createWindowFocus } from './dsh/window-focus.js'
+import { createWindowFocus, type WindowFocus } from './dsh/window-focus.js'
 import {
   gateStartup,
   SERVICE_WAIT_MS,
@@ -256,6 +256,56 @@ export function startupMissingMessage(missing: readonly string[]): string {
   return en['error.missingServices'].replace('{services}', missing.join(', '))
 }
 
+export interface NotificationWiring {
+  ctx: Context
+  focus: FocusSource
+  i18n: I18n
+  notifier: Notifier
+  windowFocus: WindowFocus
+  titleOf: (sessionId: string) => string | undefined
+  currentSessionId: () => string | undefined
+  switchTo: (sessionId: string) => void
+  notifyWhenFocusUnknown: () => boolean
+  isQuitting: () => boolean
+}
+
+export interface InstalledDesktopNotifications {
+  dispose(): void
+}
+
+/**
+ * Build the desktop-notification layer and subscribe it to the session stream.
+ *
+ * Kept separate from the terminal/TUI construction so the production wiring
+ * (event source, App callbacks, quit state) is testable without a real TTY.
+ * `remember()` runs once at startup because xterm-like terminals do not resend
+ * a focus report when 1004 is enabled; it records a window id without claiming
+ * the focus state was observed.
+ */
+export function installDesktopNotifications(
+  options: NotificationWiring,
+): InstalledDesktopNotifications {
+  const notifications = new DesktopNotifications({
+    focus: options.focus,
+    notifier: options.notifier,
+    i18n: options.i18n,
+    titleOf: options.titleOf,
+    currentSessionId: options.currentSessionId,
+    switchTo: options.switchTo,
+    raiseWindow: () => options.windowFocus.raise(),
+    notifyWhenFocusUnknown: options.notifyWhenFocusUnknown,
+    isQuitting: options.isQuitting,
+  })
+  installNotificationEvents(options.ctx, notifications)
+  options.windowFocus.remember()
+  return {
+    dispose: () => {
+      notifications.dispose()
+      options.windowFocus.dispose()
+    },
+  }
+}
+
 class Lifecycle {
   private readonly ctx: Context
   private readonly config: Config | undefined
@@ -308,33 +358,31 @@ class Lifecycle {
       banner: startupBanner(this.ctx),
       onExit: (code) => {
         this.exited = true
+        // Kill notify-send --wait and the window helper before the host can
+        // release this fiber; an unref-less child would otherwise keep Node
+        // alive after the UI is gone.
+        this.disposeNotifications()
         const exit = (this.ctx as AppExitContext).appExit
         if (exit !== undefined) exit(code)
         else process.exitCode = code
       },
     })
     this.app = app
-    const notifications = new DesktopNotifications({
+    this.notifications = installDesktopNotifications({
+      ctx: this.ctx,
       focus,
+      i18n,
       notifier: createNotifier({
         onDiagnostic: (message) => process.stderr.write(`dsh-jing-tui: ${message}\n`),
       }),
-      i18n,
+      windowFocus,
       titleOf: (sessionId) => app.sessionTitleOf(sessionId),
       currentSessionId: () => app.currentSessionId,
       switchTo: (sessionId) => app.switchToSession(sessionId),
-      raiseWindow: () => windowFocus.raise(),
       notifyWhenFocusUnknown: () =>
         services.defaults?.settings().notifyWhenFocusUnknown ?? false,
       isQuitting: () => this.exited || this.disposed || app.isQuitting,
     })
-    installNotificationEvents(this.ctx, notifications)
-    this.notifications = {
-      dispose: () => {
-        notifications.dispose()
-        windowFocus.dispose()
-      },
-    }
     // The workspace registry is a soft service; a boot session can be created
     // before it finishes storage init. When it arrives, account for whatever
     // this runtime queued in the meantime.

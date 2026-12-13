@@ -74,6 +74,34 @@ test('focus-in records the active window, then raise activates it', () => {
   assert.equal(calls.length, 2)
 })
 
+test('rapid raise calls share one in-flight activation', () => {
+  const { spawn, calls, children } = recordingSpawn()
+  const focus = createWindowFocus({ platform: 'linux', spawn })
+
+  focus.remember()
+  children[0]?.finish(0, '12345')
+  focus.raise()
+  focus.raise()
+  assert.equal(calls.length, 2, 'the second click does not spawn a second activation')
+
+  children[1]?.finish(0)
+  focus.raise()
+  assert.equal(calls.length, 3, 'a new raise runs after the first settles')
+})
+
+test('a chatty capture is capped and still yields the window id', () => {
+  const { spawn, calls, children } = recordingSpawn()
+  const focus = createWindowFocus({ platform: 'linux', spawn })
+
+  focus.remember()
+  children[0]?.finish(0, `12345\n${'x'.repeat(100_000)}`)
+  focus.raise()
+  assert.deepEqual(calls[1], {
+    command: 'xdotool',
+    args: ['windowactivate', '--sync', '12345'],
+  })
+})
+
 test('a failed capture is never retried and leaves raise empty', () => {
   const { spawn, calls, children } = recordingSpawn()
   const focus = createWindowFocus({ platform: 'linux', spawn })
