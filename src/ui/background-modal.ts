@@ -7,6 +7,7 @@ import {
 } from '@earendil-works/pi-tui'
 import {
   BACKGROUND_TABS,
+  jobRunState,
   taskRunState,
   type BackgroundData,
   type BackgroundTab,
@@ -204,7 +205,7 @@ export class BackgroundModal implements Component, Focusable {
       }
       return false
     }
-    if (data.kind === 'jobs') return data.items.some((item) => jobDot(item.status) === 'running')
+    if (data.kind === 'jobs') return data.items.some((item) => jobRunState(item.status) === 'running')
     if (data.kind === 'team') return data.items.some((item) => taskRunState(item.status) === 'running')
     if (data.kind === 'subagents') return data.items.some((item) => subagentDot(item) === 'running')
     return false
@@ -879,7 +880,7 @@ export class BackgroundModal implements Component, Focusable {
     switch (data.kind) {
       case 'jobs':
         return data.items.map((item) => {
-          const dot = jobDot(item.status)
+          const dot = jobRunState(item.status)
           return {
             id: item.id,
             text: this.jobText(item),
@@ -1009,21 +1010,6 @@ function hintBlockRows(hints: readonly string[]): number {
 }
 
 /** Job lifecycle to the shared dot state; unknown values keep the empty column. */
-function jobDot(status: string): StatusDotState | undefined {
-  switch (status) {
-    case 'completed':
-      return 'completed'
-    case 'running':
-    case 'stopping':
-      return 'running'
-    case 'failed':
-    case 'killed':
-      return 'failed'
-    default:
-      return undefined
-  }
-}
-
 /** Running wins over a stale last-turn result; diagnostics never animate. */
 function subagentDot(item: SubagentSummary): StatusDotState | undefined {
   if (item.kind === 'diagnostic') return undefined

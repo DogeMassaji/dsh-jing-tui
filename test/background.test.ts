@@ -3,6 +3,7 @@ import test from 'node:test'
 import type { SessionHeader } from '@deepseek-ai/dsh-session'
 import type { SessionRecord } from '@deepseek-ai/dsh-session-query'
 import {
+  jobRunState,
   loadBackgroundData,
   summarizeJobs,
   summarizeSubagents,
@@ -552,4 +553,13 @@ test('team task states share one dot mapping between the background tab and the 
   assert.equal(taskRunState('cancelled'), 'failed')
   assert.equal(taskRunState('deleted'), undefined)
   assert.equal(taskRunState('future-status'), undefined)
+})
+
+test('job states share one dot mapping between the background tab and the dock', () => {
+  assert.equal(jobRunState('completed'), 'completed')
+  assert.equal(jobRunState('running'), 'running')
+  assert.equal(jobRunState('stopping'), 'running')
+  assert.equal(jobRunState('failed'), 'failed')
+  assert.equal(jobRunState('killed'), 'failed')
+  assert.equal(jobRunState('future-status'), undefined)
 })

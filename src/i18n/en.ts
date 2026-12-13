@@ -18,7 +18,7 @@ export const en = {
   'status.interrupted': 'Interrupted',
   'status.groups.sessions': 'sessions',
   'status.groups.subagents': 'subagents',
-  'status.groups.tasks': 'tasks',
+  'status.groups.jobs': 'jobs',
   'status.workingHints': 'ctrl+o tools · ctrl+t thinking · ctrl+c interrupt',
   'status.idleHints': 'ctrl+o tools · ctrl+t thinking · ctrl+c clear · ctrl+d quit',
 

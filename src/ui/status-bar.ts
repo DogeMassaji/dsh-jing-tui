@@ -30,7 +30,7 @@ export interface StatusBarData {
  * Row 1 — environment left, model right:
  *   `~/w/dsh-jing-tui · workspace-write · main        deepseek-v3 · high · standard`
  * Row 2 — observed status groups left, session right:
- *   `sessions(3:●1|●1|●1)  subagents(2:●1|●1)  tasks(1:●1)   修复登录页 · ctx 12% (123k/1m)`
+ *   `sessions(●:1|●:1|●:1)  subagents(●:1|●:1)  jobs(●:1)   修复登录页 · ctx 12% (123k/1m)`
  *
  * Missing values degrade to `--` instead of disappearing or inventing a value.
  * Everything is a pure render: the App resolves services and passes a snapshot,
@@ -103,7 +103,7 @@ export class StatusBar implements Component {
 
   /**
    * Session row: status groups on the left, title and context detail on the
-   * right. Groups are whole segments, so a narrow terminal drops tasks first,
+   * right. Groups are whole segments, so a narrow terminal drops jobs first,
    * then subagents; the context detail is the field that must survive, so the
    * title is truncated before any context is lost.
    */

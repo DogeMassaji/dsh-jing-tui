@@ -8,11 +8,12 @@
  *
  * @module dsh/dock-status
  */
-import { taskRunState, type SubagentSummary, type TaskSummary } from './background.js'
+import { jobRunState, type SubagentSummary } from './background.js'
 import type { SessionRunState, SessionStatusSource } from './session-status.js'
+import type { JobLike } from './services.js'
 
 /** The three dock groups, in render order. */
-export type DockGroupKey = 'sessions' | 'subagents' | 'tasks'
+export type DockGroupKey = 'sessions' | 'subagents' | 'jobs'
 
 /** One of the three colored buckets; `running` is the shared yellow cell. */
 export type DockRunState = 'completed' | 'running' | 'failed'
@@ -42,8 +43,8 @@ export interface DockGroupsInput {
   readonly currentSessionId?: string
   /** Current session's subagent catalog; `undefined` means the service is absent. */
   readonly subagents?: readonly SubagentSummary[]
-  /** Current session's Team task board; `undefined` means the service is absent. */
-  readonly tasks?: readonly TaskSummary[]
+  /** Current session's background job roster; `undefined` means the service is absent. */
+  readonly jobs?: readonly JobLike[]
   /** Live session status source, preferred over subagent activity. */
   readonly status?: Pick<SessionStatusSource, 'get'>
 }
@@ -101,17 +102,12 @@ export function groupDockSubagents(input: DockGroupsInput): DockGroupCount | und
 }
 
 /**
- * The current session's Team task board. `deleted` and unknown statuses are
- * ignored, so the denominator only contains tasks with a color.
+ * The current session's background job roster. Unknown statuses are ignored, so
+ * the denominator only contains jobs with a color.
  */
-export function groupDockTasks(tasks: readonly TaskSummary[] | undefined): DockGroupCount | undefined {
-  if (tasks === undefined) return undefined
-  const count = countDockStates(
-    tasks.map((task) => {
-      const state = taskRunState(task.status)
-      return state === 'pending' ? 'running' : state
-    }),
-  )
+export function groupDockJobs(jobs: readonly JobLike[] | undefined): DockGroupCount | undefined {
+  if (jobs === undefined) return undefined
+  const count = countDockStates(jobs.map((job) => jobRunState(job.status)))
   return count.total > 0 ? count : undefined
 }
 
@@ -122,7 +118,7 @@ export function buildDockGroups(input: DockGroupsInput): DockGroups {
   if (sessions !== undefined) groups.sessions = sessions
   const subagents = groupDockSubagents(input)
   if (subagents !== undefined) groups.subagents = subagents
-  const tasks = groupDockTasks(input.tasks)
-  if (tasks !== undefined) groups.tasks = tasks
+  const jobs = groupDockJobs(input.jobs)
+  if (jobs !== undefined) groups.jobs = jobs
   return groups
 }

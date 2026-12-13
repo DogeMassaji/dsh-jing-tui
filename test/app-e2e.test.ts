@@ -2094,7 +2094,8 @@ test('/bg lists workspaces, jobs, team tasks and subagents and reloads each tab'
   tui.renderNow(true)
   assert.match(screen(), /bash-1\s+·\s+running\s+·\s+npm test/u)
   assert.match(screen(), /bash-2\s+·\s+completed\s+·\s+build/u)
-  assert.deepEqual(jobCalls, ['session-test'])
+  assert.ok(jobCalls.length >= 1)
+  assert.ok(jobCalls.every((id) => id === 'session-test'))
   assertFits(tui, 120)
 
   // Tab → subagents: the catalog walk starts at the live session.
@@ -2112,8 +2113,7 @@ test('/bg lists workspaces, jobs, team tasks and subagents and reloads each tab'
   await settle()
   tui.renderNow(true)
   assert.match(screen(), /T1\s+·\s+in progress\s+·\s+Fix the flaky test/u)
-  assert.ok(teamCalls.length >= 1)
-  assert.ok(teamCalls.every((id) => id === 'session-test'))
+  assert.deepEqual(teamCalls, ['session-test'])
   assertFits(tui, 120)
 
   // Tab → workspace: switching back reloads the corpus.
@@ -2216,8 +2216,7 @@ test('/jobs, /team and /subagents query the live session and show their empty st
   const liveId = String(registry.agent?.id)
   assert.ok(jobCalls.every((id) => id === liveId))
   assert.ok(jobCalls.includes(liveId))
-  assert.ok(teamCalls.every((id) => id === liveId))
-  assert.ok(teamCalls.includes(liveId))
+  assert.deepEqual(teamCalls, [liveId])
   assert.ok(rosterCalls.every((id) => id === liveId))
   assert.ok(rosterCalls.includes(liveId))
   await app.quit(0)

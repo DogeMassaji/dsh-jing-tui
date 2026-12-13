@@ -38,7 +38,7 @@ import { loadBackgroundData, type BackgroundTab, type SubagentSummary } from '..
 import { buildDockGroups, type DockGroups } from '../dsh/dock-status.js'
 import { ModelCatalog, applyModelSelection, currentSelection } from '../dsh/model-catalog.js'
 import type { ModelChoice, ModelSelectionChoice } from '../dsh/model-catalog.js'
-import type { LlmReasoningEffortLike } from '../dsh/services.js'
+import type { JobLike, LlmReasoningEffortLike } from '../dsh/services.js'
 import { validateSessionTitle } from '../dsh/session-title.js'
 import type { I18n } from '../i18n/index.js'
 import { SlashCommandProvider, TuiAutocompleteProvider } from './autocomplete.js'
@@ -1236,9 +1236,9 @@ export class App {
   }
 
   /**
-   * Rebuild the groups from the live store and the cached roster. The Team
-   * board is a cheap synchronous snapshot, so it is re-read here; the subagent
-   * catalog is only re-read by the debounced async path.
+   * Rebuild the groups from the live store and the cached roster. The job
+   * roster is a cheap synchronous snapshot, so it is re-read here; the
+   * subagent catalog is only re-read by the debounced async path.
    */
   private recomputeDockGroups(): void {
     if (this.quitting) return
@@ -1248,16 +1248,21 @@ export class App {
       adapter !== undefined && this.dockSubagentsSessionId === adapter.sessionId
         ? this.dockSubagents
         : undefined
-    const teams = this.options.runtime.agentTeams
-    const tasks =
-      adapter === undefined || teams === undefined
-        ? undefined
-        : attempt(() => teams.listTasks(adapter.agent))
+    const jobService = this.options.runtime.jobs
+    let jobs: readonly JobLike[] | undefined
+    if (adapter !== undefined && jobService !== undefined) {
+      try {
+        jobs = jobService.list(adapter.sessionId)
+      } catch {
+        // A broken job roster hides the group instead of showing a stale count.
+        jobs = undefined
+      }
+    }
     this.dockGroups = buildDockGroups({
       ...(status === undefined ? {} : { sessions: status.topLevelSessions() }),
       ...(adapter === undefined ? {} : { currentSessionId: adapter.sessionId }),
       ...(subagents === undefined ? {} : { subagents }),
-      ...(tasks === undefined ? {} : { tasks }),
+      ...(jobs === undefined ? {} : { jobs }),
       ...(status === undefined ? {} : { status }),
     })
     this.publishDockGroups()

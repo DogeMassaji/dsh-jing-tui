@@ -161,10 +161,30 @@ export function summarizeTasks(tasks: readonly TeamTaskLike[]): TaskSummary[] {
 }
 
 /**
+ * Background job lifecycle to the shared dot state. `completed` is green,
+ * `running` / `stopping` are yellow, and `failed` / `killed` are red; other
+ * states keep the empty status column. The `/bg` jobs tab and the dock job
+ * counter share this mapping so they cannot disagree.
+ */
+export function jobRunState(status: string): SessionRunState | undefined {
+  switch (status) {
+    case 'completed':
+      return 'completed'
+    case 'running':
+    case 'stopping':
+      return 'running'
+    case 'failed':
+    case 'killed':
+      return 'failed'
+    default:
+      return undefined
+  }
+}
+
+/**
  * Team task lifecycle to the shared dot state. `completed` is green,
  * `pending` / `in_progress` are yellow, and `failed` / `cancelled` are red;
- * `deleted` and unknown states keep the empty status column. The `/bg` team
- * tab and the dock task counter share this mapping so they cannot disagree.
+ * `deleted` and unknown states keep the empty status column.
  */
 export function taskRunState(status: string): SessionRunState | 'pending' | undefined {
   switch (status) {

@@ -4,7 +4,7 @@
  * `StatusBar` owns the final row layout; this module only turns a
  * {@link DockGroups} snapshot into styled, whole segments and decides which
  * whole segments must be dropped when the terminal is narrow. Group text is
- * never truncated: a half-visible `sessions(3:●` would read as a different
+ * never truncated: a half-visible `sessions(●:1|` would read as a different
  * count, so the layout either shows a segment completely or hides it.
  *
  * @module ui/status-groups
@@ -21,14 +21,14 @@ export interface DockGroupSegment {
 }
 
 /** Render order of the three groups. */
-const GROUP_ORDER: readonly DockGroupKey[] = ['sessions', 'subagents', 'tasks']
+const GROUP_ORDER: readonly DockGroupKey[] = ['sessions', 'subagents', 'jobs']
 
 /** Two spaces keep adjacent `)` and `(` from reading as one field. */
 const GROUP_GAP = '  '
 
 const DOT = '●'
 
-/** One `label(total:●N|●N)` cell; only non-zero buckets are listed. */
+/** One `label(●:N|●:N)` cell; only non-zero buckets are listed. */
 export function renderDockGroup(
   key: DockGroupKey,
   count: DockGroupCount,
@@ -37,16 +37,16 @@ export function renderDockGroup(
 ): string {
   const parts: string[] = []
   if (count.completed > 0) {
-    parts.push(`${theme.success(DOT)}${theme.muted(String(count.completed))}`)
+    parts.push(`${theme.success(DOT)}${theme.muted(`:${count.completed}`)}`)
   }
   if (count.running > 0) {
-    parts.push(`${theme.warning(DOT)}${theme.muted(String(count.running))}`)
+    parts.push(`${theme.warning(DOT)}${theme.muted(`:${count.running}`)}`)
   }
   if (count.failed > 0) {
-    parts.push(`${theme.error(DOT)}${theme.muted(String(count.failed))}`)
+    parts.push(`${theme.error(DOT)}${theme.muted(`:${count.failed}`)}`)
   }
   const label = theme.muted(i18n.t(`status.groups.${key}`))
-  return `${label}${theme.muted(`(${count.total}:`)}${parts.join(theme.muted('|'))}${theme.muted(')')}`
+  return `${label}${theme.muted('(')}${parts.join(theme.muted('|'))}${theme.muted(')')}`
 }
 
 /** Build whole segments for every present, non-empty group. */
@@ -67,7 +67,7 @@ export function dockGroupSegments(
 
 /**
  * Drop whole groups until `left + one column + right` fits, in the fixed order
- * tasks → subagents. The sessions group is never dropped here: when it alone is
+ * jobs → subagents. The sessions group is never dropped here: when it alone is
  * still too wide the StatusBar truncates the session name first, and only then
  * falls back to hiding every group.
  */
@@ -78,9 +78,9 @@ export function fitDockGroups(
 ): readonly DockGroupSegment[] {
   const kept = [...segments]
   while (kept.length > 0 && groupWidth(kept) + 1 + rightWidth > width) {
-    const tasks = kept.findIndex((segment) => segment.key === 'tasks')
-    if (tasks >= 0) {
-      kept.splice(tasks, 1)
+    const jobs = kept.findIndex((segment) => segment.key === 'jobs')
+    if (jobs >= 0) {
+      kept.splice(jobs, 1)
       continue
     }
     const subagents = kept.findIndex((segment) => segment.key === 'subagents')

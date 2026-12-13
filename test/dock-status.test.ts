@@ -5,17 +5,18 @@ import {
   countDockStates,
   groupDockSessions,
   groupDockSubagents,
-  groupDockTasks,
+  groupDockJobs,
 } from '../src/dsh/dock-status.js'
-import type { SubagentSummary, TaskSummary } from '../src/dsh/background.js'
+import type { SubagentSummary } from '../src/dsh/background.js'
 import type { SessionRunState } from '../src/dsh/session-status.js'
+import type { JobLike } from '../src/dsh/services.js'
 
 function child(id: string, activity?: 'running' | 'inactive'): SubagentSummary {
   return { kind: 'child', id, ...(activity === undefined ? {} : { activity }) }
 }
 
-function task(id: string, status: string): TaskSummary {
-  return { id, status, subject: id }
+function job(id: string, status: string): JobLike {
+  return { id, status, label: id }
 }
 
 function statusSource(states: Record<string, SessionRunState>): { get(id: string): SessionRunState | undefined } {
@@ -78,19 +79,18 @@ test('subagents stay hidden without a service or without any known child', () =>
   )
 })
 
-test('tasks map completed / pending / in_progress / failed and drop deleted / unknown', () => {
-  const count = groupDockTasks([
-    task('a', 'completed'),
-    task('b', 'pending'),
-    task('c', 'in_progress'),
-    task('d', 'failed'),
-    task('e', 'cancelled'),
-    task('f', 'deleted'),
-    task('g', 'future-status'),
+test('jobs map completed / running / stopping / failed / killed and drop unknown', () => {
+  const count = groupDockJobs([
+    job('a', 'completed'),
+    job('b', 'running'),
+    job('c', 'stopping'),
+    job('d', 'failed'),
+    job('e', 'killed'),
+    job('f', 'future-status'),
   ])
   assert.deepEqual(count, { completed: 1, running: 2, failed: 2, total: 5 })
-  assert.equal(groupDockTasks(undefined), undefined)
-  assert.equal(groupDockTasks([task('x', 'deleted')]), undefined)
+  assert.equal(groupDockJobs(undefined), undefined)
+  assert.equal(groupDockJobs([job('x', 'future-status')]), undefined)
 })
 
 test('the built group map omits empty groups and stays empty when nothing is known', () => {
@@ -99,10 +99,10 @@ test('the built group map omits empty groups and stays empty when nothing is kno
     sessions: [{ id: 's1', state: 'completed' }],
     currentSessionId: 'current',
     subagents: [child('c1', 'running')],
-    tasks: [task('t1', 'pending')],
+    jobs: [job('j1', 'running')],
   })
   assert.deepEqual(groups.sessions, { completed: 1, running: 0, failed: 0, total: 1 })
   assert.deepEqual(groups.subagents, { completed: 0, running: 1, failed: 0, total: 1 })
-  assert.deepEqual(groups.tasks, { completed: 0, running: 1, failed: 0, total: 1 })
-  assert.deepEqual(Object.keys(groups).sort(), ['sessions', 'subagents', 'tasks'])
+  assert.deepEqual(groups.jobs, { completed: 0, running: 1, failed: 0, total: 1 })
+  assert.deepEqual(Object.keys(groups).sort(), ['jobs', 'sessions', 'subagents'])
 })
