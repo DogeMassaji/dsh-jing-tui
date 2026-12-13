@@ -226,15 +226,19 @@ test('aborted and interrupted turns read as interrupted; other failures as faile
   assert.equal(harness.notifier.requests[0]?.body, 'Turn interrupted')
 })
 
-test('a second end for the same session closes the previous notification first', () => {
+test('a second end for the same session does not stack a dead notification', async () => {
   const harness = setup()
   harness.focus.terminalFocused = false
   runTurn(harness.notifications)
   runTurn(harness.notifications)
 
-  assert.equal(harness.notifier.requests.length, 2)
-  assert.equal(harness.notifier.handles[0]?.closes, 1)
-  assert.equal(harness.notifier.handles[1]?.closes, 0)
+  assert.equal(harness.notifier.requests.length, 1, 'the live notification stays the only one')
+  assert.equal(harness.notifier.handles[0]?.closes, 0, 'it is still clickable')
+
+  harness.notifier.handles[0]?.click()
+  await tick()
+  runTurn(harness.notifications)
+  assert.equal(harness.notifier.requests.length, 2, 'after a click the next turn notifies again')
 })
 
 test('a repeated turn/end after one start notifies only once', () => {

@@ -115,7 +115,11 @@ export class DesktopNotifications {
   }
 
   private show(sessionId: string, summary: string, body: string): void {
-    this.closeSession(sessionId)
+    // One live notification per session. GNOME keeps a notification in its
+    // center after the client is killed, so replacing it would leave the old
+    // row visible with no click handler; the next turn waits until this one is
+    // clicked or dismissed.
+    if (this.active.has(sessionId)) return
     const request: NotificationRequest = { sessionId, summary, body }
     const handle = this.options.notifier.notify(request)
     this.active.set(sessionId, handle)
@@ -130,13 +134,6 @@ export class DesktopNotifications {
       .catch(() => {
         // A notification must never surface an unhandled rejection.
       })
-  }
-
-  private closeSession(sessionId: string): void {
-    const previous = this.active.get(sessionId)
-    if (previous === undefined) return
-    this.active.delete(sessionId)
-    previous.close()
   }
 
   private trimActive(): void {
