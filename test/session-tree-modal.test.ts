@@ -47,6 +47,22 @@ function create(state = settledTurn(), onJump?: (target: TreeTarget) => void): S
   })
 }
 
+function createBranch(
+  state = settledTurn(),
+  onBranch?: (row: { kind: string; seq?: number }) => void,
+  onCancel: () => void = () => {},
+): SessionTreeModal {
+  return new SessionTreeModal({
+    state,
+    i18n,
+    theme,
+    mode: 'branch',
+    maxRows: () => 16,
+    onBranch: onBranch === undefined ? undefined : (row) => onBranch(row),
+    onCancel,
+  })
+}
+
 test('renders user and assistant by default and expands the user group with right', () => {
   const modal = create()
   const collapsed = plain(modal.render(80))
@@ -205,4 +221,50 @@ test('tree sanitizes user text and emits no ANSI with colours disabled', () => {
   assert.doesNotMatch(rendered, /\u001b/u)
   assert.doesNotMatch(rendered, /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u)
   assert.match(stripTerminalSequences(rendered), /bad/u)
+})
+
+test('branch mode renders the flat user and assistant list and branches on Enter', () => {
+  const picked: Array<{ kind: string; seq?: number }> = []
+  const modal = createBranch(settledTurn(), (row) => picked.push(row))
+  const text = plain(modal.render(80))
+  assert.match(text, /Branch session/u)
+  assert.match(text, /user {2}run tests/u)
+  assert.match(text, /assistant {2}done/u)
+  assert.match(text, /Enter branch/u)
+  assert.doesNotMatch(text, /▸|▾/u, 'no fold markers')
+  assert.doesNotMatch(text, /thinking|bash|notice/u)
+
+  modal.handleInput('\u001b[C')
+  assert.doesNotMatch(plain(modal.render(80)), /thinking|bash/u, 'right does not expand in branch mode')
+
+  modal.handleInput('\u001b[A')
+  modal.handleInput('\r')
+  assert.equal(picked.length, 1)
+  assert.equal(picked[0]?.kind, 'user')
+})
+
+test('branch mode empty state and cancel', () => {
+  let cancelled = 0
+  const modal = createBranch(emptyTranscriptState(), () => {}, () => {
+    cancelled += 1
+  })
+  assert.match(plain(modal.render(80)), /No user or assistant messages/)
+  assert.match(plain(modal.render(80)), /Branch session/)
+  modal.handleInput('\u001b')
+  assert.equal(cancelled, 1)
+})
+
+test('branch mode stays inside 80 and 120 columns with long text', () => {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, userMessage('u'.repeat(200)))
+  state = applySessionEvent(state, turnStart(1_000))
+  state = applySessionEvent(state, assistantMessage('a'.repeat(200)))
+  state = applySessionEvent(state, turnEnd('completed', 2_000))
+  const modal = createBranch(state)
+  for (const width of [80, 120]) {
+    for (const line of modal.render(width)) {
+      assert.ok(visibleWidth(line) <= width, `${width}: ${visibleWidth(line)}`)
+    }
+  }
 })

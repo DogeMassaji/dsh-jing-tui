@@ -9,7 +9,7 @@ import type { TranscriptState } from '../dsh/types.js'
 import type { I18n } from '../i18n/index.js'
 import { modalRows, MODAL_CHROME_ROWS } from './modal.js'
 import { sanitizeLine } from './sanitize.js'
-import { buildSessionTree, type TreeRow, type TreeTarget } from './session-tree.js'
+import { buildBranchRows, buildSessionTree, type TreeRow, type TreeTarget } from './session-tree.js'
 import type { Theme } from './theme.js'
 
 export interface SessionTreeModalOptions {
@@ -18,7 +18,14 @@ export interface SessionTreeModalOptions {
   theme: Theme
   /** Total dock rows allowed; defaults to unbounded. */
   maxRows?: () => number
-  onJump: (target: TreeTarget) => void
+  /**
+   * `tree` keeps the viewer (expand / jump); `branch` shows the flat
+   * user+assistant list shared by `/fork` and double-Esc rewind.
+   */
+  mode?: 'tree' | 'branch'
+  onJump?: (target: TreeTarget) => void
+  /** Branch mode: Enter selected a user or assistant row. */
+  onBranch?: (row: TreeRow) => void
   onCancel: () => void
 }
 
@@ -30,16 +37,20 @@ export interface SessionTreeModalOptions {
 export class SessionTreeModal implements Component, Focusable {
   private _focused = false
   private readonly expandedTurns = new Set<number>()
+  private readonly mode: 'tree' | 'branch'
   private rows: TreeRow[] = []
   private cursorId: string | undefined
+  /** Transient hint shown in place of the shortcut line. */
+  private message: string | undefined
 
   constructor(private readonly options: SessionTreeModalOptions) {
+    this.mode = options.mode ?? 'tree'
     this.rebuild()
     const turns = this.rows.map((row) => row.turn).filter((turn): turn is number => turn !== undefined)
     const latestTurn = turns.length > 0 ? Math.max(...turns) : undefined
-    const latestUser = latestTurn === undefined
-      ? undefined
-      : this.rows.find((row) => row.turn === latestTurn && row.kind === 'user')
+    const latestUser = this.mode === 'tree' && latestTurn !== undefined
+      ? this.rows.find((row) => row.turn === latestTurn && row.kind === 'user')
+      : undefined
     this.cursorId = (latestUser ?? this.rows.at(-1))?.id
   }
 
@@ -58,6 +69,7 @@ export class SessionTreeModal implements Component, Focusable {
   }
 
   handleInput(data: string): void {
+    this.message = undefined
     if (matchesKey(data, 'escape')) {
       this.options.onCancel()
       return
@@ -79,17 +91,26 @@ export class SessionTreeModal implements Component, Focusable {
       this.move(this.pageSize())
       return
     }
-    if (matchesKey(data, 'right')) {
+    if (this.mode === 'tree' && matchesKey(data, 'right')) {
       this.openOrEnter()
       return
     }
-    if (matchesKey(data, 'left')) {
+    if (this.mode === 'tree' && matchesKey(data, 'left')) {
       this.closeOrLeave()
       return
     }
     if (matchesKey(data, 'enter')) {
       const row = this.rows[this.index()]
-      if (row?.target !== undefined) this.options.onJump(row.target)
+      if (this.mode === 'branch') {
+        if (row === undefined) return
+        if (row.seq === undefined) {
+          this.message = this.options.i18n.t('modal.branch.noSeq')
+          return
+        }
+        this.options.onBranch?.(row)
+        return
+      }
+      if (row?.target !== undefined) this.options.onJump?.(row.target)
     }
   }
 
@@ -97,12 +118,19 @@ export class SessionTreeModal implements Component, Focusable {
     const inner = Math.max(1, width - 2)
     const i18n = this.options.i18n
     const theme = this.options.theme
-    const hint = wrap(i18n.t('modal.tree.hint'), inner).slice(0, 2)
+    const branch = this.mode === 'branch'
+    const titleKey = branch ? 'modal.branch.title' : 'modal.tree.title'
+    const hintKey = branch ? 'modal.branch.hint' : 'modal.tree.hint'
+    const hint = wrap(i18n.t(hintKey), inner).slice(0, 2)
     if (this.rows.length === 0) {
       return modalRows(
-        i18n.t('modal.tree.title'),
+        i18n.t(titleKey),
         [
-          theme.muted(truncateToWidth(i18n.t('modal.tree.empty'), inner, '…')),
+          theme.muted(truncateToWidth(
+            i18n.t(branch ? 'modal.branch.empty' : 'modal.tree.empty'),
+            inner,
+            '…',
+          )),
           '',
           ...hint.map((line) => theme.muted(line)),
         ],
@@ -129,8 +157,9 @@ export class SessionTreeModal implements Component, Focusable {
       body.push(theme.muted(`  ${i18n.t('modal.tree.position', { current: this.index() + 1, total: this.rows.length })}`))
     }
     body.push('')
-    for (const line of hint) body.push(theme.muted(line))
-    return modalRows(i18n.t('modal.tree.title'), body, width, theme)
+    if (this.message !== undefined) body.push(theme.muted(this.message))
+    else for (const line of hint) body.push(theme.muted(line))
+    return modalRows(i18n.t(titleKey), body, width, theme)
   }
 
   private rowLine(row: TreeRow, selected: boolean, inner: number): string {
@@ -206,7 +235,9 @@ export class SessionTreeModal implements Component, Focusable {
   }
 
   private rebuild(): void {
-    this.rows = buildSessionTree(this.options.state, this.expandedTurns, this.options.i18n)
+    this.rows = this.mode === 'branch'
+      ? buildBranchRows(this.options.state, this.options.i18n)
+      : buildSessionTree(this.options.state, this.expandedTurns, this.options.i18n)
     if (this.cursorId !== undefined && this.rows.some((row) => row.id === this.cursorId)) return
     this.cursorId = this.rows.at(-1)?.id
   }

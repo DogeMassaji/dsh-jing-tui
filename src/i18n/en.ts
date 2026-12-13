@@ -163,6 +163,11 @@ export const en = {
   'modal.tree.thinking': 'thinking',
   'modal.tree.notice': 'notice',
   'modal.tree.turn': 'turn {index}',
+
+  'modal.branch.title': 'Branch session',
+  'modal.branch.empty': 'No user or assistant messages to branch from.',
+  'modal.branch.hint': '↑/↓ move · Enter branch · Esc close',
+  'modal.branch.noSeq': 'This row has no branch point.',
   'modal.tree.image': '[image]',
   'modal.tree.position': '({current}/{total})',
   'modal.tree.gone': 'That entry is no longer in the transcript.',

@@ -3,7 +3,7 @@ import test from 'node:test'
 import { applySessionEvent, emptyTranscriptState } from '../src/dsh/transcript-fold.js'
 import { I18n } from '../src/i18n/index.js'
 import { en } from '../src/i18n/en.js'
-import { buildSessionTree } from '../src/ui/session-tree.js'
+import { buildBranchRows, buildSessionTree } from '../src/ui/session-tree.js'
 import {
   assistantMessage,
   event,
@@ -145,4 +145,48 @@ test('attaches a mapped local notice to its turn instead of the orphan tail', ()
   assert.ok(localRow !== undefined)
   assert.equal(localRow.depth, 1)
   assert.equal(localRow.muted, true)
+})
+
+test('branch rows list only user input and assistant text, in sequence order', () => {
+  const rows = buildBranchRows(settledTurn(), i18n)
+  assert.deepEqual(rows.map((row) => row.kind), ['user', 'assistant'])
+  assert.equal(rows[0]?.text, 'run tests')
+  assert.equal(rows[1]?.text, 'done')
+  assert.ok((rows[0]?.seq ?? -1) < (rows[1]?.seq ?? -1))
+  for (const row of rows) {
+    assert.equal(row.foldable, false)
+    assert.equal(row.expanded, false)
+    assert.equal(row.depth, 0)
+    assert.equal(row.turn, undefined)
+  }
+})
+
+test('branch rows drop thinking, tool and notice entries', () => {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, userMessage('hello'))
+  state = applySessionEvent(state, turnStart(1_000))
+  state = applySessionEvent(state, assistantMessage('', 'reasoning only'))
+  state = applySessionEvent(state, toolCall('call-1', 'bash', '{"command":"ls"}'))
+  state = applySessionEvent(state, toolResult('call-1', 'ok'))
+  state = applySessionEvent(state, event('notice/local', { level: 'info', messageKey: 'x' }))
+  state = applySessionEvent(state, turnEnd('completed', 2_000))
+  const rows = buildBranchRows(state, i18n)
+  assert.deepEqual(rows.map((row) => row.kind), ['user'])
+  assert.equal(rows[0]?.text, 'hello')
+})
+
+test('branch rows keep every assistant text row and the empty state', () => {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, userMessage('one'))
+  state = applySessionEvent(state, turnStart(1_000))
+  state = applySessionEvent(state, assistantMessage('first answer'))
+  state = applySessionEvent(state, assistantMessage('second answer'))
+  state = applySessionEvent(state, turnEnd('completed', 2_000))
+  const rows = buildBranchRows(state, i18n)
+  assert.deepEqual(rows.map((row) => row.text), ['one', 'first answer', 'second answer'])
+
+  assert.deepEqual(buildBranchRows(undefined, i18n), [])
+  assert.deepEqual(buildBranchRows(emptyTranscriptState(), i18n), [])
 })

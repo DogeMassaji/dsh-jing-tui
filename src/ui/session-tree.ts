@@ -219,3 +219,36 @@ export function buildSessionTree(
   groups.sort((a, b) => (a[0]?.seq ?? 0) - (b[0]?.seq ?? 0))
   return groups.flat()
 }
+
+/**
+ * Flat branch points for the shared fork / rewind modal: user entries and
+ * assistant text only. Steps, tool calls, thinking and notice rows are
+ * deliberately absent — they cannot be refilled and are not useful branch
+ * points for the user.
+ */
+export function buildBranchRows(state: TranscriptState | undefined, i18n: I18n): TreeRow[] {
+  if (state === undefined) return []
+  return state.entries
+    .filter((entry) => entry.kind === 'user' || entry.kind === 'assistant')
+    .filter((entry) => entry.kind === 'user' || entry.text.trim() !== '')
+    .slice()
+    .sort((left, right) => left.seq - right.seq)
+    .map((entry) => {
+      const user = entry.kind === 'user'
+      const text = firstLine(entry.text) || (user && (entry.images?.length ?? 0) > 0
+        ? i18n.t('modal.tree.image')
+        : '')
+      return {
+        id: `branch:${entry.seq}:${entry.kind}:${entry.key}`,
+        kind: entry.kind,
+        depth: 0 as const,
+        seq: entry.seq,
+        label: i18n.t(user ? 'modal.tree.user' : 'modal.tree.assistant'),
+        text,
+        target: { entryKey: entry.key },
+        foldable: false,
+        expanded: false,
+        muted: false,
+      }
+    })
+}
