@@ -34,7 +34,8 @@ import type { StatusSnapshot } from '../dsh/status-projector.js'
 import type { TranscriptEntry, TranscriptState } from '../dsh/types.js'
 import { orderByVisit, workspaceLabel, SessionBrowser, type SessionRow } from '../dsh/session-browser.js'
 import { FileCompletionProvider } from '../dsh/file-completion.js'
-import { loadBackgroundData, type BackgroundTab } from '../dsh/background.js'
+import { loadBackgroundData, type BackgroundTab, type SubagentSummary } from '../dsh/background.js'
+import { buildDockGroups, type DockGroups } from '../dsh/dock-status.js'
 import { ModelCatalog, applyModelSelection, currentSelection } from '../dsh/model-catalog.js'
 import type { ModelChoice, ModelSelectionChoice } from '../dsh/model-catalog.js'
 import type { LlmReasoningEffortLike } from '../dsh/services.js'
@@ -167,6 +168,17 @@ export class App {
   private effectiveEffortKey: string | undefined
   private statusTimer: NodeJS.Timeout | undefined
   private spinnerTimer: NodeJS.Timeout | undefined
+  /** Latest dock second-row counts; undefined until the first session is bound. */
+  private dockGroups: DockGroups | undefined
+  /** Current session's last subagent catalog read; stale sessions are ignored. */
+  private dockSubagents: readonly SubagentSummary[] | undefined
+  private dockSubagentsSessionId: string | undefined
+  private dockGroupsTimer: NodeJS.Timeout | undefined
+  private dockGroupsAbort: AbortController | undefined
+  /** Invalidates an in-flight subagent read when the session or refresh changes. */
+  private dockGroupsGeneration = 0
+  private readonly removeSessionStatusListener: (() => void) | undefined
+  private dockGroupsStopped = false
   private localSeq = 0
   private quitting = false
   private switching = false
@@ -215,6 +227,11 @@ export class App {
     if (options.banner !== undefined) this.transcriptView.setBanner(options.banner)
     this.statusBar = new StatusBar(this.i18n, this.theme, {
       workspace: workspaceLabel(this.currentCwd),
+    })
+    // The dock groups follow every session this process observes, not only the
+    // one on screen, so the subscription lives in the App next to the status bar.
+    this.removeSessionStatusListener = this.options.runtime.sessionStatus?.subscribe(() => {
+      this.onSessionStatusChange()
     })
     this.workingLabel = new WorkingLabel(this.i18n, this.theme, this.clock)
     this.attachmentStrip = new AttachmentStrip(this.i18n, this.theme, {
@@ -435,6 +452,7 @@ export class App {
     this.pasteGeneration += 1
     this.pasteAbort?.abort()
     this.stopStatusTimer()
+    this.stopDockGroups()
     this.clearStartupHint()
     this.cancelDockModals()
     this.editor.setDisabled(true)
@@ -462,6 +480,7 @@ export class App {
     this.pasteGeneration += 1
     this.pasteAbort?.abort()
     this.stopStatusTimer()
+    this.stopDockGroups()
     this.clearStartupHint()
     this.cancelDockModals()
     this.editor.setDisabled(true)
@@ -586,9 +605,13 @@ export class App {
       this.adapter = created
       this.recordVisit(created.sessionId)
       const status = this.options.runtime.sessionStatus
-      if (status !== undefined && status.get(created.sessionId) === undefined) {
-        status.seed(created.sessionId, statusFromTranscript(created.state))
+      if (status !== undefined) {
+        status.observe(created.sessionId, prepared.agent.session.header)
+        if (status.get(created.sessionId) === undefined) {
+          status.seed(created.sessionId, statusFromTranscript(created.state))
+        }
       }
+      this.restartDockGroups()
       this.approvalBroker = approvalBroker
       this.questionBroker = questionBroker
       // The new session is committed and live. Old-session teardown is best
@@ -1205,6 +1228,122 @@ export class App {
     else this.stopStatusTimer()
   }
 
+  /** React to any observed session transition: counts now, subagents debounced. */
+  private onSessionStatusChange(): void {
+    if (this.quitting || this.dockGroupsStopped) return
+    this.recomputeDockGroups()
+    if (this.options.runtime.subagents !== undefined) this.scheduleDockGroupsRefresh()
+  }
+
+  /**
+   * Rebuild the groups from the live store and the cached roster. The Team
+   * board is a cheap synchronous snapshot, so it is re-read here; the subagent
+   * catalog is only re-read by the debounced async path.
+   */
+  private recomputeDockGroups(): void {
+    if (this.quitting) return
+    const status = this.options.runtime.sessionStatus
+    const adapter = this.adapter
+    const subagents =
+      adapter !== undefined && this.dockSubagentsSessionId === adapter.sessionId
+        ? this.dockSubagents
+        : undefined
+    const teams = this.options.runtime.agentTeams
+    const tasks =
+      adapter === undefined || teams === undefined
+        ? undefined
+        : attempt(() => teams.listTasks(adapter.agent))
+    this.dockGroups = buildDockGroups({
+      ...(status === undefined ? {} : { sessions: status.topLevelSessions() }),
+      ...(adapter === undefined ? {} : { currentSessionId: adapter.sessionId }),
+      ...(subagents === undefined ? {} : { subagents }),
+      ...(tasks === undefined ? {} : { tasks }),
+      ...(status === undefined ? {} : { status }),
+    })
+    this.publishDockGroups()
+  }
+
+  private publishDockGroups(): void {
+    if (this.quitting) return
+    this.statusBar.setData(this.statusData())
+    this.tui.requestRender()
+  }
+
+  /**
+   * Coalesce a burst of status transitions into one subagent catalog read. The
+   * generation is bumped on every schedule and on session switch, so a slow
+   * response cannot overwrite a newer session's counts.
+   */
+  private scheduleDockGroupsRefresh(delayMs = DOCK_GROUPS_DEBOUNCE_MS): void {
+    if (this.quitting || this.dockGroupsStopped) return
+    const generation = ++this.dockGroupsGeneration
+    if (this.dockGroupsTimer !== undefined) clearTimeout(this.dockGroupsTimer)
+    const timer = setTimeout(() => {
+      this.dockGroupsTimer = undefined
+      void this.refreshDockSubagents(generation)
+    }, delayMs)
+    timer.unref?.()
+    this.dockGroupsTimer = timer
+  }
+
+  private async refreshDockSubagents(generation: number): Promise<void> {
+    if (this.quitting || this.dockGroupsStopped) return
+    const adapter = this.adapter
+    const service = this.options.runtime.subagents
+    if (adapter === undefined || service === undefined) {
+      this.dockSubagents = undefined
+      this.dockSubagentsSessionId = adapter?.sessionId
+      this.recomputeDockGroups()
+      return
+    }
+    const sessionId = adapter.sessionId
+    this.dockGroupsAbort?.abort()
+    const abort = new AbortController()
+    this.dockGroupsAbort = abort
+    let rows: readonly SubagentSummary[] | undefined
+    try {
+      rows = await service.listDescendants(sessionId, abort.signal)
+    } catch {
+      // A failed catalog read hides the group instead of showing a stale count.
+      rows = undefined
+    }
+    if (this.quitting || this.dockGroupsStopped || generation !== this.dockGroupsGeneration) return
+    if (this.adapter?.sessionId !== sessionId) return
+    this.dockGroupsAbort = undefined
+    this.dockSubagents = rows
+    this.dockSubagentsSessionId = sessionId
+    this.recomputeDockGroups()
+  }
+
+  /** Drop the previous session's roster and start a fresh catalog read. */
+  private restartDockGroups(): void {
+    if (this.quitting || this.dockGroupsStopped) return
+    this.dockGroupsGeneration += 1
+    if (this.dockGroupsTimer !== undefined) {
+      clearTimeout(this.dockGroupsTimer)
+      this.dockGroupsTimer = undefined
+    }
+    this.dockGroupsAbort?.abort()
+    this.dockGroupsAbort = undefined
+    this.dockSubagents = undefined
+    this.dockSubagentsSessionId = undefined
+    this.recomputeDockGroups()
+    if (this.options.runtime.subagents !== undefined) this.scheduleDockGroupsRefresh(0)
+  }
+
+  private stopDockGroups(): void {
+    if (this.dockGroupsStopped) return
+    this.dockGroupsStopped = true
+    this.dockGroupsGeneration += 1
+    if (this.dockGroupsTimer !== undefined) {
+      clearTimeout(this.dockGroupsTimer)
+      this.dockGroupsTimer = undefined
+    }
+    this.dockGroupsAbort?.abort()
+    this.dockGroupsAbort = undefined
+    this.removeSessionStatusListener?.()
+  }
+
   /**
    * Assemble the dock status from the live session. Services are read here, not
    * in the renderer: the status bar stays a pure component. Missing values are
@@ -1236,6 +1375,7 @@ export class App {
       ...(this.gitBranch === undefined ? {} : { gitBranch: this.gitBranch }),
       ...(permission === undefined ? {} : { permission }),
       ...(preset === undefined ? {} : { preset }),
+      ...(this.dockGroups === undefined ? {} : { groups: this.dockGroups }),
       ...(this.statusSnapshot === undefined ? {} : { snapshot: this.statusSnapshot }),
     }
   }
@@ -2254,6 +2394,9 @@ function errorMessage(error: unknown): string {
 }
 
 const DOUBLE_ESCAPE_MS = 400
+
+/** Coalesce a burst of session transitions into one subagent catalog read. */
+const DOCK_GROUPS_DEBOUNCE_MS = 200
 
 let attemptFailureReported = false
 let resumeHistoryFailureReported = false
