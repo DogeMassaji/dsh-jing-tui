@@ -93,6 +93,10 @@ export class NotifySendNotifier implements Notifier {
       APP_NAME,
       OPEN_ACTION,
       '--wait',
+      // GNOME expires a normal notification after a few seconds and
+      // notify-send then exits, so a later click reaches no listener. Keep the
+      // client alive until the user clicks or dismisses it.
+      '--expire-time=0',
       // End option parsing: a model-generated title starting with `-` must stay
       // a positional summary instead of becoming a notify-send flag.
       '--',

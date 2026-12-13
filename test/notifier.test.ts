@@ -94,11 +94,12 @@ test('notify-send receives the exact argv as data, never as a shell command', ()
     'dsh-jing-tui',
     '--action=default=Open',
     '--wait',
+    '--expire-time=0',
     '--',
     '$(touch /tmp/notify-pwned) `id`',
     'completed; rm -rf ~',
   ])
-  assert.equal(call.args.length, 7, 'summary and body stay separate arguments after --')
+  assert.equal(call.args.length, 8, 'summary and body stay separate arguments after --')
   assert.deepEqual(call.options, {
     stdio: ['ignore', 'pipe', 'ignore'],
     shell: false,
