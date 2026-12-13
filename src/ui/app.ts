@@ -25,7 +25,7 @@ import {
 import { mergeLocalEntries, type LocalTranscriptEntry } from '../dsh/transcript-fold.js'
 import { readGitBranch } from '../dsh/git-branch.js'
 import { skillCatalogForAgent } from '../dsh/skill-catalog.js'
-import { DshRuntime } from '../dsh/runtime.js'
+import { DshRuntime, type PreparedSession } from '../dsh/runtime.js'
 import { SessionAdapter, type PendingSubmission } from '../dsh/session-adapter.js'
 import { statusFromTranscript } from '../dsh/session-status.js'
 import type { StreamDraft } from '../dsh/stream-draft.js'
@@ -65,7 +65,7 @@ import { ModelModal } from './model-modal.js'
 import { ResumeModal } from './resume-modal.js'
 import { SettingsModal } from './settings-modal.js'
 import { SessionTreeModal } from './session-tree-modal.js'
-import type { TreeTarget } from './session-tree.js'
+import type { TreeRow, TreeTarget } from './session-tree.js'
 import { StatusBar, type StatusBarData } from './status-bar.js'
 import { TextPromptModal } from './text-prompt-modal.js'
 import { workspaceKey, type WorkspaceRow, type WorkspaceSessionRow } from '../dsh/workspaces.js'
@@ -168,6 +168,10 @@ export class App {
   private localSeq = 0
   private quitting = false
   private switching = false
+  /** True while a fork request is creating its child session. */
+  private branching = false
+  /** Timestamp of the previous lone Escape; lets the next one form a double press. */
+  private lastEscapeAt: number | undefined
   private mounted = false
   private started = false
   private beginPromise: Promise<void> | undefined
@@ -478,6 +482,15 @@ export class App {
     const prepared = await this.options.runtime.prepare(sessionId, {
       ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
     })
+    await this.openPreparedSession(prepared)
+  }
+
+  /**
+   * Bind an already-prepared session: build the adapter and brokers, commit,
+   * then publish it to the UI. Plain switches and forks share this path so
+   * rollback, access history and status refresh cannot drift apart.
+   */
+  private async openPreparedSession(prepared: PreparedSession): Promise<void> {
     if (this.quitting) {
       // A quit during creation must not leave an owned handle behind.
       await this.options.runtime.rollback(prepared)
@@ -664,6 +677,7 @@ export class App {
         background: async (tab) => this.showBackground(tab),
         settings: async () => this.showSettings(),
         tree: () => this.showTree(),
+        fork: () => this.showBranch(),
         choose: (choice) => this.choose(choice),
         renameSession: (title) => this.renameSession(title),
         quit: () => {
@@ -838,6 +852,7 @@ export class App {
     // Global listeners run before pi-tui filters Kitty key-release frames, so a
     // release would otherwise toggle shortcuts a second time.
     if (isKeyRelease(data)) return undefined
+    if (!matchesKey(data, 'escape')) this.lastEscapeAt = undefined
 
     if (
       this.activeDockModal === undefined
@@ -866,6 +881,28 @@ export class App {
     if (this.activeDockModal !== undefined) {
       if (matchesKey(data, 'ctrl+c')) {
         this.activeDockModal.cancel()
+        return { consume: true }
+      }
+      return undefined
+    }
+
+    if (matchesKey(data, 'escape') && this.started && this.editor.editor.focused) {
+      // The first Esc keeps its editor meaning. A second one within the window
+      // starts a branch, but only when nothing unsent would be overwritten.
+      if (this.editor.text !== '' || this.pendingImages.length > 0) {
+        this.lastEscapeAt = undefined
+        return undefined
+      }
+      const now = this.clock()
+      const previous = this.lastEscapeAt
+      this.lastEscapeAt = now
+      if (previous !== undefined && now - previous <= DOUBLE_ESCAPE_MS) {
+        this.lastEscapeAt = undefined
+        if (!this.canBranch()) {
+          this.pushNotice('warn', 'notice.branch.busy')
+          return { consume: true }
+        }
+        this.showBranch()
         return { consume: true }
       }
       return undefined
@@ -1880,6 +1917,85 @@ export class App {
     entry = this.openDockModal(modal, () => modal.cancel(), 'picker')
   }
 
+  /** Whether a branch may be started right now (no modal, idle, nothing unsent). */
+  private canBranch(): boolean {
+    return (
+      this.started
+      && !this.quitting
+      && !this.switching
+      && !this.branching
+      && this.activeDockModal === undefined
+      && !this.isRunning()
+      && this.pendingSubmissions.length === 0
+      && this.pendingImages.length === 0
+    )
+  }
+
+  /** Shared `/fork` and double-Esc entry: one flat user + assistant picker. */
+  private showBranch(): void {
+    if (!this.canBranch()) {
+      this.pushNotice('warn', 'notice.branch.busy')
+      return
+    }
+    let entry: ActiveDockModal | undefined
+    const modal = new SessionTreeModal({
+      state: this.mergedState ?? this.transcriptState,
+      i18n: this.i18n,
+      theme: this.theme,
+      mode: 'branch',
+      maxRows: () => this.modalMaxRows(),
+      onBranch: (row) => {
+        void this.branchFromRow(row)
+      },
+      onCancel: () => {
+        if (entry !== undefined) this.finishDockModal(entry)
+      },
+    })
+    entry = this.openDockModal(modal, () => modal.cancel(), 'picker')
+  }
+
+  /**
+   * Create the child at the row's cut and switch to it. Assistant rows are
+   * included; user rows fork before the message and refill it without sending.
+   * The picker stays open until the switch succeeds, so a failure loses nothing.
+   */
+  private async branchFromRow(row: TreeRow): Promise<void> {
+    if (this.branching || this.switching || this.quitting) return
+    if (this.isRunning() || this.pendingSubmissions.length > 0) {
+      this.pushNotice('warn', 'notice.branch.busy')
+      return
+    }
+    const seq = row.seq
+    if (seq === undefined) return
+    const boundary = row.kind === 'assistant' ? seq : seq - 1
+    const refill = row.kind === 'user' ? this.branchText(row) : undefined
+    this.branching = true
+    this.switching = true
+    this.editor.setDisabled(true)
+    try {
+      const prepared = await this.options.runtime.prepareFork(boundary < 0 ? null : boundary)
+      await this.openPreparedSession(prepared)
+      this.cancelDockModals()
+      if (refill !== undefined) this.editor.setText(refill)
+    } catch (error) {
+      this.pushNotice('error', 'error.fork', { reason: errorMessage(error) })
+    } finally {
+      this.branching = false
+      this.switching = false
+      this.editor.setDisabled(false)
+      this.focusChat()
+      this.tui.requestRender()
+    }
+  }
+
+  /** Full text of the selected user entry; the picker row only keeps its first line. */
+  private branchText(row: TreeRow): string | undefined {
+    const key = row.target?.entryKey
+    if (key === undefined) return undefined
+    const entry = (this.mergedState ?? this.transcriptState)?.entries.find((candidate) => candidate.key === key)
+    return entry?.kind === 'user' ? entry.text : undefined
+  }
+
   /**
    * Close handled by the tree modal: reveal a folded target, re-render so the
    * expanded content's line offsets exist, then scroll to it.
@@ -2103,6 +2219,8 @@ export class App {
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
+
+const DOUBLE_ESCAPE_MS = 400
 
 let attemptFailureReported = false
 let resumeHistoryFailureReported = false

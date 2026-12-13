@@ -14,7 +14,14 @@ type Listener = (...args: never[]) => void
 export class FakeAgent {
   readonly id: string
   status: 'idle' | 'running' = 'idle'
-  readonly session: { id: string; seq: number }
+  /** Durable live log used by fork preparation; emitSession appends here. */
+  readonly log: SessionEvent[] = []
+  readonly session: {
+    id: string
+    seq: number
+    header: { cwd?: string; agentPreset?: string }
+    snapshotEvents(): readonly SessionEvent[]
+  }
   readonly inbox: {
     nextTurn: UserMessage[]
     nextStep: UserMessage[]
@@ -39,9 +46,14 @@ export class FakeAgent {
     },
   }
 
-  constructor(id = 'session-test') {
+  constructor(id = 'session-test', preset?: string) {
     this.id = id
-    this.session = { id, seq: 0 }
+    this.session = {
+      id,
+      seq: 0,
+      header: { ...(preset === undefined ? {} : { agentPreset: preset }) },
+      snapshotEvents: () => this.log,
+    }
     this.inbox = {
       nextTurn: [],
       nextStep: [],
@@ -132,6 +144,8 @@ export class FakeAgent {
   }
 
   emitSession(event: SessionEvent): void {
+    this.log.push(event)
+    this.session.seq = this.log.length
     for (const listener of this.listeners.get('session/event') ?? []) {
       ;(listener as unknown as (session: unknown, event: SessionEvent) => void)(this.session, event)
     }

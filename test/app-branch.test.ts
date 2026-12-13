@@ -1,0 +1,274 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { stripTerminalSequences, TuiAltScreen } from '@earendil-works/pi-tui'
+import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
+import type { SessionEvent } from '@deepseek-ai/dsh-session'
+import { DshRuntime, type AgentRegistryLike } from '../src/dsh/runtime.js'
+import { I18n } from '../src/i18n/index.js'
+import { en } from '../src/i18n/en.js'
+import { App } from '../src/ui/app.js'
+import { createTheme } from '../src/ui/theme.js'
+import { FakeAgent } from './fake-dsh.js'
+import { FakeTerminal } from './fake-terminal.js'
+import {
+  assistantMessage,
+  resetFixtureSeq,
+  turnEnd,
+  turnStart,
+  userMessage,
+} from './fixtures/events.js'
+
+const tick = (ms = 20): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+
+function at(event: SessionEvent, seq: number): SessionEvent {
+  return { ...event, seq } as SessionEvent
+}
+
+class Registry implements AgentRegistryLike {
+  readonly created: Array<Parameters<AgentRegistryLike['create']>[0]> = []
+  readonly live = new Map<string, FakeAgent>()
+  failCreate: Error | undefined
+
+  constructor(agent: FakeAgent) {
+    this.live.set(agent.id, agent)
+  }
+
+  async create(options: Parameters<AgentRegistryLike['create']>[0]): Promise<AgentHandle> {
+    if (this.failCreate !== undefined) throw this.failCreate
+    this.created.push(options)
+    const agent = new FakeAgent(String(options.sessionId), options.meta?.agentPreset)
+    for (const event of options.seed ?? []) agent.log.push(event)
+    this.live.set(agent.id, agent)
+    return {
+      agent: agent.asAgent(),
+      dispose: async () => {
+        this.live.delete(agent.id)
+      },
+    }
+  }
+
+  async resume(options: Parameters<AgentRegistryLike['resume']>[0]): Promise<AgentHandle> {
+    return this.create({ sessionId: options.resumeSessionId })
+  }
+
+  get(id: Parameters<AgentRegistryLike['get']>[0]): Agent | undefined {
+    return this.live.get(String(id))?.asAgent()
+  }
+}
+
+interface Harness {
+  app: App
+  tui: TuiAltScreen
+  terminal: FakeTerminal
+  registry: Registry
+  parent: FakeAgent
+  now: { value: number }
+  screen: () => string
+}
+
+function conversation(agent: FakeAgent): void {
+  resetFixtureSeq()
+  agent.emitSession(at(userMessage('first question'), 0))
+  agent.emitSession(at(turnStart(), 1))
+  agent.emitSession(at(assistantMessage('first answer'), 2))
+  agent.emitSession(at(turnEnd('completed'), 3))
+  agent.emitSession(at(userMessage('second question'), 4))
+  agent.emitSession(at(turnStart(), 5))
+  agent.emitSession(at(assistantMessage('second answer'), 6))
+  agent.emitSession(at(turnEnd('completed'), 7))
+}
+
+async function harness(columns = 120, rows = 40): Promise<Harness> {
+  const terminal = new FakeTerminal()
+  terminal.columns = columns
+  terminal.rows = rows
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const parent = new FakeAgent('parent', 'standard')
+  const registry = new Registry(parent)
+  const runtime = new DshRuntime({ agents: registry, cwd: '/tmp/project' })
+  const now = { value: 0 }
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+    clock: () => now.value,
+  })
+  await app.start('parent')
+  tui.renderNow(true)
+  await tick()
+  return {
+    app,
+    tui,
+    terminal,
+    registry,
+    parent,
+    now,
+    screen: () => stripTerminalSequences(tui.getScreenLines().join('\n')),
+  }
+}
+
+function editorText(app: App): string {
+  return (app as unknown as { editor: { text: string } }).editor.text
+}
+
+async function openBranch(h: Harness): Promise<void> {
+  h.terminal.input('/fork')
+  h.terminal.input('\r')
+  await tick(30)
+  h.tui.renderNow(true)
+}
+
+test('/fork opens the shared branch picker and /tree still opens the tree', async () => {
+  const h = await harness()
+  conversation(h.parent)
+  await openBranch(h)
+  const text = h.screen()
+  assert.match(text, /Branch session/u)
+  assert.match(text, /user {2}first question/u)
+  assert.match(text, /assistant {2}first answer/u)
+  assert.doesNotMatch(text, /thinking|bash/u)
+  h.terminal.input('\u001b')
+  await tick()
+
+  h.terminal.input('/tree')
+  h.terminal.input('\r')
+  await tick(30)
+  h.tui.renderNow(true)
+  assert.match(h.screen(), /Session tree/u)
+  assert.doesNotMatch(h.screen(), /Branch session/u)
+  await h.app.quit(0)
+})
+
+test('double Esc within 400ms opens the picker; single or slow Esc does not', async () => {
+  const h = await harness()
+  conversation(h.parent)
+
+  h.now.value = 1_000
+  h.terminal.input('\u001b')
+  h.now.value = 1_300
+  h.terminal.input('\u001b')
+  await tick(20)
+  h.tui.renderNow(true)
+  assert.match(h.screen(), /Branch session/u)
+  h.terminal.input('\u001b')
+  await tick(10)
+
+  h.now.value = 5_000
+  h.terminal.input('\u001b')
+  h.now.value = 5_500
+  h.terminal.input('\u001b')
+  await tick(20)
+  h.tui.renderNow(true)
+  assert.doesNotMatch(h.screen(), /Branch session/u)
+  await h.app.quit(0)
+})
+
+test('an unsent draft blocks double Esc and is never overwritten', async () => {
+  const h = await harness()
+  conversation(h.parent)
+  h.terminal.input('draft')
+  h.now.value = 1_000
+  h.terminal.input('\u001b')
+  h.now.value = 1_100
+  h.terminal.input('\u001b')
+  await tick(20)
+  h.tui.renderNow(true)
+  assert.doesNotMatch(h.screen(), /Branch session/u)
+  assert.equal(editorText(h.app), 'draft')
+  await h.app.quit(0)
+})
+
+test('a running session refuses both /fork and double Esc', async () => {
+  const h = await harness()
+  conversation(h.parent)
+  h.parent.status = 'running'
+
+  h.now.value = 1_000
+  h.terminal.input('\u001b')
+  h.now.value = 1_100
+  h.terminal.input('\u001b')
+  await tick(20)
+  h.tui.renderNow(true)
+  assert.doesNotMatch(h.screen(), /Branch session/u)
+  assert.match(h.screen(), /Finish or interrupt the current turn/u)
+  assert.equal(h.registry.created.length, 0)
+
+  await openBranch(h)
+  assert.doesNotMatch(h.screen(), /Branch session/u)
+  assert.match(h.screen(), /Finish or interrupt the current turn/u)
+  assert.equal(h.registry.created.length, 0)
+  await h.app.quit(0)
+})
+
+test('a user row forks before the message and refills it without sending', async () => {
+  const h = await harness()
+  conversation(h.parent)
+  await openBranch(h)
+  h.terminal.input('\u001b[A') // second user row
+  h.terminal.input('\r')
+  await tick(60)
+  h.tui.renderNow(true)
+
+  assert.equal(h.registry.created.length, 1)
+  const options = h.registry.created[0]!
+  assert.equal(options.inheritedEventCount, 4)
+  assert.equal(options.seed?.length, 5, 'four inherited events plus the seed marker')
+  assert.equal(options.seed?.at(-1)?.type, 'session/end-seed')
+  assert.equal(options.meta?.parentSession, 'parent')
+  assert.equal(options.meta?.isSeeded, true)
+  assert.equal(options.meta?.agentPreset, 'standard')
+  assert.equal(editorText(h.app), 'second question')
+  const childId = String(options.sessionId)
+  assert.equal(h.registry.live.get(childId)?.followups.length, 0, 'the refill is not auto-sent')
+  assert.doesNotMatch(h.screen(), /Branch session/u, 'the picker closes after success')
+  await h.app.quit(0)
+})
+
+test('an assistant row forks inclusively and leaves the composer empty', async () => {
+  const h = await harness()
+  conversation(h.parent)
+  await openBranch(h)
+  h.terminal.input('\r') // latest row is the second assistant answer
+  await tick(60)
+  h.tui.renderNow(true)
+
+  const options = h.registry.created[0]!
+  assert.equal(options.inheritedEventCount, 7)
+  assert.equal(options.seed?.length, 9, 'seven inherited events, the marker and the open-turn closer')
+  assert.equal(editorText(h.app), '')
+  await h.app.quit(0)
+})
+
+test('the first user message becomes an empty-history branch that refills the text', async () => {
+  const h = await harness()
+  conversation(h.parent)
+  await openBranch(h)
+  for (let index = 0; index < 3; index += 1) h.terminal.input('\u001b[A')
+  h.terminal.input('\r')
+  await tick(60)
+  h.tui.renderNow(true)
+
+  const options = h.registry.created[0]!
+  assert.equal('seed' in options, false)
+  assert.equal('inheritedEventCount' in options, false)
+  assert.equal(options.meta?.parentSession, 'parent')
+  assert.equal(editorText(h.app), 'first question')
+  await h.app.quit(0)
+})
+
+test('a failed fork keeps the picker open and the current session bound', async () => {
+  const h = await harness()
+  conversation(h.parent)
+  await openBranch(h)
+  h.registry.failCreate = new Error('agent factory offline')
+  h.terminal.input('\r')
+  await tick(60)
+  h.tui.renderNow(true)
+  assert.equal(h.registry.created.length, 0)
+  assert.match(h.screen(), /Branch session/u)
+  assert.match(h.screen(), /Could not create branch/u)
+  await h.app.quit(0)
+})

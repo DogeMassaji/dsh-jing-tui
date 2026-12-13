@@ -50,6 +50,7 @@ function createHost(): CommandHost & {
     renameSession: async (title) => { calls.push(`rename:${title}`) },
     settings: async () => { calls.push('settings') },
     tree: () => { calls.push('tree') },
+    fork: () => { calls.push('fork') },
     background: async (tab) => { calls.push(`background:${tab}`) },
     quit: () => { calls.push('quit') },
     notice: (level, messageKey, params) => {
@@ -134,6 +135,7 @@ test('dispatches local commands and lists remote descriptors', async () => {
   assert.equal(await controller.execute('/team', new AbortController().signal), true)
   assert.equal(await controller.execute('/subagents', new AbortController().signal), true)
   assert.equal(await controller.execute('/tree', new AbortController().signal), true)
+  assert.equal(await controller.execute('/fork', new AbortController().signal), true)
   assert.equal(await controller.execute('/rename New title', new AbortController().signal), true)
   assert.equal(await controller.execute('/help', new AbortController().signal), true)
   assert.equal(await controller.execute('/quit', new AbortController().signal), true)
@@ -148,6 +150,7 @@ test('dispatches local commands and lists remote descriptors', async () => {
     'background:team',
     'background:subagents',
     'tree',
+    'fork',
     'rename:New title',
     'quit',
   ])
@@ -155,7 +158,7 @@ test('dispatches local commands and lists remote descriptors', async () => {
   assert.ok(help !== undefined)
   const helpBody = String(help.params?.commands ?? '')
   assert.match(helpBody, /\/model .*\/effort .*\/provider .*\/permission/u)
-  assert.match(helpBody, /\/bg .*\/tree .*\/jobs .*\/team .*\/subagents/u)
+  assert.match(helpBody, /\/bg .*\/tree .*\/fork .*\/jobs .*\/team .*\/subagents/u)
   assert.match(helpBody, /\/goal /u)
   assert.deepEqual(controller.list().map((item) => item.name), [
     'new',
@@ -168,6 +171,7 @@ test('dispatches local commands and lists remote descriptors', async () => {
     'settings',
     'bg',
     'tree',
+    'fork',
     'jobs',
     'team',
     'subagents',

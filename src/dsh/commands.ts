@@ -67,8 +67,10 @@ export interface CommandHost {
   renameSession(title: string): Promise<void>
   /** Open the persisted view-settings modal. */
   settings(): Promise<void>
-  /** Open the current session tree. */
+  /** Open the current session tree (view / jump only). */
   tree(): void
+  /** Open the shared fork / rewind branch picker. */
+  fork(): void
   quit(): void
   notice(level: 'info' | 'warn' | 'error', messageKey: string, params?: Readonly<Record<string, string | number>>): void
   output(text: string): void
@@ -110,6 +112,7 @@ const LOCAL = new Set([
   'settings',
   'bg',
   'tree',
+  'fork',
   'jobs',
   'team',
   'subagents',
@@ -168,6 +171,7 @@ export class CommandController {
       { name: 'settings', description: this.i18n.t('command.settings.description') },
       { name: 'bg', description: this.i18n.t('command.bg.description') },
       { name: 'tree', description: this.i18n.t('command.tree.description') },
+      { name: 'fork', description: this.i18n.t('command.fork.description') },
       { name: 'jobs', description: this.i18n.t('command.jobs.description') },
       { name: 'team', description: this.i18n.t('command.team.description') },
       { name: 'subagents', description: this.i18n.t('command.subagents.description') },
@@ -264,6 +268,9 @@ export class CommandController {
         return true
       case 'tree':
         this.host.tree()
+        return true
+      case 'fork':
+        this.host.fork()
         return true
       case 'jobs':
         await this.host.background('jobs')
