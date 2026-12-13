@@ -47,6 +47,10 @@ export const en = {
   'notice.turnError': 'Turn failed: {reason}',
   'notice.imageKept': 'Images stay attached for the next message.',
 
+  'notification.completed': 'Turn completed',
+  'notification.interrupted': 'Turn interrupted',
+  'notification.failed': 'Turn failed',
+
   'tool.running': 'running',
   'tool.ok': 'ok',
   'tool.failed': 'failed',
@@ -151,6 +155,11 @@ export const en = {
   'modal.settings.sendWhileRunning': 'send while running',
   'modal.settings.sendWhileRunning.description': 'When the agent is busy, interject delivers your message at the next step; queue saves it for the next turn.',
   'modal.settings.sendValues': 'interject: next step · queue: next turn',
+  'modal.settings.notifyWhenFocusUnknown': 'notify when focus unknown',
+  'modal.settings.notifyWhenFocusUnknown.description': 'Some terminals and tmux never report focus. Off stays silent because the terminal may be focused; on sends a desktop notification anyway.',
+  'modal.settings.notifyValues': 'off: stay silent · on: notify anyway',
+  'modal.settings.on': 'on',
+  'modal.settings.off': 'off',
   'modal.settings.interject': 'interject',
   'modal.settings.queue': 'queue',
   'modal.settings.fold': 'fold',

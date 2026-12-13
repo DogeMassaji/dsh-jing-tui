@@ -676,7 +676,7 @@ test('settings modal filters by typing, keeps a key/value column and explains th
     values: { stepsView: 'afterTurn', thinkingView: 'expand', toolsView: 'fold' },
     i18n,
     theme,
-    maxRows: () => 14,
+    maxRows: () => 16,
     onChange: (next) => changes.push(next),
     onCancel: () => {
       cancelled = true
@@ -690,10 +690,12 @@ test('settings modal filters by typing, keeps a key/value column and explains th
   const thinkingRow = lines.find((line) => line.includes('thinking view')) ?? ''
   const toolsRow = lines.find((line) => line.includes('tools view')) ?? ''
   const sendRow = lines.find((line) => line.includes('send while running')) ?? ''
+  const notifyRow = lines.find((line) => line.includes('notify when focus unknown')) ?? ''
   // Key/value columns line up: all values start at the same column.
   assert.equal(stepsRow.indexOf('after turn'), thinkingRow.indexOf('expand'))
   assert.equal(thinkingRow.indexOf('expand'), toolsRow.indexOf('fold'))
   assert.equal(toolsRow.indexOf('fold'), sendRow.indexOf('interject'))
+  assert.equal(sendRow.indexOf('interject'), notifyRow.indexOf('off'))
 
   // The group-level step setting is first; move to thinking to read its hint.
   modal.handleInput('\u001b[B')
@@ -735,7 +737,7 @@ test('settings modal cycles steps view through three states', () => {
     values: { stepsView: 'afterTurn', thinkingView: 'fold', toolsView: 'fold' },
     i18n,
     theme,
-    maxRows: () => 14,
+    maxRows: () => 16,
     onChange: (next) => changes.push(next),
     onCancel: () => {},
   })
@@ -762,7 +764,7 @@ test('settings modal toggles send while running and filters to it', () => {
     values: { stepsView: 'afterTurn', thinkingView: 'fold', toolsView: 'fold' },
     i18n,
     theme,
-    maxRows: () => 14,
+    maxRows: () => 16,
     onChange: (next) => changes.push(next),
     onCancel: () => {},
   })
@@ -782,6 +784,53 @@ test('settings modal toggles send while running and filters to it', () => {
     { sendWhileRunning: 'queue' },
     { sendWhileRunning: 'interject' },
   ])
+})
+
+test('settings modal toggles notify when focus unknown and filters to it', () => {
+  const changes: Array<Partial<GlobalSettings>> = []
+  const modal = new SettingsModal({
+    values: { stepsView: 'afterTurn', thinkingView: 'fold', toolsView: 'fold' },
+    i18n,
+    theme,
+    maxRows: () => 16,
+    onChange: (next) => changes.push(next),
+    onCancel: () => {},
+  })
+  const text = (): string => stripTerminalSequences(plainText(modal.render(80)))
+
+  assert.match(text(), /notify when focus unknown +off/u)
+  for (const char of 'focus') modal.handleInput(char)
+  assert.match(text(), /❯ notify when focus unknown +off/u)
+  assert.match(text(), /Some terminals and tmux never report focus/u)
+  assert.match(text(), /off: stay silent · on: notify anyway/u)
+
+  modal.handleInput('\u001b[C')
+  assert.match(text(), /❯ notify when focus unknown +on/u)
+  modal.handleInput('\u001b[C')
+  assert.match(text(), /❯ notify when focus unknown +off/u)
+  assert.deepEqual(changes, [
+    { notifyWhenFocusUnknown: true },
+    { notifyWhenFocusUnknown: false },
+  ])
+})
+
+test('settings modal scrolls the rows around the cursor on a short terminal', () => {
+  const modal = new SettingsModal({
+    values: { stepsView: 'afterTurn', thinkingView: 'fold', toolsView: 'fold' },
+    i18n,
+    theme,
+    maxRows: () => 10,
+    onChange: () => {},
+    onCancel: () => {},
+  })
+  const text = (): string => stripTerminalSequences(plainText(modal.render(80)))
+  assert.ok(modal.render(80).length <= 10, `short modal is ${modal.render(80).length} rows`)
+  assert.doesNotMatch(text(), /notify when focus unknown/u)
+
+  for (let step = 0; step < 4; step += 1) modal.handleInput('\u001b[B')
+  assert.match(text(), /❯ notify when focus unknown +off/u)
+  assert.doesNotMatch(text(), /steps view/u, 'the window follows the cursor instead of overflowing')
+  assert.ok(modal.render(80).length <= 10, `scrolled modal is ${modal.render(80).length} rows`)
 })
 
 test('settings modal reports no match and stays inside its row budget', () => {
@@ -804,7 +853,8 @@ test('settings modal reports no match and stays inside its row budget', () => {
     }
   }
 
-  // Four visible rows exactly fill the 10-row floor once hint lines are gone.
+  // Five settings no longer fit a 10-row floor: the modal windows the list and
+  // still reports the key hints instead of overflowing the dock.
   const compact = new SettingsModal({
     values: { stepsView: 'afterTurn', thinkingView: 'fold', toolsView: 'fold' },
     i18n,

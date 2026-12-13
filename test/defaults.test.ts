@@ -104,6 +104,31 @@ test('send while running persists both modes and invalid values fall back', () =
   })
 })
 
+test('notify when focus unknown defaults off and round-trips', () => {
+  withStore((store, dir) => {
+    assert.equal(store.settings().notifyWhenFocusUnknown, false)
+    store.setSettings({ notifyWhenFocusUnknown: true })
+    assert.equal(store.settings().notifyWhenFocusUnknown, true)
+
+    const reloaded = new DefaultsStore({ path: join(dir, 'defaults.json') })
+    assert.equal(reloaded.settings().notifyWhenFocusUnknown, true)
+    assert.equal(reloaded.settings().toolsView, 'fold', 'the other fields keep their defaults')
+  })
+})
+
+test('a non-boolean notify setting falls back to off field by field', () => {
+  withStore((store, dir) => {
+    writeFileSync(
+      store.path,
+      JSON.stringify({ settings: { notifyWhenFocusUnknown: 'true', toolsView: 'expand' } }),
+      'utf8',
+    )
+    const partial = new DefaultsStore({ path: join(dir, 'defaults.json') })
+    assert.equal(partial.settings().notifyWhenFocusUnknown, false)
+    assert.equal(partial.settings().toolsView, 'expand')
+  })
+})
+
 test('setting one view persists both settings and a new store reads them back', () => {
   withStore((store, dir) => {
     store.setSettings({ thinkingView: 'expand' })

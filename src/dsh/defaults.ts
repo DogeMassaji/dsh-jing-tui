@@ -27,6 +27,13 @@ export interface GlobalSettings {
   toolsView: ToggleSetting
   /** Interject steers at the next step; queue waits for the next turn. */
   sendWhileRunning: SendWhileRunning
+  /**
+   * Send a desktop notification when the terminal cannot report focus. Some
+   * terminals (and multiplexers that do not forward focus events) never send
+   * `\x1b[I` / `\x1b[O`; the default keeps silent because the terminal may be
+   * focused, so the user is not spammed on every turn.
+   */
+  notifyWhenFocusUnknown: boolean
 }
 
 /** Defaults for a missing or malformed `settings` object. */
@@ -35,6 +42,7 @@ export const DEFAULT_SETTINGS: GlobalSettings = {
   thinkingView: 'fold',
   toolsView: 'fold',
   sendWhileRunning: 'interject',
+  notifyWhenFocusUnknown: false,
 }
 
 /** A persisted setting key; values are validated per key by the store. */
@@ -165,6 +173,9 @@ export class DefaultsStore {
         toolsView: readToggle(record['toolsView']) ?? DEFAULT_SETTINGS.toolsView,
         sendWhileRunning:
           readSendWhileRunning(record['sendWhileRunning']) ?? DEFAULT_SETTINGS.sendWhileRunning,
+        notifyWhenFocusUnknown:
+          readBoolean(record['notifyWhenFocusUnknown'])
+          ?? DEFAULT_SETTINGS.notifyWhenFocusUnknown,
       },
     }
   }
@@ -199,6 +210,11 @@ function readStepsView(value: unknown): StepsViewSetting | undefined {
 
 function readSendWhileRunning(value: unknown): SendWhileRunning | undefined {
   return value === 'interject' || value === 'queue' ? value : undefined
+}
+
+/** Strict booleans only: a hand-edited "true" string must not flip a setting. */
+function readBoolean(value: unknown): boolean | undefined {
+  return typeof value === 'boolean' ? value : undefined
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

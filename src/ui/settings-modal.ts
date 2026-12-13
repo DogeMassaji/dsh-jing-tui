@@ -13,12 +13,13 @@ import type { I18n } from '../i18n/index.js'
 import { modalRows, MODAL_CHROME_ROWS } from './modal.js'
 import type { Theme } from './theme.js'
 
-/** Group-level step display first, then the two body-level view toggles and submission. */
+/** Group-level step display first, then body-level views, submission, notifications. */
 const SETTINGS_ROWS: readonly SettingsKey[] = [
   'stepsView',
   'thinkingView',
   'toolsView',
   'sendWhileRunning',
+  'notifyWhenFocusUnknown',
 ]
 
 export interface SettingsModalOptions {
@@ -103,6 +104,7 @@ export class SettingsModal implements Component, Focusable {
     const inner = Math.max(1, width - 2)
     const i18n = this.options.i18n
     const theme = this.options.theme
+    const visible = this.visibleRows()
     const body: string[] = []
     body.push(theme.muted(truncateToWidth(this.input.render(inner).join(' '), inner, '…')))
     body.push('')
@@ -110,13 +112,13 @@ export class SettingsModal implements Component, Focusable {
     if (this.filtered.length === 0) {
       body.push(theme.muted(truncateToWidth(i18n.t('modal.settings.noMatch'), inner, '…')))
     } else {
-      // One label column keeps every value aligned, so the two settings read as
-      // a key/value table instead of ragged sentences.
+      // One label column keeps every value aligned, so the settings read as a
+      // key/value table instead of ragged sentences.
       const labelWidth = Math.max(...SETTINGS_ROWS.map((key) => visibleWidth(i18n.t(`modal.settings.${key}`))))
-      for (let index = 0; index < this.filtered.length; index += 1) {
-        const key = this.filtered[index]
+      for (let offset = 0; offset < visible.keys.length; offset += 1) {
+        const key = visible.keys[offset]
         if (key === undefined) continue
-        const active = index === this.rowIndex
+        const active = visible.start + offset === this.rowIndex
         const label = i18n.t(`modal.settings.${key}`)
         const gap = ' '.repeat(Math.max(1, labelWidth - visibleWidth(label) + 2))
         const line = fit(`${active ? '❯ ' : '  '}${label}${gap}${this.valueLabel(key)}`, inner)
@@ -125,7 +127,7 @@ export class SettingsModal implements Component, Focusable {
     }
 
     body.push('')
-    for (const line of this.hintLines(inner)) body.push(theme.muted(line))
+    for (const line of this.hintLines(inner, visible.keys.length)) body.push(theme.muted(line))
     return modalRows(i18n.t('modal.settings.title'), body, width, theme)
   }
 
@@ -134,7 +136,7 @@ export class SettingsModal implements Component, Focusable {
    * keys. Lines are capped against the dock budget so a wrapped explanation
    * cannot push the modal past its rows.
    */
-  private hintLines(inner: number): string[] {
+  private hintLines(inner: number, visibleRows: number): string[] {
     const i18n = this.options.i18n
     const key = this.filtered[this.rowIndex]
     const description = key === undefined ? [] : wrap(i18n.t(`modal.settings.${key}.description`), inner)
@@ -143,7 +145,9 @@ export class SettingsModal implements Component, Focusable {
         ? 'modal.settings.stepsValues'
         : key === 'sendWhileRunning'
           ? 'modal.settings.sendValues'
-          : 'modal.settings.values'
+          : key === 'notifyWhenFocusUnknown'
+            ? 'modal.settings.notifyValues'
+            : 'modal.settings.values'
     const content = [...description, ...wrap(i18n.t(valuesKey), inner)]
     const keys = wrap(i18n.t('modal.settings.hint'), inner)
     const maxRows = this.options.maxRows?.() ?? Number.POSITIVE_INFINITY
@@ -151,10 +155,32 @@ export class SettingsModal implements Component, Focusable {
     // Rule + title + blank, the search row and its blank, the visible rows, one
     // blank, then the hint block. Keep the key hints even when a narrow dock has
     // to drop explanation lines: they are the only discoverable controls.
-    const rows = Math.max(1, this.filtered.length)
+    const rows = Math.max(1, visibleRows)
     const budget = Math.max(0, Math.floor(maxRows) - MODAL_CHROME_ROWS - 2 - rows - 1)
     const contentBudget = Math.max(0, budget - keys.length)
     return [...capLines(content, contentBudget, inner), ...keys.slice(0, budget - contentBudget)]
+  }
+
+  /**
+   * Rows that fit in the dock after the fixed chrome. A short terminal scrolls
+   * the list around the cursor instead of overflowing the declared budget; a
+   * search query still narrows it to the matching rows.
+   */
+  private visibleRows(): { start: number; keys: readonly SettingsKey[] } {
+    const count = this.filtered.length
+    if (count === 0) return { start: 0, keys: [] }
+    const maxRows = this.options.maxRows?.()
+    if (maxRows === undefined || !Number.isFinite(maxRows)) {
+      return { start: 0, keys: [...this.filtered] }
+    }
+    // Fixed chrome + search + blank + blank before the hints + one hint line.
+    const budget = Math.max(1, Math.floor(maxRows) - MODAL_CHROME_ROWS - 2 - 1 - 1)
+    const visible = Math.min(count, budget)
+    const start = Math.min(
+      Math.max(0, this.rowIndex - Math.floor(visible / 2)),
+      Math.max(0, count - visible),
+    )
+    return { start, keys: this.filtered.slice(start, start + visible) }
   }
 
   private valueLabel(key: SettingsKey): string {
@@ -162,6 +188,9 @@ export class SettingsModal implements Component, Focusable {
       const value = this.values.stepsView
       const label = value === 'afterTurn' ? 'afterTurn' : value === 'fold' ? 'alwaysFold' : 'alwaysShow'
       return this.options.i18n.t(`modal.settings.${label}`)
+    }
+    if (key === 'notifyWhenFocusUnknown') {
+      return this.options.i18n.t(`modal.settings.${this.values[key] ? 'on' : 'off'}`)
     }
     return this.options.i18n.t(`modal.settings.${this.values[key]}`)
   }
@@ -185,6 +214,12 @@ export class SettingsModal implements Component, Focusable {
       const next = this.values.sendWhileRunning === 'interject' ? 'queue' : 'interject'
       this.values.sendWhileRunning = next
       this.options.onChange({ sendWhileRunning: next })
+      return
+    }
+    if (key === 'notifyWhenFocusUnknown') {
+      const next = !this.values.notifyWhenFocusUnknown
+      this.values.notifyWhenFocusUnknown = next
+      this.options.onChange({ notifyWhenFocusUnknown: next })
       return
     }
     const next: ToggleSetting = this.values[key] === 'fold' ? 'expand' : 'fold'
