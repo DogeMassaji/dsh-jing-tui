@@ -1,8 +1,10 @@
 import { truncateToWidth, visibleWidth, type Component } from '@earendil-works/pi-tui'
 import type { I18n } from '../i18n/index.js'
+import type { DockGroups } from '../dsh/dock-status.js'
 import type { StatusSnapshot } from '../dsh/status-projector.js'
 import { formatTokenCount } from './format.js'
 import { sanitizeLine } from './sanitize.js'
+import { dockGroupSegments, fitDockGroups, joinDockGroups } from './status-groups.js'
 import type { Theme } from './theme.js'
 
 export interface StatusBarData {
@@ -18,6 +20,8 @@ export interface StatusBarData {
   preset?: string
   /** Session title; absent until the session is named. */
   sessionName?: string
+  /** Live counts for the second-row status groups; absent hides all groups. */
+  groups?: DockGroups
 }
 
 /**
@@ -25,8 +29,8 @@ export interface StatusBarData {
  *
  * Row 1 — environment left, model right:
  *   `~/w/dsh-jing-tui · workspace-write · main        deepseek-v3 · high · standard`
- * Row 2 — work phase (reserved, currently empty) left, session right:
- *   `                                         修复登录页样式 · ctx 12% (123k/1m)`
+ * Row 2 — observed status groups left, session right:
+ *   `sessions(3:●1|●1|●1)  subagents(2:●1|●1)  tasks(1:●1)   修复登录页 · ctx 12% (123k/1m)`
  *
  * Missing values degrade to `--` instead of disappearing or inventing a value.
  * Everything is a pure render: the App resolves services and passes a snapshot,
@@ -98,18 +102,49 @@ export class StatusBar implements Component {
   }
 
   /**
-   * Session row: the context detail is the one field that must survive a narrow
-   * terminal, so the title is truncated first and the row is right-aligned.
+   * Session row: status groups on the left, title and context detail on the
+   * right. Groups are whole segments, so a narrow terminal drops tasks first,
+   * then subagents; the context detail is the field that must survive, so the
+   * title is truncated before any context is lost.
    */
   private sessionLine(width: number, unknown: string): string {
     const name = this.data.sessionName
     const separator = this.theme.muted(' · ')
     const ctx = this.contextText()
-    const full = `${name === undefined ? unknown : this.theme.text(name)}${separator}${ctx}`
-    if (visibleWidth(full) + 1 <= width) return alignStatusRow('', full, width)
+    const fullRight = `${name === undefined ? unknown : this.theme.text(name)}${separator}${ctx}`
+    const segments = dockGroupSegments(this.data.groups, this.i18n, this.theme)
+    if (segments.length > 0) {
+      const kept = fitDockGroups(segments, visibleWidth(fullRight), width)
+      if (kept.length === 0) return this.rightAligned(name, separator, ctx, fullRight, width, unknown)
+      const left = joinDockGroups(kept)
+      let gap = width - visibleWidth(left) - visibleWidth(fullRight)
+      if (gap >= 1) return `${left}${' '.repeat(gap)}${fullRight}`
+      // Only the sessions group can still be here. Truncate the title to make
+      // room; the context detail is never cut in this branch.
+      const nameBudget = width - visibleWidth(left) - visibleWidth(separator) - visibleWidth(ctx) - 1
+      if (nameBudget >= MIN_SESSION_NAME_WIDTH) {
+        const fittedName = name === undefined ? '' : truncateToWidth(name, nameBudget, '…')
+        const fitted = fittedName === '' ? unknown : this.theme.text(fittedName)
+        const right = `${fitted}${separator}${ctx}`
+        gap = width - visibleWidth(left) - visibleWidth(right)
+        if (gap >= 1) return `${left}${' '.repeat(gap)}${right}`
+      }
+    }
+    return this.rightAligned(name, separator, ctx, fullRight, width, unknown)
+  }
 
+  /** Right-only row used when no group fits; keeps the existing truncation order. */
+  private rightAligned(
+    name: string | undefined,
+    separator: string,
+    ctx: string,
+    fullRight: string,
+    width: number,
+    unknown: string,
+  ): string {
+    if (visibleWidth(fullRight) + 1 <= width) return alignStatusRow('', fullRight, width)
     const nameBudget = width - visibleWidth(separator) - visibleWidth(ctx) - 1
-    if (nameBudget < MIN_SESSION_NAME_WIDTH) return alignStatusRow('', full, width)
+    if (nameBudget < MIN_SESSION_NAME_WIDTH) return alignStatusRow('', fullRight, width)
     const fitted = truncateToWidth(name ?? '', nameBudget, '…')
     return alignStatusRow('', `${fitted === '' ? unknown : this.theme.text(fitted)}${separator}${ctx}`, width)
   }
@@ -156,6 +191,7 @@ function normalizeData(data: StatusBarData): StatusBarData {
     ...(data.effort === undefined ? {} : { effort: sanitizeLine(data.effort) }),
     ...(data.preset === undefined ? {} : { preset: sanitizeLine(data.preset) }),
     ...(data.sessionName === undefined ? {} : { sessionName: sanitizeLine(data.sessionName) }),
+    ...(data.groups === undefined ? {} : { groups: data.groups }),
     ...(data.snapshot === undefined
       ? {}
       : {
