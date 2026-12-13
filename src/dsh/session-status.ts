@@ -15,6 +15,12 @@ export interface SessionStatusSource {
   subscribe(listener: (sessionId: string) => void): () => void
 }
 
+/** One observed top-level session and its last known turn state. */
+export interface ObservedSession {
+  readonly id: string
+  readonly state: SessionRunState
+}
+
 /**
  * In-memory status of the sessions this process has observed.
  *
@@ -26,9 +32,35 @@ export interface SessionStatusSource {
 export class SessionStatusStore implements SessionStatusSource {
   private readonly states = new Map<string, SessionRunState>()
   private readonly listeners = new Set<(sessionId: string) => void>()
+  /** Sessions explicitly classified as subagent children; excluded from the dock. */
+  private readonly subagentSessions = new Set<string>()
 
   get(sessionId: string): SessionRunState | undefined {
     return this.states.get(sessionId)
+  }
+
+  /**
+   * Record how one observed session is classified. DSH marks subagent children
+   * with `origin: 'subagent'`; every other session (including ordinary forks)
+   * counts as top-level. Omitting the header keeps the top-level default.
+   */
+  observe(sessionId: string, header?: { readonly origin?: 'subagent' }): void {
+    if (header?.origin === 'subagent') this.subagentSessions.add(sessionId)
+    else this.subagentSessions.delete(sessionId)
+  }
+
+  /**
+   * Snapshot of the top-level sessions this process has observed with a known
+   * outcome, in first-observation order. Sessions without a status are unknown
+   * and are therefore omitted; so are subagent children.
+   */
+  topLevelSessions(): readonly ObservedSession[] {
+    const sessions: ObservedSession[] = []
+    for (const [id, state] of this.states) {
+      if (state === undefined || this.subagentSessions.has(id)) continue
+      sessions.push({ id, state })
+    }
+    return sessions
   }
 
   subscribe(listener: (sessionId: string) => void): () => void {
@@ -71,6 +103,7 @@ export class SessionStatusStore implements SessionStatusSource {
 
   dispose(): void {
     this.states.clear()
+    this.subagentSessions.clear()
     this.listeners.clear()
   }
 

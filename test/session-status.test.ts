@@ -118,3 +118,25 @@ test('workspace aggregation takes the worst child and ignores unmarked ones', ()
   assert.equal(aggregateStatus(['failed', undefined]), 'failed')
   assert.equal(aggregateStatus(['completed', 'completed']), 'completed')
 })
+
+test('top-level observations exclude subagent sessions and unknown states', () => {
+  const store = new SessionStatusStore()
+  store.observe('top', {})
+  store.set('top', 'completed')
+  store.observe('child', { origin: 'subagent' })
+  store.set('child', 'running')
+  store.observe('never-ran', {})
+  store.observe('diagnostic-only', { origin: 'subagent' })
+
+  assert.deepEqual(store.topLevelSessions(), [{ id: 'top', state: 'completed' }])
+
+  // A header without the subagent origin re-admits the session.
+  store.observe('child', {})
+  assert.deepEqual(store.topLevelSessions(), [
+    { id: 'top', state: 'completed' },
+    { id: 'child', state: 'running' },
+  ])
+
+  store.dispose()
+  assert.deepEqual(store.topLevelSessions(), [])
+})

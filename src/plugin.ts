@@ -208,10 +208,14 @@ export function runtimeServices(
  */
 export function installSessionStatusEvents(ctx: Context, sessionStatus: SessionStatusStore): void {
   ctx.on('agent/status', ({ agent, status }) => {
-    sessionStatus.applyAgentStatus(String(agent.session.id), status)
+    const sessionId = String(agent.session.id)
+    sessionStatus.observe(sessionId, agent.session.header)
+    sessionStatus.applyAgentStatus(sessionId, status)
   })
   ctx.on('session/event', (session, event) => {
-    sessionStatus.applySessionEvent(String(session.id), event)
+    const sessionId = String(session.id)
+    sessionStatus.observe(sessionId, session.header)
+    sessionStatus.applySessionEvent(sessionId, event)
   })
 }
 

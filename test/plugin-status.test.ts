@@ -62,3 +62,24 @@ test('agent and session events feed the store through the installed listeners', 
   })
   assert.equal(store.get('s1'), 'failed', 'idle must not clear the failure')
 })
+
+test('installed listeners record the header origin so subagents never join the dock sessions', () => {
+  resetFixtureSeq()
+  const { ctx, handlers } = recordingContext()
+  const store = new SessionStatusStore()
+  installSessionStatusEvents(ctx, store)
+
+  fire(handlers, 'agent/status', {
+    agent: { session: { id: 'top', header: {} } },
+    status: 'running',
+  })
+  fire(handlers, 'session/event', { id: 'top', header: {} }, turnEnd('completed'))
+  fire(handlers, 'agent/status', {
+    agent: { session: { id: 'child', header: { origin: 'subagent' } } },
+    status: 'running',
+  })
+  fire(handlers, 'session/event', { id: 'child', header: { origin: 'subagent' } }, turnStart())
+
+  assert.equal(store.get('child'), 'running')
+  assert.deepEqual(store.topLevelSessions(), [{ id: 'top', state: 'completed' }])
+})
