@@ -144,6 +144,8 @@ export class App {
   private sessionBrowser: SessionBrowser | undefined
   /** Session ids in most-recently-used order; current first, persisted on success. */
   private readonly visitedSessionIds: string[] = []
+  /** Latest title per session this process opened; used by desktop notifications. */
+  private readonly sessionTitles = new Map<string, string>()
   private readonly fileCompletion: FileCompletionProvider
   private modelCatalog: ModelCatalog | undefined
   private readonly clock: () => number
@@ -268,6 +270,30 @@ export class App {
 
   private get activeDockModal(): ActiveDockModal | undefined {
     return this.dockModals[this.dockModals.length - 1]
+  }
+
+  /** The live session id, or undefined before the first session opens. */
+  get currentSessionId(): string | undefined {
+    return this.adapter?.sessionId
+  }
+
+  /** Whether teardown started; notification clicks must not switch afterwards. */
+  get isQuitting(): boolean {
+    return this.quitting
+  }
+
+  /** Latest title observed for a session this process opened. */
+  sessionTitleOf(sessionId: string): string | undefined {
+    return this.sessionTitles.get(sessionId)
+  }
+
+  /**
+   * Session-switch entry for desktop notification clicks. It reuses the normal
+   * switch path, including its guards, so a click cannot race a pending switch.
+   */
+  switchToSession(sessionId: string): void {
+    if (this.quitting) return
+    void this.switchSession(sessionId)
   }
 
   /**
@@ -524,6 +550,9 @@ export class App {
           this.transcriptState = state
           this.mergedState = undefined
           this.lastTitle = state.title
+          if (state.title !== undefined) {
+            this.sessionTitles.set(created.sessionId, state.title)
+          }
           if (state.title !== undefined && state.title !== previousTitle) {
             this.sessionBrowser?.applyTitle(created.sessionId, state.title)
           }
@@ -610,6 +639,9 @@ export class App {
       this.draft = created.currentDraft
       this.statusSnapshot = created.currentStatus
       this.lastTitle = created.state.title
+      if (created.state.title !== undefined) {
+        this.sessionTitles.set(created.sessionId, created.state.title)
+      }
       this.currentCwd = sessionCwd(prepared.agent, this.options.runtime.cwd)
       this.gitBranch = readGitBranch(this.currentCwd)
       this.fileCompletion.setScope({ sessionId: created.sessionId, workspaceRoot: this.currentCwd })
@@ -2047,6 +2079,7 @@ export class App {
   /** `/settings`: persisted view settings, applied and saved on change. */
   private showSettings(): void {
     const defaults = this.options.runtime.defaults
+    const persisted = defaults?.settings()
     let entry: ActiveDockModal | undefined
     const done = (): void => {
       if (entry !== undefined) this.finishDockModal(entry)
@@ -2057,6 +2090,8 @@ export class App {
         thinkingView: this.transcriptView.isThinkingExpanded ? 'expand' : 'fold',
         toolsView: this.transcriptView.isToolsExpanded ? 'expand' : 'fold',
         sendWhileRunning: this.sendWhileRunning,
+        notifyWhenFocusUnknown:
+          persisted?.notifyWhenFocusUnknown ?? DEFAULT_SETTINGS.notifyWhenFocusUnknown,
       },
       i18n: this.i18n,
       theme: this.theme,

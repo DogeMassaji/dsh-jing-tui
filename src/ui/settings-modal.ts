@@ -173,8 +173,10 @@ export class SettingsModal implements Component, Focusable {
     if (maxRows === undefined || !Number.isFinite(maxRows)) {
       return { start: 0, keys: [...this.filtered] }
     }
-    // Fixed chrome + search + blank + blank before the hints + one hint line.
-    const budget = Math.max(1, Math.floor(maxRows) - MODAL_CHROME_ROWS - 2 - 1 - 1)
+    // Fixed chrome + search + blank + blank before the hints + two hint lines
+    // (a description line and the key hints). Rows beyond that scroll instead
+    // of pushing the explanation out of a standard 24-row dock.
+    const budget = Math.max(1, Math.floor(maxRows) - MODAL_CHROME_ROWS - 2 - 1 - 2)
     const visible = Math.min(count, budget)
     const start = Math.min(
       Math.max(0, this.rowIndex - Math.floor(visible / 2)),

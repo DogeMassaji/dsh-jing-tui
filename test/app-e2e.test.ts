@@ -34,9 +34,10 @@ import { FakeAgent } from './fake-dsh.js'
 import { FakeTerminal } from './fake-terminal.js'
 import {
   assistantMessage,
-  resetFixtureSeq,
   compactionEnd,
   compactionStart,
+  event,
+  resetFixtureSeq,
   toolCall,
   toolResult,
   turnEnd,
@@ -3604,4 +3605,50 @@ test('F1 hides bg hints and the App keeps that choice across reopen', async () =
   assert.doesNotMatch(screen(), /a;b/u)
 
   await app.quit(0)
+})
+
+test('app exposes the title and switch surface desktop notifications consume', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const registry = new Registry()
+  const runtime = new DshRuntime({
+    agents: registry,
+    sessionQuery: fakeQuery(),
+    cwd: '/tmp/project',
+  })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+    startupHintMs: 0,
+  })
+
+  await app.start()
+  assert.equal(app.currentSessionId, 'session-test')
+  assert.equal(app.isQuitting, false)
+  assert.equal(app.sessionTitleOf('session-test'), undefined)
+
+  registry.agent?.emitSession(
+    event('session/title', {
+      title: 'Fix login',
+      messageSeqs: [],
+      source: { kind: 'fallback' },
+    }),
+  )
+  await tick()
+  assert.equal(app.sessionTitleOf('session-test'), 'Fix login')
+  assert.equal(app.sessionTitleOf('other'), undefined)
+
+  app.switchToSession('session-test')
+  await tick()
+  await tick()
+  assert.equal(app.currentSessionId, 'session-test')
+  assert.equal(app.sessionTitleOf('session-test'), 'Fix login', 'the title cache survives a re-open')
+
+  await app.quit(0)
+  assert.equal(app.isQuitting, true)
 })

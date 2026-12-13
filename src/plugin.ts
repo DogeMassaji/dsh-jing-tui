@@ -4,6 +4,9 @@ import { join } from 'node:path'
 import { ProcessTerminal, TuiAltScreen } from '@earendil-works/pi-tui'
 import type { Context } from '@deepseek-ai/cordis'
 import { DefaultsStore } from './dsh/defaults.js'
+import { TerminalFocusTracker } from './dsh/focus-tracker.js'
+import { DesktopNotifications, installNotificationEvents } from './dsh/notifications.js'
+import { createNotifier } from './dsh/notifier.js'
 import type { RuntimeServices } from './dsh/runtime.js'
 import type {
   PermissionPresetsLike,
@@ -13,6 +16,7 @@ import type {
 import { DshRuntime } from './dsh/runtime.js'
 import { reclaimUnusedSession } from './dsh/session-reclaim.js'
 import { SessionStatusStore } from './dsh/session-status.js'
+import { createWindowFocus } from './dsh/window-focus.js'
 import {
   gateStartup,
   SERVICE_WAIT_MS,
@@ -261,6 +265,7 @@ class Lifecycle {
   private disposed = false
   private exited = false
   private restoreStderr: (() => void) | undefined
+  private notifications: { dispose(): void } | undefined
 
   constructor(ctx: Context, config: Config | undefined) {
     this.ctx = ctx
@@ -275,7 +280,11 @@ class Lifecycle {
 
     this.redirectStderr()
     const terminal = new ProcessTerminal()
-    const tui = new TuiAltScreen(terminal)
+    const windowFocus = createWindowFocus()
+    const focus = new TerminalFocusTracker(terminal, {
+      onFocusIn: () => windowFocus.remember(),
+    })
+    const tui = new TuiAltScreen(focus)
     this.tui = tui
 
     const status = new SessionStatusStore()
@@ -289,11 +298,12 @@ class Lifecycle {
     const runtime = new DshRuntime(services, {
       reclaim: (sessionId) => reclaimUnusedSession(sessionId, { root: sessionsRoot }),
     })
+    const i18n = new I18n(en)
     const app = new App({
       tui,
-      terminal,
+      terminal: focus,
       runtime,
-      i18n: new I18n(en),
+      i18n,
       theme: createTheme(),
       banner: startupBanner(this.ctx),
       onExit: (code) => {
@@ -304,6 +314,27 @@ class Lifecycle {
       },
     })
     this.app = app
+    const notifications = new DesktopNotifications({
+      focus,
+      notifier: createNotifier({
+        onDiagnostic: (message) => process.stderr.write(`dsh-jing-tui: ${message}\n`),
+      }),
+      i18n,
+      titleOf: (sessionId) => app.sessionTitleOf(sessionId),
+      currentSessionId: () => app.currentSessionId,
+      switchTo: (sessionId) => app.switchToSession(sessionId),
+      raiseWindow: () => windowFocus.raise(),
+      notifyWhenFocusUnknown: () =>
+        services.defaults?.settings().notifyWhenFocusUnknown ?? false,
+      isQuitting: () => this.exited || this.disposed || app.isQuitting,
+    })
+    installNotificationEvents(this.ctx, notifications)
+    this.notifications = {
+      dispose: () => {
+        notifications.dispose()
+        windowFocus.dispose()
+      },
+    }
     // The workspace registry is a soft service; a boot session can be created
     // before it finishes storage init. When it arrives, account for whatever
     // this runtime queued in the meantime.
@@ -334,6 +365,7 @@ class Lifecycle {
     if (this.disposed) return
     this.disposed = true
     this.startupAbort.abort()
+    this.disposeNotifications()
     try {
       await this.app?.dispose()
     } catch {
@@ -342,6 +374,17 @@ class Lifecycle {
       if (!this.exited) this.tui?.stop({ preserveScreen: true })
       this.restoreStderr?.()
       this.restoreStderr = undefined
+    }
+  }
+
+  /** Kill notification children and stop the window helper before teardown. */
+  private disposeNotifications(): void {
+    const notifications = this.notifications
+    this.notifications = undefined
+    try {
+      notifications?.dispose()
+    } catch {
+      // Teardown is best effort; a broken desktop adapter must not block exit.
     }
   }
 
@@ -385,6 +428,7 @@ class Lifecycle {
   private fail(error: unknown, withStack = true): void {
     if (this.exited || this.disposed) return
     this.exited = true
+    this.disposeNotifications()
     this.restoreStderr?.()
     this.restoreStderr = undefined
     try {
