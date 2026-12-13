@@ -7,6 +7,7 @@ import {
   summarizeJobs,
   summarizeSubagents,
   summarizeTasks,
+  taskRunState,
 } from '../src/dsh/background.js'
 import type {
   AgentTeamsLike,
@@ -541,4 +542,14 @@ test('a continuable child is re-read because a new turn can settle unobserved', 
 
   assert.equal(observations, 3, 'a continuable child is never cached')
   assert.equal(cache.size, 0)
+})
+
+test('team task states share one dot mapping between the background tab and the dock', () => {
+  assert.equal(taskRunState('completed'), 'completed')
+  assert.equal(taskRunState('pending'), 'pending')
+  assert.equal(taskRunState('in_progress'), 'running')
+  assert.equal(taskRunState('failed'), 'failed')
+  assert.equal(taskRunState('cancelled'), 'failed')
+  assert.equal(taskRunState('deleted'), undefined)
+  assert.equal(taskRunState('future-status'), undefined)
 })

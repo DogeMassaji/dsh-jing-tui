@@ -19,6 +19,7 @@ import type {
   TeamTaskLike,
   WorkspaceRegistryLike,
 } from './services.js'
+import type { SessionRunState } from './session-status.js'
 import type { SessionQueryEngine } from './types.js'
 import { loadWorkspaceBoard, type WorkspaceBoard } from './workspaces.js'
 
@@ -157,6 +158,28 @@ export function summarizeJobs(jobs: readonly JobLike[]): JobSummary[] {
 /** Keep only the fields the team tab renders. */
 export function summarizeTasks(tasks: readonly TeamTaskLike[]): TaskSummary[] {
   return tasks.map((task) => ({ id: task.id, status: task.status, subject: task.subject }))
+}
+
+/**
+ * Team task lifecycle to the shared dot state. `completed` is green,
+ * `pending` / `in_progress` are yellow, and `failed` / `cancelled` are red;
+ * `deleted` and unknown states keep the empty status column. The `/bg` team
+ * tab and the dock task counter share this mapping so they cannot disagree.
+ */
+export function taskRunState(status: string): SessionRunState | 'pending' | undefined {
+  switch (status) {
+    case 'completed':
+      return 'completed'
+    case 'pending':
+      return 'pending'
+    case 'in_progress':
+      return 'running'
+    case 'failed':
+    case 'cancelled':
+      return 'failed'
+    default:
+      return undefined
+  }
 }
 
 /** Keep the fields the subagents tab renders, diagnostics included. */

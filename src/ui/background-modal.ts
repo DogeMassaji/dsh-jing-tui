@@ -7,6 +7,7 @@ import {
 } from '@earendil-works/pi-tui'
 import {
   BACKGROUND_TABS,
+  taskRunState,
   type BackgroundData,
   type BackgroundTab,
   type JobSummary,
@@ -204,7 +205,7 @@ export class BackgroundModal implements Component, Focusable {
       return false
     }
     if (data.kind === 'jobs') return data.items.some((item) => jobDot(item.status) === 'running')
-    if (data.kind === 'team') return data.items.some((item) => taskDot(item.status) === 'running')
+    if (data.kind === 'team') return data.items.some((item) => taskRunState(item.status) === 'running')
     if (data.kind === 'subagents') return data.items.some((item) => subagentDot(item) === 'running')
     return false
   }
@@ -887,7 +888,7 @@ export class BackgroundModal implements Component, Focusable {
         })
       case 'team':
         return data.items.map((item) => {
-          const dot = taskDot(item.status)
+          const dot = taskRunState(item.status)
           return {
             id: item.id,
             text: this.taskText(item),
@@ -1017,23 +1018,6 @@ function jobDot(status: string): StatusDotState | undefined {
       return 'running'
     case 'failed':
     case 'killed':
-      return 'failed'
-    default:
-      return undefined
-  }
-}
-
-/** Team task state to the shared dot state; deleted and unknown stay blank. */
-function taskDot(status: string): StatusDotState | undefined {
-  switch (status) {
-    case 'completed':
-      return 'completed'
-    case 'pending':
-      return 'pending'
-    case 'in_progress':
-      return 'running'
-    case 'failed':
-    case 'cancelled':
       return 'failed'
     default:
       return undefined
