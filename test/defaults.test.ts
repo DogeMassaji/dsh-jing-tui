@@ -234,3 +234,19 @@ test('resume history writes preserve unknown fields and vice versa', () => {
     ])
   })
 })
+
+test('resumeHistory returns a copy and invalid JSON degrades to empty', () => {
+  withStore((store, dir) => {
+    store.setResumeHistory(['a', 'b'])
+    const copy = store.resumeHistory()
+    copy.push('c')
+    copy[0] = 'changed'
+    assert.deepEqual(store.resumeHistory(), ['a', 'b'], 'the caller cannot mutate the cache')
+
+    writeFileSync(store.path, '{not json', 'utf8')
+    const broken = new DefaultsStore({ path: join(dir, 'defaults.json') })
+    assert.deepEqual(broken.resumeHistory(), [])
+    assert.equal(broken.preset(), DEFAULT_AGENT_PRESET)
+    assert.equal(broken.permission(), DEFAULT_PERMISSION_PRESET)
+  })
+})

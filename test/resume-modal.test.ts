@@ -319,10 +319,9 @@ test('Ctrl+X clears every non-current row and ignores the search filter', () => 
   assert.match(plain(modal.render(80)), /Beta/)
   modal.handleInput('\u0018') // Ctrl+X
   assert.equal(clears, 1)
-  for (let index = 0; index < 4; index += 1) modal.handleInput('\u007f')
   const text = plain(modal.render(80))
-  assert.match(text, /❯\s+\[current\] Alpha/)
-  assert.doesNotMatch(text, /Beta|Gamma/)
+  assert.match(text, /❯\s+\[current\] Alpha/, 'the search is cleared so the survivor is visible')
+  assert.doesNotMatch(text, /Beta|Gamma|No matching sessions/)
 })
 
 test('clearing with no listed current session shows the empty state', () => {
@@ -405,4 +404,43 @@ test('the cleanup hint fits 80 columns and leaks no ANSI without color', () => {
     assert.ok(visibleWidth(line) <= 80)
     assert.doesNotMatch(line, /\u001b\[[0-9;]*m/u, 'no color SGR without color')
   }
+})
+
+test('Ctrl+X is inert while loading or after a corpus error', () => {
+  let clears = 0
+  const loading = new ResumeModal({
+    rows: [],
+    now: 0,
+    i18n,
+    theme,
+    currentSessionId: 'a',
+    onSelect: () => {},
+    onCancel: () => {},
+    onClear: () => {
+      clears += 1
+    },
+  })
+  assert.match(plain(loading.render(80)), /Loading sessions/)
+  loading.handleInput('\u0018')
+  assert.equal(clears, 0, 'an unseen history must not be cleared while loading')
+  loading.dispose()
+
+  const failed = new ResumeModal({
+    rows: [],
+    now: 0,
+    i18n,
+    theme,
+    currentSessionId: 'a',
+    onSelect: () => {},
+    onCancel: () => {},
+    onClear: () => {
+      clears += 1
+    },
+  })
+  failed.setRows([])
+  failed.setError('session service offline')
+  assert.match(plain(failed.render(80)), /session service offline/)
+  failed.handleInput('\u0018')
+  assert.equal(clears, 0, 'an unseen history must not be cleared after a load error')
+  failed.dispose()
 })

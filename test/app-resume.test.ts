@@ -445,6 +445,15 @@ test('Delete removes one entry from disk and a later visit records it again', as
     await tick(10)
     first.tui.renderNow(true)
     assert.doesNotMatch(first.screen(), /title other-ws/)
+    // A live title emission must not resurrect the row the user just removed:
+    // resumeRows projects the browser rows through the updated visit order.
+    const browser = (first.app as unknown as {
+      sessionBrowser?: { applyTitle(id: string, title: string): void }
+    }).sessionBrowser
+    browser?.applyTitle('other-ws', 'resurrected title')
+    await tick(10)
+    first.tui.renderNow(true)
+    assert.doesNotMatch(first.screen(), /resurrected title/)
     first.terminal.input('\u001b')
     await tick(20)
     assert.deepEqual(new DefaultsStore({ path }).resumeHistory(), ['session-test'])
@@ -546,6 +555,75 @@ test('a session missing from the corpus is pruned from persisted history', async
     await tick(50)
     tui.renderNow(true)
     assert.deepEqual(new DefaultsStore({ path }).resumeHistory(), ['session-test'])
+    await app.quit(0)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('a failed corpus read neither prunes nor clears persisted history', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'jing-resume-'))
+  try {
+    const path = join(dir, 'defaults.json')
+    writeFileSync(
+      path,
+      JSON.stringify({
+        preset: 'standard',
+        permission: 'workspace-write',
+        resumeHistory: ['session-test', 'other-ws'],
+      }),
+      'utf8',
+    )
+    const { app, terminal, tui, query, screen } = await harness(120, 40, 0, {}, {
+      sessions: [
+        { id: 'session-test', createdAt: 1, cwd: '/tmp/project' },
+        { id: 'other-ws', createdAt: 2, cwd: '/tmp/other' },
+      ],
+      defaults: new DefaultsStore({ path }),
+    })
+    query.listSessions = async () => {
+      throw new Error('session service offline')
+    }
+    terminal.input('/resume')
+    terminal.input('\r')
+    await tick(50)
+    tui.renderNow(true)
+    assert.match(screen(), /Could not load sessions: session service offline/)
+    assert.deepEqual(
+      new DefaultsStore({ path }).resumeHistory(),
+      ['session-test', 'other-ws'],
+      'a failed load keeps every persisted id',
+    )
+
+    terminal.input('\u0018') // Ctrl+X
+    await tick(10)
+    tui.renderNow(true)
+    assert.deepEqual(
+      new DefaultsStore({ path }).resumeHistory(),
+      ['session-test', 'other-ws'],
+      'a failed load must not let Ctrl+X clear unseen entries',
+    )
+    terminal.input('\u001b')
+    await tick(20)
+    await app.quit(0)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('the persisted visit order caps at 20 entries including the current session', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'jing-resume-'))
+  try {
+    const path = join(dir, 'defaults.json')
+    const { app } = await harness(120, 40, 20, {}, {
+      defaults: new DefaultsStore({ path }),
+    })
+    for (let index = 0; index < 20; index += 1) await switchTo(app, `extra-${index}`)
+    const history = new DefaultsStore({ path }).resumeHistory()
+    assert.equal(history.length, 20)
+    assert.equal(history[0], 'extra-19', 'the newest visit is first')
+    assert.equal(history.includes('session-test'), false, 'the oldest entry was evicted')
+    assert.equal(history.includes('extra-0'), true)
     await app.quit(0)
   } finally {
     rmSync(dir, { recursive: true, force: true })

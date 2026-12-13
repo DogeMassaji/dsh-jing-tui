@@ -256,9 +256,15 @@ export class ResumeModal implements Component, Focusable {
 
   /** Clear every non-current row, regardless of the search filter. */
   private clearExceptCurrent(): void {
+    // Loading and error states do not show the persisted list: clearing then
+    // would erase entries the user never had a chance to see.
+    if (this.loading || this.error !== undefined) return
     const current = this.options.currentSessionId
     this.rows = current === undefined ? [] : this.rows.filter((row) => row.id === current)
     this.selected = 0
+    // The user just wiped the list; keeping a filter that hides the surviving
+    // current row would look like the clear deleted everything.
+    this.input.setValue('')
     this.recompute()
     this.options.onClear?.()
   }
