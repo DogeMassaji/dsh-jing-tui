@@ -32,6 +32,10 @@ export interface ResumeModalOptions {
   onCancel: () => void
   /** Repaint hook for a live status change. */
   onChange?: () => void
+  /** Remove one id from the durable visit order; the modal has already dropped the row. */
+  onRemove?: (id: string) => void
+  /** Keep only the current id in the durable visit order; the modal has already done so. */
+  onClear?: () => void
 }
 
 /**
@@ -45,6 +49,8 @@ export class ResumeModal implements Component, Focusable {
   private selected = 0
   private loading = true
   private error: string | undefined
+  /** Transient hint shown in place of the shortcut line (e.g. current-row Delete). */
+  private message: string | undefined
   private disposed = false
   private readonly input: Input
   private readonly maxVisible: number | (() => number)
@@ -102,6 +108,8 @@ export class ResumeModal implements Component, Focusable {
   }
 
   handleInput(data: string): void {
+    // Any key dismisses the transient hint before it acts on the list.
+    this.message = undefined
     if (matchesKey(data, 'escape')) {
       this.options.onCancel()
       return
@@ -128,7 +136,18 @@ export class ResumeModal implements Component, Focusable {
     }
     if (matchesKey(data, 'enter')) {
       const row = this.filtered[this.selected]
-      if (row !== undefined && row.id !== this.options.currentSessionId) this.options.onSelect(row)
+      if (row === undefined) return
+      // The current session is already open: close like Esc instead of a dead key.
+      if (row.id === this.options.currentSessionId) this.options.onCancel()
+      else this.options.onSelect(row)
+      return
+    }
+    if (matchesKey(data, 'delete')) {
+      this.removeSelected()
+      return
+    }
+    if (matchesKey(data, 'ctrl+x')) {
+      this.clearExceptCurrent()
       return
     }
     this.input.handleInput(data)
@@ -185,7 +204,8 @@ export class ResumeModal implements Component, Focusable {
       }
     }
     body.push('')
-    body.push(this.options.theme.muted(fit(this.options.i18n.t('modal.resume.hint'), inner)))
+    const hint = this.message ?? this.options.i18n.t('modal.resume.hint')
+    body.push(this.options.theme.muted(fit(hint, inner)))
     const title = this.options.i18n.t('modal.resume.title')
     const safe = body.map((line) => (visibleWidth(line) > inner ? truncateToWidth(line, inner, '…') : line))
     return modalRows(title, safe, width, this.options.theme)
@@ -218,6 +238,29 @@ export class ResumeModal implements Component, Focusable {
   private move(delta: number): void {
     if (this.filtered.length === 0) return
     this.selected = Math.max(0, Math.min(this.filtered.length - 1, this.selected + delta))
+  }
+
+  /** Delete the visible row; the current session is protected. */
+  private removeSelected(): void {
+    const row = this.filtered[this.selected]
+    if (row === undefined) return
+    if (row.id === this.options.currentSessionId) {
+      this.message = this.options.i18n.t('modal.resume.keepCurrent')
+      return
+    }
+    this.rows = this.rows.filter((entry) => entry.id !== row.id)
+    // The index now points at the following row, or clamps to the last one.
+    this.recompute()
+    this.options.onRemove?.(row.id)
+  }
+
+  /** Clear every non-current row, regardless of the search filter. */
+  private clearExceptCurrent(): void {
+    const current = this.options.currentSessionId
+    this.rows = current === undefined ? [] : this.rows.filter((row) => row.id === current)
+    this.selected = 0
+    this.recompute()
+    this.options.onClear?.()
   }
 }
 

@@ -213,7 +213,8 @@ export const en = {
 
   'modal.resume.search': 'Search title or path',
   'modal.resume.noMatch': 'No matching sessions.',
-  'modal.resume.hint': 'type to search · ↑/↓ select · Enter resume · Esc cancel',
+  'modal.resume.hint': '↑/↓ select · Enter resume · Delete remove · Ctrl+X clear · Esc cancel',
+  'modal.resume.keepCurrent': 'The current session stays in the list.',
 
   'modal.model.title': 'Model and reasoning',
   'modal.model.search': 'Search provider or model',

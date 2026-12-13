@@ -247,3 +247,162 @@ test('long session lists page inside the single-row window', () => {
   assert.match(item, /❯\s+Session 1 · just now/u)
   for (const line of modal.render(120)) assert.ok(stripTerminalSequences(line).length <= 120)
 })
+
+test('Delete removes the selected history row and lands on a neighbour', () => {
+  const removed: string[] = []
+  const modal = new ResumeModal({
+    rows: [row('a', 'Alpha'), row('b', 'Beta'), row('c', 'Gamma')],
+    now: 0,
+    i18n,
+    theme,
+    onSelect: () => {},
+    onCancel: () => {},
+    onRemove: (id) => removed.push(id),
+  })
+  modal.handleInput('\u001b[B') // Beta
+  modal.handleInput('\u001b[3~') // Delete
+  const text = plain(modal.render(80))
+  assert.doesNotMatch(text, /Beta/)
+  assert.match(text, /❯\s+Gamma/, 'the cursor falls to the following row')
+  assert.deepEqual(removed, ['b'])
+
+  modal.handleInput('\u001b[3~') // delete the last row
+  assert.doesNotMatch(plain(modal.render(80)), /Gamma/)
+  assert.match(plain(modal.render(80)), /❯\s+Alpha/, 'the cursor clamps to the new last row')
+  assert.deepEqual(removed, ['b', 'c'])
+})
+
+test('Delete on the current row is a no-op with a light hint', () => {
+  let cancelled = 0
+  const removed: string[] = []
+  const modal = new ResumeModal({
+    rows: [row('a', 'Alpha'), row('b', 'Beta')],
+    now: 0,
+    i18n,
+    theme,
+    currentSessionId: 'a',
+    onSelect: () => {},
+    onCancel: () => {
+      cancelled += 1
+    },
+    onRemove: (id) => removed.push(id),
+  })
+  modal.handleInput('\u001b[3~')
+  const text = plain(modal.render(80))
+  assert.match(text, /The current session stays in the list/)
+  assert.match(text, /Alpha/)
+  assert.match(text, /Beta/)
+  assert.deepEqual(removed, [])
+  assert.doesNotMatch(text, /Delete remove/, 'the hint line is temporarily replaced')
+
+  modal.handleInput('\u001b[B')
+  assert.match(plain(modal.render(80)), /Delete remove · Ctrl\+X clear/)
+  modal.handleInput('\u001b')
+  assert.equal(cancelled, 1)
+})
+
+test('Ctrl+X clears every non-current row and ignores the search filter', () => {
+  let clears = 0
+  const modal = new ResumeModal({
+    rows: [row('a', 'Alpha'), row('b', 'Beta'), row('c', 'Gamma')],
+    now: 0,
+    i18n,
+    theme,
+    currentSessionId: 'a',
+    onSelect: () => {},
+    onCancel: () => {},
+    onClear: () => {
+      clears += 1
+    },
+  })
+  for (const char of 'beta') modal.handleInput(char)
+  assert.match(plain(modal.render(80)), /Beta/)
+  modal.handleInput('\u0018') // Ctrl+X
+  assert.equal(clears, 1)
+  for (let index = 0; index < 4; index += 1) modal.handleInput('\u007f')
+  const text = plain(modal.render(80))
+  assert.match(text, /❯\s+\[current\] Alpha/)
+  assert.doesNotMatch(text, /Beta|Gamma/)
+})
+
+test('clearing with no listed current session shows the empty state', () => {
+  let clears = 0
+  const modal = new ResumeModal({
+    rows: [row('b', 'Beta')],
+    now: 0,
+    i18n,
+    theme,
+    currentSessionId: 'missing',
+    onSelect: () => {},
+    onCancel: () => {},
+    onClear: () => {
+      clears += 1
+    },
+  })
+  modal.handleInput('\u0018')
+  assert.equal(clears, 1)
+  assert.match(plain(modal.render(80)), /No recently visited sessions/)
+})
+
+test('filtered Delete removes only the selected id, not hidden rows', () => {
+  const removed: string[] = []
+  const modal = new ResumeModal({
+    rows: [row('a', 'Alpha'), row('b', 'Beta'), row('g', 'Gamma')],
+    now: 0,
+    i18n,
+    theme,
+    onSelect: () => {},
+    onCancel: () => {},
+    onRemove: (id) => removed.push(id),
+  })
+  for (const char of 'mm') modal.handleInput(char)
+  assert.match(plain(modal.render(80)), /Gamma/)
+  modal.handleInput('\u001b[3~')
+  assert.deepEqual(removed, ['g'])
+  for (let index = 0; index < 2; index += 1) modal.handleInput('\u007f')
+  const text = plain(modal.render(80))
+  assert.match(text, /Alpha/)
+  assert.match(text, /Beta/)
+  assert.doesNotMatch(text, /Gamma/)
+})
+
+test('Enter on the current session cancels like Esc; other rows still select', () => {
+  const selected: string[] = []
+  let cancelled = 0
+  const modal = new ResumeModal({
+    rows: [row('a', 'Alpha'), row('b', 'Beta')],
+    now: 0,
+    i18n,
+    theme,
+    currentSessionId: 'a',
+    onSelect: (item) => selected.push(item.id),
+    onCancel: () => {
+      cancelled += 1
+    },
+  })
+  modal.handleInput('\r')
+  assert.equal(cancelled, 1)
+  assert.deepEqual(selected, [])
+  modal.handleInput('\u001b[B')
+  modal.handleInput('\r')
+  assert.deepEqual(selected, ['b'])
+  assert.equal(cancelled, 1)
+})
+
+test('the cleanup hint fits 80 columns and leaks no ANSI without color', () => {
+  const modal = new ResumeModal({
+    rows: [row('a', 'Alpha'), row('b', 'Beta')],
+    now: 0,
+    i18n,
+    theme: createTheme('none', false),
+    currentSessionId: 'a',
+    onSelect: () => {},
+    onCancel: () => {},
+  })
+  const lines = modal.render(80)
+  assert.match(plain(lines), /Delete remove · Ctrl\+X clear/)
+  for (const line of lines) {
+    assert.ok(visibleWidth(line) <= 80)
+    assert.doesNotMatch(line, /\u001b\[[0-9;]*m/u, 'no color SGR without color')
+  }
+})
