@@ -265,7 +265,7 @@ export interface NotificationWiring {
   titleOf: (sessionId: string) => string | undefined
   currentSessionId: () => string | undefined
   switchTo: (sessionId: string) => void
-  notifyWhenFocusUnknown: () => boolean
+  desktopNotifications: () => boolean
   isQuitting: () => boolean
 }
 
@@ -293,7 +293,7 @@ export function installDesktopNotifications(
     currentSessionId: options.currentSessionId,
     switchTo: options.switchTo,
     raiseWindow: () => options.windowFocus.raise(),
-    notifyWhenFocusUnknown: options.notifyWhenFocusUnknown,
+    desktopNotifications: options.desktopNotifications,
     isQuitting: options.isQuitting,
   })
   installNotificationEvents(options.ctx, notifications)
@@ -379,8 +379,8 @@ class Lifecycle {
       titleOf: (sessionId) => app.sessionTitleOf(sessionId),
       currentSessionId: () => app.currentSessionId,
       switchTo: (sessionId) => app.switchToSession(sessionId),
-      notifyWhenFocusUnknown: () =>
-        services.defaults?.settings().notifyWhenFocusUnknown ?? false,
+      desktopNotifications: () =>
+        services.defaults?.settings().desktopNotifications ?? false,
       isQuitting: () => this.exited || this.disposed || app.isQuitting,
     })
     // The workspace registry is a soft service; a boot session can be created

@@ -28,12 +28,11 @@ export interface GlobalSettings {
   /** Interject steers at the next step; queue waits for the next turn. */
   sendWhileRunning: SendWhileRunning
   /**
-   * Send a desktop notification when the terminal cannot report focus. Some
-   * terminals (and multiplexers that do not forward focus events) never send
-   * `\x1b[I` / `\x1b[O`; the default keeps silent because the terminal may be
-   * focused, so the user is not spammed on every turn.
+   * Master switch for desktop notifications. Off sends nothing at all. On
+   * notifies when a turn finishes while the terminal is unfocused; a terminal
+   * that cannot report focus is treated as unfocused because the user opted in.
    */
-  notifyWhenFocusUnknown: boolean
+  desktopNotifications: boolean
 }
 
 /** Defaults for a missing or malformed `settings` object. */
@@ -42,7 +41,7 @@ export const DEFAULT_SETTINGS: GlobalSettings = {
   thinkingView: 'fold',
   toolsView: 'fold',
   sendWhileRunning: 'interject',
-  notifyWhenFocusUnknown: false,
+  desktopNotifications: false,
 }
 
 /** A persisted setting key; values are validated per key by the store. */
@@ -173,9 +172,9 @@ export class DefaultsStore {
         toolsView: readToggle(record['toolsView']) ?? DEFAULT_SETTINGS.toolsView,
         sendWhileRunning:
           readSendWhileRunning(record['sendWhileRunning']) ?? DEFAULT_SETTINGS.sendWhileRunning,
-        notifyWhenFocusUnknown:
-          readBoolean(record['notifyWhenFocusUnknown'])
-          ?? DEFAULT_SETTINGS.notifyWhenFocusUnknown,
+        desktopNotifications:
+          readBoolean(record['desktopNotifications'])
+          ?? DEFAULT_SETTINGS.desktopNotifications,
       },
     }
   }

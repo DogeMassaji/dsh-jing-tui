@@ -94,7 +94,7 @@ class FakeWindowFocus implements WindowFocus {
 
 const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
 
-function harness(options: { quitting?: () => boolean } = {}): {
+function harness(options: { quitting?: () => boolean; enabled?: boolean } = {}): {
   handlers: Map<string, Handler[]>
   notifier: FakeNotifier
   windowFocus: FakeWindowFocus
@@ -120,7 +120,7 @@ function harness(options: { quitting?: () => boolean } = {}): {
     titleOf: () => undefined,
     currentSessionId: () => 'current',
     switchTo: (id) => switched.push(id),
-    notifyWhenFocusUnknown: () => false,
+    desktopNotifications: () => options.enabled ?? true,
     isQuitting: options.quitting ?? (() => false),
   })
   return { handlers, notifier, windowFocus, switched, installed }
@@ -169,7 +169,7 @@ test('the wiring stays silent while the terminal is focused', () => {
     titleOf: () => undefined,
     currentSessionId: () => 'current',
     switchTo: () => {},
-    notifyWhenFocusUnknown: () => false,
+    desktopNotifications: () => true,
     isQuitting: () => false,
   })
 
@@ -202,4 +202,13 @@ test('dispose closes active notifications and the window helper', () => {
   installed.dispose()
   assert.deepEqual(notifier.handles.map((handle) => handle.closes), [1, 1])
   assert.equal(windowFocus.disposals, 1)
+})
+
+test('the settings master switch silences the notifier even when unfocused', () => {
+  const { handlers, notifier, installed } = harness({ enabled: false })
+  const session = { id: 's1', header: {} }
+  fire(handlers, 'session/event', session, turnStart())
+  fire(handlers, 'session/event', session, turnEnd('completed'))
+  assert.equal(notifier.requests.length, 0)
+  installed.dispose()
 })

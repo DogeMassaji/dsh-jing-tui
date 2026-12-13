@@ -2090,8 +2090,8 @@ export class App {
         thinkingView: this.transcriptView.isThinkingExpanded ? 'expand' : 'fold',
         toolsView: this.transcriptView.isToolsExpanded ? 'expand' : 'fold',
         sendWhileRunning: this.sendWhileRunning,
-        notifyWhenFocusUnknown:
-          persisted?.notifyWhenFocusUnknown ?? DEFAULT_SETTINGS.notifyWhenFocusUnknown,
+        desktopNotifications:
+          persisted?.desktopNotifications ?? DEFAULT_SETTINGS.desktopNotifications,
       },
       i18n: this.i18n,
       theme: this.theme,

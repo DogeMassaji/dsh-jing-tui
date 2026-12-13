@@ -67,7 +67,7 @@ interface Harness {
   switched: string[]
   raises: () => number
   setCurrent: (id: string) => void
-  setUnknownAllowed: (value: boolean) => void
+  setNotificationsEnabled: (value: boolean) => void
   setQuitting: (value: boolean) => void
 }
 
@@ -78,7 +78,7 @@ function setup(overrides: Partial<DesktopNotificationsOptions> = {}): Harness {
   const switched: string[] = []
   const raised = { count: 0 }
   let current = 'current'
-  let unknownAllowed = false
+  let enabled = true
   let quitting = false
   const options: DesktopNotificationsOptions = {
     focus,
@@ -90,7 +90,7 @@ function setup(overrides: Partial<DesktopNotificationsOptions> = {}): Harness {
     raiseWindow: () => {
       raised.count += 1
     },
-    notifyWhenFocusUnknown: () => unknownAllowed,
+    desktopNotifications: () => enabled,
     isQuitting: () => quitting,
     ...overrides,
   }
@@ -103,8 +103,8 @@ function setup(overrides: Partial<DesktopNotificationsOptions> = {}): Harness {
     setCurrent: (id) => {
       current = id
     },
-    setUnknownAllowed: (value) => {
-      unknownAllowed = value
+    setNotificationsEnabled: (value) => {
+      enabled = value
     },
     setQuitting: (value) => {
       quitting = value
@@ -171,14 +171,23 @@ test('a focused terminal stays silent', () => {
   expectNoNotification(harness)
 })
 
-test('unknown focus follows the setting, off by default', () => {
+test('the master switch off suppresses every notification', () => {
+  const harness = setup()
+  harness.setNotificationsEnabled(false)
+  harness.focus.terminalFocused = false
+  expectNoNotification(harness)
+})
+
+test('unknown focus notifies only when the master switch is on', () => {
   const harness = setup()
   harness.focus.focusKnown = false
-  expectNoNotification(harness)
-
-  harness.setUnknownAllowed(true)
   runTurn(harness.notifications)
-  assert.equal(harness.notifier.requests.length, 1)
+  assert.equal(harness.notifier.requests.length, 1, 'enabled treats unknown as unfocused')
+
+  const disabled = setup()
+  disabled.focus.focusKnown = false
+  disabled.setNotificationsEnabled(false)
+  expectNoNotification(disabled)
 })
 
 test('a closer without a live turn start (seed or resume repair) is silent', () => {

@@ -19,7 +19,7 @@ const SETTINGS_ROWS: readonly SettingsKey[] = [
   'thinkingView',
   'toolsView',
   'sendWhileRunning',
-  'notifyWhenFocusUnknown',
+  'desktopNotifications',
 ]
 
 export interface SettingsModalOptions {
@@ -145,7 +145,7 @@ export class SettingsModal implements Component, Focusable {
         ? 'modal.settings.stepsValues'
         : key === 'sendWhileRunning'
           ? 'modal.settings.sendValues'
-          : key === 'notifyWhenFocusUnknown'
+          : key === 'desktopNotifications'
             ? 'modal.settings.notifyValues'
             : 'modal.settings.values'
     const content = [...description, ...wrap(i18n.t(valuesKey), inner)]
@@ -191,7 +191,7 @@ export class SettingsModal implements Component, Focusable {
       const label = value === 'afterTurn' ? 'afterTurn' : value === 'fold' ? 'alwaysFold' : 'alwaysShow'
       return this.options.i18n.t(`modal.settings.${label}`)
     }
-    if (key === 'notifyWhenFocusUnknown') {
+    if (key === 'desktopNotifications') {
       return this.options.i18n.t(`modal.settings.${this.values[key] ? 'on' : 'off'}`)
     }
     return this.options.i18n.t(`modal.settings.${this.values[key]}`)
@@ -218,10 +218,10 @@ export class SettingsModal implements Component, Focusable {
       this.options.onChange({ sendWhileRunning: next })
       return
     }
-    if (key === 'notifyWhenFocusUnknown') {
-      const next = !this.values.notifyWhenFocusUnknown
-      this.values.notifyWhenFocusUnknown = next
-      this.options.onChange({ notifyWhenFocusUnknown: next })
+    if (key === 'desktopNotifications') {
+      const next = !this.values.desktopNotifications
+      this.values.desktopNotifications = next
+      this.options.onChange({ desktopNotifications: next })
       return
     }
     const next: ToggleSetting = this.values[key] === 'fold' ? 'expand' : 'fold'

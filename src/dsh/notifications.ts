@@ -32,8 +32,8 @@ export interface DesktopNotificationsOptions {
   readonly switchTo: (sessionId: string) => void
   /** Best-effort terminal-window activation; never blocks the switch. */
   readonly raiseWindow: () => void
-  /** Setting read at trigger time, so toggling `/settings` needs no restart. */
-  readonly notifyWhenFocusUnknown: () => boolean
+  /** Master switch, read at trigger time so `/settings` needs no restart. */
+  readonly desktopNotifications: () => boolean
   readonly isQuitting: () => boolean
 }
 
@@ -81,7 +81,7 @@ export class DesktopNotifications {
     // repair, fork seed) rather than work the user just waited for.
     if (!this.running.delete(sessionId)) return
     if (session.header?.origin === 'subagent') return
-    if (!this.focusAllowsNotification()) return
+    if (!this.shouldNotify()) return
 
     const state = statusFromTurnEnd(event.data.reason)
     const outcome = notificationOutcome(state, event.data.reason.kind)
@@ -103,11 +103,15 @@ export class DesktopNotifications {
     this.options.notifier.dispose()
   }
 
-  private focusAllowsNotification(): boolean {
+  /**
+   * Off means never notify. On only fires when the terminal is known to be
+   * unfocused; a terminal that cannot report focus is treated as unfocused
+   * because the user explicitly turned notifications on.
+   */
+  private shouldNotify(): boolean {
+    if (!this.options.desktopNotifications()) return false
     const focus = this.options.focus
-    return focus.focusKnown
-      ? !focus.terminalFocused
-      : this.options.notifyWhenFocusUnknown()
+    return !focus.focusKnown || !focus.terminalFocused
   }
 
   private show(sessionId: string, summary: string, body: string): void {

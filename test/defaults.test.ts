@@ -104,27 +104,27 @@ test('send while running persists both modes and invalid values fall back', () =
   })
 })
 
-test('notify when focus unknown defaults off and round-trips', () => {
+test('desktop notifications default off and round-trip', () => {
   withStore((store, dir) => {
-    assert.equal(store.settings().notifyWhenFocusUnknown, false)
-    store.setSettings({ notifyWhenFocusUnknown: true })
-    assert.equal(store.settings().notifyWhenFocusUnknown, true)
+    assert.equal(store.settings().desktopNotifications, false)
+    store.setSettings({ desktopNotifications: true })
+    assert.equal(store.settings().desktopNotifications, true)
 
     const reloaded = new DefaultsStore({ path: join(dir, 'defaults.json') })
-    assert.equal(reloaded.settings().notifyWhenFocusUnknown, true)
+    assert.equal(reloaded.settings().desktopNotifications, true)
     assert.equal(reloaded.settings().toolsView, 'fold', 'the other fields keep their defaults')
   })
 })
 
-test('a non-boolean notify setting falls back to off field by field', () => {
+test('a non-boolean notification setting falls back to off field by field', () => {
   withStore((store, dir) => {
     writeFileSync(
       store.path,
-      JSON.stringify({ settings: { notifyWhenFocusUnknown: 'true', toolsView: 'expand' } }),
+      JSON.stringify({ settings: { desktopNotifications: 'true', toolsView: 'expand' } }),
       'utf8',
     )
     const partial = new DefaultsStore({ path: join(dir, 'defaults.json') })
-    assert.equal(partial.settings().notifyWhenFocusUnknown, false)
+    assert.equal(partial.settings().desktopNotifications, false)
     assert.equal(partial.settings().toolsView, 'expand')
   })
 })
