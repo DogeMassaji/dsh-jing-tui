@@ -437,7 +437,7 @@ async function openSubagents(terminal: FakeTerminal): Promise<void> {
 
 // ---- T1 modal tests --------------------------------------------------------
 
-test('jobs modal Ctrl+K stops only live selected rows and notifies non-live ones', async () => {
+test('jobs modal k stops only live selected rows and notifies non-live ones', async () => {
   const h = jobModalHarness({
     data: jobsData([
       { id: 'j-run', label: 'run', status: 'running' },
@@ -451,13 +451,18 @@ test('jobs modal Ctrl+K stops only live selected rows and notifies non-live ones
   await tick()
   assert.match(selectedLine(h.modal) ?? '', /j-run/u)
 
-  h.modal.handleInput('\u000b') // Ctrl+K
+  h.modal.handleInput('\u000b') // the old Ctrl+K binding is inert
+  await settle()
+  assert.deepEqual(h.jobActions, [])
+  assert.equal(h.calls.length, 1)
+
+  h.modal.handleInput('k') // k
   await settle()
   assert.deepEqual(h.jobActions, [{ kind: 'kill', ids: ['j-run'] }])
   assert.equal(h.calls.length, 2, 'the jobs tab reloads after the request')
 
   h.modal.handleInput('\u001b[B')
-  h.modal.handleInput('\u000b')
+  h.modal.handleInput('k')
   await settle()
   assert.deepEqual(h.jobActions.at(-1), { kind: 'kill', ids: ['j-stop'] })
   assert.equal(h.calls.length, 3)
@@ -465,7 +470,7 @@ test('jobs modal Ctrl+K stops only live selected rows and notifies non-live ones
   for (const id of ['j-done', 'j-fail', 'j-kill', 'j-int']) {
     h.modal.handleInput('\u001b[B')
     assert.match(selectedLine(h.modal) ?? '', new RegExp(id, 'u'))
-    h.modal.handleInput('\u000b')
+    h.modal.handleInput('k')
     await settle()
   }
   assert.equal(h.jobActions.length, 2, 'non-live rows never reach the service')
@@ -476,7 +481,7 @@ test('jobs modal Ctrl+K stops only live selected rows and notifies non-live ones
   }
 })
 
-test('jobs modal Ctrl+X kills every live row in loaded order and ignores the search filter', async () => {
+test('jobs modal Ctrl+X kills every live row in loaded order without a search filter', async () => {
   const h = jobModalHarness({
     data: jobsData([
       { id: 'j1', label: 'alpha', status: 'running' },
@@ -487,10 +492,6 @@ test('jobs modal Ctrl+X kills every live row in loaded order and ignores the sea
     ]),
   })
   await tick()
-  h.modal.handleInput('gamma')
-  assert.match(modalScreen(h.modal), /j3/u)
-  assert.doesNotMatch(modalScreen(h.modal), /j1/u)
-
   h.modal.handleInput('\u0018') // Ctrl+X
   await settle()
   assert.deepEqual(h.jobActions, [{ kind: 'killAll', ids: ['j1', 'j3', 'j4'] }])
@@ -520,7 +521,7 @@ test('jobs modal full kill an empty roster only notifies and false callbacks do 
     },
   })
   await tick()
-  cancelled.modal.handleInput('\u000b')
+  cancelled.modal.handleInput('k')
   cancelled.modal.handleInput('\u0018')
   await settle()
   assert.equal(cancelled.calls.length, 1, 'cancelled actions never trigger a reload')
@@ -536,11 +537,12 @@ test('jobs modal hides kill keys and explains the read-only degradation without 
   assert.match(text, /The background job service is not available\./u)
   assert.match(text, /Read-only · job stop unavailable/u)
   assert.match(text, /Tab\/Shift\+Tab switch/u)
-  assert.match(text, /type to filter/u)
+  assert.doesNotMatch(text, /type to filter/u)
+  assert.doesNotMatch(text, /Search this view/u)
   assert.match(text, /Esc close/u)
-  assert.doesNotMatch(text, /Ctrl\+K/u)
+  assert.doesNotMatch(text, / k kill/u)
   assert.doesNotMatch(text, /Ctrl\+X/u)
-  h.modal.handleInput('\u000b')
+  h.modal.handleInput('k')
   h.modal.handleInput('\u0018')
   await settle()
   assert.equal(h.calls.length, 1)
@@ -555,8 +557,9 @@ test('jobs hints fit 80 and 120 columns and stay ANSI-free without color', async
   for (const width of [80, 120]) {
     const text = modalScreen(h.modal, width)
     assert.match(text, /Tab\/Shift\+Tab switch/u, `shared keys at ${width}`)
-    assert.match(text, /type to filter/u, `filter key at ${width}`)
-    assert.match(text, /Ctrl\+K kill/u, `single kill key at ${width}`)
+    assert.doesNotMatch(text, /type to filter/u, `no filter key at ${width}`)
+    assert.doesNotMatch(text, /Search this view/u, `no search box at ${width}`)
+    assert.match(text, / k kill/u, `single kill key at ${width}`)
     assert.match(text, /Ctrl\+X kill all/u, `kill-all key at ${width}`)
     assert.match(text, /Esc close/u, `close key at ${width}`)
     for (const line of h.modal.render(width)) {
@@ -612,7 +615,7 @@ test('jobs refresh keeps the cursor on the killed job and stale refresh response
   await tick()
   h.modal.handleInput('\u001b[B')
   assert.match(selectedLine(h.modal) ?? '', /j2/u)
-  h.modal.handleInput('\u000b')
+  h.modal.handleInput('k')
   await settle()
   assert.equal(h.calls.length, 2)
   const kept = selectedLine(h.modal) ?? ''
@@ -639,12 +642,12 @@ test('jobs refresh keeps the cursor on the killed job and stale refresh response
     },
   })
   await tick()
-  stale.modal.handleInput('\u000b')
+  stale.modal.handleInput('k')
   await tick()
   await tick()
   assert.equal(stale.calls.length, 2, 'the first action reload is in flight')
 
-  stale.modal.handleInput('\u000b')
+  stale.modal.handleInput('k')
   await settle()
   assert.equal(stale.calls.length, 3, 'the second action supersedes the first reload')
   assert.equal(stale.signals[1]?.aborted, true, 'the stale reload is aborted')
@@ -657,7 +660,7 @@ test('jobs refresh keeps the cursor on the killed job and stale refresh response
 
 // ---- T1 App end-to-end tests ----------------------------------------------
 
-test('App jobs Ctrl+K calls kill once with the current session id and keeps the cursor', async () => {
+test('App jobs k calls kill once with the current session id and keeps the cursor', async () => {
   const jobs = fakeJobs()
   const { app, tui, terminal, registry } = makeJobsApp({ jobs })
   await app.start()
@@ -678,7 +681,7 @@ test('App jobs Ctrl+K calls kill once with the current session id and keeps the 
   assert.match(stripTerminalSequences(tui.getScreenLines().join('\n')), /j1\s+·\s+running\s+·\s+alpha/u)
 
   terminal.input('\u001b[B')
-  terminal.input('\u000b')
+  terminal.input('k')
   await settle()
   tui.renderNow(true)
   const text = stripTerminalSequences(tui.getScreenLines().join('\n'))
@@ -700,7 +703,7 @@ test('App jobs rejects non-live single kill and empty full kill with notices onl
   ]
   await openJobs(first.terminal)
   first.terminal.input('\u001b[B')
-  first.terminal.input('\u000b')
+  first.terminal.input('k')
   await settle()
   assert.deepEqual(jobs.killCalls, [])
   first.terminal.input('\u001b')
@@ -761,12 +764,6 @@ test('App jobs Ctrl+X confirms, cancels without calls, then kills all live rows 
   assert.match(initial, /j3\s+·\s+stopping\s+·\s+gamma/u)
   assert.match(initial, /j5\s+·\s+failed\s+·\s+bad/u)
   assert.doesNotMatch(initial, /bash-fg/u, 'foreground bash stays out of the roster')
-
-  terminal.input('gamma')
-  await settle()
-  tui.renderNow(true)
-  assert.match(stripTerminalSequences(tui.getScreenLines().join('\n')), /j3/u)
-  assert.doesNotMatch(stripTerminalSequences(tui.getScreenLines().join('\n')), /j1\s+·/u)
 
   jobs.killImpl = (id) => {
     if (id === 'j2') throw new Error('boom')
@@ -829,10 +826,10 @@ test('App jobs degrades when the kill control surface is missing or disappears a
   const degraded = appScreen(first.tui)
   assert.match(degraded, /Read-only · job stop unavailable/u)
   assert.match(degraded, /Tab\/Shift\+Tab switch/u)
-  assert.doesNotMatch(degraded, /Ctrl\+K kill/u)
+  assert.doesNotMatch(degraded, / k kill/u)
   assert.doesNotMatch(degraded, /Ctrl\+X kill all/u)
   const listCalls = noKill.listCalls.length
-  first.terminal.input('\u000b')
+  first.terminal.input('k')
   first.terminal.input('\u0018')
   await settle()
   assert.doesNotMatch(appScreen(first.tui), /Stop all background jobs\?/u)
@@ -846,8 +843,8 @@ test('App jobs degrades when the kill control surface is missing or disappears a
   const missing = appScreen(noService.tui)
   assert.match(missing, /The background job service is not available\./u)
   assert.match(missing, /Read-only · job stop unavailable/u)
-  assert.doesNotMatch(missing, /Ctrl\+K kill/u)
-  noService.terminal.input('\u000b')
+  assert.doesNotMatch(missing, / k kill/u)
+  noService.terminal.input('k')
   noService.terminal.input('\u0018')
   await settle()
   assert.doesNotMatch(appScreen(noService.tui), /Stop all background jobs\?/u)
@@ -859,10 +856,10 @@ test('App jobs degrades when the kill control surface is missing or disappears a
   await startLive(third.terminal, third.registry)
   disappearing.items = [{ id: 'j1', label: 'alpha', status: 'running' }]
   await openJobs(third.terminal)
-  assert.match(appScreen(third.tui), /Ctrl\+K kill/u)
+  assert.match(appScreen(third.tui), / k kill/u)
   delete (disappearing as unknown as { kill?: unknown }).kill
   const callsBefore = disappearing.listCalls.length
-  third.terminal.input('\u000b')
+  third.terminal.input('k')
   await settle()
   assert.equal(disappearing.killCalls.length, 0)
   assert.equal(disappearing.listCalls.length, callsBefore, 'a degraded action does not reload')
@@ -890,7 +887,7 @@ test('App jobs shows kill hints and fits the dock at 80x24 and 120x40', async ()
     tui.renderNow(true)
     const text = stripTerminalSequences(tui.getScreenLines().join('\n'))
     assert.match(text, /Tab\/Shift\+Tab switch/u, `${columns}x${rows} shared hints`)
-    assert.match(text, /Ctrl\+K kill/u, `${columns}x${rows} single kill hint`)
+    assert.match(text, / k kill/u, `${columns}x${rows} single kill hint`)
     assert.match(text, /Ctrl\+X kill all/u, `${columns}x${rows} kill-all hint`)
     assert.match(text, /Esc close/u, `${columns}x${rows} close hint`)
     assertFits(tui, columns)
@@ -910,7 +907,7 @@ test('App jobs shows kill hints and fits the dock at 80x24 and 120x40', async ()
 
 // ---- T2 modal tests --------------------------------------------------------
 
-test('subagents modal Ctrl+K interrupts only running children and notifies inactive or diagnostic rows', async () => {
+test('subagents modal k interrupts only running children and notifies inactive or diagnostic rows', async () => {
   const h = subagentModalHarness({
     data: subagentsData([
       child('c-run', 'running'),
@@ -922,7 +919,12 @@ test('subagents modal Ctrl+K interrupts only running children and notifies inact
   await tick()
   assert.match(selectedLine(h.modal) ?? '', /c-run/u)
 
-  h.modal.handleInput('\u000b')
+  h.modal.handleInput('\u000b') // the old Ctrl+K binding is inert
+  await settle()
+  assert.deepEqual(h.subagentActions, [])
+  assert.equal(h.calls.length, 1)
+
+  h.modal.handleInput('k')
   await settle()
   assert.deepEqual(h.subagentActions, [{ kind: 'kill', ids: ['c-run'] }])
   assert.equal(h.calls.length, 2, 'the subagents tab reloads after the interrupt request')
@@ -930,7 +932,7 @@ test('subagents modal Ctrl+K interrupts only running children and notifies inact
   for (const id of ['c-idle', 'd-bad', 'c-unknown']) {
     h.modal.handleInput('\u001b[B')
     assert.match(selectedLine(h.modal) ?? '', new RegExp(id, 'u'))
-    h.modal.handleInput('\u000b')
+    h.modal.handleInput('k')
     await settle()
   }
   assert.equal(h.subagentActions.length, 1, 'inactive, diagnostic and unknown rows are never sent')
@@ -941,7 +943,7 @@ test('subagents modal Ctrl+K interrupts only running children and notifies inact
   }
 })
 
-test('subagents modal Ctrl+X interrupts all running children in loaded order ignoring the filter', async () => {
+test('subagents modal Ctrl+X interrupts all running children in loaded order', async () => {
   const h = subagentModalHarness({
     data: subagentsData([
       child('c1', 'running'),
@@ -951,10 +953,6 @@ test('subagents modal Ctrl+X interrupts all running children in loaded order ign
     ]),
   })
   await tick()
-  h.modal.handleInput('c3')
-  assert.match(modalScreen(h.modal), /c3/u)
-  assert.doesNotMatch(modalScreen(h.modal), /c1\s+·/u)
-
   h.modal.handleInput('\u0018')
   await settle()
   assert.deepEqual(h.subagentActions, [{ kind: 'killAll', ids: ['c1', 'c3'] }])
@@ -984,7 +982,7 @@ test('subagents modal full kill handles empty rosters and cancelled callbacks wi
     },
   })
   await tick()
-  cancelled.modal.handleInput('\u000b')
+  cancelled.modal.handleInput('k')
   cancelled.modal.handleInput('\u0018')
   await settle()
   assert.equal(cancelled.calls.length, 1, 'cancelled callbacks never trigger a reload')
@@ -1000,11 +998,12 @@ test('subagents modal hides kill keys and explains the read-only degradation wit
   assert.match(text, /c1\s+·\s+continuable\s+·\s+running/u)
   assert.match(text, /Read-only · subagent stop unavailable/u)
   assert.match(text, /Tab\/Shift\+Tab switch/u)
-  assert.match(text, /type to filter/u)
+  assert.doesNotMatch(text, /type to filter/u)
+  assert.doesNotMatch(text, /Search this view/u)
   assert.match(text, /Esc close/u)
-  assert.doesNotMatch(text, /Ctrl\+K/u)
+  assert.doesNotMatch(text, / k kill/u)
   assert.doesNotMatch(text, /Ctrl\+X/u)
-  h.modal.handleInput('\u000b')
+  h.modal.handleInput('k')
   h.modal.handleInput('\u0018')
   await settle()
   assert.equal(h.calls.length, 1)
@@ -1019,8 +1018,9 @@ test('subagent hints fit 80 and 120 columns and stay ANSI-free without color', a
   for (const width of [80, 120]) {
     const text = modalScreen(h.modal, width)
     assert.match(text, /Tab\/Shift\+Tab switch/u, `shared keys at ${width}`)
-    assert.match(text, /type to filter/u, `filter key at ${width}`)
-    assert.match(text, /Ctrl\+K kill/u, `single kill key at ${width}`)
+    assert.doesNotMatch(text, /type to filter/u, `no filter key at ${width}`)
+    assert.doesNotMatch(text, /Search this view/u, `no search box at ${width}`)
+    assert.match(text, / k kill/u, `single kill key at ${width}`)
     assert.match(text, /Ctrl\+X kill all/u, `kill-all key at ${width}`)
     assert.match(text, /Esc close/u, `close key at ${width}`)
     for (const line of h.modal.render(width)) {
@@ -1075,7 +1075,7 @@ test('subagent refresh keeps the cursor and stale refresh responses are ignored'
   await tick()
   h.modal.handleInput('\u001b[B')
   assert.match(selectedLine(h.modal) ?? '', /c2/u)
-  h.modal.handleInput('\u000b')
+  h.modal.handleInput('k')
   await settle()
   assert.equal(h.calls.length, 2)
   const kept = selectedLine(h.modal) ?? ''
@@ -1102,12 +1102,12 @@ test('subagent refresh keeps the cursor and stale refresh responses are ignored'
     },
   })
   await tick()
-  stale.modal.handleInput('\u000b')
+  stale.modal.handleInput('k')
   await tick()
   await tick()
   assert.equal(stale.calls.length, 2, 'the first action reload is in flight')
 
-  stale.modal.handleInput('\u000b')
+  stale.modal.handleInput('k')
   await settle()
   assert.equal(stale.calls.length, 3, 'the second action supersedes the first reload')
   assert.equal(stale.signals[1]?.aborted, true, 'the stale reload is aborted')
@@ -1120,7 +1120,7 @@ test('subagent refresh keeps the cursor and stale refresh responses are ignored'
 
 // ---- T2 App end-to-end tests ----------------------------------------------
 
-test('App subagents Ctrl+K interrupts with user authority and leaves state to the host', async () => {
+test('App subagents k interrupts with user authority and leaves state to the host', async () => {
   const subagents = fakeSubagents()
   const { app, tui, terminal, registry } = makeJobsApp({ subagents })
   await app.start()
@@ -1138,7 +1138,7 @@ test('App subagents Ctrl+K interrupts with user authority and leaves state to th
   tui.renderNow(true)
   assert.match(stripTerminalSequences(tui.getScreenLines().join('\n')), /c1\s+·\s+continuable\s+·\s+running/u)
 
-  terminal.input('\u000b')
+  terminal.input('k')
   await settle()
   tui.renderNow(true)
   const text = stripTerminalSequences(tui.getScreenLines().join('\n'))
@@ -1179,10 +1179,10 @@ test('App subagents no-op rows only notify and never call interrupt', async () =
   await openSubagents(terminal)
   const listCalls = subagents.listCalls.length
   terminal.input('\u001b[B')
-  terminal.input('\u000b')
+  terminal.input('k')
   await settle()
   terminal.input('\u001b[B')
-  terminal.input('\u000b')
+  terminal.input('k')
   await settle()
   assert.deepEqual(subagents.interruptCalls, [])
   assert.equal(subagents.listCalls.length, listCalls, 'no-op rows do not reload the catalog')
@@ -1207,12 +1207,6 @@ test('App subagents Ctrl+X confirms, cancels, interrupts all running children an
     if (id === 'c3') throw new Error('down')
   }
   await openSubagents(terminal)
-  terminal.input('alpha')
-  await settle()
-  tui.renderNow(true)
-  assert.match(stripTerminalSequences(tui.getScreenLines().join('\n')), /alpha/u)
-  assert.doesNotMatch(stripTerminalSequences(tui.getScreenLines().join('\n')), /gamma/u)
-
   const listCallsBeforeConfirm = subagents.listCalls.length
   terminal.input('\u0018')
   await settle()
@@ -1277,10 +1271,10 @@ test('App subagents degrade when interrupt is missing, the service is absent or 
   assert.match(degraded, /alpha\s+·\s+continuable\s+·\s+running/u)
   assert.match(degraded, /Read-only · subagent stop unavailable/u)
   assert.match(degraded, /Tab\/Shift\+Tab switch/u)
-  assert.doesNotMatch(degraded, /Ctrl\+K kill/u)
+  assert.doesNotMatch(degraded, / k kill/u)
   assert.doesNotMatch(degraded, /Ctrl\+X kill all/u)
   const listCalls = noInterrupt.listCalls.length
-  first.terminal.input('\u000b')
+  first.terminal.input('k')
   first.terminal.input('\u0018')
   await settle()
   assert.doesNotMatch(appScreen(first.tui), /Stop all running subagents\?/u)
@@ -1296,8 +1290,8 @@ test('App subagents degrade when interrupt is missing, the service is absent or 
   const missing = appScreen(noService.tui)
   assert.match(missing, /The subagent service is not available\./u)
   assert.match(missing, /Read-only · subagent stop unavailable/u)
-  assert.doesNotMatch(missing, /Ctrl\+K kill/u)
-  noService.terminal.input('\u000b')
+  assert.doesNotMatch(missing, / k kill/u)
+  noService.terminal.input('k')
   noService.terminal.input('\u0018')
   await settle()
   assert.doesNotMatch(appScreen(noService.tui), /Stop all running subagents\?/u)
@@ -1311,10 +1305,10 @@ test('App subagents degrade when interrupt is missing, the service is absent or 
     { kind: 'child', id: 'c1', path: 'alpha', mode: 'continuable', activity: 'running' },
   ]
   await openSubagents(third.terminal)
-  assert.match(appScreen(third.tui), /Ctrl\+K kill/u)
+  assert.match(appScreen(third.tui), / k kill/u)
   delete (disappearing as unknown as { interrupt?: unknown }).interrupt
   const callsBefore = disappearing.listCalls.length
-  third.terminal.input('\u000b')
+  third.terminal.input('k')
   await settle()
   assert.equal(disappearing.interruptCalls.length, 0)
   assert.equal(disappearing.listCalls.length, callsBefore, 'a degraded interrupt does not reload')
@@ -1342,7 +1336,7 @@ test('App subagents show kill hints and fit the dock at 80x24 and 120x40', async
     tui.renderNow(true)
     const text = stripTerminalSequences(tui.getScreenLines().join('\n'))
     assert.match(text, /Tab\/Shift\+Tab switch/u, `${columns}x${rows} shared hints`)
-    assert.match(text, /Ctrl\+K kill/u, `${columns}x${rows} single kill hint`)
+    assert.match(text, / k kill/u, `${columns}x${rows} single kill hint`)
     assert.match(text, /Ctrl\+X kill all/u, `${columns}x${rows} kill-all hint`)
     assert.match(text, /Esc close/u, `${columns}x${rows} close hint`)
     assertFits(tui, columns)
@@ -1374,7 +1368,7 @@ test('App single-kill failures report sanitized notices for jobs and subagents a
   }
   await openJobs(jobApp.terminal)
   const jobLists = jobs.listCalls.length
-  jobApp.terminal.input('\u000b')
+  jobApp.terminal.input('k')
   await settle()
   assert.equal(jobs.killCalls.length, 1)
   assert.equal(jobs.listCalls.length > jobLists, true, 'a failed single kill still reloads')
@@ -1399,7 +1393,7 @@ test('App single-kill failures report sanitized notices for jobs and subagents a
   }
   await openSubagents(subagentApp.terminal)
   const subagentLists = subagents.listCalls.length
-  subagentApp.terminal.input('\u000b')
+  subagentApp.terminal.input('k')
   await settle()
   assert.equal(subagents.interruptCalls.length, 1)
   assert.equal(subagents.listCalls.length > subagentLists, true, 'a failed interrupt still reloads')

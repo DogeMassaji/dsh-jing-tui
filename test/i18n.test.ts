@@ -44,7 +44,6 @@ test('english catalog contains the full v0.1.0-dev.1 UI surface', () => {
     'modal.approval.allowOnce',
     'modal.question.customHint',
     'modal.resume.empty',
-    'modal.resume.search',
     'modal.resume.untitled',
     'modal.model.title',
     'modal.model.unavailable',

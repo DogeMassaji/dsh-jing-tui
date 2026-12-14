@@ -43,7 +43,7 @@ function statusSource(initial: Record<string, SessionRunState> = {}): SessionSta
   }
 }
 
-test('shows loading, then empty, then searchable cross-workspace rows', () => {
+test('shows loading, then empty, then cross-workspace rows without a search box', () => {
   const selected: string[] = []
   const modal = new ResumeModal({
     rows: [],
@@ -67,14 +67,13 @@ test('shows loading, then empty, then searchable cross-workspace rows', () => {
   assert.match(text, /❯\s+Alpha parser · just now · \/w\/a/)
   assert.match(text, /Beta resume · just now · \/w\/b/)
 
-  for (const char of 'beta') modal.handleInput(char)
-  assert.match(plain(modal.render(80)), /Beta resume/)
-  assert.doesNotMatch(plain(modal.render(80)), /Alpha parser/)
+  assert.doesNotMatch(text, /Search title/)
+  modal.handleInput('\u001b[B')
   modal.handleInput('\r')
   assert.deepEqual(selected, ['a2'])
 })
 
-test('Tab neither switches scope nor edits the search', () => {
+test('Tab is a no-op and does not change the list', () => {
   const selected: string[] = []
   const modal = new ResumeModal({
     rows: [row('a1', 'Alpha'), row('a2', 'Beta')],
@@ -107,20 +106,19 @@ test('an untitled session still renders and selects', () => {
   assert.deepEqual(selected, ['bare'])
 })
 
-test('the session search box draws a single prompt glyph', () => {
+test('renders no search box and ignores plain text keys', () => {
   const modal = new ResumeModal({
-    rows: [row('a1', 'Alpha')],
+    rows: [row('a1', 'Alpha'), row('a2', 'Beta')],
     now: 10_000,
     i18n,
     theme,
     onSelect: () => {},
     onCancel: () => {},
   })
-  const text = plain(modal.render(80))
-  const line = text.split('\n').find((entry) => entry.includes('Search title'))
-  assert.ok(line !== undefined)
-  assert.match(line, /^ > Search title/u)
-  assert.equal((line.match(/>/gu) ?? []).length, 1)
+  const before = plain(modal.render(80))
+  assert.doesNotMatch(before, /Search title/)
+  for (const char of 'beta') modal.handleInput(char)
+  assert.equal(plain(modal.render(80)), before)
 })
 
 test('renders a corpus error instead of the empty-state message', () => {
@@ -235,9 +233,9 @@ test('long session lists page inside the single-row window', () => {
 
   modal.handleInput('\u001b[5~') // PageUp
   assert.match(plain(modal.render(80)), /❯\s+Session 1 /)
-  // Every row is one line: the window plus picker chrome (search, pager, hint,
-  // title and separator; mirrors App.dockWindowSize's `chromeRows`).
-  const PICKER_CHROME_ROWS = 8
+  // Every row is one line: the window plus picker chrome (pager, hint, title,
+  // separator and its blank; mirrors App.dockWindowSize's `chromeRows`).
+  const PICKER_CHROME_ROWS = 6
   assert.ok(modal.render(80).length <= 4 + PICKER_CHROME_ROWS)
 
   // A wide terminal keeps the title and timestamp on the same row.
@@ -248,7 +246,7 @@ test('long session lists page inside the single-row window', () => {
   for (const line of modal.render(120)) assert.ok(stripTerminalSequences(line).length <= 120)
 })
 
-test('Delete removes the selected history row and lands on a neighbour', () => {
+test('d and Delete remove the selected history row and land on a neighbour', () => {
   const removed: string[] = []
   const modal = new ResumeModal({
     rows: [row('a', 'Alpha'), row('b', 'Beta'), row('c', 'Gamma')],
@@ -260,7 +258,7 @@ test('Delete removes the selected history row and lands on a neighbour', () => {
     onRemove: (id) => removed.push(id),
   })
   modal.handleInput('\u001b[B') // Beta
-  modal.handleInput('\u001b[3~') // Delete
+  modal.handleInput('d')
   const text = plain(modal.render(80))
   assert.doesNotMatch(text, /Beta/)
   assert.match(text, /❯\s+Gamma/, 'the cursor falls to the following row')
@@ -293,15 +291,15 @@ test('Delete on the current row is a no-op with a light hint', () => {
   assert.match(text, /Alpha/)
   assert.match(text, /Beta/)
   assert.deepEqual(removed, [])
-  assert.doesNotMatch(text, /Delete remove/, 'the hint line is temporarily replaced')
+  assert.doesNotMatch(text, /d\/Delete remove/, 'the hint line is temporarily replaced')
 
   modal.handleInput('\u001b[B')
-  assert.match(plain(modal.render(80)), /Delete remove · Ctrl\+X clear/)
+  assert.match(plain(modal.render(80)), /d\/Delete remove · Ctrl\+X clear/)
   modal.handleInput('\u001b')
   assert.equal(cancelled, 1)
 })
 
-test('Ctrl+X clears every non-current row and ignores the search filter', () => {
+test('Ctrl+X clears every non-current row', () => {
   let clears = 0
   const modal = new ResumeModal({
     rows: [row('a', 'Alpha'), row('b', 'Beta'), row('c', 'Gamma')],
@@ -315,13 +313,11 @@ test('Ctrl+X clears every non-current row and ignores the search filter', () => 
       clears += 1
     },
   })
-  for (const char of 'beta') modal.handleInput(char)
-  assert.match(plain(modal.render(80)), /Beta/)
   modal.handleInput('\u0018') // Ctrl+X
   assert.equal(clears, 1)
   const text = plain(modal.render(80))
-  assert.match(text, /❯\s+\[current\] Alpha/, 'the search is cleared so the survivor is visible')
-  assert.doesNotMatch(text, /Beta|Gamma|No matching sessions/)
+  assert.match(text, /❯\s+\[current\] Alpha/)
+  assert.doesNotMatch(text, /Beta|Gamma/)
 })
 
 test('clearing with no listed current session shows the empty state', () => {
@@ -341,28 +337,6 @@ test('clearing with no listed current session shows the empty state', () => {
   modal.handleInput('\u0018')
   assert.equal(clears, 1)
   assert.match(plain(modal.render(80)), /No recently visited sessions/)
-})
-
-test('filtered Delete removes only the selected id, not hidden rows', () => {
-  const removed: string[] = []
-  const modal = new ResumeModal({
-    rows: [row('a', 'Alpha'), row('b', 'Beta'), row('g', 'Gamma')],
-    now: 0,
-    i18n,
-    theme,
-    onSelect: () => {},
-    onCancel: () => {},
-    onRemove: (id) => removed.push(id),
-  })
-  for (const char of 'mm') modal.handleInput(char)
-  assert.match(plain(modal.render(80)), /Gamma/)
-  modal.handleInput('\u001b[3~')
-  assert.deepEqual(removed, ['g'])
-  for (let index = 0; index < 2; index += 1) modal.handleInput('\u007f')
-  const text = plain(modal.render(80))
-  assert.match(text, /Alpha/)
-  assert.match(text, /Beta/)
-  assert.doesNotMatch(text, /Gamma/)
 })
 
 test('Enter on the current session cancels like Esc; other rows still select', () => {
@@ -399,7 +373,7 @@ test('the cleanup hint fits 80 columns and leaks no ANSI without color', () => {
     onCancel: () => {},
   })
   const lines = modal.render(80)
-  assert.match(plain(lines), /Delete remove · Ctrl\+X clear/)
+  assert.match(plain(lines), /d\/Delete remove · Ctrl\+X clear/)
   for (const line of lines) {
     assert.ok(visibleWidth(line) <= 80)
     assert.doesNotMatch(line, /\u001b\[[0-9;]*m/u, 'no color SGR without color')

@@ -367,15 +367,7 @@ test('resume lists only visited sessions across workspaces in MRU order', async 
   await tick(10)
   tui.renderNow(true)
   assert.match(screen(), /title other-ws/)
-  assert.doesNotMatch(screen(), /title session-test/)
-
-  for (let index = 0; index < 10; index += 1) terminal.input('\u007f')
-  await tick(10)
-  tui.renderNow(true)
-  const restored = screen().split('\n')
-  const restoredCurrent = restored.findIndex((line) => line.includes('[current]'))
-  const restoredOther = restored.findIndex((line) => line.includes('title other-ws'))
-  assert.ok(restoredOther > restoredCurrent, 'clearing the query restores the MRU order')
+  assert.match(screen(), /title session-test/, 'typed text does not filter the picker')
 
   terminal.input('\u001b')
   await app.quit(0)
@@ -422,7 +414,7 @@ test('resume visit history survives a restart and keeps the MRU order', async ()
   }
 })
 
-test('Delete removes one entry from disk and a later visit records it again', async () => {
+test('d removes one entry from disk and a later visit records it again', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'jing-resume-'))
   try {
     const path = join(dir, 'defaults.json')
@@ -441,7 +433,7 @@ test('Delete removes one entry from disk and a later visit records it again', as
     await tick(50)
     first.tui.renderNow(true)
     first.terminal.input('\u001b[B') // other-ws, second row
-    first.terminal.input('\u001b[3~') // Delete
+    first.terminal.input('d')
     await tick(10)
     first.tui.renderNow(true)
     assert.doesNotMatch(first.screen(), /title other-ws/)

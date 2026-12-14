@@ -39,11 +39,8 @@ import {
   type WorkspaceTreeRow,
 } from './workspace-tree.js'
 
-/**
- * Rows outside the list: title chrome (rule, title, blank), the search row and
- * its blank. The hint block is variable and counted separately.
- */
-const MODAL_FIXED_ROWS = MODAL_CHROME_ROWS + 2
+/** Search box row plus its blank separator. */
+const SEARCH_BLOCK_ROWS = 2
 
 /** One rendered list row. `muted` marks a diagnostic that is not a child. */
 interface Row {
@@ -276,7 +273,7 @@ export class BackgroundModal implements Component, Focusable {
       return
     }
     if (this.tab === 'jobs') {
-      if (matchesKey(data, 'ctrl+k')) {
+      if (matchesKey(data, 'k')) {
         this.killSelectedJob()
         return
       }
@@ -286,7 +283,7 @@ export class BackgroundModal implements Component, Focusable {
       }
     }
     if (this.tab === 'subagents') {
-      if (matchesKey(data, 'ctrl+k')) {
+      if (matchesKey(data, 'k')) {
         this.killSelectedSubagent()
         return
       }
@@ -313,6 +310,8 @@ export class BackgroundModal implements Component, Focusable {
       this.move(this.rowWindow())
       return
     }
+    // jobs and subagents have no filter box: stray text keys are inert.
+    if (!this.searchEnabled()) return
     this.input.handleInput(data)
     this.selected = 0
     this.recompute()
@@ -322,8 +321,10 @@ export class BackgroundModal implements Component, Focusable {
     const inner = Math.max(1, width - 2)
     const now = this.options.now?.() ?? Date.now()
     const body: string[] = []
-    body.push(this.options.theme.muted(fit(this.input.render(inner).join(' '), inner)))
-    body.push('')
+    if (this.searchEnabled()) {
+      body.push(this.options.theme.muted(fit(this.input.render(inner).join(' '), inner)))
+      body.push('')
+    }
 
     if (this.tab === 'workspace') {
       body.push(...this.renderWorkspace(inner, now))
@@ -503,7 +504,7 @@ export class BackgroundModal implements Component, Focusable {
     const windowLimit = this.rowWindow() + this.hintBlockReserve(inner)
     const maxRows = this.rowBudget()
     const budget = Number.isFinite(maxRows)
-      ? Math.max(1, Math.min(windowLimit, Math.floor(maxRows) - MODAL_FIXED_ROWS - hintRows))
+      ? Math.max(1, Math.min(windowLimit, Math.floor(maxRows) - this.fixedRows() - hintRows))
       : Math.max(1, windowLimit)
     const windowed = rows.length > budget && budget >= 2
     const available = windowed ? budget - 1 : budget
@@ -628,7 +629,7 @@ export class BackgroundModal implements Component, Focusable {
     const maxRows = this.rowBudget()
     if (!Number.isFinite(maxRows)) return lines
     // Reserve one list row and one pager row after the hint block's blank.
-    const allowed = Math.max(0, maxRows - MODAL_FIXED_ROWS - 3)
+    const allowed = Math.max(0, maxRows - this.fixedRows() - 3)
     return lines.slice(0, Math.min(2, allowed))
   }
 
@@ -822,6 +823,16 @@ export class BackgroundModal implements Component, Focusable {
 
   // ---- shared -------------------------------------------------------------
 
+  /** Only the workspace and Team tabs keep a text filter; jobs/subagents do not. */
+  private searchEnabled(): boolean {
+    return this.tab === 'workspace' || this.tab === 'team'
+  }
+
+  /** Rows outside the list: title chrome plus the search block when present. */
+  private fixedRows(): number {
+    return MODAL_CHROME_ROWS + (this.searchEnabled() ? SEARCH_BLOCK_ROWS : 0)
+  }
+
   /** Dock rows available to the whole modal; Infinity when unconstrained. */
   private rowBudget(): number {
     const value = this.maxRows?.() ?? Number.POSITIVE_INFINITY
@@ -995,7 +1006,8 @@ export class BackgroundModal implements Component, Focusable {
       return [theme.muted(fit(this.unavailableText(data.reason), inner))]
     }
     if (this.filtered.length === 0) {
-      const text = this.input.getValue().trim() === ''
+      const query = this.searchEnabled() ? this.input.getValue().trim() : ''
+      const text = query === ''
         ? this.emptyText()
         : i18n.t('modal.bg.noMatch')
       return [theme.muted(fit(text, inner))]
@@ -1004,7 +1016,7 @@ export class BackgroundModal implements Component, Focusable {
     // recomputing the window after the fact, and an unused row is harmless.
     const windowLimit = this.rowWindow() + this.hintBlockReserve(inner)
     const budget = Number.isFinite(this.rowBudget())
-      ? Math.max(1, this.rowBudget() - MODAL_FIXED_ROWS - hintRows - 1)
+      ? Math.max(1, this.rowBudget() - this.fixedRows() - hintRows - 1)
       : windowLimit
     const { start, end } = this.window(Math.min(windowLimit, budget))
     const lines: string[] = []
@@ -1048,7 +1060,7 @@ export class BackgroundModal implements Component, Focusable {
     const maxRows = this.rowBudget()
     // Hints give way to one list row and one pager row after their blank.
     const allowed = Number.isFinite(maxRows)
-      ? Math.max(0, maxRows - MODAL_FIXED_ROWS - 3)
+      ? Math.max(0, maxRows - this.fixedRows() - 3)
       : 2
     if (allowed <= 0) return []
     const text = this.options.i18n.t(this.hintKey())
@@ -1241,7 +1253,9 @@ export class BackgroundModal implements Component, Focusable {
    * cursor on the same job; only a vanished row falls back to the old index.
    */
   private recompute(keepId?: string): void {
-    const query = this.input.getValue().trim().toLocaleLowerCase()
+    const query = this.searchEnabled()
+      ? this.input.getValue().trim().toLocaleLowerCase()
+      : ''
     const next =
       query === ''
         ? [...this.rows]

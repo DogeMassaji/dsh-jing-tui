@@ -1160,27 +1160,24 @@ test('job rows carry a weak right-edge time label and interrupted stays red', as
   }
 })
 
-test('search matches the rendered time label', async () => {
-  const now = new Date(2026, 11, 14, 12, 0, 0).getTime()
-  const jobs: BackgroundData = {
-    kind: 'jobs',
-    items: [
-      { id: 'bash-live', label: 'npm test', status: 'running', startedAt: now - 65_000 },
-      {
-        id: 'bash-done',
-        label: 'build',
-        status: 'completed',
-        startedAt: now - 3_600_000,
-        finishedAt: now - 120_000,
-      },
-    ],
+test('jobs and subagents render no search box and ignore typed text', async () => {
+  for (const tab of ['jobs', 'subagents'] as const) {
+    const h = harness({ tab })
+    await tick()
+    const before = screen(h.modal)
+    assert.doesNotMatch(before, /Search this view/u)
+    h.modal.handleInput('some text')
+    h.modal.handleInput('\u007f')
+    assert.equal(screen(h.modal), before, `${tab}: typed keys change nothing`)
+    assert.match(before, tab === 'jobs' ? /bash-1/u : /reviewer\/checker/u)
   }
-  const h = harness({ tab: 'jobs', data: { jobs }, now: () => now })
+
+  const team = harness({ tab: 'team' })
   await tick()
-  h.modal.handleInput('11:58')
-  const text = screen(h.modal)
-  assert.match(text, /bash-done/u)
-  assert.doesNotMatch(text, /bash-live/u)
+  assert.match(screen(team.modal), /Search this view/u)
+  team.modal.handleInput('docs')
+  assert.match(screen(team.modal), /Write docs/u)
+  assert.doesNotMatch(screen(team.modal), /flaky test/u)
 })
 
 test('a running row elapsed label follows the injected clock on refresh', async (t) => {
