@@ -21,7 +21,10 @@ import type {
 } from './services.js'
 import type { SessionRunState } from './session-status.js'
 import type { SessionQueryEngine } from './types.js'
+import { mergeJobRows, type JobHistoryRow, type JobSummary } from './job-history.js'
 import { loadWorkspaceBoard, type WorkspaceBoard } from './workspaces.js'
+
+export type { JobSummary } from './job-history.js'
 
 /** Tabs of the background view, in render order. */
 export type BackgroundTab = 'workspace' | 'jobs' | 'subagents' | 'team'
@@ -30,15 +33,6 @@ export const BACKGROUND_TABS: readonly BackgroundTab[] = ['workspace', 'jobs', '
 
 /** Cap concurrent cold observations so a large subagent tree cannot burst disk reads. */
 const SUBAGENT_READ_CONCURRENCY = 4
-
-/** One background job row. */
-export interface JobSummary {
-  id: string
-  label: string
-  status: string
-  progress?: string
-  detail?: string
-}
 
 /** One Team task row. */
 export interface TaskSummary {
@@ -78,6 +72,11 @@ export interface BackgroundLoadOptions {
   query?: SessionQueryEngine
   cache?: SessionProjectionCacheLike
   jobs?: JobsLike
+  /**
+   * Current session's durable job rows plus whether hydration finished. Read
+   * per load so a modal refresh always sees the adapter's latest fold.
+   */
+  jobHistory?: () => { readonly rows: readonly JobHistoryRow[]; readonly hydrated: boolean }
   agentTeams?: AgentTeamsLike
   subagents?: SubagentsLike
   /** Live agent for the Team task board. */
@@ -119,7 +118,15 @@ export async function loadBackgroundData(options: BackgroundLoadOptions): Promis
     case 'jobs': {
       if (options.jobs === undefined) return { kind: 'unavailable', reason: 'service' }
       if (options.sessionId === undefined) return { kind: 'unavailable', reason: 'noSession' }
-      return { kind: 'jobs', items: summarizeJobs(options.jobs.list(options.sessionId)) }
+      const history = options.jobHistory?.()
+      return {
+        kind: 'jobs',
+        items: mergeJobRows(
+          options.jobs.list(options.sessionId),
+          history?.rows ?? [],
+          history?.hydrated ?? false,
+        ),
+      }
     }
     case 'team': {
       if (options.agentTeams === undefined) return { kind: 'unavailable', reason: 'service' }
@@ -151,6 +158,8 @@ export function summarizeJobs(jobs: readonly JobLike[]): JobSummary[] {
     }
     if (job.progress !== undefined) summary.progress = job.progress
     if (job.detail !== undefined) summary.detail = job.detail
+    if (job.startedAt !== undefined) summary.startedAt = job.startedAt
+    if (job.finishedAt !== undefined) summary.finishedAt = job.finishedAt
     return summary
   })
 }
@@ -162,9 +171,9 @@ export function summarizeTasks(tasks: readonly TeamTaskLike[]): TaskSummary[] {
 
 /**
  * Background job lifecycle to the shared dot state. `completed` is green,
- * `running` / `stopping` are yellow, and `failed` / `killed` are red; other
- * states keep the empty status column. The `/bg` jobs tab and the dock job
- * counter share this mapping so they cannot disagree.
+ * `running` / `stopping` are yellow, and `failed` / `killed` / `interrupted`
+ * are red; other states keep the empty status column. The `/bg` jobs tab and
+ * the dock job counter share this mapping so they cannot disagree.
  */
 export function jobRunState(status: string): SessionRunState | undefined {
   switch (status) {
@@ -175,6 +184,7 @@ export function jobRunState(status: string): SessionRunState | undefined {
       return 'running'
     case 'failed':
     case 'killed':
+    case 'interrupted':
       return 'failed'
     default:
       return undefined

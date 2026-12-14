@@ -106,6 +106,12 @@ test('jobs keep id, kind, label, status and optional notes', () => {
     ],
   )
   assert.deepEqual(summarizeJobs([]), [])
+  assert.deepEqual(
+    summarizeJobs([
+      { id: 'bash-3', label: 'timed', status: 'failed', startedAt: 10, finishedAt: 20 },
+    ]),
+    [{ id: 'bash-3', label: 'timed', status: 'failed', startedAt: 10, finishedAt: 20 }],
+  )
 })
 
 test('team tasks keep id, status and subject', () => {
@@ -217,6 +223,92 @@ test('jobs read the session roster and fenced caller', async () => {
   await assert.rejects(
     loadBackgroundData({ tab: 'jobs', jobs: broken, sessionId: 's1' }),
     /jobs offline/u,
+  )
+})
+
+test('jobs merge live rows with durable history and mark orphaned running as interrupted', async () => {
+  let reads = 0
+  const jobs: JobsLike = {
+    list: () => [
+      { id: 'live-1', label: 'live work', status: 'running', startedAt: 200, owner: 's1' },
+      { id: 'shared', label: 'live shared', status: 'stopping', startedAt: 100, owner: 's1' },
+    ],
+  }
+  const data = await loadBackgroundData({
+    tab: 'jobs',
+    jobs,
+    sessionId: 's1',
+    jobHistory: () => {
+      reads += 1
+      return {
+        hydrated: true,
+        rows: [
+          {
+            id: 'shared',
+            owner: 's1',
+            label: 'history shared',
+            status: 'running',
+            startedAt: 90,
+            detail: 'stale detail',
+          },
+          {
+            id: 'done-1',
+            owner: 's1',
+            label: 'finished',
+            status: 'completed',
+            startedAt: 100,
+            finishedAt: 400,
+          },
+          {
+            id: 'orphan-1',
+            owner: 's1',
+            label: 'crashed',
+            status: 'running',
+            startedAt: 50,
+          },
+        ],
+      }
+    },
+  })
+  assert.equal(data.kind, 'jobs')
+  if (data.kind !== 'jobs') return
+  assert.deepEqual(data.items, [
+    { id: 'shared', label: 'live shared', status: 'stopping', startedAt: 100 },
+    { id: 'live-1', label: 'live work', status: 'running', startedAt: 200 },
+    { id: 'done-1', label: 'finished', status: 'completed', startedAt: 100, finishedAt: 400 },
+    { id: 'orphan-1', label: 'crashed', status: 'interrupted', startedAt: 50 },
+  ])
+  assert.equal(reads, 1, 'the history getter is read once per load')
+})
+
+test('jobs keep live-only behavior when no history source is supplied', async () => {
+  const jobs: JobsLike = {
+    list: () => [
+      { id: 'bash-1', label: 'npm test', status: 'running', startedAt: 100 },
+      { id: 'bash-2', label: 'build', status: 'completed', finishedAt: 200 },
+    ],
+  }
+  assert.deepEqual(await loadBackgroundData({ tab: 'jobs', jobs, sessionId: 's1' }), {
+    kind: 'jobs',
+    items: [
+      { id: 'bash-1', label: 'npm test', status: 'running', startedAt: 100 },
+      { id: 'bash-2', label: 'build', status: 'completed', finishedAt: 200 },
+    ],
+  })
+})
+
+test('jobs propagate a history getter failure as a tab error', async () => {
+  const jobs: JobsLike = { list: () => [] }
+  await assert.rejects(
+    loadBackgroundData({
+      tab: 'jobs',
+      jobs,
+      sessionId: 's1',
+      jobHistory: () => {
+        throw new Error('history offline')
+      },
+    }),
+    /history offline/u,
   )
 })
 
@@ -561,5 +653,6 @@ test('job states share one dot mapping between the background tab and the dock',
   assert.equal(jobRunState('stopping'), 'running')
   assert.equal(jobRunState('failed'), 'failed')
   assert.equal(jobRunState('killed'), 'failed')
+  assert.equal(jobRunState('interrupted'), 'failed')
   assert.equal(jobRunState('future-status'), undefined)
 })

@@ -166,8 +166,7 @@ function mergeSummary(job: JobLike, prior: JobHistoryRow | undefined): JobSummar
     status: job.status,
   }
   if (job.progress !== undefined) summary.progress = job.progress
-  const detail = job.detail ?? prior?.detail
-  if (detail !== undefined) summary.detail = detail
+  if (job.detail !== undefined) summary.detail = job.detail
   const startedAt = job.startedAt ?? prior?.startedAt
   if (startedAt !== undefined) summary.startedAt = startedAt
   const finishedAt = job.finishedAt ?? prior?.finishedAt
