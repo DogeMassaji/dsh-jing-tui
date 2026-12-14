@@ -9,6 +9,8 @@ import { DefaultsStore } from '../src/dsh/defaults.js'
 import { DshRuntime, type AgentRegistryLike, type RuntimeServices } from '../src/dsh/runtime.js'
 import type {
   AgentPresetsLike,
+  JobLike,
+  JobsLike,
   PermissionPresetsLike,
   WorkspaceEntityLike,
   WorkspaceRegistryLike,
@@ -253,6 +255,66 @@ test('shouldPark mirrors running turns, open turns and queued input', () => {
     throw new Error('broken')
   }
   assert.equal(runtime.shouldPark(idle), false)
+})
+
+test('shouldPark keeps a session whose owned job is still live', () => {
+  const agents = new FakeRegistry()
+  const rows = new Map<string, JobLike[]>()
+  const calls: Array<string | undefined> = []
+  const jobs: JobsLike = {
+    list: (caller) => {
+      calls.push(caller)
+      return rows.get(caller ?? '') ?? []
+    },
+  }
+  const runtime = new DshRuntime({ agents, jobs })
+  const idle = fakeAgent('s1')
+  const job = (status: string, owner: string | undefined = 's1'): JobLike => ({
+    id: `job-${status}`,
+    label: 'background task',
+    status,
+    ...(owner === undefined ? {} : { owner }),
+  })
+
+  rows.set('s1', [job('running')])
+  assert.equal(runtime.shouldPark(idle), true)
+  rows.set('s1', [job('stopping')])
+  assert.equal(runtime.shouldPark(idle), true, 'stopping still holds producer resources')
+
+  for (const status of ['completed', 'killed', 'failed', 'interrupted']) {
+    rows.set('s1', [job(status)])
+    assert.equal(runtime.shouldPark(idle), false, `${status} does not keep the session alive`)
+  }
+
+  rows.set('s1', [job('running', 'other')])
+  assert.equal(runtime.shouldPark(idle), false, 'another owner does not park this session')
+  rows.set('s1', [{ id: 'unowned', label: 'service-wide', status: 'running' }])
+  assert.equal(runtime.shouldPark(idle), false, 'unowned work is not tied to this session')
+  rows.set('s1', [])
+  assert.equal(runtime.shouldPark(idle), false)
+
+  // The existing conditions still win even when the roster has nothing live.
+  assert.equal(runtime.shouldPark(fakeAgent('busy', { status: 'running' })), true)
+  assert.equal(runtime.shouldPark(fakeAgent('queued', { inbox: { nextTurn: [{}] } })), true)
+  assert.ok(calls.includes('s1'), 'the roster is read for the agent session id')
+})
+
+test('a missing or broken job roster falls back to the other park conditions', () => {
+  const agents = new FakeRegistry()
+  const missing = new DshRuntime({ agents })
+  assert.equal(missing.shouldPark(fakeAgent('s1')), false)
+
+  const broken = new DshRuntime({
+    agents,
+    jobs: {
+      list: () => {
+        throw new Error('roster offline')
+      },
+    },
+  })
+  assert.equal(broken.shouldPark(fakeAgent('s1')), false)
+  assert.equal(broken.shouldPark(fakeAgent('busy', { status: 'running' })), true)
+  assert.equal(broken.shouldPark(fakeAgent('queued', { inbox: { nextStep: [{}] } })), true)
 })
 
 test('a failed commit restores the previous live handle', async () => {

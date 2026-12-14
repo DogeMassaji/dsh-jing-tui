@@ -10,6 +10,7 @@ import {
 import type { SessionObservation, SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import type { CommandRuntime } from '@deepseek-ai/dsh-commands'
 import type { DefaultsStore } from './defaults.js'
+import { isLiveJobStatus } from './job-history.js'
 import type { ReclaimResult } from './session-reclaim.js'
 import type { SessionStatusStore } from './session-status.js'
 import type { ContextPressureService } from './session-adapter.js'
@@ -449,8 +450,9 @@ export class DshRuntime {
 
   /**
    * Whether switching away from this session must keep it live: it still has a
-   * running turn, an unclosed turn, or queued input that will wake it again.
-   * Evaluated once per switch; nothing observes later transitions.
+   * running turn, an unclosed turn, queued input that will wake it again, or a
+   * background job that still owns execution resources. Evaluated once per
+   * switch; nothing observes later transitions.
    */
   shouldPark(agent: Agent): boolean {
     if (agent.status === 'running') return true
@@ -462,7 +464,26 @@ export class DshRuntime {
         // Fall through: a broken projection must not keep a dead session alive.
       }
     }
-    return agent.inbox.nextTurn.length > 0 || agent.inbox.nextStep.length > 0
+    if (agent.inbox.nextTurn.length > 0 || agent.inbox.nextStep.length > 0) return true
+    return this.hasLiveOwnedJob(String(agent.id))
+  }
+
+  /**
+   * A live job keeps its owner's agent alive: disposing the owner settles the
+   * job as killed. `stopping` still holds producer resources, so it counts as
+   * live. Unowned jobs are not tied to this session's lifecycle and never park
+   * it; a missing or broken roster falls back to the other conditions.
+   */
+  private hasLiveOwnedJob(sessionId: string): boolean {
+    const jobs = this.services.jobs
+    if (jobs === undefined) return false
+    try {
+      return jobs.list(sessionId).some(
+        (job) => job.owner === sessionId && isLiveJobStatus(job.status),
+      )
+    } catch {
+      return false
+    }
   }
 
   /**
