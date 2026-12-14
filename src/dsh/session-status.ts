@@ -33,12 +33,18 @@ export interface ObservedSession {
  */
 export class SessionStatusStore implements SessionStatusSource {
   private readonly states = new Map<string, SessionRunState>()
+  /** Newest event time per observed session; survives status transitions. */
+  private readonly activity = new Map<string, number>()
   private readonly listeners = new Set<(sessionId: string) => void>()
   /** Sessions explicitly classified as subagent children; excluded from the dock. */
   private readonly subagentSessions = new Set<string>()
 
   get(sessionId: string): SessionRunState | undefined {
     return this.states.get(sessionId)
+  }
+
+  lastActivityAt(sessionId: string): number | undefined {
+    return this.activity.get(sessionId)
   }
 
   /**
@@ -96,6 +102,14 @@ export class SessionStatusStore implements SessionStatusSource {
   }
 
   applySessionEvent(sessionId: string, event: SessionEvent): void {
+    // Any event is activity, including turn boundaries; keep the newest time
+    // even if a delayed batch arrives after a later one.
+    if (Number.isFinite(event.time)) {
+      const previous = this.activity.get(sessionId)
+      if (previous === undefined || event.time >= previous) {
+        this.activity.set(sessionId, event.time)
+      }
+    }
     if (event.type === 'turn/start') {
       this.set(sessionId, 'running')
       return
@@ -105,6 +119,7 @@ export class SessionStatusStore implements SessionStatusSource {
 
   dispose(): void {
     this.states.clear()
+    this.activity.clear()
     this.subagentSessions.clear()
     this.listeners.clear()
   }

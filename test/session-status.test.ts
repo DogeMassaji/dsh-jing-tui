@@ -140,3 +140,26 @@ test('top-level observations exclude subagent sessions and unknown states', () =
   store.dispose()
   assert.deepEqual(store.topLevelSessions(), [])
 })
+
+test('the store keeps the newest event time independently of the dot', () => {
+  const store = new SessionStatusStore()
+  assert.equal(store.lastActivityAt('a'), undefined)
+
+  store.applySessionEvent('a', event('turn/start', { turn: 1 }, { time: 5_000 }))
+  assert.equal(store.lastActivityAt('a'), 5_000)
+  assert.equal(store.get('a'), 'running')
+
+  store.applySessionEvent('a', event('turn/end', { turn: 1, reason: { kind: 'completed' } }, { time: 6_000 }))
+  assert.equal(store.lastActivityAt('a'), 6_000)
+  assert.equal(store.get('a'), 'completed')
+
+  // A delayed older event must not move the clock backwards.
+  store.applySessionEvent('a', event('tool/result', {}, { time: 4_000 }))
+  assert.equal(store.lastActivityAt('a'), 6_000)
+
+  store.applyAgentStatus('a', 'idle')
+  assert.equal(store.lastActivityAt('a'), 6_000, 'idle alone is not a timestamped event')
+
+  store.dispose()
+  assert.equal(store.lastActivityAt('a'), undefined)
+})
