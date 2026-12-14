@@ -513,6 +513,158 @@ test('one malformed event is reported and skipped without poisoning the transcri
   assert.equal(adapter.state.entries[2]?.kind, 'user')
 })
 
+test('folds durable job history from hydration and keeps folding live events', async () => {
+  resetFixtureSeq()
+  const agent = new FakeAgent()
+  const query = new FakeSessionQuery()
+  const { adapter } = createAdapter(agent, query)
+  const loading = adapter.load()
+  query.pending.get('session-test')?.([
+    event(
+      'job/registered',
+      { jobId: 'bash-1', owner: 'session-test', kind: 'bash', label: 'npm test', startedAt: 100 },
+      { seq: 1 },
+    ),
+    event(
+      'job/settled',
+      {
+        jobId: 'bash-1',
+        owner: 'session-test',
+        kind: 'bash',
+        label: 'npm test',
+        startedAt: 100,
+        finishedAt: 250,
+        status: 'completed',
+        cause: 'producer',
+        producerReported: true,
+      },
+      { seq: 2 },
+    ),
+    event(
+      'job/registered',
+      { jobId: 'parent-job', owner: 'parent', kind: 'bash', label: 'parent work', startedAt: 300 },
+      { seq: 3 },
+    ),
+  ])
+  await loading
+  assert.equal(adapter.isHydrated, true)
+  assert.deepEqual(adapter.jobHistoryRows, [
+    {
+      id: 'bash-1',
+      owner: 'session-test',
+      label: 'npm test',
+      status: 'completed',
+      startedAt: 100,
+      finishedAt: 250,
+    },
+  ])
+
+  agent.emitSession(
+    event(
+      'job/registered',
+      { jobId: 'bash-2', owner: 'session-test', kind: 'bash', label: 'build', startedAt: 400 },
+      { seq: 4 },
+    ),
+  )
+  assert.deepEqual(
+    adapter.jobHistoryRows.map((row) => [row.id, row.status]),
+    [['bash-1', 'completed'], ['bash-2', 'running']],
+  )
+
+  agent.emitSession(
+    event(
+      'job/settled',
+      {
+        jobId: 'bash-2',
+        owner: 'session-test',
+        kind: 'bash',
+        label: 'build',
+        startedAt: 400,
+        finishedAt: 500,
+        status: 'failed',
+        cause: 'producer',
+        producerReported: true,
+        detail: 'exit code: 1',
+      },
+      { seq: 5 },
+    ),
+  )
+  assert.deepEqual(
+    adapter.jobHistoryRows.map((row) => [row.id, row.status, row.finishedAt]),
+    [['bash-1', 'completed', 250], ['bash-2', 'failed', 500]],
+  )
+})
+
+test('no session query leaves the job history empty', async () => {
+  const agent = new FakeAgent()
+  const { adapter } = createAdapter(agent)
+  await adapter.load()
+  assert.equal(adapter.isHydrated, true)
+  assert.deepEqual(adapter.jobHistoryRows, [])
+
+  agent.emitSession(
+    event(
+      'job/registered',
+      { jobId: 'bash-live', owner: 'session-test', kind: 'bash', label: 'live', startedAt: 10 },
+      { seq: 1 },
+    ),
+  )
+  assert.deepEqual(
+    adapter.jobHistoryRows.map((row) => [row.id, row.status]),
+    [['bash-live', 'running']],
+  )
+})
+
+test('the per-event fallback still collects job history without duplicates', async () => {
+  resetFixtureSeq()
+  const agent = new FakeAgent()
+  const query = new FakeSessionQuery()
+  const { adapter } = createAdapter(agent, query)
+  const malformed = {
+    type: 'user/message',
+    seq: 2,
+    time: 2,
+    get data(): never {
+      throw new Error('bad payload')
+    },
+  }
+  const loading = adapter.load()
+  query.pending.get('session-test')?.([
+    event(
+      'job/registered',
+      { jobId: 'bash-1', owner: 'session-test', kind: 'bash', label: 'npm test', startedAt: 100 },
+      { seq: 1 },
+    ),
+    malformed as never,
+    event(
+      'job/settled',
+      {
+        jobId: 'bash-1',
+        owner: 'session-test',
+        kind: 'bash',
+        label: 'npm test',
+        startedAt: 100,
+        finishedAt: 200,
+        status: 'killed',
+        cause: 'teardown',
+        producerReported: true,
+      },
+      { seq: 3 },
+    ),
+  ])
+  await loading
+  assert.deepEqual(adapter.jobHistoryRows, [
+    {
+      id: 'bash-1',
+      owner: 'session-test',
+      label: 'npm test',
+      status: 'killed',
+      startedAt: 100,
+      finishedAt: 200,
+    },
+  ])
+})
+
 function imageLLM(inputModalities: readonly string[] = ['text', 'image']) {
   return {
     listProviders: () => [],

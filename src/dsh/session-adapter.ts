@@ -15,6 +15,7 @@ import {
   type OutgoingImage,
 } from './image-attachments.js'
 import type { AttachmentsLike, LlmLike } from './services.js'
+import { JobHistory, type JobHistoryRow } from './job-history.js'
 import { applySessionEvent, applySessionEvents, emptyTranscriptState } from './transcript-fold.js'
 import { createToolResolvers, type ToolRegistryLike } from './tool-presenters.js'
 import {
@@ -113,6 +114,8 @@ export class SessionAdapter {
   private unsubscribers: Array<() => void> = []
   private buffer: SessionEvent[] = []
   private readonly badSeqs = new Set<number>()
+  /** Durable job rows folded from the same stream; registry records are not persistent. */
+  private readonly jobHistory: JobHistory
   private hydrated = false
   private emitting = true
   private stopped = false
@@ -136,6 +139,7 @@ export class SessionAdapter {
   constructor(options: SessionAdapterOptions) {
     this.options = options
     this.agent = options.agent
+    this.jobHistory = new JobHistory(String(options.agent.id))
     this.clock = options.clock ?? Date.now
     this.interactions = options.interactions
     this.loadChunkSize = Math.max(1, options.loadChunkSize ?? 200)
@@ -146,6 +150,21 @@ export class SessionAdapter {
 
   get sessionId(): string {
     return this.agent.id
+  }
+
+  /**
+   * Job rows recovered from the durable log. The registry drops its records on
+   * owner disposal, so this is the only source that survives a switch or a
+   * restart; hydration completeness decides whether orphaned running rows are
+   * marked interrupted.
+   */
+  get jobHistoryRows(): readonly JobHistoryRow[] {
+    return this.jobHistory.rows
+  }
+
+  /** True once the initial durable observation has been folded. */
+  get isHydrated(): boolean {
+    return this.hydrated
   }
 
   /** Session whose title `sessionTitle.rename` expects. */
@@ -573,6 +592,10 @@ export class SessionAdapter {
       })
       return
     }
+    // Durable job rows are folded only after the transcript batch succeeds;
+    // the per-event fallback collects them in `acceptSingle`, so a malformed
+    // transcript event cannot apply the same job event twice.
+    this.jobHistory.apply(fresh)
     for (const event of fresh) this.project(event)
   }
 
@@ -589,6 +612,7 @@ export class SessionAdapter {
       this.pushNotice('error', 'notice.badEvent', { seq: event.seq, reason: errorMessage(error) })
       return
     }
+    this.jobHistory.apply([event])
     this.project(event)
   }
 
