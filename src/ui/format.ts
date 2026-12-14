@@ -65,3 +65,39 @@ export function formatMessageTime(timestamp: number, now: number): string {
   if (sameDay) return clock
   return `${date.getFullYear()}/${pad(date.getMonth() + 1)}/${pad(date.getDate())} ${clock}`
 }
+
+/**
+ * Running-job elapsed time, language-independent: `M:SS` under an hour and
+ * `H:MM:SS` above it. Negative or unusable clocks clamp to `0:00` / an empty
+ * string so a skewed start time never prints `NaN`.
+ */
+export function formatJobElapsed(startedAt: number, now: number): string {
+  if (!Number.isFinite(startedAt) || !Number.isFinite(now)) return ''
+  const total = Math.max(0, Math.floor((now - startedAt) / 1_000))
+  const hours = Math.floor(total / 3_600)
+  const minutes = Math.floor(total / 60) % 60
+  const seconds = total % 60
+  const pad = (value: number): string => String(value).padStart(2, '0')
+  if (hours > 0) return `${hours}:${pad(minutes)}:${pad(seconds)}`
+  return `${minutes}:${pad(seconds)}`
+}
+
+/**
+ * Settled-job completion clock in local time: `HH:MM` today, `MM-DD HH:MM`
+ * earlier this year, `YYYY-MM-DD HH:MM` across years. No locale dependency;
+ * an unusable timestamp yields an empty string.
+ */
+export function formatJobClock(timestamp: number, now: number): string {
+  if (!Number.isFinite(timestamp) || !Number.isFinite(now)) return ''
+  const date = new Date(timestamp)
+  const current = new Date(now)
+  const pad = (value: number): string => String(value).padStart(2, '0')
+  const clock = `${pad(date.getHours())}:${pad(date.getMinutes())}`
+  if (date.getFullYear() !== current.getFullYear()) {
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${clock}`
+  }
+  const sameDay =
+    date.getMonth() === current.getMonth() && date.getDate() === current.getDate()
+  if (sameDay) return clock
+  return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${clock}`
+}

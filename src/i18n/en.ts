@@ -292,6 +292,7 @@ export const en = {
   'modal.bg.jobStatus.completed': 'completed',
   'modal.bg.jobStatus.killed': 'cancelled',
   'modal.bg.jobStatus.failed': 'failed',
+  'modal.bg.jobStatus.interrupted': 'interrupted',
   'modal.bg.status.pending': 'pending',
   'modal.bg.status.in_progress': 'in progress',
   'modal.bg.status.completed': 'completed',

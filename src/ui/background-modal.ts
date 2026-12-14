@@ -2,6 +2,7 @@ import {
   Input,
   matchesKey,
   truncateToWidth,
+  visibleWidth,
   type Component,
   type Focusable,
 } from '@earendil-works/pi-tui'
@@ -16,6 +17,7 @@ import {
   type TaskSummary,
 } from '../dsh/background.js'
 import { workspaceLabel } from '../dsh/session-browser.js'
+import { isLiveJobStatus } from '../dsh/job-history.js'
 import { aggregateStatus, type SessionStatusSource } from '../dsh/session-status.js'
 import {
   workspaceKey,
@@ -24,7 +26,7 @@ import {
   type WorkspaceSessionRow,
 } from '../dsh/workspaces.js'
 import type { I18n } from '../i18n/index.js'
-import { formatRelativeTime } from './format.js'
+import { formatJobClock, formatJobElapsed, formatRelativeTime } from './format.js'
 import { modalRows, MODAL_CHROME_ROWS } from './modal.js'
 import { sanitizeLine } from './sanitize.js'
 import { statusDot, type StatusDotState } from './status-dot.js'
@@ -48,6 +50,8 @@ interface Row {
   muted?: boolean
   /** Status cell; absent leaves the single-column slot blank. */
   dot?: StatusDotState
+  /** Weak time label rendered at the row's right edge; absent hides it. */
+  time?: string
 }
 
 interface TabState {
@@ -701,11 +705,16 @@ export class BackgroundModal implements Component, Focusable {
   private syncRows(): void {
     const state = this.states.get(this.tab)
     const data = state?.phase === 'ready' ? state.data : undefined
+    // A refresh must not move the cursor when the same job is still listed,
+    // even if its status change reordered the row.
+    const previousId = this.filtered[this.selected]?.id
     this.board = data?.kind === 'workspace' ? data.board : undefined
     this.rows =
-      data !== undefined && data.kind !== 'workspace' ? this.formatRows(data) : []
+      data !== undefined && data.kind !== 'workspace'
+        ? this.formatRows(data, this.options.now?.() ?? Date.now())
+        : []
     if (this.tab === 'workspace') this.refreshWorkspace()
-    this.recompute()
+    this.recompute(previousId)
     this.syncRefreshTimer()
     this.options.onChange?.()
   }
@@ -797,20 +806,32 @@ export class BackgroundModal implements Component, Focusable {
     for (let index = start; index < end; index += 1) {
       const row = this.filtered[index]
       if (row === undefined) continue
-      const cursor = index === this.selected
-      const pointer = cursor ? theme.selected('❯ ') : '  '
-      const dot = statusDot(row.dot, theme)
-      const text = cursor
-        ? theme.selected(row.text)
-        : row.muted === true
-          ? theme.muted(row.text)
-          : row.text
-      lines.push(fit(`${pointer}${dot} ${text}`, inner))
+      lines.push(this.rowLine(row, index === this.selected, inner))
     }
     if (start > 0 || end < this.filtered.length) {
       lines.push(theme.muted(`  (${this.selected + 1}/${this.filtered.length})`))
     }
     return lines
+  }
+
+  /**
+   * One list row. When a weak time label is present it is pinned to the right
+   * edge and the body truncates to the remaining width; the selected style
+   * covers only the body so the row keeps its status and clock colors.
+   */
+  private rowLine(row: Row, cursor: boolean, inner: number): string {
+    const theme = this.options.theme
+    const pointer = cursor ? theme.selected('❯ ') : '  '
+    const prefix = `${pointer}${statusDot(row.dot, theme)} `
+    const paint = (text: string): string =>
+      cursor ? theme.selected(text) : row.muted === true ? theme.muted(text) : text
+    if (row.time === undefined) return fit(`${prefix}${paint(row.text)}`, inner)
+    const time = theme.muted(row.time)
+    const bodyWidth = Math.max(1, inner - visibleWidth(prefix) - visibleWidth(time) - 1)
+    const body = paint(truncateToWidth(row.text, bodyWidth, '…'))
+    const gap = Math.max(1, inner - visibleWidth(prefix) - visibleWidth(body) - visibleWidth(time))
+    const line = `${prefix}${body}${' '.repeat(gap)}${time}`
+    return visibleWidth(line) > inner ? fit(line, inner) : line
   }
 
   /**
@@ -876,15 +897,17 @@ export class BackgroundModal implements Component, Focusable {
     return hintBlockRows(hints)
   }
 
-  private formatRows(data: BackgroundData): Row[] {
+  private formatRows(data: BackgroundData, now: number): Row[] {
     switch (data.kind) {
       case 'jobs':
         return data.items.map((item) => {
           const dot = jobRunState(item.status)
+          const time = this.jobTime(item, now)
           return {
             id: item.id,
             text: this.jobText(item),
             ...(dot === undefined ? {} : { dot }),
+            ...(time === undefined ? {} : { time }),
           }
         })
       case 'team':
@@ -920,6 +943,19 @@ export class BackgroundModal implements Component, Focusable {
     return sanitizeLine(
       `${item.id}  ·  ${status}  ·  ${item.label}${extra === undefined ? '' : `  ·  ${extra}`}`,
     )
+  }
+
+  /**
+   * Weak right-edge label: live rows show elapsed time, settled rows their
+   * completion clock, and interrupted rows when they started. A row without
+   * the needed timestamp simply omits the label.
+   */
+  private jobTime(item: JobSummary, now: number): string | undefined {
+    if (isLiveJobStatus(item.status)) {
+      return item.startedAt === undefined ? undefined : formatJobElapsed(item.startedAt, now)
+    }
+    const at = item.status === 'interrupted' ? item.startedAt : item.finishedAt ?? item.startedAt
+    return at === undefined ? undefined : formatJobClock(at, now)
   }
 
   private taskText(item: TaskSummary): string {
@@ -968,15 +1004,25 @@ export class BackgroundModal implements Component, Focusable {
     this.selected = Math.max(0, Math.min(count - 1, this.selected + delta))
   }
 
-  /** Rebuild the filtered list; a new query always starts from the first row. */
-  private recompute(): void {
+  /**
+   * Rebuild the filtered list; a new query always starts from the first row.
+   * A refresh may pass the previously selected id so a reorder keeps the
+   * cursor on the same job; only a vanished row falls back to the old index.
+   */
+  private recompute(keepId?: string): void {
     const query = this.input.getValue().trim().toLocaleLowerCase()
     const next =
       query === ''
         ? [...this.rows]
-        : this.rows.filter((row) => row.text.toLocaleLowerCase().includes(query))
+        : this.rows.filter((row) =>
+            `${row.text} ${row.time ?? ''}`.toLocaleLowerCase().includes(query),
+          )
     this.filtered.length = 0
     this.filtered.push(...next)
+    if (keepId !== undefined) {
+      const index = this.filtered.findIndex((row) => row.id === keepId)
+      if (index >= 0) this.selected = index
+    }
     if (this.selected >= this.filtered.length) this.selected = Math.max(0, this.filtered.length - 1)
   }
 }

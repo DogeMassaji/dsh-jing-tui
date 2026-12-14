@@ -1082,6 +1082,164 @@ test('hiding hints gives the list its rows back instead of only shrinking the mo
   }
 })
 
+test('job rows carry a weak right-edge time label and interrupted stays red', async () => {
+  const now = new Date(2026, 11, 14, 12, 0, 0).getTime()
+  const jobs: BackgroundData = {
+    kind: 'jobs',
+    items: [
+      { id: 'bash-live', label: 'npm test', status: 'running', startedAt: now - 65_000 },
+      {
+        id: 'bash-done',
+        label: 'build',
+        status: 'completed',
+        startedAt: now - 3_600_000,
+        finishedAt: now - 120_000,
+      },
+      {
+        id: 'bash-old',
+        label: 'old run',
+        status: 'failed',
+        startedAt: now - 86_400_000,
+        finishedAt: new Date(2026, 11, 13, 23, 0, 0).getTime(),
+      },
+      { id: 'bash-crash', label: 'crashed', status: 'interrupted', startedAt: now - 5_000 },
+    ],
+  }
+  const h = harness({ tab: 'jobs', data: { jobs }, now: () => now })
+  await tick()
+  const text = screen(h.modal, 80)
+  const line = (id: string): string | undefined =>
+    text.split('\n').find((candidate) => candidate.includes(id))
+  assert.ok(line('bash-live')?.trimEnd().endsWith('1:05') ?? false, 'running shows elapsed time')
+  assert.ok(line('bash-done')?.trimEnd().endsWith('11:58') ?? false, 'settled shows completion time')
+  assert.ok(line('bash-old')?.trimEnd().endsWith('12-13 23:00') ?? false, 'cross-day keeps the date')
+  assert.ok(line('bash-crash')?.trimEnd().endsWith('11:59') ?? false, 'interrupted shows its start time')
+  assert.match(line('bash-crash') ?? '', /interrupted/u)
+  const raw = h.modal.render(80)
+  const rawLine = (id: string): string | undefined =>
+    raw.find((candidate) => stripTerminalSequences(candidate).includes(id))
+  assert.ok(rawLine('bash-crash')?.includes(theme.error('●')) ?? false, 'interrupted is red')
+  assert.ok(raw.some((candidate) => candidate.includes(theme.muted('1:05'))), 'time is weak-colored')
+  for (const candidate of raw) {
+    assert.ok(visibleWidth(candidate) <= 80, 'the labeled row never overflows')
+  }
+})
+
+test('search matches the rendered time label', async () => {
+  const now = new Date(2026, 11, 14, 12, 0, 0).getTime()
+  const jobs: BackgroundData = {
+    kind: 'jobs',
+    items: [
+      { id: 'bash-live', label: 'npm test', status: 'running', startedAt: now - 65_000 },
+      {
+        id: 'bash-done',
+        label: 'build',
+        status: 'completed',
+        startedAt: now - 3_600_000,
+        finishedAt: now - 120_000,
+      },
+    ],
+  }
+  const h = harness({ tab: 'jobs', data: { jobs }, now: () => now })
+  await tick()
+  h.modal.handleInput('11:58')
+  const text = screen(h.modal)
+  assert.match(text, /bash-done/u)
+  assert.doesNotMatch(text, /bash-live/u)
+})
+
+test('a running row elapsed label follows the injected clock on refresh', async (t) => {
+  const base = new Date(2026, 11, 14, 12, 0, 0).getTime()
+  let now = base
+  let loads = 0
+  const h = harness({
+    tab: 'jobs',
+    now: () => now,
+    refreshIntervalMs: 25,
+    load: async () => {
+      loads += 1
+      return {
+        kind: 'jobs',
+        items: [{ id: 'bash-1', label: 'npm test', status: 'running', startedAt: base }],
+      }
+    },
+  })
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  await tick()
+  assert.match(screen(h.modal), /0:00/u)
+
+  now += 65_000
+  t.mock.timers.tick(25)
+  await tick()
+  assert.equal(loads, 2)
+  assert.match(screen(h.modal), /1:05/u, 'the elapsed label advances with the clock')
+  h.modal.handleInput('\u001b')
+})
+
+test('a refresh keeps the cursor on the same job id even when rows reorder', async (t) => {
+  const base = new Date(2026, 11, 14, 12, 0, 0).getTime()
+  let loads = 0
+  const jobs = (ids: readonly string[]): BackgroundData => ({
+    kind: 'jobs',
+    items: ids.map((id, index) => ({
+      id,
+      label: id,
+      status: 'running',
+      startedAt: base + index * 1_000,
+    })),
+  })
+  const h = harness({
+    tab: 'jobs',
+    refreshIntervalMs: 25,
+    load: async () => {
+      loads += 1
+      if (loads === 1) return jobs(['bash-a', 'bash-b', 'bash-c'])
+      if (loads === 2) return jobs(['bash-c', 'bash-b', 'bash-a'])
+      return jobs(['bash-b', 'bash-a'])
+    },
+  })
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  await tick()
+  h.modal.handleInput('\u001b[B')
+  h.modal.handleInput('\u001b[B')
+  const selectedId = (): string | undefined => screen(h.modal)
+    .split('\n')
+    .find((line) => line.includes('❯'))
+    ?.match(/bash-[a-z]/u)?.[0]
+  assert.equal(selectedId(), 'bash-c')
+
+  t.mock.timers.tick(25)
+  await tick()
+  assert.equal(selectedId(), 'bash-c', 'the cursor follows its job across the reorder')
+
+  t.mock.timers.tick(25)
+  await tick()
+  assert.equal(selectedId(), 'bash-b', 'a vanished row falls back to the clamped index')
+  h.modal.handleInput('\u001b')
+})
+
+test('a thousand job rows are all retained and paged to the end', async () => {
+  const now = new Date(2026, 11, 14, 12, 0, 0).getTime()
+  const items = Array.from({ length: 1000 }, (_, index) => ({
+    id: `bash-${String(index).padStart(4, '0')}`,
+    label: `task ${index}`,
+    status: 'completed',
+    startedAt: now - index * 1_000,
+    finishedAt: now - index * 1_000 + 500,
+  }))
+  const h = harness({ tab: 'jobs', data: { jobs: { kind: 'jobs', items } }, now: () => now })
+  await tick()
+  assert.match(screen(h.modal), /\(1\/1000\)/u)
+  assert.match(screen(h.modal), /bash-0000/u)
+  for (let page = 0; page < 200; page += 1) h.modal.handleInput('\u001b[6~')
+  const text = screen(h.modal)
+  assert.match(text, /\(1000\/1000\)/u)
+  assert.match(text, /bash-0999/u, 'the last row is reachable')
+  for (const line of h.modal.render(80)) {
+    assert.ok(visibleWidth(stripTerminalSequences(line)) <= 80)
+  }
+})
+
 test('a running read-only tab re-reads until the dot settles and then stops', async (t) => {
   let loads = 0
   const h = harness({
