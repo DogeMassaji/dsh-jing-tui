@@ -89,6 +89,7 @@ function harness(options: {
   now?: () => number
   hintsVisible?: boolean
   refreshIntervalMs?: number
+  color?: boolean
 } = {}): Harness {
   const calls: BackgroundTab[] = []
   const signals: Array<AbortSignal | undefined> = []
@@ -109,7 +110,7 @@ function harness(options: {
   state.modal = new BackgroundModal({
     tab: options.tab ?? 'workspace',
     i18n,
-    theme,
+    theme: options.color === false ? createTheme('256color', false) : theme,
     home: '/home/me',
     now: options.now ?? (() => 3000),
     ...(options.hintsVisible === undefined ? {} : { hintsVisible: options.hintsVisible }),
@@ -1423,4 +1424,20 @@ test('a running workspace row repaints without reloading the board', async (t) =
   await tick()
   assert.equal(h.renders, settled)
   h.modal.handleInput('\u001b')
+})
+
+test('truncated workspace hints stay ANSI-free when color is disabled', async () => {
+  const h = harness({ color: false })
+  await tick()
+  h.modal.handleInput('\u001b[D')
+  for (const width of [80, 120]) {
+    const lines = h.modal.render(width)
+    const hintLines = lines.filter((line) =>
+      line.includes('↑/↓ move') || line.includes('Ctrl+N new session'))
+    assert.equal(hintLines.length, 2, `both hint lines render at ${width}`)
+    for (const line of hintLines) {
+      assert.ok(!line.includes('\u001b'), `hint has no escape sequences at ${width}: ${JSON.stringify(line)}`)
+    }
+    assert.match(hintLines.join('\n'), /…|Alt\+A show archived/u)
+  }
 })

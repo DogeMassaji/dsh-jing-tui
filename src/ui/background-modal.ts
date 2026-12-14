@@ -1,6 +1,7 @@
 import {
   Input,
   matchesKey,
+  stripTerminalSequences,
   truncateToWidth,
   visibleWidth,
   type Component,
@@ -554,8 +555,8 @@ export class BackgroundModal implements Component, Focusable {
   private workspaceHintLines(inner: number): string[] {
     if (!this.hintsVisible) return []
     const i18n = this.options.i18n
-    const nav = fit(i18n.t('modal.bg.workspace.hint.nav'), inner)
-    const action = fit(this.workspaceActionHint(), inner)
+    const nav = fitPlain(i18n.t('modal.bg.workspace.hint.nav'), inner)
+    const action = fitPlain(this.workspaceActionHint(), inner)
     const lines = [nav, action]
     const maxRows = this.rowBudget()
     if (!Number.isFinite(maxRows)) return lines
@@ -1062,6 +1063,11 @@ function fit(value: string, width: number): string {
   return truncateToWidth(value, Math.max(1, width), '…')
 }
 
+/** Truncate plain hint text without letting pi-tui's reset markers leak out. */
+function fitPlain(value: string, width: number): string {
+  return stripTerminalSequences(truncateToWidth(value, Math.max(1, Math.floor(width)), '…'))
+}
+
 function wrap(value: string, width: number): string[] {
   // The hint is one sentence; wrapping it with the shared helper would pull in
   // ANSI handling the line does not need, so a plain slice per width is enough.
@@ -1100,6 +1106,6 @@ function capLines(lines: readonly string[], max: number, inner: number): string[
   if (lines.length <= max) return [...lines]
   const kept = lines.slice(0, max)
   const last = kept[max - 1] ?? ''
-  kept[max - 1] = truncateToWidth(`${last}…`, Math.max(1, inner), '…')
+  kept[max - 1] = stripTerminalSequences(truncateToWidth(`${last}…`, Math.max(1, inner), '…'))
   return kept
 }
