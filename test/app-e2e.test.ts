@@ -2498,15 +2498,18 @@ test('a thousand durable job rows open in /jobs and scroll to the end', async ()
   tui.renderNow(true)
   assert.match(screen(), /\(1\/1000\)/u, 'the newest settled job leads')
   assert.match(screen(), /bash-0999/u)
-  // pi-tui's fullscreen viewport consumes PgDn before the focused dock modal
-  // (a pre-existing global key-routing gap), so this walks with the arrow key
-  // that the dock does receive; the modal-level PgDn path is covered by
-  // test/background-modal.test.ts.
-  for (let row = 0; row < 1_100; row += 1) terminal.input('\u001b[B')
+  // PgDn must page the focused dock list, not the transcript behind it.
+  for (let page = 0; page < 200; page += 1) terminal.input('\u001b[6~')
   await settle()
   tui.renderNow(true)
   assert.match(screen(), /\(1000\/1000\)/u)
   assert.match(screen(), /bash-0000/u, 'the oldest row is reachable')
+
+  terminal.input('\u001b[5~')
+  await settle()
+  tui.renderNow(true)
+  assert.doesNotMatch(screen(), /\(1000\/1000\)/u, 'PgUp pages back')
+  assert.match(screen(), /bash-/u, 'the list stays visible after paging back')
 
   terminal.input('\u001b')
   await settle()

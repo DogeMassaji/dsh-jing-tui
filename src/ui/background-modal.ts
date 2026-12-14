@@ -121,6 +121,9 @@ export interface BackgroundModalOptions {
  * read is tagged with a generation.
  */
 export class BackgroundModal implements Component, Focusable {
+  /** Page keys page this list instead of the transcript behind the dock. */
+  readonly capturesViewportInput = true
+
   private _focused = false
   private tab: BackgroundTab
   private readonly states = new Map<BackgroundTab, TabState>()
