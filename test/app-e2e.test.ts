@@ -2431,6 +2431,60 @@ test('restart replays job history, marks an unsettled run interrupted and hides 
   await app.quit(0)
 })
 
+test('a cold start hides subagent history from the dock but keeps it in /bg', async () => {
+  const terminal = new FakeTerminal()
+  terminal.columns = 120
+  terminal.rows = 40
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const registry = new Registry()
+  const query = {
+    observeSession: async (id: string) => liveObservation(id),
+    readSession: async () => {
+      throw new Error('unused')
+    },
+    listSessions: async () => [],
+    readTitleSnapshots: async () => [],
+  } as unknown as SessionQueryEngine
+  const runtime = new DshRuntime({
+    agents: registry,
+    sessionQuery: query,
+    jobs: { list: () => [] },
+    subagents: {
+      listDescendants: async () => [
+        { kind: 'child', id: 'child-1', mode: 'one-shot', label: 'helper', activity: 'inactive' },
+      ],
+    },
+    cwd: '/tmp/project',
+  })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+  })
+  const settle = async (): Promise<void> => {
+    for (let step = 0; step < 4; step += 1) await tick()
+  }
+  const screen = (): string => stripTerminalSequences(tui.getScreenLines().join('\n'))
+
+  await app.start('s1')
+  tui.renderNow(true)
+  assert.doesNotMatch(screen(), /subagents\(/u, 'a cold child never lights the dock')
+
+  terminal.input('/subagents')
+  terminal.input('\r')
+  await settle()
+  tui.renderNow(true)
+  assert.match(screen(), /helper/u, 'the durable history stays in /bg')
+  assert.match(screen(), /inactive/u)
+
+  terminal.input('\u001b')
+  await settle()
+  await app.quit(0)
+})
+
 test('a thousand durable job rows open in /jobs and scroll to the end', async () => {
   resetFixtureSeq()
   const terminal = new FakeTerminal()
