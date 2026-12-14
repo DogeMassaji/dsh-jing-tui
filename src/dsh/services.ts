@@ -369,3 +369,21 @@ export interface LlmLike {
   listModels(provider: string): Promise<readonly LlmModelLike[]>
   resolveModelInfo(provider: string, model: string, signal?: AbortSignal): Promise<LlmResolvedModelLike>
 }
+
+/**
+ * One lightweight stored-session observation from `ctx.sessionPersistence`.
+ * Only the metadata the TUI reads is typed here; the service is optional.
+ */
+export interface SessionPersistenceSnapshotLike {
+  readonly header: { readonly id: unknown }
+  /** Opaque change token; a change invalidates the cached mtime. */
+  readonly revision: unknown
+  /** Backend-resolved per-session artifact; absent for pending sessions. */
+  readonly location?: { readonly path: string }
+}
+
+/** Read-only face of the durable session-persistence service. */
+export interface SessionPersistenceLike {
+  list?(): Promise<readonly SessionPersistenceSnapshotLike[]>
+  stat?(id: unknown): Promise<SessionPersistenceSnapshotLike | undefined>
+}
