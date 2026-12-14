@@ -46,11 +46,13 @@ const MIN_PATH = 3
 export function layoutWorkspaceBody(input: WorkspaceBodyInput, width: number): RowSegment[] {
   if (width <= 0) return []
   const countText = fit(`[${input.count}]`, width)
+  if (countText === '') return []
   if (visibleWidth(countText) >= width) return [{ text: countText, role: 'text' }]
 
+  const available = width - visibleWidth(countText) - 1
+  if (available <= 0) return [{ text: countText, role: 'text' }]
   const tags = input.tags.filter((tag) => tag !== '').join(' ')
   const tagText = tags === '' ? '' : ` ${tags}`
-  const available = width - visibleWidth(countText) - 1
   // Tags are fixed until they would leave no title column; only then clip them.
   const tagOut = visibleWidth(tagText) > available - MIN_TITLE
     ? fit(tagText, Math.max(0, available - MIN_TITLE))
@@ -58,7 +60,7 @@ export function layoutWorkspaceBody(input: WorkspaceBodyInput, width: number): R
   const textBudget = available - visibleWidth(tagOut)
   const titleWidth = visibleWidth(input.title)
 
-  let titleOut = fit(input.title, Math.max(MIN_TITLE, textBudget))
+  let titleOut = fit(input.title, textBudget)
   let pathOut = ''
   if (input.path !== '') {
     const pathBudget = textBudget - titleWidth - visibleWidth(SEPARATOR)
@@ -82,7 +84,8 @@ export function layoutWorkspaceBody(input: WorkspaceBodyInput, width: number): R
 /** `★ title tags · time`, with the time pinned to the right edge. */
 export function layoutSessionBody(input: SessionBodyInput, width: number): RowSegment[] {
   if (width <= 0) return []
-  const star = input.pinned ? '★ ' : ''
+  // The star is decoration: drop it before it can push the title out.
+  const star = input.pinned && width >= 3 ? '★ ' : ''
   const tags = input.tags.filter((tag) => tag !== '').join(' ')
   const tagText = tags === '' ? '' : ` ${tags}`
   const starWidth = visibleWidth(star)
@@ -98,7 +101,7 @@ export function layoutSessionBody(input: SessionBodyInput, width: number): RowSe
   if (time === '') {
     const tagBudget = Math.max(0, width - starWidth - MIN_TITLE)
     const tagOut = tagText === '' ? '' : fit(tagText, tagBudget)
-    const titleBudget = Math.max(MIN_TITLE, width - starWidth - visibleWidth(tagOut))
+    const titleBudget = width - starWidth - visibleWidth(tagOut)
     const segments: RowSegment[] = [
       ...(star === '' ? [] : [{ text: star, role: 'text' as const }]),
       { text: fit(input.title, titleBudget), role: 'title' },
@@ -108,7 +111,7 @@ export function layoutSessionBody(input: SessionBodyInput, width: number): RowSe
   }
 
   const gapAndSeparator = visibleWidth(SEPARATOR) + visibleWidth(time)
-  const titleBudget = Math.max(MIN_TITLE, width - starWidth - tagWidth - gapAndSeparator)
+  const titleBudget = width - starWidth - tagWidth - gapAndSeparator
   const title = fit(input.title, titleBudget)
   const gap = Math.max(0, width - starWidth - visibleWidth(title) - tagWidth - gapAndSeparator)
   const segments: RowSegment[] = [
@@ -132,14 +135,19 @@ export function rowSegmentsText(segments: readonly RowSegment[]): string {
  * whole by the modal instead of nesting escapes around every ellipsis.
  */
 function fit(value: string, width: number): string {
-  if (value === '') return ''
-  return stripTerminalSequences(truncateToWidth(value, Math.max(1, Math.floor(width)), '…'))
+  const budget = Math.floor(width)
+  if (value === '' || budget <= 0) return ''
+  return stripTerminalSequences(truncateToWidth(value, budget, '…'))
 }
 
 function trimTrailing(segments: RowSegment[]): RowSegment[] {
   while (segments.length > 0) {
     const last = segments.at(-1)
     if (last === undefined) break
+    if (last.text === '') {
+      segments.pop()
+      continue
+    }
     const text = last.text.replace(/\s+$/u, '')
     if (text === last.text) break
     if (text === '') segments.pop()

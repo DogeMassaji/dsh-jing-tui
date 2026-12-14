@@ -153,3 +153,32 @@ test('zero width yields no segments', () => {
   assert.deepEqual(layoutWorkspaceBody({ count: 1, title: 'x', tags: [], path: '~/x' }, 0), [])
   assert.deepEqual(layoutSessionBody({ pinned: false, title: 'x', tags: [], time: '5m' }, 0), [])
 })
+
+test('every row layout fits every width from 0 through 80', () => {
+  const workspaces = [
+    { count: 3, title: 'project', tags: ['[current]'], path: '~/p' },
+    {
+      count: 123,
+      title: 'a-very-long-workspace-title',
+      tags: ['[current]', '(unregistered)'],
+      path: '~/workspace/another-long-directory',
+    },
+    { count: 0, title: '', tags: [], path: '' },
+    { count: 1, title: '修复登录页', tags: ['[current]'], path: '~/项目/修复' },
+  ]
+  const sessions = [
+    { pinned: true, title: 'Fix', tags: ['[current]'], time: '5m' },
+    { pinned: false, title: '修复登录页', tags: ['[archived]'], time: '59 minutes ago' },
+    { pinned: true, title: '', tags: [], time: '' },
+    { pinned: false, title: 'x', tags: ['[a-very-long-tag]'], time: '1m' },
+    { pinned: true, title: 'A long title that fights the tags and the clock', tags: ['[current]'], time: '2h' },
+  ]
+  for (let width = 0; width <= 80; width += 1) {
+    for (const input of workspaces) {
+      assertFits(layoutWorkspaceBody(input, width), width)
+    }
+    for (const input of sessions) {
+      assertFits(layoutSessionBody(input, width), width)
+    }
+  }
+})
