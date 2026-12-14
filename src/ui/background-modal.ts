@@ -175,6 +175,7 @@ export class BackgroundModal implements Component, Focusable {
     this.unsubscribeStatus = options.status?.subscribe(() => {
       if (this.closed) return
       if (this.tab === 'workspace' && this.board !== undefined) this.rebuildWorkspaceRows()
+      this.syncRefreshTimer()
       this.options.onChange?.()
     }) ?? (() => {})
     this.request(this.tab)
@@ -877,14 +878,15 @@ export class BackgroundModal implements Component, Focusable {
   }
 
   /**
-   * Keep a low-frequency read alive only while a non-workspace tab shows a
-   * working dot. Workspace rows already follow the live status subscription;
-   * jobs, Team tasks and subagent activity are snapshots, so without this the
-   * dot (and the App's 80 ms repaint timer) would run forever on stale data.
+   * Keep a low-frequency timer alive only while the active tab shows a working
+   * row. Workspace rows follow the live status subscription, but their relative
+   * time still needs a repaint each second, so that tab repaints without
+   * re-reading the board. Jobs, Team tasks and subagent activity are snapshots,
+   * so they re-read; without either, the dot (and the App's repaint loop) would
+   * stop on stale data.
    */
   private syncRefreshTimer(): void {
     const shouldRefresh = !this.closed
-      && this.tab !== 'workspace'
       && this.refreshIntervalMs > 0
       && this.hasRunning()
     if (!shouldRefresh) {
@@ -893,8 +895,12 @@ export class BackgroundModal implements Component, Focusable {
     }
     if (this.refreshTimer !== undefined) return
     const timer = setInterval(() => {
-      if (this.closed || this.tab === 'workspace' || !this.hasRunning()) {
+      if (this.closed || !this.hasRunning()) {
         this.stopRefreshTimer()
+        return
+      }
+      if (this.tab === 'workspace') {
+        this.options.onChange?.()
         return
       }
       if (!this.loadPending) this.request(this.tab, true)

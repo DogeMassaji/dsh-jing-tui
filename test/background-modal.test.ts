@@ -1399,3 +1399,28 @@ test('session rows prefer the live store, then the loaded value, then createdAt'
   assert.match(line('Fallback'), /59m ago/u)
   assert.match(line('Broken'), /just now/u, 'an unusable value falls back to createdAt without NaN')
 })
+
+test('a running workspace row repaints without reloading the board', async (t) => {
+  const status = new SessionStatusStore()
+  status.set('s1', 'running')
+  const h = harness({ status, refreshIntervalMs: 25, now: () => 3_000 })
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  await tick()
+  const renders = h.renders
+  const calls = [...h.calls]
+
+  t.mock.timers.tick(25)
+  await tick()
+  assert.ok(h.renders > renders, 'the relative time repaints')
+  assert.deepEqual(h.calls, calls, 'the workspace timer never re-reads the board')
+
+  status.set('s1', 'completed')
+  const settled = h.renders
+  t.mock.timers.tick(25)
+  await tick()
+  assert.equal(h.renders, settled, 'the timer stops once nothing is running')
+  t.mock.timers.tick(100)
+  await tick()
+  assert.equal(h.renders, settled)
+  h.modal.handleInput('\u001b')
+})
