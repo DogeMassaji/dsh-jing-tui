@@ -11,6 +11,8 @@ export type SessionRunState = 'running' | 'completed' | 'failed'
  */
 export interface SessionStatusSource {
   get(sessionId: string): SessionRunState | undefined
+  /** Newest observed event time for one session; absent on sources that only track dots. */
+  lastActivityAt?(sessionId: string): number | undefined
   /** Observe every status transition; returns an unsubscribe function. */
   subscribe(listener: (sessionId: string) => void): () => void
 }

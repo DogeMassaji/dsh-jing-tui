@@ -36,6 +36,8 @@ export interface WorkspaceSessionRow {
   id: string
   title?: string
   createdAt: number
+  /** Last observed or persisted activity; absent until a resolver fills it. */
+  lastActivityAt?: number
   current: boolean
   archived: boolean
   pinned: boolean

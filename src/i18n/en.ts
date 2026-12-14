@@ -270,11 +270,11 @@ export const en = {
   'modal.bg.workspace.synthetic': '(unregistered)',
   'modal.bg.session.current': '[current]',
   'modal.bg.session.archived': '[archived]',
-  'modal.bg.tree.workspace': 'workspace',
-  'modal.bg.tree.session': 'session',
-  'modal.bg.workspace.hint': '↑/↓ move · → expand · ← collapse · Enter open · Tab switch · Esc close\n'
-    + 'Ctrl+N new session · Ctrl+R rename · Ctrl+D archive · Ctrl+P pin\n'
-    + 'Alt+N add workspace · Alt+D remove workspace · Alt+A show archived',
+  'modal.bg.workspace.hint.nav': '↑/↓ move · → expand · ← collapse · Enter open · Tab switch · Esc close',
+  'modal.bg.workspace.hint.workspace': 'Ctrl+N new session · Ctrl+R rename · Alt+N add workspace · Alt+D remove workspace · Alt+A show archived',
+  'modal.bg.workspace.hint.workspaceSynthetic': 'Ctrl+N new session · Ctrl+R rename · Alt+N add workspace · Alt+A show archived',
+  'modal.bg.workspace.hint.session': 'Enter open · Ctrl+R rename · Ctrl+D archive · Ctrl+P pin · Ctrl+N new session',
+  'modal.bg.workspace.hint.sessionArchived': 'Enter open · Ctrl+R rename · Ctrl+D unarchive · Ctrl+P pin · Ctrl+N new session',
   'modal.bg.workspace.degradedHint': 'Read-only · the workspace service is unavailable · Esc close',
   'modal.bg.workspace.unavailable': 'Session history is unavailable.',
   'modal.bg.workspace.untitled': '(untitled)',

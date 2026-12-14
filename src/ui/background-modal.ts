@@ -31,6 +31,7 @@ import { modalRows, MODAL_CHROME_ROWS } from './modal.js'
 import { sanitizeLine } from './sanitize.js'
 import { statusDot, type StatusDotState } from './status-dot.js'
 import type { Theme } from './theme.js'
+import { layoutSessionBody, layoutWorkspaceBody } from './workspace-row.js'
 import {
   buildWorkspaceTree,
   workspaceTreeNodeId,
@@ -474,37 +475,39 @@ export class BackgroundModal implements Component, Focusable {
   ): string {
     const theme = this.options.theme
     const i18n = this.options.i18n
-    const indent = '  '.repeat(row.depth)
-    const cursor = selected ? '❯ ' : '  '
-    const marker = row.kind === 'workspace' && row.foldable
-      ? (row.expanded ? '▾ ' : '▸ ')
-      : '  '
-    const prefix = sanitizeLine(`${indent}${cursor}${marker}`)
-    const label = sanitizeLine(row.kind === 'workspace'
-      ? i18n.t('modal.bg.tree.workspace')
-      : i18n.t('modal.bg.tree.session'))
-    const text = row.kind === 'workspace'
-      ? this.workspaceText(row.workspace)
-      : this.sessionText(row.session, now)
+    // Both prefixes are four columns: the workspace spends them on marker, the
+    // session on its depth indent. The dot therefore starts on the same column,
+    // and so does the body after the dot and its one-column gap.
+    const prefix = row.kind === 'workspace'
+      ? `${selected ? '❯ ' : '  '}${row.foldable ? (row.expanded ? '▾ ' : '▸ ') : '  '}`
+      : `${'  '.repeat(row.depth)}${selected ? '❯ ' : '  '}`
     const state = row.kind === 'workspace'
       ? this.workspaceStatus(row.workspace)
       : this.options.status?.get(row.session.id)
     const dot = statusDot(state, theme)
-    if (selected) {
-      return truncateToWidth(
-        `${theme.selected(prefix)}${dot} ${theme.selected(label)}  ${theme.selected(text)}`,
-        inner,
-        '…',
-      )
-    }
-    if (row.kind === 'session' && row.session.archived) {
-      return truncateToWidth(
-        `${theme.muted(prefix)}${dot} ${theme.muted(label)}  ${theme.muted(text)}`,
-        inner,
-        '…',
-      )
-    }
-    return truncateToWidth(`${theme.muted(prefix)}${dot} ${theme.muted(label)}  ${text}`, inner, '…')
+    const bodyWidth = Math.max(1, inner - visibleWidth(prefix) - 2)
+    const segments = row.kind === 'workspace'
+      ? layoutWorkspaceBody({
+          count: row.workspace.sessionCount,
+          title: sanitizeLine(row.workspace.title),
+          tags: this.workspaceTags(row.workspace),
+          path: sanitizeLine(workspaceLabel(row.workspace.path, this.options.home ?? process.env.HOME)),
+        }, bodyWidth)
+      : layoutSessionBody({
+          pinned: row.session.pinned,
+          title: sanitizeLine(row.session.title ?? i18n.t('modal.bg.workspace.untitled')),
+          tags: this.sessionTags(row.session),
+          time: this.sessionTime(row.session, now),
+        }, bodyWidth)
+    const painted = segments
+      .map((segment) => {
+        if (segment.role === 'muted') return theme.muted(segment.text)
+        if (segment.role === 'title') return selected ? theme.selected(segment.text) : theme.text(segment.text)
+        return segment.text
+      })
+      .join('')
+    const line = `${selected ? theme.selected(prefix) : theme.muted(prefix)}${dot} ${painted}`
+    return truncateToWidth(line, inner, '…')
   }
 
   /** Worst live child status; undefined when no child was observed this run. */
@@ -515,46 +518,65 @@ export class BackgroundModal implements Component, Focusable {
     return aggregateStatus(children.map((session) => status.get(session.id)))
   }
 
-  private workspaceText(row: WorkspaceRow): string {
+  private workspaceTags(row: WorkspaceRow): string[] {
     const i18n = this.options.i18n
-    const tags = [
+    return [
       row.current ? i18n.t('modal.bg.workspace.current') : '',
       row.synthetic ? i18n.t('modal.bg.workspace.synthetic') : '',
     ].filter((tag) => tag !== '')
-    const prefix = tags.length === 0 ? '' : `${tags.join(' ')}  `
-    const path = workspaceLabel(row.path, this.options.home ?? process.env.HOME)
-    return sanitizeLine(`${prefix}${row.title}  ·  ${row.sessionCount}  ·  ${path}`)
   }
 
-  private sessionText(row: WorkspaceSessionRow, now: number): string {
+  private sessionTags(row: WorkspaceSessionRow): string[] {
     const i18n = this.options.i18n
-    const star = row.pinned ? '★ ' : '  '
-    const title = row.title ?? i18n.t('modal.bg.workspace.untitled')
-    const time = formatRelativeTime(row.createdAt, now, i18n)
-    const tags = [
+    return [
       row.current ? i18n.t('modal.bg.session.current') : '',
       row.archived ? i18n.t('modal.bg.session.archived') : '',
     ].filter((tag) => tag !== '')
-    const prefix = tags.length === 0 ? '' : `${tags.join(' ')}  `
-    return sanitizeLine(`${prefix}${star}${title}  ·  ${time}`)
   }
 
-  private workspaceHintLines(inner: number, visible = this.hintsVisible): string[] {
-    if (!visible) return []
-    const key = this.board?.managed === false
-      ? 'modal.bg.workspace.degradedHint'
-      : 'modal.bg.workspace.hint'
-    // The hint is laid out as short logical lines so the workspace lifecycle
-    // keys stay visible instead of being pushed off the end by row actions.
-    const hints = this.options.i18n
-      .t(key)
-      .split('\n')
-      .flatMap((line) => wrap(line, inner))
+  /**
+   * Activity clock for one session. The row carries a load-time value; the
+   * live store overrides it once this process has observed a newer event.
+   */
+  private sessionTime(row: WorkspaceSessionRow, now: number): string {
+    const candidate = this.options.status?.lastActivityAt?.(row.id)
+      ?? row.lastActivityAt
+      ?? row.createdAt
+    if (!Number.isFinite(candidate)) {
+      return Number.isFinite(row.createdAt)
+        ? formatRelativeTime(row.createdAt, now, this.options.i18n)
+        : ''
+    }
+    return formatRelativeTime(candidate, now, this.options.i18n)
+  }
+
+  private workspaceHintLines(inner: number): string[] {
+    if (!this.hintsVisible) return []
+    const i18n = this.options.i18n
+    const nav = fit(i18n.t('modal.bg.workspace.hint.nav'), inner)
+    const action = fit(this.workspaceActionHint(), inner)
+    const lines = [nav, action]
     const maxRows = this.rowBudget()
-    if (!Number.isFinite(maxRows)) return hints.slice(0, 3)
+    if (!Number.isFinite(maxRows)) return lines
     // Reserve one list row and one pager row after the hint block's blank.
     const allowed = Math.max(0, maxRows - MODAL_FIXED_ROWS - 3)
-    return capLines(hints, Math.min(3, allowed), inner)
+    return lines.slice(0, Math.min(2, allowed))
+  }
+
+  /** Second hint line: the row under the cursor, or the tab default when empty. */
+  private workspaceActionHint(): string {
+    const i18n = this.options.i18n
+    if (this.board?.managed === false) return i18n.t('modal.bg.workspace.degradedHint')
+    const row = this.workspaceRows[this.workspaceCursorIndex()]
+    if (row === undefined) return i18n.t('modal.bg.workspace.hint.workspace')
+    if (row.kind === 'session') {
+      return i18n.t(row.session.archived
+        ? 'modal.bg.workspace.hint.sessionArchived'
+        : 'modal.bg.workspace.hint.session')
+    }
+    return i18n.t(row.workspace.synthetic
+      ? 'modal.bg.workspace.hint.workspaceSynthetic'
+      : 'modal.bg.workspace.hint.workspace')
   }
 
   private workspaceEmptyText(): string {
@@ -894,10 +916,10 @@ export class BackgroundModal implements Component, Focusable {
    */
   private hintBlockReserve(inner: number): number {
     if (this.hintsVisible) return 0
-    const hints = this.tab === 'workspace'
-      ? this.workspaceHintLines(inner, true)
-      : this.hintLines(inner, true)
-    return hintBlockRows(hints)
+    // The workspace hint block is always two lines plus its separator, even
+    // when a short modal would only show one of them while visible.
+    if (this.tab === 'workspace') return 3
+    return hintBlockRows(this.hintLines(inner, true))
   }
 
   private formatRows(data: BackgroundData, now: number): Row[] {
