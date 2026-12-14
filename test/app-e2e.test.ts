@@ -2438,7 +2438,16 @@ test('a cold start hides subagent history from the dock but keeps it in /bg', as
   const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
   const registry = new Registry()
   const query = {
-    observeSession: async (id: string) => liveObservation(id),
+    observeSession: async (id: string) => {
+      const observation = liveObservation(id) as Record<string, unknown>
+      if (id !== 'child-ok' && id !== 'child-bad') return observation
+      return {
+        ...observation,
+        projections: {
+          values: { subagentTiming: { lastTurnCompleted: id === 'child-ok' } },
+        },
+      }
+    },
     readSession: async () => {
       throw new Error('unused')
     },
@@ -2451,17 +2460,19 @@ test('a cold start hides subagent history from the dock but keeps it in /bg', as
     jobs: { list: () => [] },
     subagents: {
       listDescendants: async () => [
-        { kind: 'child', id: 'child-1', mode: 'one-shot', label: 'helper', activity: 'inactive' },
+        { kind: 'child', id: 'child-ok', mode: 'one-shot', label: 'helper-ok', activity: 'inactive' },
+        { kind: 'child', id: 'child-bad', mode: 'one-shot', label: 'helper-bad', activity: 'inactive' },
       ],
     },
     cwd: '/tmp/project',
   })
+  const theme = createTheme('256color')
   const app = new App({
     tui,
     terminal,
     runtime,
     i18n: new I18n(en),
-    theme: createTheme('256color'),
+    theme,
     onExit: () => {},
   })
   const settle = async (): Promise<void> => {
@@ -2477,8 +2488,12 @@ test('a cold start hides subagent history from the dock but keeps it in /bg', as
   terminal.input('\r')
   await settle()
   tui.renderNow(true)
-  assert.match(screen(), /helper/u, 'the durable history stays in /bg')
-  assert.match(screen(), /inactive/u)
+  assert.match(screen(), /helper-ok/u, 'the durable history stays in /bg')
+  assert.match(screen(), /helper-bad/u)
+  const okLine = tui.getScreenLines().find((line) => stripTerminalSequences(line).includes('helper-ok'))
+  const badLine = tui.getScreenLines().find((line) => stripTerminalSequences(line).includes('helper-bad'))
+  assert.ok(okLine?.includes(theme.success('●')), 'a completed child keeps its green outcome')
+  assert.ok(badLine?.includes(theme.error('●')), 'a failed child keeps its red outcome')
 
   terminal.input('\u001b')
   await settle()

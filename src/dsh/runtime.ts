@@ -492,14 +492,25 @@ export class DshRuntime {
   /**
    * A running child keeps its parent resident so the child's completion notice
    * has somewhere to land. The durable catalog covers descendants whose
-   * intermediate creators already left. If the catalog cannot be read, keep
-   * the parent: disposing it could lose work we cannot see.
+   * intermediate creators already left. An unreadable branch is treated as
+   * possibly running, and a failed catalog read keeps the parent: disposing it
+   * could lose work we cannot see.
    */
   private async hasLiveSubagent(sessionId: string): Promise<boolean> {
     const subagents = this.services.subagents
     if (subagents === undefined) return false
     try {
       const rows = await subagents.listDescendants(sessionId)
+      const diagnostic = rows.find((row) => row.kind === 'diagnostic')
+      if (diagnostic !== undefined) {
+        // DSH reports a diagnostic for one unreadable branch while the rest of
+        // the catalog is still readable. A running grandchild may live below
+        // it, so park instead of guessing that the branch is idle.
+        console.warn(
+          `[dsh-jing-tui] unreadable subagent branch ${diagnostic.id} for session ${sessionId}; keeping the session parked`,
+        )
+        return true
+      }
       const status = this.services.sessionStatus
       return rows.some((row) => row.kind === 'child' && subagentIsLive(row, status))
     } catch (error) {
@@ -512,13 +523,26 @@ export class DshRuntime {
 
   /**
    * Stop every subagent activation under an owned root before its handle is
-   * disposed. Throws so `commit` can restore the previous binding; exit paths
-   * wrap it in their own best-effort logging.
+   * disposed. Throws so the caller can decide whether cleanup failure is fatal.
    */
   private async drainSubagents(agent: Agent): Promise<void> {
     const subagents = this.services.subagents
     if (subagents?.drainDescendants === undefined) return
     await subagents.drainDescendants([agent])
+  }
+
+  /**
+   * Exit paths must keep going even when cleanup fails: record the failure and
+   * let the handle disposal proceed.
+   */
+  private async drainSubagentsBestEffort(agent: Agent): Promise<void> {
+    try {
+      await this.drainSubagents(agent)
+    } catch (error) {
+      console.warn(
+        `[dsh-jing-tui] could not drain subagents for session ${String(agent.id)}: ${errorMessage(error)}`,
+      )
+    }
   }
 
   /**
@@ -544,16 +568,21 @@ export class DshRuntime {
       this.parked.set(String(previous.agent.id), previous)
       return
     }
+    // A drain failure must not leave the previous session current with its
+    // subagent admission already closed. Record it and let the switch finish;
+    // the handle disposal below is what clears the admission cutoff.
+    await this.drainSubagentsBestEffort(previous.agent)
     try {
-      // Descendants outlive a plain handle disposal; stop the tree first so a
-      // switch does not leave orphan activations behind. A failure here keeps
-      // the previous binding, matching the existing dispose-failure semantics.
-      await this.drainSubagents(previous.agent)
       await previous.dispose()
     } catch (error) {
       // Keep the old session live when the new handle cannot be committed.
+      // The drain attempt may already have closed its subagent admission;
+      // record that so a later DRAINING failure is diagnosable.
       this.handle = previous
       this.owned = previousOwned
+      console.warn(
+        `[dsh-jing-tui] could not dispose session ${String(previous.agent.id)}; its subagent admission may be closed`,
+      )
       throw error
     }
     await this.reclaimUnused(String(previous.agent.id))
@@ -622,13 +651,7 @@ export class DshRuntime {
     try {
       // The parent handle is going away either way; a failed drain is worth a
       // diagnostic but must not keep the exit path alive.
-      try {
-        await this.drainSubagents(handle.agent)
-      } catch (error) {
-        console.warn(
-          `[dsh-jing-tui] could not drain subagents for session ${String(handle.agent.id)}: ${errorMessage(error)}`,
-        )
-      }
+      await this.drainSubagentsBestEffort(handle.agent)
       await handle.dispose()
     } finally {
       // Even a failed teardown gets a reclaim attempt: the lock probe decides
@@ -654,13 +677,7 @@ export class DshRuntime {
     const handles = [...this.parked.values()]
     this.parked.clear()
     for (const handle of handles) {
-      try {
-        await this.drainSubagents(handle.agent)
-      } catch (error) {
-        console.warn(
-          `[dsh-jing-tui] could not drain subagents for session ${String(handle.agent.id)}: ${errorMessage(error)}`,
-        )
-      }
+      await this.drainSubagentsBestEffort(handle.agent)
       try {
         await handle.dispose()
       } catch (error) {

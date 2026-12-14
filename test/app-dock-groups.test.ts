@@ -31,6 +31,7 @@ class SwitchRegistry implements AgentRegistryLike {
   agent: FakeAgent | undefined
   readonly disposed: string[] = []
   readonly resumed: string[] = []
+  failDisposeFor: string | undefined
 
   async create(options?: { sessionId?: unknown }): Promise<AgentHandle> {
     const id = options?.sessionId === undefined ? 'session-test' : String(options.sessionId)
@@ -39,6 +40,7 @@ class SwitchRegistry implements AgentRegistryLike {
     return {
       agent: agent.asAgent(),
       dispose: async () => {
+        if (this.failDisposeFor === id) throw new Error('dispose failed')
         this.disposed.push(id)
       },
     }
@@ -463,6 +465,11 @@ test('a running subagent parks its parent and is not drained', async () => {
 test('a settled subagent is drained before the idle parent is disposed', async () => {
   const subagents = fakeSubagents([{ kind: 'child', id: 'child', activity: 'inactive' }])
   const { app, tui, terminal, registry } = makeApp({ subagents })
+  let disposedAtDrain: number | undefined
+  subagents.drainDescendants = async (parents) => {
+    subagents.drained.push(parents.map((parent) => String(parent.id)))
+    disposedAtDrain = registry.disposed.length
+  }
   await app.start()
   await startLive(terminal, registry)
   const first = registry.agent?.id
@@ -470,31 +477,60 @@ test('a settled subagent is drained before the idle parent is disposed', async (
 
   await switchSession(app)
   assert.equal(registry.disposed.includes(first), true, 'the idle parent is disposed')
+  assert.equal(disposedAtDrain, 0, 'the child tree stops before the parent handle')
   assert.deepEqual(subagents.drained, [[first]], 'the child tree stops first')
   await app.dispose()
 })
 
-test('a failed subagent drain aborts the switch and keeps the old session', async () => {
+test('a failed subagent drain does not block the switch', async () => {
   const subagents = fakeSubagents([{ kind: 'child', id: 'child', activity: 'inactive' }])
   subagents.drainDescendants = async (parents) => {
     subagents.drained.push(parents.map((parent) => String(parent.id)))
     throw new Error('drain failed')
   }
-  const { app, terminal, registry, runtime } = makeApp({ subagents })
+  const { app, terminal, registry } = makeApp({ subagents })
   await app.start()
   await startLive(terminal, registry)
   const first = registry.agent?.id
   assert.ok(first !== undefined)
 
   await switchSession(app)
+  const second = registry.agent?.id
+  assert.ok(second !== undefined && second !== first)
+  assert.equal(
+    (app as unknown as { adapter?: { sessionId: string } }).adapter?.sessionId,
+    second,
+    'the new session is current',
+  )
+  assert.equal(registry.disposed.includes(first), true, 'the old session is still released')
+  assert.deepEqual(subagents.drained, [[first]])
+  await app.dispose()
+})
+
+test('a failed dispose after draining rolls back the prepared session', async () => {
+  const subagents = fakeSubagents([{ kind: 'child', id: 'child', activity: 'inactive' }])
+  const { app, tui, terminal, registry } = makeApp({ subagents })
+  await app.start()
+  await startLive(terminal, registry)
+  const first = registry.agent?.id
+  assert.ok(first !== undefined)
+  registry.failDisposeFor = first
+
+  await switchSession(app)
+  const prepared = registry.agent?.id
+  assert.ok(prepared !== undefined && prepared !== first)
   assert.equal(
     (app as unknown as { adapter?: { sessionId: string } }).adapter?.sessionId,
     first,
     'the old session stays current',
   )
-  assert.equal((runtime as unknown as { handle?: { agent: { id: string } } }).handle?.agent.id, first)
-  assert.equal(registry.disposed.includes(first), false, 'a failed drain does not dispose the parent')
+  assert.equal(registry.disposed.includes(prepared), true, 'the prepared session is rolled back')
+  assert.equal(registry.disposed.includes(first), false, 'the failed handle is not recorded')
   assert.deepEqual(subagents.drained, [[first]])
+  tui.renderNow(true)
+  assert.match(screen(tui), /Could not resume session: dispose failed/u)
+
+  registry.failDisposeFor = undefined
   await app.dispose()
 })
 
@@ -528,8 +564,8 @@ test('a slow subagent read from the previous session cannot overwrite the new on
   let calls = 0
   const subagents: SubagentsLike = {
     listDescendants: async (_sessionId, signal) => {
-      // The park probe is synchronous best-effort and carries no signal; keep
-      // the sequenced catalog reads for the dock's own refresh.
+      // The park probe carries no signal; keep the sequenced catalog reads for
+      // the dock's own refresh.
       if (signal === undefined) return []
       calls += 1
       if (calls === 1) {

@@ -339,7 +339,8 @@ test('a missing or broken job roster falls back to the other park conditions', a
   assert.equal(await broken.shouldPark(fakeAgent('queued', { inbox: { nextStep: [{}] } })), true)
 })
 
-test('shouldPark keeps a session whose subagent descendant is still live', async () => {
+test('shouldPark keeps a session whose subagent descendant is still live', async (t) => {
+  const warn = t.mock.method(console, 'warn')
   const agents = new FakeRegistry()
   const status = new SessionStatusStore()
   let rows: readonly SubagentDescendantLike[] = []
@@ -364,7 +365,9 @@ test('shouldPark keeps a session whose subagent descendant is still live', async
   assert.equal(await runtime.shouldPark(idle), false, 'an inactive unknown child does not park')
 
   rows = [{ kind: 'diagnostic', id: 'broken', reason: 'unreadable' }]
-  assert.equal(await runtime.shouldPark(idle), false, 'a diagnostic row is not a child')
+  assert.equal(await runtime.shouldPark(idle), true, 'an unreadable branch conservatively parks')
+  assert.equal(warn.mock.callCount(), 1)
+  assert.match(String(warn.mock.calls[0]?.arguments[0]), /unreadable subagent branch/u)
 })
 
 test('a broken subagent catalog conservatively parks and logs', async (t) => {
@@ -418,18 +421,19 @@ test('parking leaves the subagent tree running', async () => {
   assert.equal((runtime as unknown as { parked: Map<string, unknown> }).parked.has('a'), true)
 })
 
-test('a failed subagent drain keeps the previous session bound', async () => {
+test('a failed subagent drain does not block the switch', async (t) => {
+  const warn = t.mock.method(console, 'warn')
   const agents = new FakeRegistry()
   const subagents = fakeSubagents([], () => {
     throw new Error('drain failed')
   })
   const runtime = new DshRuntime({ agents, subagents })
   await runtime.open('a')
-  const prepared = await runtime.prepare('b')
+  await runtime.commit(await runtime.prepare('b'))
 
-  await assert.rejects(runtime.commit(prepared), /drain failed/u)
-  assert.equal(runtime.agent?.id, 'a', 'the previous session stays current')
-  assert.equal(agents.disposed, 0, 'the previous handle is not disposed')
+  assert.equal(runtime.agent?.id, 'b', 'the new session is current')
+  assert.equal(agents.disposed, 1, 'the old handle is still disposed')
+  assert.match(String(warn.mock.calls[0]?.arguments[0]), /drain failed/u)
 })
 
 test('releaseCurrent logs a drain failure and still disposes', async (t) => {
@@ -445,6 +449,25 @@ test('releaseCurrent logs a drain failure and still disposes', async (t) => {
   assert.equal(agents.disposed, 1)
   assert.equal(warn.mock.callCount(), 1)
   assert.match(String(warn.mock.calls[0]?.arguments[0]), /drain failed/u)
+})
+
+test('dispose logs a parked drain failure and still releases the handle', async (t) => {
+  const warn = t.mock.method(console, 'warn')
+  const agents = new FakeRegistry()
+  const subagents = fakeSubagents([], () => {
+    throw new Error('drain failed')
+  })
+  const runtime = new DshRuntime({ agents, subagents })
+  await runtime.open('a')
+  await runtime.commit(await runtime.prepare('b'), { park: true })
+
+  await runtime.dispose()
+  assert.equal(agents.disposed, 2, 'both the current and parked handles are released')
+  assert.ok(warn.mock.callCount() >= 2, 'each failed drain is reported')
+  assert.match(
+    warn.mock.calls.map((call) => String(call.arguments[0])).join('\n'),
+    /drain failed/u,
+  )
 })
 
 test('dispose drains every parked session before releasing it', async () => {
