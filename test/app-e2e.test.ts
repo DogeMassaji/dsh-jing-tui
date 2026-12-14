@@ -34,6 +34,7 @@ import { FakeAgent } from './fake-dsh.js'
 import { FakeTerminal } from './fake-terminal.js'
 import {
   assistantMessage,
+  event,
   resetFixtureSeq,
   compactionEnd,
   compactionStart,
@@ -2326,6 +2327,186 @@ test('/jobs shows a job read error while the other tabs stay usable', async () =
   await settle()
   tui.renderNow(true)
   assert.match(screen(), /No Team tasks in this session\./u)
+
+  terminal.input('\u001b')
+  await settle()
+  await app.quit(0)
+})
+
+test('restart replays job history, marks an unsettled run interrupted and hides fork parents', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  terminal.columns = 120
+  terminal.rows = 40
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const registry = new Registry()
+  const events = [
+    event(
+      'job/registered',
+      { jobId: 'bash-exit', owner: 's1', kind: 'bash', label: 'exit run', startedAt: 1_000 },
+      { seq: 1 },
+    ),
+    event(
+      'job/settled',
+      {
+        jobId: 'bash-exit',
+        owner: 's1',
+        kind: 'bash',
+        label: 'exit run',
+        startedAt: 1_000,
+        finishedAt: 2_000,
+        status: 'killed',
+        cause: 'teardown',
+        producerReported: true,
+        detail: 'cancelled by the user',
+      },
+      { seq: 2 },
+    ),
+    event(
+      'job/registered',
+      { jobId: 'bash-crash', owner: 's1', kind: 'bash', label: 'crashed', startedAt: 3_000 },
+      { seq: 3 },
+    ),
+    event(
+      'job/registered',
+      { jobId: 'parent-job', owner: 'parent', kind: 'bash', label: 'parent work', startedAt: 4_000 },
+      { seq: 4 },
+    ),
+    event(
+      'job/settled',
+      {
+        jobId: 'parent-job',
+        owner: 'parent',
+        kind: 'bash',
+        label: 'parent work',
+        startedAt: 4_000,
+        finishedAt: 5_000,
+        status: 'completed',
+        cause: 'producer',
+        producerReported: true,
+      },
+      { seq: 5 },
+    ),
+  ]
+  const query = {
+    observeSession: async (id: string) => liveObservation(id, events),
+    readSession: async () => {
+      throw new Error('unused')
+    },
+    listSessions: async () => [],
+    readTitleSnapshots: async () => [],
+  } as unknown as SessionQueryEngine
+  const runtime = new DshRuntime({
+    agents: registry,
+    sessionQuery: query,
+    jobs: { list: () => [] },
+    cwd: '/tmp/project',
+  })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+  })
+  const settle = async (): Promise<void> => {
+    for (let step = 0; step < 4; step += 1) await tick()
+  }
+  const screen = (): string => stripTerminalSequences(tui.getScreenLines().join('\n'))
+
+  await app.start('s1')
+  terminal.input('/jobs')
+  terminal.input('\r')
+  await settle()
+  tui.renderNow(true)
+  const rendered = screen()
+  assert.match(rendered, /bash-exit\s+·\s+cancelled\s+·\s+exit run/u, 'exit teardown is durable')
+  assert.match(rendered, /bash-crash\s+·\s+interrupted\s+·\s+crashed/u, 'an unsettled row is interrupted')
+  assert.doesNotMatch(rendered, /parent-job/u, 'fork-inherited parent jobs stay hidden')
+  assert.doesNotMatch(rendered, /jobs\(●/u, 'history never lights the dock count')
+
+  terminal.input('\u001b')
+  await settle()
+  await app.quit(0)
+})
+
+test('a thousand durable job rows open in /jobs and scroll to the end', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  terminal.columns = 120
+  terminal.rows = 40
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const registry = new Registry()
+  const events: Array<ReturnType<typeof event>> = []
+  let seq = 1
+  for (let index = 0; index < 1_000; index += 1) {
+    const startedAt = 1_700_000_000_000 + index * 1_000
+    const id = `bash-${String(index).padStart(4, '0')}`
+    events.push(event(
+      'job/registered',
+      { jobId: id, owner: 's1', kind: 'bash', label: `task ${index}`, startedAt },
+      { seq: seq++ },
+    ))
+    events.push(event(
+      'job/settled',
+      {
+        jobId: id,
+        owner: 's1',
+        kind: 'bash',
+        label: `task ${index}`,
+        startedAt,
+        finishedAt: startedAt + 500,
+        status: 'completed',
+        cause: 'producer',
+        producerReported: true,
+      },
+      { seq: seq++ },
+    ))
+  }
+  const query = {
+    observeSession: async (id: string) => liveObservation(id, events),
+    readSession: async () => {
+      throw new Error('unused')
+    },
+    listSessions: async () => [],
+    readTitleSnapshots: async () => [],
+  } as unknown as SessionQueryEngine
+  const runtime = new DshRuntime({
+    agents: registry,
+    sessionQuery: query,
+    jobs: { list: () => [] },
+    cwd: '/tmp/project',
+  })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+  })
+  const settle = async (): Promise<void> => {
+    for (let step = 0; step < 4; step += 1) await tick()
+  }
+  const screen = (): string => stripTerminalSequences(tui.getScreenLines().join('\n'))
+
+  await app.start('s1')
+  terminal.input('/jobs')
+  terminal.input('\r')
+  await settle()
+  tui.renderNow(true)
+  assert.match(screen(), /\(1\/1000\)/u, 'the newest settled job leads')
+  assert.match(screen(), /bash-0999/u)
+  // pi-tui's fullscreen viewport consumes PgDn before the focused dock modal
+  // (a pre-existing global key-routing gap), so this walks with the arrow key
+  // that the dock does receive; the modal-level PgDn path is covered by
+  // test/background-modal.test.ts.
+  for (let row = 0; row < 1_100; row += 1) terminal.input('\u001b[B')
+  await settle()
+  tui.renderNow(true)
+  assert.match(screen(), /\(1000\/1000\)/u)
+  assert.match(screen(), /bash-0000/u, 'the oldest row is reachable')
 
   terminal.input('\u001b')
   await settle()

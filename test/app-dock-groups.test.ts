@@ -29,16 +29,25 @@ async function settle(): Promise<void> {
 
 class SwitchRegistry implements AgentRegistryLike {
   agent: FakeAgent | undefined
+  readonly disposed: string[] = []
+  readonly resumed: string[] = []
 
   async create(options?: { sessionId?: unknown }): Promise<AgentHandle> {
     const id = options?.sessionId === undefined ? 'session-test' : String(options.sessionId)
     const agent = new FakeAgent(id)
     this.agent = agent
-    return { agent: agent.asAgent(), dispose: async () => {} }
+    return {
+      agent: agent.asAgent(),
+      dispose: async () => {
+        this.disposed.push(id)
+      },
+    }
   }
 
   async resume(options?: { resumeSessionId?: unknown }): Promise<AgentHandle> {
-    return this.create(options?.resumeSessionId === undefined ? undefined : { sessionId: options.resumeSessionId })
+    const id = options?.resumeSessionId === undefined ? undefined : String(options.resumeSessionId)
+    if (id !== undefined) this.resumed.push(id)
+    return this.create(id === undefined ? undefined : { sessionId: id })
   }
 
   get(id?: unknown): Agent | undefined {
@@ -150,6 +159,7 @@ function makeApp(options: {
   terminal: FakeTerminal
   registry: SwitchRegistry
   status: SessionStatusStore
+  runtime: DshRuntime
 } {
   const terminal = new FakeTerminal()
   terminal.columns = options.columns ?? 120
@@ -174,7 +184,7 @@ function makeApp(options: {
     onExit: () => {},
     startupHintMs: 0,
   })
-  return { app, tui, terminal, registry, status }
+  return { app, tui, terminal, registry, status, runtime }
 }
 
 test('dock groups follow live status, subagent and job transitions', async () => {
@@ -226,7 +236,7 @@ test('dock groups follow live status, subagent and job transitions', async () =>
 
 test('job lifecycle events drive the dock count without a turn transition', async () => {
   const jobs = fakeJobs()
-  const { app, tui, terminal, registry } = makeApp({ jobs })
+  const { app, tui, terminal, registry, runtime } = makeApp({ jobs })
   await app.start()
   await startLive(terminal, registry)
   const sessionId = registry.agent?.id
@@ -370,6 +380,48 @@ test('/jobs opens with the adapter durable history and filters a fork parent own
   assert.doesNotMatch(rendered, /jobs\(/, 'a completed history row does not light the dock')
   terminal.input('\u001b')
   await settle()
+  await app.dispose()
+})
+
+test('a running job parks its session and a settled one lets the switch dispose it', async () => {
+  const jobs = fakeJobs()
+  const { app, tui, terminal, registry, runtime } = makeApp({ jobs })
+  const switchTo = (id?: string): Promise<void> =>
+    (app as unknown as { switchSession(id?: string): Promise<void> }).switchSession(id)
+  await app.start()
+  await startLive(terminal, registry)
+  const first = registry.agent?.id
+  assert.ok(first !== undefined)
+  jobs.items = [{ id: 'j1', label: 'long run', status: 'running', owner: first }]
+  jobs.emit(first, 'registered')
+  await settle()
+  tui.renderNow(true)
+  assert.match(screen(tui), /jobs\(●:1\)/)
+
+  await switchTo()
+  const second = registry.agent?.id
+  assert.equal((runtime as unknown as { parked: Map<string, unknown> }).parked.has(first), true, 'the old handle is parked')
+  assert.equal((app as unknown as { adapter?: { sessionId: string } }).adapter?.sessionId, second, 'the new session is current')
+  assert.ok(second !== undefined && second !== first)
+  assert.equal(registry.disposed.includes(first), false, 'a live job keeps the old session alive')
+
+  await switchTo(first)
+  assert.equal((runtime as unknown as { handle?: { agent: { id: string } } }).handle?.agent.id, first, 'runtime bound the parked session')
+  await settle()
+  assert.equal((app as unknown as { adapter?: { sessionId: string } }).adapter?.sessionId, first, 'the returned session is current')
+  tui.renderNow(true)
+  assert.equal(registry.resumed.includes(first), false, 'returning does not resume a parked session')
+  assert.match(screen(tui), /jobs\(●:1\)/, 'the running job is still counted')
+
+  jobs.items = [{ id: 'j1', label: 'long run', status: 'completed', owner: first }]
+  jobs.emit(first, 'settled')
+  await settle()
+  tui.renderNow(true)
+  assert.doesNotMatch(screen(tui), /jobs\(/)
+
+  await switchTo()
+  await settle()
+  assert.equal(registry.disposed.includes(first), true, 'a settled session is disposed on switch')
   await app.dispose()
 })
 
