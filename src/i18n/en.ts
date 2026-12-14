@@ -95,7 +95,7 @@ export const en = {
   'modal.resume.loading': 'Loading sessions…',
   'modal.resume.empty': 'No recently visited sessions.',
   'modal.resume.current': '[current]',
-  'modal.resume.untitled': 'Untitled session',
+  'modal.resume.untitled': '(untitled)',
   'modal.resume.failed': 'Could not load sessions: {reason}',
 
   'command.new.description': 'Start a new session',

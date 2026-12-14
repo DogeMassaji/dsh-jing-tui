@@ -11,25 +11,40 @@ import { createTheme } from '../src/ui/theme.js'
 const i18n = new I18n(en)
 const theme = createTheme('256color')
 const plain = (lines: readonly string[]): string => lines.map((line) => stripTerminalSequences(line)).join('\n')
+const plainLines = (lines: readonly string[]): string[] => plain(lines).split('\n')
+const hasAnsi = (lines: readonly string[]): boolean => lines.some((line) => line.includes('\u001b'))
 
-function row(id: string, title: string | undefined, cwd = '/w/a', createdAt = 1): SessionRow {
+function row(
+  id: string,
+  title: string | undefined,
+  cwd = '/w/a',
+  createdAt = 1,
+  lastActivityAt?: number,
+): SessionRow {
   return {
     id,
     cwd,
     createdAt,
+    ...(lastActivityAt === undefined ? {} : { lastActivityAt }),
     live: false,
     ...(title === undefined ? {} : { title }),
   }
 }
 
-function statusSource(initial: Record<string, SessionRunState> = {}): SessionStatusSource & {
+function statusSource(
+  initial: Record<string, SessionRunState> = {},
+  times: Record<string, number> = {},
+): SessionStatusSource & {
   emit(id: string): void
+  setTime(id: string, time: number): void
   readonly listeners: number
 } {
   const states = new Map(Object.entries(initial))
+  const activity = new Map(Object.entries(times))
   const listeners = new Set<() => void>()
   return {
     get: (id) => states.get(id),
+    lastActivityAt: (id) => activity.get(id),
     subscribe: (listener) => {
       listeners.add(listener)
       return () => listeners.delete(listener)
@@ -37,19 +52,23 @@ function statusSource(initial: Record<string, SessionRunState> = {}): SessionSta
     emit: () => {
       for (const listener of listeners) listener()
     },
+    setTime: (id, time) => {
+      activity.set(id, time)
+    },
     get listeners() {
       return listeners.size
     },
   }
 }
 
-test('shows loading, then empty, then cross-workspace rows without a search box', () => {
+test('shows loading, then empty, then grouped cross-workspace rows without a search box', () => {
   const selected: string[] = []
   const modal = new ResumeModal({
     rows: [],
     now: 10_000,
     i18n,
     theme,
+    home: '/home/me',
     onSelect: (item) => selected.push(item.id),
     onCancel: () => {},
   })
@@ -61,11 +80,18 @@ test('shows loading, then empty, then cross-workspace rows without a search box'
     row('a1', 'Alpha parser', '/w/a', 3),
     row('a2', 'Beta resume', '/w/b', 2),
   ])
-  const text = plain(modal.render(80))
-  assert.match(text, /Alpha parser/)
-  // One row per session: status slot, title, relative time and workspace path.
-  assert.match(text, /❯\s+Alpha parser · just now · \/w\/a/)
-  assert.match(text, /Beta resume · just now · \/w\/b/)
+  const lines = plainLines(modal.render(80))
+  const text = lines.join('\n')
+  assert.ok(lines.includes('   a · /w/a'), `workspace heading: ${text}`)
+  assert.ok(lines.includes('   b · /w/b'), `workspace heading: ${text}`)
+  const alpha = lines.find((line) => line.includes('Alpha parser'))
+  const beta = lines.find((line) => line.includes('Beta resume'))
+  assert.ok(alpha !== undefined && beta !== undefined)
+  assert.match(alpha, /❯\s+Alpha parser\s+· just now$/u)
+  assert.match(beta, /^\s+Beta resume\s+· just now$/u)
+  assert.doesNotMatch(alpha, /\/w\/a/u, 'the session row does not repeat its workspace path')
+  assert.doesNotMatch(beta, /\/w\/b/u)
+  assert.ok(lines.indexOf(alpha) < lines.indexOf(beta))
 
   assert.doesNotMatch(text, /Search title/)
   modal.handleInput('\u001b[B')
@@ -101,7 +127,9 @@ test('an untitled session still renders and selects', () => {
     onSelect: (item) => selected.push(item.id),
     onCancel: () => {},
   })
-  assert.match(plain(modal.render(80)), /❯\s+Untitled session/)
+  const text = plain(modal.render(80))
+  assert.match(text, /❯\s+\(untitled\)/u)
+  assert.doesNotMatch(text, /Untitled session/u)
   modal.handleInput('\r')
   assert.deepEqual(selected, ['bare'])
 })
@@ -137,6 +165,71 @@ test('renders a corpus error instead of the empty-state message', () => {
   assert.doesNotMatch(text, /No recently visited sessions/)
 })
 
+test('groups sessions under workspace headings in first-visit order and skips headings when moving', () => {
+  const selected: string[] = []
+  const modal = new ResumeModal({
+    rows: [
+      row('a1', 'Alpha', '/home/me/a', 3),
+      row('b1', 'Beta', '/home/me/b', 2),
+      row('a2', 'Gamma', '/home/me/a', 1),
+    ],
+    now: 0,
+    i18n,
+    theme,
+    home: '/home/me',
+    workspaceNameOf: (cwd) => (cwd === '/home/me/a' ? 'Project A' : undefined),
+    onSelect: (item) => selected.push(item.id),
+    onCancel: () => {},
+  })
+  const lines = plainLines(modal.render(80))
+  const text = lines.join('\n')
+  const headingA = lines.findIndex((line) => line.includes('Project A · ~/a'))
+  const headingB = lines.findIndex((line) => line.includes('b · ~/b'))
+  const alpha = lines.findIndex((line) => line.includes('Alpha'))
+  const gamma = lines.findIndex((line) => line.includes('Gamma'))
+  const beta = lines.findIndex((line) => line.includes('Beta'))
+  assert.ok(headingA >= 0 && headingB >= 0, `headings: ${text}`)
+  assert.ok(headingA < alpha && alpha < gamma && gamma < headingB && headingB < beta, text)
+
+  for (const heading of [lines[headingA] ?? '', lines[headingB] ?? '']) {
+    assert.doesNotMatch(heading, /●/u)
+    assert.doesNotMatch(heading, /sessions?$/u)
+    assert.doesNotMatch(heading, /❯/u)
+    assert.doesNotMatch(heading, /▾|▸/u)
+    assert.doesNotMatch(heading, /just now/u)
+  }
+
+  modal.handleInput('\u001b[B') // a1 -> a2
+  modal.handleInput('\r')
+  assert.deepEqual(selected, ['a2'])
+  modal.handleInput('\u001b[B') // a2 -> b1, skipping heading B
+  modal.handleInput('\r')
+  assert.deepEqual(selected, ['a2', 'b1'])
+  modal.handleInput('\u001b[A') // b1 -> a2, skipping heading B
+  modal.handleInput('\r')
+  assert.deepEqual(selected, ['a2', 'b1', 'a2'])
+})
+
+test('parent headings truncate the path before the name and fit narrow widths', () => {
+  const modal = new ResumeModal({
+    rows: [row('a1', 'Alpha', '/very/long/path/to/a/workspace', 3)],
+    now: 0,
+    i18n,
+    theme,
+    home: '/home/me',
+    workspaceNameOf: () => 'project',
+    onSelect: () => {},
+    onCancel: () => {},
+  })
+  const lines = modal.render(40)
+  const heading = plainLines(lines).find((line) => line.includes('project'))
+  assert.ok(heading !== undefined)
+  assert.match(heading, /^\s+project · \/very/u)
+  assert.match(heading, /…$/u)
+  assert.equal(heading, heading.replace(/\s+$/u, ''))
+  for (const line of lines) assert.ok(visibleWidth(line) <= 40)
+})
+
 test('colored dots follow the live status and keep the title column fixed', () => {
   const status = statusSource({ done: 'completed', live: 'running', bad: 'failed' })
   const modal = new ResumeModal({
@@ -152,9 +245,9 @@ test('colored dots follow the live status and keep the title column fixed', () =
   assert.ok(raw.includes(theme.success('●')), 'completed is green')
   assert.ok(raw.includes(theme.warning('●')), 'running is yellow')
   assert.ok(raw.includes(theme.error('●')), 'failed is red')
-  const lines = plain(modal.render(80)).split('\n').filter((line) => line.includes('· just now'))
+  const lines = plainLines(modal.render(80)).filter((line) => line.includes('· just now'))
   assert.deepEqual(
-    lines.map((line) => line.replace(/^.*?([A-Za-z]+) · just now.*$/u, '$1')),
+    lines.map((line) => line.replace(/^.*?([A-Za-z]+)\s+· just now.*$/u, '$1')),
     ['Done', 'Live', 'Bad', 'Cold'],
   )
   const columns = lines.map((line) => line.search(/Done|Live|Bad|Cold/u))
@@ -162,7 +255,7 @@ test('colored dots follow the live status and keep the title column fixed', () =
   modal.dispose()
 })
 
-test('the current row is marked before the title and status changes repaint', () => {
+test('the current tag follows the title and status changes repaint', () => {
   const status = statusSource({ a1: 'running' })
   let repaints = 0
   const modal = new ResumeModal({
@@ -179,7 +272,7 @@ test('the current row is marked before the title and status changes repaint', ()
     },
   })
   const text = plain(modal.render(80))
-  assert.match(text, /\[current\] Alpha · just now · \/w\/a/)
+  assert.match(text, /●\s+Alpha \[current\]\s+· just now/u)
   assert.equal((text.match(/●/gu) ?? []).length, 1, 'the status dot is the only dot on the row')
   status.emit('a1')
   assert.equal(repaints, 1)
@@ -188,7 +281,39 @@ test('the current row is marked before the title and status changes repaint', ()
   assert.equal(repaints, 1, 'dispose releases the subscription')
 })
 
-test('the current marker survives an 80-column long title and path', () => {
+test('selected styling covers only the cursor and title while dot, tag and time keep their roles', () => {
+  const status = statusSource({ a1: 'completed' })
+  const modal = new ResumeModal({
+    rows: [row('a1', 'Alpha'), row('a2', 'Beta')],
+    now: 0,
+    i18n,
+    theme,
+    currentSessionId: 'a1',
+    workspaceNameOf: () => 'Workspace',
+    status,
+    onSelect: () => {},
+    onCancel: () => {},
+  })
+  const rawLines = modal.render(80)
+  const selectedLine = rawLines.find((line) => stripTerminalSequences(line).includes('Alpha'))
+  const otherLine = rawLines.find((line) => stripTerminalSequences(line).includes('Beta'))
+  assert.ok(selectedLine !== undefined && otherLine !== undefined)
+  assert.ok(selectedLine.includes(theme.success('●')), 'status dot keeps its state color')
+  assert.ok(selectedLine.includes(theme.selected('❯ ')), 'cursor is selected')
+  assert.ok(selectedLine.includes(theme.selected('Alpha')), 'title is selected')
+  assert.ok(selectedLine.includes(theme.muted(' [current]')), 'current tag stays muted')
+  assert.ok(selectedLine.includes(theme.muted('just now')), 'time stays muted')
+  assert.equal(selectedLine.includes(theme.selected('●')), false)
+  assert.equal(selectedLine.includes(theme.selected('Alpha [current]')), false)
+  assert.equal(otherLine.includes(theme.selected('Beta')), false)
+  const headingLine = rawLines.find((line) => stripTerminalSequences(line).includes('Workspace · /w/a'))
+  assert.ok(headingLine !== undefined)
+  assert.ok(headingLine.includes(theme.text('Workspace')))
+  assert.ok(headingLine.includes(theme.muted('/w/a')))
+  modal.dispose()
+})
+
+test('the current tag and time survive an 80-column long title and path', () => {
   const status = statusSource({ a1: 'failed' })
   const modal = new ResumeModal({
     rows: [
@@ -203,14 +328,22 @@ test('the current marker survives an 80-column long title and path', () => {
     onSelect: () => {},
     onCancel: () => {},
   })
-  const text = plain(modal.render(80))
-  assert.match(text, /\[current\] A very long/u)
-  assert.match(text, /● \[current\]/u, 'the status dot and current tag stay visible')
-  for (const line of modal.render(80)) assert.ok(visibleWidth(line) <= 80)
+  const lines = plainLines(modal.render(80))
+  const currentLine = lines.find((line) => line.includes('A very long'))
+  assert.ok(currentLine !== undefined)
+  assert.match(currentLine, /\[current\]\s+· just now$/u)
+  assert.match(currentLine, /…/u)
+  assert.match(currentLine, /●/u)
+  const headingA = lines.find((line) => line.includes('/very/long/path/to/a/workspace'))
+  assert.ok(headingA !== undefined, 'the workspace heading keeps the path')
+  for (const line of modal.render(80)) {
+    assert.ok(visibleWidth(line) <= 80)
+    if (line !== ' ') assert.equal(line, line.replace(/\s+$/u, ''), 'no trailing whitespace')
+  }
   modal.dispose()
 })
 
-test('long session lists page inside the single-row window', () => {
+test('long session lists page inside the single-row window without selecting headings', () => {
   const rows = Array.from({ length: 30 }, (_, index) => row(`s${index}`, `Session ${index + 1}`))
   const modal = new ResumeModal({
     rows,
@@ -221,14 +354,16 @@ test('long session lists page inside the single-row window', () => {
     onSelect: () => {},
     onCancel: () => {},
   })
-  const first = plain(modal.render(80))
+  const firstLines = plainLines(modal.render(80))
+  const first = firstLines.join('\n')
   assert.match(first, /❯\s+Session 1 /)
-  assert.doesNotMatch(first, /Session 5 /)
+  assert.match(first, /a · \/w\/a/, 'the workspace heading is part of the window')
+  assert.doesNotMatch(first, /Session 4 /)
   assert.match(first, /\(1\/30\)/)
 
-  modal.handleInput('\u001b[6~') // PageDown
+  modal.handleInput('\u001b[6~') // PageDown: three visible sessions in the four-row window
   const paged = plain(modal.render(80))
-  assert.match(paged, /❯\s+Session 5 /)
+  assert.match(paged, /❯\s+Session 4 /)
   assert.doesNotMatch(paged, /Session 1 /)
 
   modal.handleInput('\u001b[5~') // PageUp
@@ -239,11 +374,48 @@ test('long session lists page inside the single-row window', () => {
   assert.ok(modal.render(80).length <= 4 + PICKER_CHROME_ROWS)
 
   // A wide terminal keeps the title and timestamp on the same row.
-  const wide = plain(modal.render(120)).split('\n')
+  const wide = plainLines(modal.render(120))
   const item = wide.find((line) => line.includes('Session 1 '))
   assert.ok(item !== undefined)
-  assert.match(item, /❯\s+Session 1 · just now/u)
+  assert.match(item, /Session 1\s+· just now/u)
   for (const line of modal.render(120)) assert.ok(stripTerminalSequences(line).length <= 120)
+})
+
+test('activity time prefers the store, then the row, then createdAt, and refreshes on change', () => {
+  const now = 1_000_000
+  const status = statusSource({}, { live: now - 5 * 60_000 })
+  let repaints = 0
+  const modal = new ResumeModal({
+    rows: [
+      row('live', 'Live', '/w/a', now - 20 * 60_000, now - 10 * 60_000),
+      row('cold', 'Cold', '/w/a', 1, now - 3 * 60_000),
+      row('fallback', 'Fallback', '/w/a', now - 2 * 60_000),
+      row('broken', 'Broken', '/w/a', Number.NaN, Number.NaN),
+    ],
+    now,
+    i18n,
+    theme,
+    status,
+    onSelect: () => {},
+    onCancel: () => {},
+    onChange: () => {
+      repaints += 1
+    },
+  })
+  const text = plain(modal.render(80))
+  assert.match(text, /Live\s+· 5m ago/u)
+  assert.match(text, /Cold\s+· 3m ago/u)
+  assert.match(text, /Fallback\s+· 2m ago/u)
+  assert.doesNotMatch(text, /Broken ·/u)
+  assert.doesNotMatch(text, /NaN/u)
+
+  status.setTime('live', now - 60_000)
+  status.emit('live')
+  assert.equal(repaints, 1)
+  const updated = plain(modal.render(80))
+  assert.match(updated, /Live\s+· 1m ago/u)
+  assert.match(updated, /Cold\s+· 3m ago/u, 'the injected now stays fixed while the modal is open')
+  modal.dispose()
 })
 
 test('d and Delete remove the selected history row and land on a neighbour', () => {
@@ -268,6 +440,50 @@ test('d and Delete remove the selected history row and land on a neighbour', () 
   assert.doesNotMatch(plain(modal.render(80)), /Gamma/)
   assert.match(plain(modal.render(80)), /❯\s+Alpha/, 'the cursor clamps to the new last row')
   assert.deepEqual(removed, ['b', 'c'])
+})
+
+test('deleting the first session of a multi-session group keeps the cursor on its neighbour after regroup', () => {
+  const removed: string[] = []
+  const modal = new ResumeModal({
+    rows: [
+      row('a1', 'Alpha', '/w/a'),
+      row('b1', 'Beta', '/w/b'),
+      row('a2', 'Gamma', '/w/a'),
+    ],
+    now: 0,
+    i18n,
+    theme,
+    onSelect: () => {},
+    onCancel: () => {},
+    onRemove: (id) => removed.push(id),
+  })
+  modal.handleInput('d')
+  assert.deepEqual(removed, ['a1'])
+  const lines = plainLines(modal.render(80))
+  const betaHeading = lines.findIndex((line) => line.includes('b · /w/b'))
+  const beta = lines.findIndex((line) => line.includes('Beta'))
+  const alphaHeading = lines.findIndex((line) => line.includes('a · /w/a'))
+  const gamma = lines.findIndex((line) => line.includes('Gamma'))
+  assert.ok(betaHeading >= 0 && beta > betaHeading && alphaHeading > beta && gamma > alphaHeading, lines.join('\n'))
+  assert.match(lines[gamma] ?? '', /❯\s+Gamma/u, 'the cursor follows the neighbour across the regroup')
+})
+
+test('deleting the last session of a workspace removes its heading', () => {
+  const modal = new ResumeModal({
+    rows: [row('a1', 'Alpha', '/w/a'), row('b1', 'Beta', '/w/b')],
+    now: 0,
+    i18n,
+    theme,
+    onSelect: () => {},
+    onCancel: () => {},
+  })
+  modal.handleInput('\u001b[B') // Beta, skipping heading b
+  modal.handleInput('d')
+  const text = plain(modal.render(80))
+  assert.match(text, /a · \/w\/a/u)
+  assert.match(text, /Alpha/u)
+  assert.doesNotMatch(text, /Beta/u)
+  assert.doesNotMatch(text, /b · \/w\/b/u)
 })
 
 test('Delete on the current row is a no-op with a light hint', () => {
@@ -299,10 +515,10 @@ test('Delete on the current row is a no-op with a light hint', () => {
   assert.equal(cancelled, 1)
 })
 
-test('Ctrl+X clears every non-current row', () => {
+test('Ctrl+X clears every non-current row and removes other workspace headings', () => {
   let clears = 0
   const modal = new ResumeModal({
-    rows: [row('a', 'Alpha'), row('b', 'Beta'), row('c', 'Gamma')],
+    rows: [row('a', 'Alpha', '/w/a'), row('b', 'Beta', '/w/b'), row('c', 'Gamma', '/w/b')],
     now: 0,
     i18n,
     theme,
@@ -316,8 +532,10 @@ test('Ctrl+X clears every non-current row', () => {
   modal.handleInput('\u0018') // Ctrl+X
   assert.equal(clears, 1)
   const text = plain(modal.render(80))
-  assert.match(text, /❯\s+\[current\] Alpha/)
-  assert.doesNotMatch(text, /Beta|Gamma/)
+  assert.match(text, /❯\s+Alpha \[current\]/u)
+  assert.match(text, /a · \/w\/a/u)
+  assert.doesNotMatch(text, /Beta|Gamma/u)
+  assert.doesNotMatch(text, /b · \/w\/b/u)
 })
 
 test('clearing with no listed current session shows the empty state', () => {
@@ -363,11 +581,12 @@ test('Enter on the current session cancels like Esc; other rows still select', (
 })
 
 test('the cleanup hint fits 80 columns and leaks no ANSI without color', () => {
+  const plainTheme = createTheme('none', false)
   const modal = new ResumeModal({
     rows: [row('a', 'Alpha'), row('b', 'Beta')],
     now: 0,
     i18n,
-    theme: createTheme('none', false),
+    theme: plainTheme,
     currentSessionId: 'a',
     onSelect: () => {},
     onCancel: () => {},
@@ -378,6 +597,7 @@ test('the cleanup hint fits 80 columns and leaks no ANSI without color', () => {
     assert.ok(visibleWidth(line) <= 80)
     assert.doesNotMatch(line, /\u001b\[[0-9;]*m/u, 'no color SGR without color')
   }
+  assert.equal(hasAnsi(lines), false)
 })
 
 test('Ctrl+X is inert while loading or after a corpus error', () => {

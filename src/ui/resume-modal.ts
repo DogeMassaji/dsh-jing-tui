@@ -9,11 +9,20 @@ import type { I18n } from '../i18n/index.js'
 import type { SessionRow } from '../dsh/session-browser.js'
 import { sessionLabel, workspaceLabel } from '../dsh/session-browser.js'
 import type { SessionStatusSource } from '../dsh/session-status.js'
+import { workspaceName } from '../dsh/workspaces.js'
 import { formatRelativeTime } from './format.js'
 import { modalRows } from './modal.js'
+import {
+  flattenResumeGroups,
+  groupResumeRows,
+  resumeActivityAt,
+  resumeSessionRows,
+  type ResumeDisplayRow,
+} from './resume-view.js'
 import { sanitizeLine } from './sanitize.js'
 import { statusDot } from './status-dot.js'
 import type { Theme } from './theme.js'
+import { layoutSessionBody, layoutWorkspaceBody } from './workspace-row.js'
 
 export interface ResumeModalOptions {
   rows: readonly SessionRow[]
@@ -25,6 +34,8 @@ export interface ResumeModalOptions {
   home?: string
   /** Live status view; absent when the process observes no session events. */
   status?: SessionStatusSource
+  /** Registry title for one workspace cwd; absent falls back to the path tail. */
+  workspaceNameOf?: (cwd: string) => string | undefined
   /** Rows to render at once; a function lets the dock reflow on resize. */
   maxVisible?: number | (() => number)
   onSelect: (row: SessionRow) => void
@@ -38,13 +49,17 @@ export interface ResumeModalOptions {
 }
 
 /**
- * List of the sessions this process has visited. Rows arrive already projected
- * into visit order; there is no search box, so every key is either a list
- * action or ignored.
+ * List of the sessions this process has visited, grouped under their workspace.
+ *
+ * Rows arrive already projected into visit order. Workspace headings are not
+ * selectable, so every key is either a session action or ignored; there is no
+ * search box. Session rows reuse the background workspace column style: status
+ * dot, title, `[current]` tag and a right-aligned relative activity time.
  */
 export class ResumeModal implements Component, Focusable {
   private _focused = true
   private rows: readonly SessionRow[]
+  /** Index in the grouped session order (workspace headings are not counted). */
   private selected = 0
   private loading = true
   private error: string | undefined
@@ -115,15 +130,15 @@ export class ResumeModal implements Component, Focusable {
       return
     }
     if (matchesKey(data, 'pageUp')) {
-      this.move(-this.rowWindow())
+      this.move(-this.pageStep())
       return
     }
     if (matchesKey(data, 'pageDown')) {
-      this.move(this.rowWindow())
+      this.move(this.pageStep())
       return
     }
     if (matchesKey(data, 'enter')) {
-      const row = this.rows[this.selected]
+      const row = this.selectedRow()
       if (row === undefined) return
       // The current session is already open: close like Esc instead of a dead key.
       if (row.id === this.options.currentSessionId) this.options.onCancel()
@@ -142,52 +157,113 @@ export class ResumeModal implements Component, Focusable {
 
   render(width: number): readonly string[] {
     const inner = Math.max(1, width - 2)
+    const theme = this.options.theme
+    const i18n = this.options.i18n
     const body: string[] = []
 
     if (this.error !== undefined) {
-      body.push(this.options.theme.error(fit(this.error, inner)))
+      body.push(theme.error(fit(this.error, inner)))
     } else if (this.rows.length === 0) {
       body.push(
-        this.options.theme.muted(
-          this.options.i18n.t(this.loading ? 'modal.resume.loading' : 'modal.resume.empty'),
+        theme.muted(
+          i18n.t(this.loading ? 'modal.resume.loading' : 'modal.resume.empty'),
         ),
       )
     } else {
-      const windowSize = this.rowWindow()
-      const start = Math.max(
-        0,
-        Math.min(this.selected - Math.floor(windowSize / 2), this.rows.length - windowSize),
-      )
-      const end = Math.min(start + windowSize, this.rows.length)
+      const display = flattenResumeGroups(groupResumeRows(this.rows))
+      const { start, end } = this.windowBounds(display)
       for (let index = start; index < end; index += 1) {
-        const row = this.rows[index]
-        if (row === undefined) continue
-        const active = index === this.selected
-        const current = row.id === this.options.currentSessionId
-        const cursor = active ? '❯ ' : '  '
-        const dot = statusDot(this.options.status?.get(row.id), this.options.theme)
-        // One row per session: the status dot fixes the title column, then the
-        // title and its metadata share the line so the half-screen budget fits
-        // more history. The workspace path is required across workspaces.
-        const marker = current ? `${this.options.i18n.t('modal.resume.current')} ` : ''
-        const label = sanitizeLine(
-          `${marker}${this.rowLabel(row)} · ${this.rowMeta(row)} · ${this.rowPath(row)}`,
-        )
-        const line = active
-          ? `${this.options.theme.selected(cursor)}${dot} ${this.options.theme.selected(label)}`
-          : `${cursor}${dot} ${label}`
-        body.push(fit(line, inner))
+        const entry = display[index]
+        if (entry === undefined) continue
+        if (entry.kind === 'group') {
+          body.push(this.renderGroup(entry.cwd, inner))
+        } else {
+          body.push(this.renderSession(entry.row, entry.sessionIndex === this.selected, inner))
+        }
       }
-      if (start > 0 || end < this.rows.length) {
-        body.push(this.options.theme.muted(`  (${this.selected + 1}/${this.rows.length})`))
+      if (start > 0 || end < display.length) {
+        body.push(theme.muted(`  (${this.selected + 1}/${this.rows.length})`))
       }
     }
     body.push('')
-    const hint = this.message ?? this.options.i18n.t('modal.resume.hint')
-    body.push(this.options.theme.muted(fit(hint, inner)))
-    const title = this.options.i18n.t('modal.resume.title')
+    const hint = this.message ?? i18n.t('modal.resume.hint')
+    body.push(theme.muted(fit(hint, inner)))
+    const title = i18n.t('modal.resume.title')
     const safe = body.map((line) => (visibleWidth(line) > inner ? truncateToWidth(line, inner, '…') : line))
-    return modalRows(title, safe, width, this.options.theme)
+    return modalRows(title, safe, width, theme)
+  }
+
+  /** One-line workspace heading: name normal, path and separator muted. */
+  private renderGroup(cwd: string, inner: number): string {
+    const theme = this.options.theme
+    const bodyWidth = Math.max(1, inner - 2)
+    const segments = layoutWorkspaceBody(
+      {
+        sessionsLabel: '',
+        title: this.groupTitle(cwd),
+        tags: [],
+        path: sanitizeLine(workspaceLabel(cwd, this.options.home ?? process.env.HOME)),
+      },
+      bodyWidth,
+    )
+    const painted = segments
+      .map((segment) => (segment.role === 'muted' ? theme.muted(segment.text) : theme.text(segment.text)))
+      .join('')
+    return truncateToWidth(painted === '' ? '' : `  ${painted}`, inner, '…')
+  }
+
+  /** One session row; selected styling covers only the cursor and title. */
+  private renderSession(row: SessionRow, selected: boolean, inner: number): string {
+    const theme = this.options.theme
+    const i18n = this.options.i18n
+    const current = row.id === this.options.currentSessionId
+    const baseIndent = '  '
+    const cursor = selected ? '❯ ' : '  '
+    const marker = '  '
+    const prefix = `${baseIndent}${cursor}${marker}`
+    const paintedPrefix = selected
+      ? `${theme.muted(baseIndent)}${theme.selected(cursor)}${theme.muted(marker)}`
+      : theme.muted(prefix)
+    const dot = statusDot(this.options.status?.get(row.id), theme)
+    const bodyWidth = Math.max(1, inner - visibleWidth(prefix) - 2)
+    const segments = layoutSessionBody(
+      {
+        pinned: false,
+        title: sanitizeLine(this.rowLabel(row)),
+        tags: current ? [i18n.t('modal.resume.current')] : [],
+        time: this.rowTime(row),
+      },
+      bodyWidth,
+    )
+    const painted = segments
+      .map((segment) => {
+        if (segment.role === 'muted') return theme.muted(segment.text)
+        if (segment.role === 'title') return selected ? theme.selected(segment.text) : theme.text(segment.text)
+        return segment.text
+      })
+      .join('')
+    return truncateToWidth(`${paintedPrefix}${dot} ${painted}`, inner, '…')
+  }
+
+  /** Registry title when supplied and non-empty; otherwise the path tail. */
+  private groupTitle(cwd: string): string {
+    const supplied = this.options.workspaceNameOf?.(cwd)
+    if (supplied !== undefined) {
+      const candidate = sanitizeLine(supplied).trim()
+      if (candidate !== '') return candidate
+    }
+    return sanitizeLine(workspaceName(cwd))
+  }
+
+  /** Relative activity time: observed store, persisted mtime, then createdAt. */
+  private rowTime(row: SessionRow): string {
+    const candidate = resumeActivityAt(
+      this.options.status?.lastActivityAt?.(row.id),
+      row.lastActivityAt,
+      row.createdAt,
+    )
+    if (candidate === undefined) return ''
+    return formatRelativeTime(candidate, this.options.now, this.options.i18n)
   }
 
   private rowLabel(row: SessionRow): string {
@@ -195,18 +271,40 @@ export class ResumeModal implements Component, Focusable {
     return label === '' ? this.options.i18n.t('modal.resume.untitled') : label
   }
 
-  private rowMeta(row: SessionRow): string {
-    return formatRelativeTime(row.createdAt, this.options.now, this.options.i18n)
+  /** Visible slice bounds in display rows; headings count against the budget. */
+  private windowBounds(display: readonly ResumeDisplayRow[]): { start: number; end: number } {
+    const size = Math.max(1, Math.min(this.rowWindow(), display.length))
+    const selectedIndex = display.findIndex(
+      (entry) => entry.kind === 'session' && entry.sessionIndex === this.selected,
+    )
+    const start = selectedIndex < 0
+      ? 0
+      : Math.max(0, Math.min(selectedIndex - Math.floor(size / 2), display.length - size))
+    return { start, end: Math.min(display.length, start + size) }
   }
 
-  private rowPath(row: SessionRow): string {
-    return workspaceLabel(row.cwd, this.options.home ?? process.env.HOME)
+  private selectedRow(): SessionRow | undefined {
+    return resumeSessionRows(groupResumeRows(this.rows))[this.selected]
+  }
+
+  /** Page step is the number of session rows currently visible, at least one. */
+  private pageStep(): number {
+    if (this.rows.length === 0) return 1
+    const display = flattenResumeGroups(groupResumeRows(this.rows))
+    const { start, end } = this.windowBounds(display)
+    let count = 0
+    for (let index = start; index < end; index += 1) {
+      if (display[index]?.kind === 'session') count += 1
+    }
+    return Math.max(1, count)
   }
 
   private clampSelection(): void {
-    if (this.selected >= this.rows.length) {
-      this.selected = Math.max(0, this.rows.length - 1)
+    if (this.rows.length === 0) {
+      this.selected = 0
+      return
     }
+    this.selected = Math.max(0, Math.min(this.rows.length - 1, this.selected))
   }
 
   private move(delta: number): void {
@@ -216,16 +314,29 @@ export class ResumeModal implements Component, Focusable {
 
   /** Remove the selected row; the current session is protected. */
   private removeSelected(): void {
-    const row = this.rows[this.selected]
+    const sessions = resumeSessionRows(groupResumeRows(this.rows))
+    const row = sessions[this.selected]
     if (row === undefined) return
     if (row.id === this.options.currentSessionId) {
       this.message = this.options.i18n.t('modal.resume.keepCurrent')
       return
     }
+    // Prefer the following session in display order; a regroup can move the
+    // rest of the workspace, so relocate it by id instead of keeping an index.
+    const neighborId = sessions[this.selected + 1]?.id ?? sessions[this.selected - 1]?.id
     this.rows = this.rows.filter((entry) => entry.id !== row.id)
-    // The index now points at the following row, or clamps to the last one.
-    this.clampSelection()
+    this.selected = this.selectionAfterChange(neighborId)
     this.options.onRemove?.(row.id)
+  }
+
+  private selectionAfterChange(preferredId: string | undefined): number {
+    if (this.rows.length === 0) return 0
+    if (preferredId !== undefined) {
+      const ordered = resumeSessionRows(groupResumeRows(this.rows))
+      const index = ordered.findIndex((entry) => entry.id === preferredId)
+      if (index >= 0) return index
+    }
+    return Math.max(0, Math.min(this.selected, this.rows.length - 1))
   }
 
   /** Clear every non-current row. */
