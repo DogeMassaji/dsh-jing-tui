@@ -49,7 +49,11 @@ import { validateSessionTitle } from '../dsh/session-title.js'
 import type { I18n } from '../i18n/index.js'
 import { SlashCommandProvider, TuiAutocompleteProvider } from './autocomplete.js'
 import { BackgroundModal } from './background-modal.js'
-import type { BackgroundJobActions, BackgroundWorkspaceActions } from './background-modal.js'
+import type {
+  BackgroundJobActions,
+  BackgroundSubagentActions,
+  BackgroundWorkspaceActions,
+} from './background-modal.js'
 import { ChoiceModal } from './choice-modal.js'
 import { AttachmentStrip } from './attachment-strip.js'
 import { createPendingImagePreview } from './pending-image-preview.js'
@@ -1911,6 +1915,9 @@ export class App {
       ...(typeof runtime.jobs?.kill === 'function'
         ? { jobActions: this.backgroundJobActions() }
         : {}),
+      ...(typeof runtime.subagents?.interrupt === 'function'
+        ? { subagentActions: this.backgroundSubagentActions() }
+        : {}),
       onChange: () => this.tui.requestRender(),
       onCancel: () => {
         if (entry !== undefined) this.finishDockModal(entry)
@@ -1982,6 +1989,63 @@ export class App {
     this.pushNotice(
       failed > 0 ? 'warn' : 'info',
       'notice.bg.killAllJobs',
+      { stopped, total: rows.length, failed },
+    )
+    return true
+  }
+
+  /** Subagent stop actions live in the App: confirm, call and notice there. */
+  private backgroundSubagentActions(): BackgroundSubagentActions {
+    return {
+      killSubagent: (row) => this.killBackgroundSubagent(row),
+      killAllSubagents: (rows) => this.killAllBackgroundSubagents(rows),
+    }
+  }
+
+  private async killBackgroundSubagent(row: SubagentSummary): Promise<boolean> {
+    const service = this.options.runtime.subagents
+    if (service === undefined || typeof service.interrupt !== 'function') {
+      this.pushNotice('warn', 'command.bg.subagentControlUnavailable')
+      return false
+    }
+    const interrupt = service.interrupt.bind(service)
+    try {
+      // The host decides the authoritative activity/outcome on the next read.
+      await interrupt(row.id, { kind: 'user' })
+    } catch (error) {
+      this.pushNotice('error', 'command.bg.interruptSubagentFailed', { reason: errorMessage(error) })
+    }
+    return true
+  }
+
+  private async killAllBackgroundSubagents(
+    rows: readonly SubagentSummary[],
+  ): Promise<boolean> {
+    const service = this.options.runtime.subagents
+    if (service === undefined || typeof service.interrupt !== 'function') {
+      this.pushNotice('warn', 'command.bg.subagentControlUnavailable')
+      return false
+    }
+    if (!(await this.confirmBackground(
+      'command.bg.killAllSubagentsTitle',
+      'command.bg.killAllSubagentsHint',
+    ))) {
+      return false
+    }
+    const interrupt = service.interrupt.bind(service)
+    let stopped = 0
+    let failed = 0
+    for (const row of rows) {
+      try {
+        await interrupt(row.id, { kind: 'user' })
+        stopped += 1
+      } catch {
+        failed += 1
+      }
+    }
+    this.pushNotice(
+      failed > 0 ? 'warn' : 'info',
+      'notice.bg.killAllSubagents',
       { stopped, total: rows.length, failed },
     )
     return true

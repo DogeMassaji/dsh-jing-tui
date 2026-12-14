@@ -56,6 +56,8 @@ interface Row {
   time?: string
   /** Underlying job summary; present on the jobs tab. */
   job?: JobSummary
+  /** Underlying subagent summary; present on the subagents tab. */
+  subagent?: SubagentSummary
 }
 
 interface TabState {
@@ -92,6 +94,16 @@ export interface BackgroundJobActions {
   killAllJobs(rows: readonly JobSummary[]): Promise<boolean> | boolean
 }
 
+/**
+ * Subagent stop actions the dock delegates to the App. The UI says kill /
+ * stop while the App calls the host's `interrupt`; `false` means the request
+ * was cancelled or not attempted and suppresses the reload.
+ */
+export interface BackgroundSubagentActions {
+  killSubagent(row: SubagentSummary): Promise<boolean> | boolean
+  killAllSubagents(rows: readonly SubagentSummary[]): Promise<boolean> | boolean
+}
+
 export interface BackgroundModalOptions {
   /** Tab shown first; `/jobs`, `/team` and `/subagents` land on their own tab. */
   tab: BackgroundTab
@@ -123,6 +135,8 @@ export interface BackgroundModalOptions {
   actions?: BackgroundWorkspaceActions
   /** Job stop actions; absent when the host has no `jobs.kill` control surface. */
   jobActions?: BackgroundJobActions
+  /** Subagent stop actions; absent when the host has no `subagents.interrupt`. */
+  subagentActions?: BackgroundSubagentActions
   onCancel: () => void
 }
 
@@ -268,6 +282,16 @@ export class BackgroundModal implements Component, Focusable {
       }
       if (matchesKey(data, 'ctrl+x')) {
         this.killAllJobs()
+        return
+      }
+    }
+    if (this.tab === 'subagents') {
+      if (matchesKey(data, 'ctrl+k')) {
+        this.killSelectedSubagent()
+        return
+      }
+      if (matchesKey(data, 'ctrl+x')) {
+        this.killAllSubagents()
         return
       }
     }
@@ -739,6 +763,43 @@ export class BackgroundModal implements Component, Focusable {
     this.runListAction(this.tab, () => actions.killAllJobs(live))
   }
 
+  /** Single interrupt of the running child under the cursor. */
+  private killSelectedSubagent(): void {
+    const actions = this.options.subagentActions
+    if (actions === undefined) return
+    const subagent = this.filtered[this.selected]?.subagent
+    if (
+      subagent === undefined
+      || subagent.kind !== 'child'
+      || subagent.activity !== 'running'
+    ) {
+      this.options.notify?.('command.bg.onlyRunningSubagent')
+      return
+    }
+    this.runListAction(this.tab, () => actions.killSubagent(subagent))
+  }
+
+  /**
+   * Interrupt every running child in the loaded tab, in list order. Inactive
+   * children and diagnostic rows are excluded; the filter is ignored.
+   */
+  private killAllSubagents(): void {
+    const actions = this.options.subagentActions
+    if (actions === undefined) return
+    const state = this.states.get(this.tab)
+    const items = state?.phase === 'ready' && state.data?.kind === 'subagents'
+      ? state.data.items
+      : []
+    const live = items.filter(
+      (item) => item.kind === 'child' && item.activity === 'running',
+    )
+    if (live.length === 0) {
+      this.options.notify?.('command.bg.noRunningSubagents')
+      return
+    }
+    this.runListAction(this.tab, () => actions.killAllSubagents(live))
+  }
+
   /**
    * Run one list action and reload its originating tab when the action reports
    * a request was attempted. The tab is captured so a delayed resolve after a
@@ -1075,6 +1136,7 @@ export class BackgroundModal implements Component, Focusable {
           return {
             id: item.id,
             text: this.subagentText(item),
+            subagent: item,
             ...(item.kind === 'diagnostic' ? { muted: true } : {}),
             ...(dot === undefined ? {} : { dot }),
           }
@@ -1138,6 +1200,11 @@ export class BackgroundModal implements Component, Focusable {
       return this.options.jobActions === undefined
         ? 'modal.bg.jobs.degradedHint'
         : 'modal.bg.jobs.hint'
+    }
+    if (this.tab === 'subagents') {
+      return this.options.subagentActions === undefined
+        ? 'modal.bg.subagents.degradedHint'
+        : 'modal.bg.subagents.hint'
     }
     return 'modal.bg.hint'
   }

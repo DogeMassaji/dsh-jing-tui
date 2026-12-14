@@ -3,8 +3,18 @@ import test from 'node:test'
 import { stripTerminalSequences, TuiAltScreen, visibleWidth } from '@earendil-works/pi-tui'
 import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
 import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
-import type { BackgroundData, BackgroundTab } from '../src/dsh/background.js'
-import type { JobEventLike, JobLike, JobsLike } from '../src/dsh/services.js'
+import type {
+  BackgroundData,
+  BackgroundTab,
+  SubagentSummary,
+} from '../src/dsh/background.js'
+import type {
+  JobEventLike,
+  JobLike,
+  JobsLike,
+  SubagentDescendantLike,
+  SubagentsLike,
+} from '../src/dsh/services.js'
 import { DshRuntime, type AgentRegistryLike } from '../src/dsh/runtime.js'
 import { SessionStatusStore } from '../src/dsh/session-status.js'
 import { I18n } from '../src/i18n/index.js'
@@ -13,6 +23,7 @@ import { App } from '../src/ui/app.js'
 import {
   BackgroundModal,
   type BackgroundJobActions,
+  type BackgroundSubagentActions,
 } from '../src/ui/background-modal.js'
 import { createTheme } from '../src/ui/theme.js'
 import { FakeAgent } from './fake-dsh.js'
@@ -118,6 +129,97 @@ function selectedLine(modal: BackgroundModal, width = 120): string | undefined {
     .find((line) => line.includes('❯'))
 }
 
+// ---- subagent modal harness ------------------------------------------------
+
+interface SubagentModalHarness {
+  modal: BackgroundModal
+  calls: BackgroundTab[]
+  signals: Array<AbortSignal | undefined>
+  subagentActions: Array<{ kind: 'kill' | 'killAll'; ids: string[] }>
+  notices: string[]
+  color: boolean
+}
+
+function child(
+  id: string,
+  activity: 'running' | 'inactive' | undefined,
+  extra: Partial<SubagentSummary> = {},
+): SubagentSummary {
+  return {
+    kind: 'child',
+    id,
+    path: id,
+    mode: 'continuable',
+    ...(activity === undefined ? {} : { activity }),
+    ...extra,
+  }
+}
+
+function diagnostic(id: string): SubagentSummary {
+  return { kind: 'diagnostic', id, reason: 'corrupt' }
+}
+
+function subagentsData(items: readonly SubagentSummary[]): BackgroundData {
+  return { kind: 'subagents', items }
+}
+
+function subagentModalHarness(options: {
+  data?: BackgroundData
+  load?: (tab: BackgroundTab, signal?: AbortSignal) => Promise<BackgroundData>
+  subagentActions?: BackgroundSubagentActions | null
+  color?: boolean
+  maxRows?: () => number
+  maxVisible?: number
+} = {}): SubagentModalHarness {
+  const calls: BackgroundTab[] = []
+  const signals: Array<AbortSignal | undefined> = []
+  const actionCalls: Array<{ kind: 'kill' | 'killAll'; ids: string[] }> = []
+  const notices: string[] = []
+  const data = options.data ?? subagentsData([
+    child('c1', 'running'),
+    child('c2', 'inactive', { outcome: 'completed' }),
+  ])
+  const defaultActions: BackgroundSubagentActions = {
+    killSubagent: (row) => {
+      actionCalls.push({ kind: 'kill', ids: [row.id] })
+      return true
+    },
+    killAllSubagents: (rows) => {
+      actionCalls.push({ kind: 'killAll', ids: rows.map((row) => row.id) })
+      return true
+    },
+  }
+  const subagentActions = options.subagentActions === null
+    ? undefined
+    : options.subagentActions ?? defaultActions
+  const harness: SubagentModalHarness = {
+    modal: undefined as never,
+    calls,
+    signals,
+    subagentActions: actionCalls,
+    notices,
+    color: options.color !== false,
+  }
+  harness.modal = new BackgroundModal({
+    tab: 'subagents',
+    i18n,
+    theme: options.color === false ? createTheme('256color', false) : theme,
+    now: () => 3_000,
+    ...(options.maxRows === undefined ? {} : { maxRows: options.maxRows }),
+    ...(options.maxVisible === undefined ? {} : { maxVisible: options.maxVisible }),
+    load: async (tab, signal) => {
+      calls.push(tab)
+      signals.push(signal)
+      if (options.load !== undefined) return options.load(tab, signal)
+      return tab === 'subagents' ? data : { kind: 'jobs', items: [] }
+    },
+    notify: (key) => { notices.push(key) },
+    ...(subagentActions === undefined ? {} : { subagentActions }),
+    onCancel: () => {},
+  })
+  return harness
+}
+
 // ---- App harness -----------------------------------------------------------
 
 class FakeRegistry implements AgentRegistryLike {
@@ -210,8 +312,46 @@ function fakeJobs(withKill = true): FakeJobs {
   return service
 }
 
+interface FakeSubagents extends SubagentsLike {
+  rows: SubagentDescendantLike[]
+  listCalls: string[]
+  interruptCalls: unknown[][]
+  interruptImpl: (id: string, authority: { readonly kind: 'user' }) => void
+  drained: string[][]
+}
+
+function fakeSubagents(withInterrupt = true): FakeSubagents {
+  const service: FakeSubagents = {
+    rows: [],
+    listCalls: [],
+    interruptCalls: [],
+    interruptImpl: () => {},
+    drained: [],
+    listDescendants: async (root) => {
+      service.listCalls.push(root)
+      return service.rows
+    },
+    drainDescendants: async (parents) => {
+      service.drained.push(parents.map((parent) => String(parent.id)))
+    },
+    ...(withInterrupt
+      ? {
+          interrupt: (...args: unknown[]) => {
+            service.interruptCalls.push(args)
+            service.interruptImpl(
+              String(args[0]),
+              args[1] as { readonly kind: 'user' },
+            )
+          },
+        }
+      : {}),
+  }
+  return service
+}
+
 function makeJobsApp(options: {
   jobs?: JobsLike
+  subagents?: SubagentsLike
   columns?: number
   rows?: number
 } = {}): {
@@ -231,6 +371,7 @@ function makeJobsApp(options: {
     sessionQuery: fakeQuery(),
     sessionStatus: new SessionStatusStore(),
     ...(options.jobs === undefined ? {} : { jobs: options.jobs }),
+    ...(options.subagents === undefined ? {} : { subagents: options.subagents }),
     cwd: '/tmp/project',
   })
   const app = new App({
@@ -284,6 +425,12 @@ function assertModalHeight(tui: TuiAltScreen, rows: number): void {
 
 async function openJobs(terminal: FakeTerminal): Promise<void> {
   terminal.input('/jobs')
+  terminal.input('\r')
+  await settle()
+}
+
+async function openSubagents(terminal: FakeTerminal): Promise<void> {
+  terminal.input('/subagents')
   terminal.input('\r')
   await settle()
 }
@@ -759,4 +906,505 @@ test('App jobs shows kill hints and fits the dock at 80x24 and 120x40', async ()
     await settle()
     await app.quit(0)
   }
+})
+
+// ---- T2 modal tests --------------------------------------------------------
+
+test('subagents modal Ctrl+K interrupts only running children and notifies inactive or diagnostic rows', async () => {
+  const h = subagentModalHarness({
+    data: subagentsData([
+      child('c-run', 'running'),
+      child('c-idle', 'inactive', { outcome: 'completed' }),
+      diagnostic('d-bad'),
+      child('c-unknown', undefined),
+    ]),
+  })
+  await tick()
+  assert.match(selectedLine(h.modal) ?? '', /c-run/u)
+
+  h.modal.handleInput('\u000b')
+  await settle()
+  assert.deepEqual(h.subagentActions, [{ kind: 'kill', ids: ['c-run'] }])
+  assert.equal(h.calls.length, 2, 'the subagents tab reloads after the interrupt request')
+
+  for (const id of ['c-idle', 'd-bad', 'c-unknown']) {
+    h.modal.handleInput('\u001b[B')
+    assert.match(selectedLine(h.modal) ?? '', new RegExp(id, 'u'))
+    h.modal.handleInput('\u000b')
+    await settle()
+  }
+  assert.equal(h.subagentActions.length, 1, 'inactive, diagnostic and unknown rows are never sent')
+  assert.equal(h.calls.length, 2, 'no-op rows do not trigger a reload')
+  assert.equal(h.notices.length, 3)
+  for (const key of h.notices) {
+    assert.equal(i18n.t(key), 'Only running subagents can be stopped.')
+  }
+})
+
+test('subagents modal Ctrl+X interrupts all running children in loaded order ignoring the filter', async () => {
+  const h = subagentModalHarness({
+    data: subagentsData([
+      child('c1', 'running'),
+      child('c2', 'inactive', { outcome: 'failed' }),
+      diagnostic('d1'),
+      child('c3', 'running'),
+    ]),
+  })
+  await tick()
+  h.modal.handleInput('c3')
+  assert.match(modalScreen(h.modal), /c3/u)
+  assert.doesNotMatch(modalScreen(h.modal), /c1\s+·/u)
+
+  h.modal.handleInput('\u0018')
+  await settle()
+  assert.deepEqual(h.subagentActions, [{ kind: 'killAll', ids: ['c1', 'c3'] }])
+  assert.equal(h.calls.length, 2)
+})
+
+test('subagents modal full kill handles empty rosters and cancelled callbacks without reloading', async () => {
+  const empty = subagentModalHarness({
+    data: subagentsData([
+      child('c-idle', 'inactive', { outcome: 'completed' }),
+      diagnostic('d-bad'),
+    ]),
+  })
+  await tick()
+  empty.modal.handleInput('\u0018')
+  await settle()
+  assert.deepEqual(empty.subagentActions, [])
+  assert.equal(empty.calls.length, 1)
+  assert.equal(empty.notices.length, 1)
+  assert.equal(i18n.t(empty.notices[0] ?? ''), 'No running subagents to stop.')
+
+  const cancelled = subagentModalHarness({
+    data: subagentsData([child('c1', 'running')]),
+    subagentActions: {
+      killSubagent: () => false,
+      killAllSubagents: () => false,
+    },
+  })
+  await tick()
+  cancelled.modal.handleInput('\u000b')
+  cancelled.modal.handleInput('\u0018')
+  await settle()
+  assert.equal(cancelled.calls.length, 1, 'cancelled callbacks never trigger a reload')
+})
+
+test('subagents modal hides kill keys and explains the read-only degradation without actions', async () => {
+  const h = subagentModalHarness({
+    data: subagentsData([child('c1', 'running')]),
+    subagentActions: null,
+  })
+  await tick()
+  const text = modalScreen(h.modal, 120)
+  assert.match(text, /c1\s+·\s+continuable\s+·\s+running/u)
+  assert.match(text, /Read-only · subagent stop unavailable/u)
+  assert.match(text, /Tab\/Shift\+Tab switch/u)
+  assert.match(text, /type to filter/u)
+  assert.match(text, /Esc close/u)
+  assert.doesNotMatch(text, /Ctrl\+K/u)
+  assert.doesNotMatch(text, /Ctrl\+X/u)
+  h.modal.handleInput('\u000b')
+  h.modal.handleInput('\u0018')
+  await settle()
+  assert.equal(h.calls.length, 1)
+  assert.deepEqual(h.notices, [])
+})
+
+test('subagent hints fit 80 and 120 columns and stay ANSI-free without color', async () => {
+  const h = subagentModalHarness({
+    data: subagentsData([child('c1', 'running')]),
+  })
+  await tick()
+  for (const width of [80, 120]) {
+    const text = modalScreen(h.modal, width)
+    assert.match(text, /Tab\/Shift\+Tab switch/u, `shared keys at ${width}`)
+    assert.match(text, /type to filter/u, `filter key at ${width}`)
+    assert.match(text, /Ctrl\+K kill/u, `single kill key at ${width}`)
+    assert.match(text, /Ctrl\+X kill all/u, `kill-all key at ${width}`)
+    assert.match(text, /Esc close/u, `close key at ${width}`)
+    for (const line of h.modal.render(width)) {
+      assert.ok(
+        visibleWidth(stripTerminalSequences(line)) <= width,
+        `line exceeds ${width}: ${stripTerminalSequences(line)}`,
+      )
+    }
+  }
+
+  for (const subagentActions of [undefined, null] as const) {
+    const colorless = subagentModalHarness({
+      data: subagentsData([child('c1', 'running')]),
+      color: false,
+      ...(subagentActions === undefined ? {} : { subagentActions }),
+    })
+    assert.equal(colorless.color, false)
+    await tick()
+    for (const width of [80, 120]) {
+      const lines = colorless.modal.render(width)
+      const hintStart = lines.findIndex((line) => line.includes('Tab/Shift+Tab switch'))
+      assert.ok(hintStart >= 0, `hint visible at ${width}`)
+      for (const line of lines.slice(hintStart)) {
+        assert.ok(!line.includes('\u001b'), `ANSI leaked at ${width}: ${JSON.stringify(line)}`)
+      }
+    }
+  }
+})
+
+test('subagent refresh keeps the cursor and stale refresh responses are ignored', async () => {
+  let reorderLoads = 0
+  const h = subagentModalHarness({
+    load: async () => {
+      reorderLoads += 1
+      if (reorderLoads === 1) {
+        return subagentsData([
+          child('c1', 'running'),
+          child('c2', 'running'),
+          child('c3', 'running'),
+        ])
+      }
+      if (reorderLoads === 2) {
+        return subagentsData([
+          child('c3', 'running'),
+          child('c2', 'inactive', { outcome: 'completed' }),
+          child('c1', 'running'),
+        ])
+      }
+      return { kind: 'jobs', items: [] }
+    },
+  })
+  await tick()
+  h.modal.handleInput('\u001b[B')
+  assert.match(selectedLine(h.modal) ?? '', /c2/u)
+  h.modal.handleInput('\u000b')
+  await settle()
+  assert.equal(h.calls.length, 2)
+  const kept = selectedLine(h.modal) ?? ''
+  assert.match(kept, /c2/u, 'the cursor follows the interrupted child id')
+  assert.match(kept, /inactive/u, 'the refreshed host activity is rendered')
+
+  let releaseStale: ((data: BackgroundData) => void) | undefined
+  let loads = 0
+  const stale = subagentModalHarness({
+    load: async () => {
+      loads += 1
+      if (loads === 1) {
+        return subagentsData([
+          child('c1', 'running'),
+          child('c2', 'running'),
+        ])
+      }
+      if (loads === 2) {
+        return new Promise<BackgroundData>((resolve) => {
+          releaseStale = resolve
+        })
+      }
+      return subagentsData([child('c2', 'inactive', { outcome: 'completed' })])
+    },
+  })
+  await tick()
+  stale.modal.handleInput('\u000b')
+  await tick()
+  await tick()
+  assert.equal(stale.calls.length, 2, 'the first action reload is in flight')
+
+  stale.modal.handleInput('\u000b')
+  await settle()
+  assert.equal(stale.calls.length, 3, 'the second action supersedes the first reload')
+  assert.equal(stale.signals[1]?.aborted, true, 'the stale reload is aborted')
+  releaseStale?.(subagentsData([child('c-stale', 'running')]))
+  await settle()
+  const text = modalScreen(stale.modal)
+  assert.match(text, /c2\s+·\s+continuable\s+·\s+inactive/u)
+  assert.doesNotMatch(text, /c-stale/u, 'the old response cannot overwrite the new list')
+})
+
+// ---- T2 App end-to-end tests ----------------------------------------------
+
+test('App subagents Ctrl+K interrupts with user authority and leaves state to the host', async () => {
+  const subagents = fakeSubagents()
+  const { app, tui, terminal, registry } = makeJobsApp({ subagents })
+  await app.start()
+  const agent = await startLive(terminal, registry)
+  const sessionId = String(agent.id)
+  subagents.rows = [
+    { kind: 'child', id: 'c1', path: 'c1', mode: 'continuable', activity: 'running' },
+    { kind: 'child', id: 'c2', path: 'c2', mode: 'continuable', activity: 'inactive' },
+    { kind: 'diagnostic', id: 'd1', reason: 'corrupt' },
+  ]
+  subagents.interruptImpl = () => {
+    subagents.rows = [...subagents.rows].reverse()
+  }
+  await openSubagents(terminal)
+  tui.renderNow(true)
+  assert.match(stripTerminalSequences(tui.getScreenLines().join('\n')), /c1\s+·\s+continuable\s+·\s+running/u)
+
+  terminal.input('\u000b')
+  await settle()
+  tui.renderNow(true)
+  const text = stripTerminalSequences(tui.getScreenLines().join('\n'))
+  assert.match(text, /❯.*c1\s+·\s+continuable\s+·\s+running/u, 'cursor and host running state stay visible')
+  assert.deepEqual(subagents.interruptCalls, [['c1', { kind: 'user' }]])
+  assert.equal(subagents.listCalls.length >= 2, true, 'the catalog is re-read after the interrupt')
+  assert.ok(subagents.listCalls.every((root) => root === sessionId), 'catalog walks use the live session id')
+  const hostRow = subagents.rows.find((row) => row.id === 'c1')
+  assert.equal(hostRow?.activity, 'running', 'the app never rewrites activity optimistically')
+  assert.equal(hostRow?.outcome, undefined, 'the app never rewrites outcome optimistically')
+
+  terminal.input('\u001b')
+  await settle()
+  subagents.rows = subagents.rows.map((row) =>
+    row.id === 'c1'
+      ? { ...row, activity: 'inactive' as const, outcome: 'completed' as const }
+      : row)
+  await openSubagents(terminal)
+  tui.renderNow(true)
+  assert.match(
+    stripTerminalSequences(tui.getScreenLines().join('\n')),
+    /c1\s+·\s+continuable\s+·\s+inactive/u,
+    'a later host list wins over any previous running snapshot',
+  )
+  await app.quit(0)
+})
+
+test('App subagents no-op rows only notify and never call interrupt', async () => {
+  const subagents = fakeSubagents()
+  const { app, tui, terminal, registry } = makeJobsApp({ subagents })
+  await app.start()
+  await startLive(terminal, registry)
+  subagents.rows = [
+    { kind: 'child', id: 'c-run', path: 'run', mode: 'continuable', activity: 'running' },
+    { kind: 'child', id: 'c-idle', path: 'idle', mode: 'continuable', activity: 'inactive' },
+    { kind: 'diagnostic', id: 'd-bad', reason: 'corrupt' },
+  ]
+  await openSubagents(terminal)
+  const listCalls = subagents.listCalls.length
+  terminal.input('\u001b[B')
+  terminal.input('\u000b')
+  await settle()
+  terminal.input('\u001b[B')
+  terminal.input('\u000b')
+  await settle()
+  assert.deepEqual(subagents.interruptCalls, [])
+  assert.equal(subagents.listCalls.length, listCalls, 'no-op rows do not reload the catalog')
+  terminal.input('\u001b')
+  await settle()
+  assert.match(appScreen(tui), /Only running subagents can be stopped\./u)
+  await app.quit(0)
+})
+
+test('App subagents Ctrl+X confirms, cancels, interrupts all running children and summarizes failures', async () => {
+  const subagents = fakeSubagents()
+  const { app, tui, terminal, registry } = makeJobsApp({ subagents })
+  await app.start()
+  await startLive(terminal, registry)
+  subagents.rows = [
+    { kind: 'child', id: 'c1', path: 'alpha', mode: 'continuable', activity: 'running' },
+    { kind: 'child', id: 'c2', path: 'beta', mode: 'continuable', activity: 'inactive', outcome: 'completed' },
+    { kind: 'diagnostic', id: 'd1', reason: 'corrupt' },
+    { kind: 'child', id: 'c3', path: 'gamma', mode: 'continuable', activity: 'running' },
+  ]
+  subagents.interruptImpl = (id) => {
+    if (id === 'c3') throw new Error('down')
+  }
+  await openSubagents(terminal)
+  terminal.input('alpha')
+  await settle()
+  tui.renderNow(true)
+  assert.match(stripTerminalSequences(tui.getScreenLines().join('\n')), /alpha/u)
+  assert.doesNotMatch(stripTerminalSequences(tui.getScreenLines().join('\n')), /gamma/u)
+
+  const listCallsBeforeConfirm = subagents.listCalls.length
+  terminal.input('\u0018')
+  await settle()
+  tui.renderNow(true)
+  const confirmText = stripTerminalSequences(tui.getScreenLines().join('\n'))
+  assert.match(confirmText, /Stop all running subagents\?/u)
+  assert.match(confirmText, /Stops all running subagents in this tab\./u)
+  assert.match(confirmText, /Cancel/u)
+  assert.match(confirmText, /Confirm/u)
+  assert.equal(subagents.interruptCalls.length, 0)
+
+  terminal.input('\u001b')
+  await settle()
+  assert.equal(subagents.interruptCalls.length, 0, 'cancelling sends no interrupt')
+  assert.equal(
+    subagents.listCalls.length,
+    listCallsBeforeConfirm,
+    'cancelling does not reload the catalog',
+  )
+
+  terminal.input('\u0018')
+  await settle()
+  terminal.input('\u001b[B')
+  terminal.input('\r')
+  await settle()
+  assert.deepEqual(subagents.interruptCalls, [
+    ['c1', { kind: 'user' }],
+    ['c3', { kind: 'user' }],
+  ], 'running children are interrupted once in order; inactive and diagnostic rows are skipped')
+  assert.equal(subagents.listCalls.length > listCallsBeforeConfirm, true, 'the list reloads afterwards')
+  assert.deepEqual(subagents.drained, [], 'single interrupts do not use the drain control')
+  assert.equal(
+    subagents.rows.find((row) => row.id === 'c1')?.activity,
+    'running',
+    'the local roster keeps the host state until the next authoritative read',
+  )
+
+  tui.renderNow(true)
+  assert.match(
+    stripTerminalSequences(tui.getScreenLines().join('\n')),
+    /alpha\s+·\s+continuable\s+·\s+running/u,
+    'the refreshed row is not optimistically rewritten to inactive',
+  )
+  terminal.input('\u001b')
+  await settle()
+  const finalScreen = appScreen(tui)
+  assert.match(finalScreen, /Stop requested for 1 of 2 subagents \(1 failed\)\./u)
+  assert.doesNotMatch(finalScreen, /Could not stop subagent/u, 'batch failures only produce the summary')
+  await app.quit(0)
+})
+
+test('App subagents degrade when interrupt is missing, the service is absent or the control disappears', async () => {
+  const noInterrupt = fakeSubagents(false)
+  const first = makeJobsApp({ subagents: noInterrupt })
+  await first.app.start()
+  await startLive(first.terminal, first.registry)
+  noInterrupt.rows = [
+    { kind: 'child', id: 'c1', path: 'alpha', mode: 'continuable', activity: 'running' },
+  ]
+  await openSubagents(first.terminal)
+  const degraded = appScreen(first.tui)
+  assert.match(degraded, /alpha\s+·\s+continuable\s+·\s+running/u)
+  assert.match(degraded, /Read-only · subagent stop unavailable/u)
+  assert.match(degraded, /Tab\/Shift\+Tab switch/u)
+  assert.doesNotMatch(degraded, /Ctrl\+K kill/u)
+  assert.doesNotMatch(degraded, /Ctrl\+X kill all/u)
+  const listCalls = noInterrupt.listCalls.length
+  first.terminal.input('\u000b')
+  first.terminal.input('\u0018')
+  await settle()
+  assert.doesNotMatch(appScreen(first.tui), /Stop all running subagents\?/u)
+  assert.equal(noInterrupt.interruptCalls.length, 0)
+  assert.equal(noInterrupt.listCalls.length, listCalls, 'missing interrupt never fakes a reload')
+  assert.deepEqual(noInterrupt.drained, [], 'the drain control is not used as a kill substitute')
+  await first.app.quit(0)
+
+  const noService = makeJobsApp()
+  await noService.app.start()
+  await startLive(noService.terminal, noService.registry)
+  await openSubagents(noService.terminal)
+  const missing = appScreen(noService.tui)
+  assert.match(missing, /The subagent service is not available\./u)
+  assert.match(missing, /Read-only · subagent stop unavailable/u)
+  assert.doesNotMatch(missing, /Ctrl\+K kill/u)
+  noService.terminal.input('\u000b')
+  noService.terminal.input('\u0018')
+  await settle()
+  assert.doesNotMatch(appScreen(noService.tui), /Stop all running subagents\?/u)
+  await noService.app.quit(0)
+
+  const disappearing = fakeSubagents()
+  const third = makeJobsApp({ subagents: disappearing })
+  await third.app.start()
+  await startLive(third.terminal, third.registry)
+  disappearing.rows = [
+    { kind: 'child', id: 'c1', path: 'alpha', mode: 'continuable', activity: 'running' },
+  ]
+  await openSubagents(third.terminal)
+  assert.match(appScreen(third.tui), /Ctrl\+K kill/u)
+  delete (disappearing as unknown as { interrupt?: unknown }).interrupt
+  const callsBefore = disappearing.listCalls.length
+  third.terminal.input('\u000b')
+  await settle()
+  assert.equal(disappearing.interruptCalls.length, 0)
+  assert.equal(disappearing.listCalls.length, callsBefore, 'a degraded interrupt does not reload')
+  third.terminal.input('\u0018')
+  await settle()
+  assert.doesNotMatch(appScreen(third.tui), /Stop all running subagents\?/u)
+  assert.equal(disappearing.interruptCalls.length, 0)
+  third.terminal.input('\u001b')
+  await settle()
+  assert.match(appScreen(third.tui), /Stopping subagents is unavailable in this profile\./u)
+  await third.app.quit(0)
+})
+
+test('App subagents show kill hints and fit the dock at 80x24 and 120x40', async () => {
+  for (const [columns, rows] of [[80, 24], [120, 40]] as const) {
+    const subagents = fakeSubagents()
+    const { app, tui, terminal, registry } = makeJobsApp({ subagents, columns, rows })
+    await app.start()
+    await startLive(terminal, registry)
+    subagents.rows = [
+      { kind: 'child', id: 'c1', path: 'alpha', mode: 'continuable', activity: 'running' },
+      { kind: 'child', id: 'c2', path: 'beta', mode: 'continuable', activity: 'inactive' },
+    ]
+    await openSubagents(terminal)
+    tui.renderNow(true)
+    const text = stripTerminalSequences(tui.getScreenLines().join('\n'))
+    assert.match(text, /Tab\/Shift\+Tab switch/u, `${columns}x${rows} shared hints`)
+    assert.match(text, /Ctrl\+K kill/u, `${columns}x${rows} single kill hint`)
+    assert.match(text, /Ctrl\+X kill all/u, `${columns}x${rows} kill-all hint`)
+    assert.match(text, /Esc close/u, `${columns}x${rows} close hint`)
+    assertFits(tui, columns)
+    assertModalHeight(tui, rows)
+
+    terminal.input('\u0018')
+    await settle()
+    tui.renderNow(true)
+    assert.match(
+      stripTerminalSequences(tui.getScreenLines().join('\n')),
+      /Stop all running subagents\?/u,
+    )
+    assertFits(tui, columns)
+    assertModalHeight(tui, rows)
+    terminal.input('\u001b')
+    await settle()
+    await app.quit(0)
+  }
+})
+
+test('App single-kill failures report sanitized notices for jobs and subagents and still refresh', async () => {
+  const jobs = fakeJobs()
+  const jobApp = makeJobsApp({ jobs })
+  await jobApp.app.start()
+  await startLive(jobApp.terminal, jobApp.registry)
+  jobs.items = [{ id: 'j1', label: 'alpha', status: 'running' }]
+  jobs.killImpl = () => {
+    throw new Error('boom\nsecond line \u001b[2J cleared')
+  }
+  await openJobs(jobApp.terminal)
+  const jobLists = jobs.listCalls.length
+  jobApp.terminal.input('\u000b')
+  await settle()
+  assert.equal(jobs.killCalls.length, 1)
+  assert.equal(jobs.listCalls.length > jobLists, true, 'a failed single kill still reloads')
+  jobApp.terminal.input('\u001b')
+  await settle()
+  assert.match(appScreen(jobApp.tui), /Could not stop job: boom second line\s+cleared/u)
+  for (const line of jobApp.tui.getScreenLines()) {
+    assert.ok(!line.includes('\n'), 'one physical row per rendered line')
+    assert.ok(!line.includes('\u001b[2J'), 'erase sequences are stripped from errors')
+  }
+  await jobApp.app.quit(0)
+
+  const subagents = fakeSubagents()
+  const subagentApp = makeJobsApp({ subagents })
+  await subagentApp.app.start()
+  await startLive(subagentApp.terminal, subagentApp.registry)
+  subagents.rows = [
+    { kind: 'child', id: 'c1', path: 'alpha', mode: 'continuable', activity: 'running' },
+  ]
+  subagents.interruptImpl = () => {
+    throw new Error('down')
+  }
+  await openSubagents(subagentApp.terminal)
+  const subagentLists = subagents.listCalls.length
+  subagentApp.terminal.input('\u000b')
+  await settle()
+  assert.equal(subagents.interruptCalls.length, 1)
+  assert.equal(subagents.listCalls.length > subagentLists, true, 'a failed interrupt still reloads')
+  subagentApp.terminal.input('\u001b')
+  await settle()
+  assert.match(appScreen(subagentApp.tui), /Could not stop subagent: down/u)
+  await subagentApp.app.quit(0)
 })

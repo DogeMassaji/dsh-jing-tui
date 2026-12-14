@@ -283,6 +283,13 @@ export interface SubagentsLike {
     signal?: AbortSignal,
   ): Promise<readonly SubagentDescendantLike[]>
   /**
+   * Interrupt the active turn/activation of one descendant session. DSH takes
+   * a trusted user authority; the TUI always passes `{ kind: 'user' }` and
+   * never removes the child session. Optional so a host without the control
+   * surface can still show the catalog.
+   */
+  interrupt?(target: string, authority: { readonly kind: 'user' }): void
+  /**
    * Stop every descendant activation under these roots and await cleanup.
    * Optional so a host without the control surface can still show the catalog.
    */
