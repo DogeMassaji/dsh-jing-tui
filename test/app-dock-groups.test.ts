@@ -18,7 +18,7 @@ import { App } from '../src/ui/app.js'
 import { createTheme } from '../src/ui/theme.js'
 import { FakeAgent } from './fake-dsh.js'
 import { FakeTerminal } from './fake-terminal.js'
-import { event } from './fixtures/events.js'
+import { event, toolResult } from './fixtures/events.js'
 
 const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
@@ -531,6 +531,65 @@ test('a failed dispose after draining rolls back the prepared session', async ()
   assert.match(screen(tui), /Could not resume session: dispose failed/u)
 
   registry.failDisposeFor = undefined
+  await app.dispose()
+})
+
+test('foreground bash jobs never flash the dock and stay out of /jobs history', async () => {
+  const jobs = fakeJobs()
+  const { app, tui, terminal, registry } = makeApp({ jobs })
+  await app.start()
+  await startLive(terminal, registry)
+  const agent = registry.agent
+  assert.ok(agent !== undefined)
+  const first = agent.id
+  jobs.items = [
+    { id: 'bash-fg', label: 'echo hi', status: 'running', owner: first },
+    { id: 'bash-bg', label: 'sleep 60', status: 'running', owner: first },
+  ]
+  agent.emitSession(
+    event('job/registered', {
+      jobId: 'bash-fg',
+      owner: first,
+      kind: 'bash',
+      label: 'echo hi',
+      startedAt: 100,
+      toolCall: { callId: 'call-fg', rootCallId: 'call-fg' },
+    }),
+  )
+  agent.emitSession(
+    event('job/registered', {
+      jobId: 'bash-bg',
+      owner: first,
+      kind: 'bash',
+      label: 'sleep 60',
+      startedAt: 200,
+      toolCall: { callId: 'call-bg', rootCallId: 'call-bg' },
+    }),
+  )
+  jobs.emit(first, 'registered')
+  await settle()
+  tui.renderNow(true)
+  assert.doesNotMatch(screen(tui), /jobs\(/, 'a foreground bash job does not flash the dock')
+
+  agent.emitSession(toolResult('call-fg', 'hi'))
+  await settle()
+  tui.renderNow(true)
+  assert.doesNotMatch(screen(tui), /jobs\(/, 'the foreground result does not light the dock')
+
+  agent.emitSession(toolResult('call-bg', 'started background job bash-bg'))
+  await settle()
+  tui.renderNow(true)
+  assert.match(screen(tui), /jobs\(●:1\)/, 'the confirmed background job appears')
+
+  terminal.input('/jobs')
+  terminal.input('\r')
+  await settle()
+  tui.renderNow(true)
+  const rendered = screen(tui)
+  assert.match(rendered, /bash-bg/u, 'background bash is in /bg history')
+  assert.doesNotMatch(rendered, /bash-fg/u, 'foreground bash is not in /bg history')
+  terminal.input('\u001b')
+  await settle()
   await app.dispose()
 })
 

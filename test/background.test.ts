@@ -341,6 +341,29 @@ test('jobs keep live-only behavior when no history source is supplied', async ()
   })
 })
 
+test('jobs hide live foreground bash rows through the visibility predicate', async () => {
+  const jobs: JobsLike = {
+    list: () => [
+      { id: 'fg', label: 'echo', status: 'running', startedAt: 1 },
+      { id: 'bg', label: 'sleep', status: 'running', startedAt: 2 },
+    ],
+  }
+  const data = await loadBackgroundData({
+    tab: 'jobs',
+    jobs,
+    sessionId: 's1',
+    jobHistory: () => ({
+      hydrated: true,
+      rows: [],
+      isVisible: (id) => id !== 'fg',
+    }),
+  })
+  assert.deepEqual(data, {
+    kind: 'jobs',
+    items: [{ id: 'bg', label: 'sleep', status: 'running', startedAt: 2 }],
+  })
+})
+
 test('jobs propagate a history getter failure as a tab error', async () => {
   const jobs: JobsLike = { list: () => [] }
   await assert.rejects(

@@ -75,8 +75,14 @@ export interface BackgroundLoadOptions {
   /**
    * Current session's durable job rows plus whether hydration finished. Read
    * per load so a modal refresh always sees the adapter's latest fold.
+   * `isVisible` filters live foreground bash rows, which DSH registers and
+   * removes around the tool call; absent for a live-only test double.
    */
-  jobHistory?: () => { readonly rows: readonly JobHistoryRow[]; readonly hydrated: boolean }
+  jobHistory?: () => {
+    readonly rows: readonly JobHistoryRow[]
+    readonly hydrated: boolean
+    readonly isVisible?: (id: string) => boolean
+  }
   agentTeams?: AgentTeamsLike
   subagents?: SubagentsLike
   /** Live agent for the Team task board. */
@@ -122,10 +128,13 @@ export async function loadBackgroundData(options: BackgroundLoadOptions): Promis
       if (options.jobs === undefined) return { kind: 'unavailable', reason: 'service' }
       if (options.sessionId === undefined) return { kind: 'unavailable', reason: 'noSession' }
       const history = options.jobHistory?.()
+      const live = options.jobs.list(options.sessionId)
+      const isVisible = history?.isVisible
+      const visibleLive = isVisible === undefined ? live : live.filter((job) => isVisible(job.id))
       return {
         kind: 'jobs',
         items: mergeJobRows(
-          options.jobs.list(options.sessionId),
+          visibleLive,
           history?.rows ?? [],
           history?.hydrated ?? false,
         ),

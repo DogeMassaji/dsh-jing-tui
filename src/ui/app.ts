@@ -570,6 +570,12 @@ export class App {
           if (this.adapter !== undefined && this.adapter !== created) return
           this.syncPending(pending)
         },
+        onJobHistoryChange: () => {
+          // A tool result can confirm or reject a bash job's visibility; the
+          // job events alone cannot tell foreground calls from background ones.
+          if (this.adapter !== created) return
+          this.recomputeDockGroups()
+        },
       })
       adapter = created
       const approvalOwner = {}
@@ -1260,7 +1266,9 @@ export class App {
     let jobs: readonly JobLike[] | undefined
     if (adapter !== undefined && jobService !== undefined) {
       try {
-        jobs = jobService.list(adapter.sessionId)
+        // Foreground bash calls are registered and removed by DSH around the
+        // tool call; only results that name the job id are real background jobs.
+        jobs = jobService.list(adapter.sessionId).filter((job) => adapter.isJobVisible(job.id))
       } catch {
         // A broken job roster hides the group instead of showing a stale count.
         jobs = undefined
@@ -1873,6 +1881,7 @@ export class App {
                 jobHistory: () => ({
                   rows: adapter.jobHistoryRows,
                   hydrated: adapter.isHydrated,
+                  isVisible: (id: string) => adapter.isJobVisible(id),
                 }),
               }),
           ...(runtime.workspaceRegistry === undefined

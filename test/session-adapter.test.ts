@@ -8,7 +8,7 @@ import {
   type SessionAdapterOptions,
 } from '../src/dsh/session-adapter.js'
 import { FakeAgent, FakeSessionQuery } from './fake-dsh.js'
-import { event, resetFixtureSeq, userMessage } from './fixtures/events.js'
+import { event, resetFixtureSeq, toolResult, userMessage } from './fixtures/events.js'
 
 function fakeMessage(id: string, text: string): UserMessage {
   return {
@@ -613,6 +613,60 @@ test('no session query leaves the job history empty', async () => {
     adapter.jobHistoryRows.map((row) => [row.id, row.status]),
     [['bash-live', 'running']],
   )
+})
+
+test('classifies foreground bash from tool results and notifies the dock hook', async () => {
+  resetFixtureSeq()
+  const agent = new FakeAgent()
+  let changes = 0
+  const { adapter } = createAdapter(agent, undefined, undefined, {
+    onJobHistoryChange: () => {
+      changes += 1
+    },
+  })
+  await adapter.load()
+
+  agent.emitSession(
+    event(
+      'job/registered',
+      {
+        jobId: 'bash-fg',
+        owner: 'session-test',
+        kind: 'bash',
+        label: 'echo hi',
+        startedAt: 10,
+        toolCall: { callId: 'call-fg', rootCallId: 'call-fg' },
+      },
+      { seq: 1 },
+    ),
+  )
+  assert.equal(adapter.isJobVisible('bash-fg'), false)
+  assert.deepEqual(adapter.jobHistoryRows, [])
+
+  agent.emitSession(toolResult('call-fg', 'hi'))
+  assert.equal(adapter.isJobVisible('bash-fg'), false)
+  assert.equal(changes, 1, 'the live tool result notifies the dock once')
+  assert.deepEqual(adapter.jobHistoryRows, [])
+
+  agent.emitSession(
+    event(
+      'job/registered',
+      {
+        jobId: 'bash-bg',
+        owner: 'session-test',
+        kind: 'bash',
+        label: 'sleep 60',
+        startedAt: 20,
+        toolCall: { callId: 'call-bg', rootCallId: 'call-bg' },
+      },
+      { seq: 3 },
+    ),
+  )
+  assert.equal(adapter.isJobVisible('bash-bg'), false)
+  agent.emitSession(toolResult('call-bg', 'started background job bash-bg'))
+  assert.equal(adapter.isJobVisible('bash-bg'), true)
+  assert.equal(changes, 2)
+  assert.deepEqual(adapter.jobHistoryRows.map((row) => row.id), ['bash-bg'])
 })
 
 test('the per-event fallback still collects job history without duplicates', async () => {

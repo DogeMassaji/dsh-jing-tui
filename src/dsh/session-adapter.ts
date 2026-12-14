@@ -96,6 +96,8 @@ export interface SessionAdapterOptions {
   onStatus: (status: StatusSnapshot) => void
   /** View-only projection of messages still pending in the DSH inbox. */
   onPending?: (pending: readonly PendingSubmission[]) => void
+  /** Called after a live tool result may have changed foreground-bash filtering. */
+  onJobHistoryChange?: () => void
 }
 
 /**
@@ -160,6 +162,11 @@ export class SessionAdapter {
    */
   get jobHistoryRows(): readonly JobHistoryRow[] {
     return this.jobHistory.rows
+  }
+
+  /** Whether a live job belongs in the dock and `/bg` (foreground bash is hidden). */
+  isJobVisible(id: string): boolean {
+    return this.jobHistory.isVisible(id)
   }
 
   /** True once the initial durable observation has been folded. */
@@ -559,7 +566,10 @@ export class SessionAdapter {
   private accept(event: SessionEvent, emit: boolean): void {
     if (this.stopped || this.badSeqs.has(event.seq)) return
     this.acceptMany([event])
-    if (emit) this.emit()
+    if (emit) {
+      this.emit()
+      if (event.type === 'tool/result') this.options.onJobHistoryChange?.()
+    }
   }
 
   /**
