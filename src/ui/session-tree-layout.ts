@@ -13,7 +13,7 @@
  *
  * @module ui/session-tree-layout
  */
-import { stripTerminalSequences, truncateToWidth, visibleWidth } from '@earendil-works/pi-tui'
+import { sliceByColumn, visibleWidth } from '@earendil-works/pi-tui'
 import { sanitizeLine } from './sanitize.js'
 import type { TreeRow } from './session-tree.js'
 
@@ -116,9 +116,13 @@ export function formatTreeRow(row: TreeRow, options: TreeRowLayoutOptions): Tree
 function fit(value: string, width: number): string {
   const budget = Math.max(0, Math.floor(width))
   if (value === '' || budget <= 0) return ''
-  // Drop pi-tui's reset markers around an ellipsis: callers paint whole
-  // segments, and a reset inside a themed string would break the role.
-  return stripTerminalSequences(truncateToWidth(value, budget, '…'))
+  if (visibleWidth(value) <= budget) return value
+  if (budget <= 1) return '…'
+  // Keep the input's own SGR styling intact while clipping to the visible
+  // width. Slicing ourselves avoids the reset markers truncateToWidth adds
+  // around its ellipsis, so color-off rows stay ANSI-free and themed segments
+  // are not interrupted by an injected reset.
+  return `${sliceByColumn(value, 0, budget - 1, true)}…`
 }
 
 function singleMuted(text: string): TreeRowLayout {

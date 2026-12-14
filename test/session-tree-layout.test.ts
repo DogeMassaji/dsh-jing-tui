@@ -180,6 +180,27 @@ test('narrow widths stay bounded without wrapping, negative widths or trailing s
   }
 })
 
+test('SGR in row content survives layout and truncation without inventing resets', () => {
+  const styled = row({ label: 'user', text: '\u001b[31mabcdef' })
+  const labelWidth = treeLabelWidth([styled], 80)
+  const full = formatTreeRow(styled, { selected: false, inner: 80, labelWidth })
+  assert.ok(full.plain.includes('\u001b[31mabcdef'))
+
+  const truncated = formatTreeRow(styled, { selected: false, inner: 12, labelWidth })
+  assert.ok(truncated.plain.includes('\u001b[31m'))
+  assert.ok(truncated.plain.endsWith('…'))
+  assert.doesNotMatch(truncated.plain, /\u001b\[0m/u, 'no reset marker is invented')
+  assert.ok(visibleWidth(truncated.plain) <= 12)
+
+  const plain = formatTreeRow(row({ label: 'user', text: 'abcdef' }), {
+    selected: false,
+    inner: 12,
+    labelWidth,
+  })
+  assert.equal(plain.plain.includes('\u001b'), false, 'plain content truncation adds no ANSI')
+  assert.ok(plain.plain.endsWith('…'))
+})
+
 test('expanding a row with a longer label grows the column once', () => {
   const collapsed = [row({ label: 'user' }), row({ kind: 'assistant', label: 'assistant' })]
   const expanded = [

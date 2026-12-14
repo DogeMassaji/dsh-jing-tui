@@ -248,6 +248,22 @@ test('aligned rows stay inside 30, 80 and 120 columns without trailing spaces', 
   }
 })
 
+test('tree keeps SGR from row content in selected and unselected rows', () => {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, userMessage('\u001b[31mred\u001b[0m prompt'))
+  state = applySessionEvent(state, turnStart(1_000))
+  state = applySessionEvent(state, assistantMessage('plain answer'))
+  state = applySessionEvent(state, turnEnd('completed', 2_000))
+  const modal = create(state)
+  assert.ok(modal.render(80).join('\n').includes('\u001b[31mred\u001b[0m'), 'selected row keeps SGR')
+  modal.handleInput('\u001b[B')
+  assert.ok(
+    modal.render(80).join('\n').includes('\u001b[31mred\u001b[0m'),
+    'unselected row keeps SGR',
+  )
+})
+
 test('muted rows stay weak unless selected', () => {
   const modal = create()
   modal.handleInput('\u001b[C')
