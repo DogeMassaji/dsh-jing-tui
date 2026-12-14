@@ -158,7 +158,7 @@ test('workspace renders one collapsible tree and hides archived sessions by defa
   assert.match(text, /▸\s+\[1\] other · \/srv\/other/u)
   assert.match(text, /❯\s+★ Fix login page \[current\]/u)
   const nested = text.split('\n').find((line) => line.includes('Write docs'))
-  assert.match(nested ?? '', /^\s{7}Write docs/u, `session row is indented: ${nested}`)
+  assert.match(nested ?? '', /^\s{9}Write docs/u, `session row is indented: ${nested}`)
   assert.match(text, /\[current\]/u)
   assert.doesNotMatch(text, /Old notes/u, 'archived rows stay hidden until asked for')
   assert.match(text, /Enter open · Ctrl\+R rename · Ctrl\+D archive · Ctrl\+P pin · Ctrl\+N new session/u)
@@ -703,7 +703,7 @@ test('narrow widths keep the single tree bounded', async () => {
   for (const width of [40, 80]) {
     const text = screen(h.modal, width)
     assert.doesNotMatch(text.split('\n').slice(2).join('\n'), /│/u, 'only the title separator uses a rule')
-    assert.match(text, /Fix log/u)
+    assert.match(text, /Fix lo/u)
     for (const line of h.modal.render(width)) {
       assert.ok(
         visibleWidth(stripTerminalSequences(line)) <= width,
@@ -1309,7 +1309,7 @@ test('a running read-only tab re-reads until the dot settles and then stops', as
   h.modal.handleInput('\u001b')
 })
 
-test('workspace and session rows share the dot and body columns', async () => {
+test('session rows indent two columns past their workspace row', async () => {
   const status = new SessionStatusStore()
   status.set('s1', 'completed')
   status.set('s2', 'failed')
@@ -1321,8 +1321,8 @@ test('workspace and session rows share the dot and body columns', async () => {
   assert.ok(workspace !== undefined && session !== undefined)
   const workspacePlain = stripTerminalSequences(workspace)
   const sessionPlain = stripTerminalSequences(session)
-  assert.equal(workspacePlain.indexOf('●'), sessionPlain.indexOf('●'), 'the dot starts on the same column')
-  assert.equal(workspacePlain.indexOf('[2]'), sessionPlain.indexOf('★'), 'the body starts on the same column')
+  assert.equal(sessionPlain.indexOf('●'), workspacePlain.indexOf('●') + 2, 'sessions indent two columns')
+  assert.equal(sessionPlain.indexOf('★'), workspacePlain.indexOf('[2]') + 2, 'the body follows the indent')
   assert.doesNotMatch(workspacePlain, /\bworkspace\b/u)
   assert.doesNotMatch(sessionPlain, /\bsession\b/u)
   assert.ok(session.includes(theme.muted(' [current]')), `the selected row keeps its tag muted: ${JSON.stringify(session)}`)

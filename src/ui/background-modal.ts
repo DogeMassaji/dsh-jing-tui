@@ -482,14 +482,14 @@ export class BackgroundModal implements Component, Focusable {
   ): string {
     const theme = this.options.theme
     const i18n = this.options.i18n
-    // Both prefixes are four columns: the workspace spends them on marker, the
-    // session on its depth indent. The dot therefore starts on the same column,
-    // and so does the body after the dot and its one-column gap.
-    const indent = row.kind === 'workspace' ? '' : '  '.repeat(row.depth)
+    // The workspace prefix is four columns (cursor + marker); a session adds
+    // its two-column depth indent and an empty marker cell, so it starts two
+    // columns to the right of its workspace and reads as a child row.
+    const indent = '  '.repeat(row.depth)
     const cursor = selected ? '❯ ' : '  '
     const marker = row.kind === 'workspace'
       ? (row.foldable ? (row.expanded ? '▾ ' : '▸ ') : '  ')
-      : ''
+      : '  '
     const prefix = `${indent}${cursor}${marker}`
     const state = row.kind === 'workspace'
       ? this.workspaceStatus(row.workspace)
@@ -517,7 +517,7 @@ export class BackgroundModal implements Component, Focusable {
       })
       .join('')
     const paintedPrefix = selected
-      ? `${theme.muted(indent)}${theme.selected(cursor)}${marker === '' ? '' : theme.muted(marker)}`
+      ? `${theme.muted(indent)}${theme.selected(cursor)}${theme.muted(marker)}`
       : theme.muted(prefix)
     const line = `${paintedPrefix}${dot} ${painted}`
     return truncateToWidth(line, inner, '…')
