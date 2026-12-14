@@ -8,7 +8,8 @@
  *
  * @module dsh/dock-status
  */
-import { jobRunState, type SubagentSummary } from './background.js'
+import type { SubagentSummary } from './background.js'
+import { isLiveJobStatus } from './job-history.js'
 import type { SessionRunState, SessionStatusSource } from './session-status.js'
 import type { JobLike } from './services.js'
 
@@ -102,12 +103,15 @@ export function groupDockSubagents(input: DockGroupsInput): DockGroupCount | und
 }
 
 /**
- * The current session's background job roster. Unknown statuses are ignored, so
- * the denominator only contains jobs with a color.
+ * The current session's live background jobs. The dock is a workload view, so
+ * only `running` / `stopping` count; completed, killed, failed and
+ * interrupted rows belong to the `/bg` history and never light a dot.
  */
 export function groupDockJobs(jobs: readonly JobLike[] | undefined): DockGroupCount | undefined {
   if (jobs === undefined) return undefined
-  const count = countDockStates(jobs.map((job) => jobRunState(job.status)))
+  const count = countDockStates(
+    jobs.map((job) => (isLiveJobStatus(job.status) ? 'running' : undefined)),
+  )
   return count.total > 0 ? count : undefined
 }
 

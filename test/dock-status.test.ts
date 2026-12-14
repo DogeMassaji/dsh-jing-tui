@@ -79,17 +79,20 @@ test('subagents stay hidden without a service or without any known child', () =>
   )
 })
 
-test('jobs map completed / running / stopping / failed / killed and drop unknown', () => {
+test('jobs count only running / stopping and ignore every settled state', () => {
   const count = groupDockJobs([
     job('a', 'completed'),
     job('b', 'running'),
     job('c', 'stopping'),
     job('d', 'failed'),
     job('e', 'killed'),
-    job('f', 'future-status'),
+    job('f', 'interrupted'),
+    job('g', 'future-status'),
   ])
-  assert.deepEqual(count, { completed: 1, running: 2, failed: 2, total: 5 })
+  assert.deepEqual(count, { completed: 0, running: 2, failed: 0, total: 2 })
+  assert.equal(groupDockJobs([]), undefined)
   assert.equal(groupDockJobs(undefined), undefined)
+  assert.equal(groupDockJobs([job('x', 'completed')]), undefined)
   assert.equal(groupDockJobs([job('x', 'future-status')]), undefined)
 })
 
