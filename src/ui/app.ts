@@ -436,6 +436,24 @@ export class App {
     return this.sessionBrowser
   }
 
+  /**
+   * Registry title for one resume workspace heading. The picker renders
+   * synchronously, so this uses the registry's zero-I/O listing and matches
+   * the canonical path exactly; an absent or blank title lets the modal fall
+   * back to the path tail.
+   */
+  private workspaceNameOf(cwd: string): string | undefined {
+    const registry = this.options.runtime.workspaceRegistry
+    if (registry === undefined) return undefined
+    try {
+      const entity = registry.list().find((candidate) => candidate.path === cwd)
+      const title = entity?.title.trim()
+      return title === undefined || title === '' ? undefined : title
+    } catch {
+      return undefined
+    }
+  }
+
   /** Swap the starting hint for the two-second started notice. */
   private markStarted(): void {
     if (this.quitting) return
@@ -2489,6 +2507,7 @@ export class App {
       i18n: this.i18n,
       theme: this.theme,
       home: process.env.HOME,
+      workspaceNameOf: (cwd) => this.workspaceNameOf(cwd),
       ...(this.options.runtime.sessionStatus === undefined
         ? {}
         : { status: this.options.runtime.sessionStatus }),

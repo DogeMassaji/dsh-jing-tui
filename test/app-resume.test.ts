@@ -9,7 +9,9 @@ import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import type {
   SessionProjectionCacheLike,
   SessionTitleLike,
+  WorkspaceEntityLike,
   WorkspaceFilesLike,
+  WorkspaceRegistryLike,
 } from '../src/dsh/services.js'
 import { DshRuntime, type AgentRegistryLike } from '../src/dsh/runtime.js'
 import { DefaultsStore } from '../src/dsh/defaults.js'
@@ -72,10 +74,12 @@ class FakeQuery implements SessionQueryEngine {
   readonly inspections: string[] = []
   readonly observations: string[] = []
   readonly events = new Map<string, unknown[]>()
+  listCalls = 0
 
   constructor(private readonly records: SessionHeaderShape[] = []) {}
 
   async listSessions(): Promise<unknown[]> {
+    this.listCalls += 1
     return this.records.map((header) => ({ header, live: false, persisted: true }))
   }
 
@@ -162,6 +166,34 @@ interface Harness {
   screen: () => string
 }
 
+function workspaceRegistryOf(
+  entries: ReadonlyArray<{ path: string; title: string }>,
+): WorkspaceRegistryLike {
+  const entities: WorkspaceEntityLike[] = entries.map((entry, index) => ({
+    id: `workspace-${index}`,
+    path: entry.path,
+    title: entry.title,
+    sessionIds: [],
+    setTitle: async () => {},
+    attachSession: async () => {},
+    detachSession: async () => {},
+  }))
+  return {
+    list: () => entities,
+    create: async () => {
+      throw new Error('create is not used in this fake')
+    },
+    delete: async () => false,
+    resolveByPath: async (path) => entities.find((entity) => entity.path === path),
+    archiveSession: async () => {},
+    unarchiveSession: async () => {},
+    archivedSessionIds: [],
+    pinSession: async () => {},
+    unpinSession: async () => {},
+    pinnedSessionIds: [],
+  }
+}
+
 async function harness(
   columns: number,
   rows: number,
@@ -173,6 +205,8 @@ async function harness(
     mountOnly?: boolean
     sessions?: SessionHeaderShape[]
     defaults?: DefaultsStore
+    clock?: () => number
+    workspaceRegistry?: WorkspaceRegistryLike
   } = {},
 ): Promise<Harness> {
   const terminal = new FakeTerminal()
@@ -222,6 +256,7 @@ async function harness(
     },
     ...(titleService === undefined ? {} : { sessionTitle: titleService }),
     ...(options.defaults === undefined ? {} : { defaults: options.defaults }),
+    ...(options.workspaceRegistry === undefined ? {} : { workspaceRegistry: options.workspaceRegistry }),
     cwd: '/tmp/project',
   })
   const app = new App({
@@ -232,6 +267,7 @@ async function harness(
     theme: createTheme('256color'),
     onExit: () => {},
     ...(options.startupHintMs === undefined ? {} : { startupHintMs: options.startupHintMs }),
+    ...(options.clock === undefined ? {} : { clock: options.clock }),
   })
   if (options.mountOnly === true) await app.mount()
   else await app.start()
@@ -373,6 +409,80 @@ test('resume lists only visited sessions across workspaces in MRU order', async 
   assert.match(screen(), /title session-test/, 'typed text does not filter the picker')
 
   terminal.input('\u001b')
+  await app.quit(0)
+})
+
+test('resume headings prefer the registry title, fall back to the path tail, and skip headings on navigation', async () => {
+  const registry = workspaceRegistryOf([
+    { path: '/tmp/project', title: 'Project Alpha' },
+    { path: '/tmp/blank', title: '   ' },
+  ])
+  const { app, terminal, tui, screen } = await harness(120, 40, 0, {}, {
+    workspaceRegistry: registry,
+    sessions: [
+      { id: 'session-test', createdAt: 1, cwd: '/tmp/project' },
+      { id: 'older', createdAt: 2, cwd: '/tmp/project' },
+      { id: 'blank-ws', createdAt: 3, cwd: '/tmp/blank' },
+      { id: 'other-ws', createdAt: 4, cwd: '/tmp/other' },
+    ],
+  })
+  await switchTo(app, 'other-ws')
+  await switchTo(app, 'blank-ws')
+  await switchTo(app, 'older')
+  await switchTo(app, 'session-test')
+
+  terminal.input('/resume')
+  terminal.input('\r')
+  await tick(50)
+  tui.renderNow(true)
+  const lines = screen().split('\n')
+  const projectHeading = lines.findIndex((line) => line.includes('Project Alpha · /tmp/project'))
+  const blankHeading = lines.findIndex((line) => line.includes('blank · /tmp/blank'))
+  const otherHeading = lines.findIndex((line) => line.includes('other · /tmp/other'))
+  assert.ok(projectHeading >= 0, lines.join('|'))
+  assert.ok(blankHeading > projectHeading && otherHeading > blankHeading, lines.join('|'))
+  const currentLine = lines.findIndex((line) => line.includes('title session-test'))
+  const olderLine = lines.findIndex((line) => line.includes('title older'))
+  const blankLine = lines.findIndex((line) => line.includes('title blank-ws'))
+  const otherLine = lines.findIndex((line) => line.includes('title other-ws'))
+  assert.ok(projectHeading < currentLine && currentLine < olderLine && olderLine < blankHeading)
+  assert.ok(blankHeading < blankLine && blankLine < otherHeading && otherHeading < otherLine)
+
+  terminal.input('\u001b[B') // current -> older
+  await tick(10)
+  tui.renderNow(true)
+  let selected = screen().split('\n').find((line) => line.includes('❯'))
+  assert.match(selected ?? '', /title older/u)
+
+  terminal.input('\u001b[B') // older -> blank-ws, skipping the blank heading
+  await tick(10)
+  tui.renderNow(true)
+  selected = screen().split('\n').find((line) => line.includes('❯'))
+  assert.match(selected ?? '', /title blank-ws/u)
+
+  terminal.input('d')
+  await tick(10)
+  tui.renderNow(true)
+  selected = screen().split('\n').find((line) => line.includes('❯'))
+  assert.match(selected ?? '', /title other-ws/u, 'the cursor moves to the next session across the regroup')
+  assert.doesNotMatch(screen(), /blank · \/tmp\/blank/)
+  assert.doesNotMatch(screen(), /title blank-ws/)
+  await app.quit(0)
+})
+
+test('resume falls back to the path tail when the workspace registry listing throws', async () => {
+  const registry = workspaceRegistryOf([])
+  registry.list = () => {
+    throw new Error('registry offline')
+  }
+  const { app, terminal, tui, screen } = await harness(120, 40, 0, {}, {
+    workspaceRegistry: registry,
+  })
+  terminal.input('/resume')
+  terminal.input('\r')
+  await tick(50)
+  tui.renderNow(true)
+  assert.match(screen(), /project · \/tmp\/project/u)
   await app.quit(0)
 })
 
@@ -704,6 +814,34 @@ test('an open resume picker repaints on a live status change', async () => {
   tui.renderNow(true)
   assert.match(screen(), /●\s+title session-test \[current\]/u)
   assert.equal(query.observations.length, observations, 'a status change never reloads the corpus')
+  await app.quit(0)
+})
+
+test('resume shows the stored activity time and refreshes it on live events without reloading', async () => {
+  const now = 1_000_000
+  const { app, terminal, tui, status, query, screen } = await harness(120, 40, 0, {}, {
+    clock: () => now,
+  })
+  status.applySessionEvent('session-test', turnEnd('completed', now - 5 * 60_000))
+
+  terminal.input('/resume')
+  terminal.input('\r')
+  await tick(50)
+  tui.renderNow(true)
+  assert.match(screen(), /title session-test \[current\][^\n]*· 5m ago/u)
+  const listCalls = query.listCalls
+
+  status.applySessionEvent('session-test', turnStart(now - 60_000))
+  await tick(20)
+  tui.renderNow(true)
+  assert.match(screen(), /title session-test \[current\][^\n]*· 1m ago/u)
+  assert.equal(query.listCalls, listCalls, 'a status change never reloads the corpus')
+
+  status.applySessionEvent('session-test', turnEnd('completed', now - 30_000))
+  await tick(20)
+  tui.renderNow(true)
+  assert.match(screen(), /title session-test \[current\][^\n]*· just now/u)
+  assert.equal(query.listCalls, listCalls)
   await app.quit(0)
 })
 
