@@ -774,11 +774,29 @@ export class BackgroundModal implements Component, Focusable {
       const current = board.workspaces.find((row) => row.current)
       if (current !== undefined) this.expandedWorkspaces.add(workspaceKey(current))
     }
+    const previousRows = this.workspaceRows
+    const previousId = this.workspaceCursorId
+    const previousIndex = previousRows.findIndex((row) => row.id === previousId)
+    const selectAfterReload = this.selectAfterReload
     this.rebuildWorkspaceRows()
-    if (this.selectAfterReload !== undefined) {
-      const target = workspaceTreeNodeId(this.selectAfterReload)
+    if (selectAfterReload !== undefined) {
+      const target = workspaceTreeNodeId(selectAfterReload)
       if (this.workspaceRows.some((row) => row.id === target)) this.workspaceCursorId = target
       this.selectAfterReload = undefined
+      return
+    }
+    if (previousId === undefined || previousIndex < 0) return
+    if (this.workspaceCursorId === previousId) return
+    // A reloaded board can drop the selected row (archive / delete). Prefer the
+    // row directly above it in the previous view, then the nearest visible one
+    // above that, so the cursor does not jump to another workspace.
+    const visible = new Set(this.workspaceRows.map((row) => row.id))
+    for (let index = previousIndex - 1; index >= 0; index -= 1) {
+      const candidate = previousRows[index]
+      if (candidate !== undefined && visible.has(candidate.id)) {
+        this.workspaceCursorId = candidate.id
+        return
+      }
     }
   }
 

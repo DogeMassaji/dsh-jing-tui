@@ -42,6 +42,8 @@ export interface CommandChoice {
   onDefault?: (id: string) => boolean
   /** Item id the picker's cursor starts on; defaults to the first row. */
   initialId?: string
+  /** Hide the filter input for simple confirmations. Defaults to true. */
+  searchable?: boolean
 }
 
 /** Persisted choices for future sessions, owned by the App. */
@@ -510,6 +512,7 @@ export class CommandController {
           { id: 'cancel', label: this.i18n.t('modal.permission.cancel') },
           { id: 'confirm', label: this.i18n.t('modal.permission.autoConfirm') },
         ],
+        searchable: false,
       })
       if (confirmed !== 'confirm') return
     }

@@ -215,6 +215,7 @@ test('/permission words the confirmation for auto review', async () => {
   assert.equal(testHost.choices.length, 2)
   assert.equal(testHost.choices[1]?.title, 'Enable auto review?')
   assert.equal(testHost.choices[1]?.items[1]?.label, 'Enable auto review')
+  assert.equal(testHost.choices[1]?.searchable, false)
   assert.deepEqual(service.sets, ['auto'])
 })
 

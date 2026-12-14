@@ -856,6 +856,49 @@ test('choice modal filters by label and description and reports no match', () =>
   assert.match(text(), /Cherries/u)
 })
 
+test('a non-searchable confirm modal hides the filter and ignores typing', () => {
+  const calls: string[] = []
+  const modal = new ChoiceModal(
+    i18n,
+    theme,
+    'Archive this session?',
+    [
+      { id: 'cancel', label: 'Cancel' },
+      { id: 'confirm', label: 'Confirm' },
+    ],
+    'Archive it?',
+    (item) => calls.push(item.id),
+    () => calls.push('cancel'),
+    { initialId: 'cancel', searchable: false },
+  )
+  const text = (): string => plainText(modal.render(60))
+  assert.doesNotMatch(text(), /Search choices/u)
+  assert.match(text(), /Archive it\?/u)
+
+  // Typing is not a filter; the two choices stay put and nothing is selected.
+  modal.handleInput('confirm')
+  assert.equal(calls.length, 0)
+  assert.match(text(), /Cancel/u)
+  assert.match(text(), /Confirm/u)
+
+  modal.handleInput('\u001b[B')
+  modal.handleInput('\r')
+  assert.deepEqual(calls, ['confirm'])
+
+  const cancelled = new ChoiceModal(
+    i18n,
+    theme,
+    'Archive this session?',
+    [{ id: 'cancel', label: 'Cancel' }, { id: 'confirm', label: 'Confirm' }],
+    'Archive it?',
+    () => {},
+    () => { calls.push('escape') },
+    { searchable: false },
+  )
+  cancelled.handleInput('\u001b')
+  assert.deepEqual(calls, ['confirm', 'escape'])
+})
+
 test('choice modal Shift+Enter and pager work on the filtered list', () => {
   const items = Array.from({ length: 20 }, (_, index) => ({
     id: `item-${index}`,

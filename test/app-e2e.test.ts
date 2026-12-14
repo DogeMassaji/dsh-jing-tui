@@ -2903,6 +2903,20 @@ test('workspace sessions archive, pin and open, and new sessions use the workspa
   assert.deepEqual(workspaces.state.pins, ['s2'])
   assert.match(screen(), /★ Write docs/u)
 
+  // The confirmation is a simple modal: no search box, and cancelling returns
+  // to the row that was selected.
+  const selectedBefore = screen().split('\n').find((line) => line.includes('❯'))
+  terminal.input('\u0004')
+  await settle()
+  tui.renderNow(true)
+  assert.match(screen(), /Archive this session\?/u)
+  assert.doesNotMatch(screen(), /Search choices/u)
+  terminal.input('\u001b')
+  await settle()
+  tui.renderNow(true)
+  assert.deepEqual(workspaces.state.archivedCalls, [], 'cancelling archives nothing')
+  assert.equal(screen().split('\n').find((line) => line.includes('❯')), selectedBefore)
+
   // Archive the pinned session after confirming; the row disappears.
   terminal.input('\u0004')
   await settle()
@@ -2919,10 +2933,17 @@ test('workspace sessions archive, pin and open, and new sessions use the workspa
   await settle()
   tui.renderNow(true)
   assert.match(screen(), /\[archived\]/u)
-  terminal.input('\u001b[B')
-  await settle()
-  terminal.input('\u001b[B')
-  await settle()
+  const selectArchivedRow = async (): Promise<void> => {
+    for (let step = 0; step < 10; step += 1) {
+      tui.renderNow(true)
+      const selected = screen().split('\n').find((line) => line.includes('❯')) ?? ''
+      if (selected.includes('[archived]')) return
+      terminal.input('\u001b[B')
+      await settle()
+    }
+    assert.fail('archived row was not reachable')
+  }
+  await selectArchivedRow()
   terminal.input('\u0004')
   await settle()
   assert.deepEqual(workspaces.state.unarchivedCalls, ['s2'])

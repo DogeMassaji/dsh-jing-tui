@@ -1512,3 +1512,40 @@ test('filtering out the only running row pauses the repaint timer until it is vi
   assert.deepEqual(h.calls, calls, 'repainting still never reloads the board')
   h.modal.handleInput('\u001b')
 })
+
+test('archiving a session lands the cursor on the row above it', async () => {
+  const sessions = [
+    { id: 's1', title: 'Fix login', createdAt: 1, current: true, archived: false, pinned: false },
+    { id: 's2', title: 'Write docs', createdAt: 2, current: false, archived: false, pinned: false },
+    { id: 's3', title: 'Third', createdAt: 3, current: false, archived: false, pinned: false },
+  ]
+  const h = harness({
+    data: {
+      workspace: {
+        kind: 'workspace',
+        board: {
+          workspaces: [{
+            id: 'w1', path: '/a', title: 'project', sessionCount: 3, current: true, synthetic: false,
+          }],
+          sessions: new Map([['id:w1', sessions]]),
+          managed: true,
+        },
+      },
+    },
+    actions: {
+      archiveSession: (row) => {
+        row.archived = true
+      },
+    },
+  })
+  await tick()
+  h.modal.handleInput('\u001b[B')
+  h.modal.handleInput('\u001b[B')
+  assert.match(screen(h.modal), /❯\s+Third/u)
+
+  h.modal.handleInput('\u0004')
+  await tick()
+  const text = screen(h.modal)
+  assert.doesNotMatch(text, /Third/u, 'the archived row leaves the default list')
+  assert.match(text, /❯\s+Write docs/u, 'the cursor stays on the row above it')
+})

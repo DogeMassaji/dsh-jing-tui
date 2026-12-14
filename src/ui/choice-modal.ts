@@ -40,6 +40,8 @@ export interface ChoiceModalOptions {
   onDefault?: (item: ChoiceItem) => boolean
   /** Item id the cursor starts on; falls back to the first row. */
   initialId?: string
+  /** Show the filter input; simple confirmations disable it. Defaults to true. */
+  searchable?: boolean
 }
 
 export class ChoiceModal implements Component, Focusable {
@@ -53,6 +55,7 @@ export class ChoiceModal implements Component, Focusable {
   private readonly input: Input
   private readonly filtered: ChoiceItem[] = []
   private defaultId: string | undefined
+  private readonly searchable: boolean
 
   constructor(
     private readonly i18n: I18n,
@@ -69,12 +72,13 @@ export class ChoiceModal implements Component, Focusable {
     this.emptyText = options.emptyText
     this.maxHintLines = Math.max(1, Math.floor(options.maxHintLines ?? 4))
     this.onDefault = options.onDefault
+    this.searchable = options.searchable ?? true
     this.defaultId = this.items.find((item) => item.default === true)?.id
     this.input = new Input({
       placeholder: i18n.t('modal.choice.search'),
       placeholderStyle: theme.muted,
     })
-    this.input.focused = true
+    this.input.focused = this.searchable
     this.filtered.push(...this.items)
     const initial = options.initialId === undefined
       ? -1
@@ -88,7 +92,7 @@ export class ChoiceModal implements Component, Focusable {
 
   set focused(value: boolean) {
     this._focused = value
-    this.input.focused = value
+    this.input.focused = value && this.searchable
   }
 
   invalidate(): void {
@@ -153,6 +157,7 @@ export class ChoiceModal implements Component, Focusable {
       if (item !== undefined && item.disabled !== true) this.onSelect(item)
       return
     }
+    if (!this.searchable) return
     this.input.handleInput(data)
     this.selected = 0
     this.recompute()
@@ -166,8 +171,10 @@ export class ChoiceModal implements Component, Focusable {
     }
 
     const body: string[] = []
-    body.push(this.theme.muted(truncateToWidth(this.input.render(inner).join(' '), inner, '…')))
-    body.push('')
+    if (this.searchable) {
+      body.push(this.theme.muted(truncateToWidth(this.input.render(inner).join(' '), inner, '…')))
+      body.push('')
+    }
 
     const maxRows = this.rowBudget()
     const hints = this.fitHints(inner, maxRows)
@@ -181,8 +188,9 @@ export class ChoiceModal implements Component, Focusable {
 
     // One row per item: the prototype forbids a second explanation row, so a
     // focused item's description moves to the hint bar instead.
+    const fixedRows = this.searchable ? MODAL_FIXED_ROWS : MODAL_FIXED_ROWS - 2
     const available = Number.isFinite(maxRows)
-      ? Math.max(1, maxRows - MODAL_FIXED_ROWS - hints.length)
+      ? Math.max(1, maxRows - fixedRows - hints.length)
       : this.rowWindow()
     const { start, end } = this.window(Math.min(this.rowWindow(), available))
 

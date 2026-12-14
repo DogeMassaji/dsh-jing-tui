@@ -1574,6 +1574,7 @@ export class App {
           maxRows: () => this.modalMaxRows(),
           ...(request.emptyText === undefined ? {} : { emptyText: request.emptyText }),
           ...(request.initialId === undefined ? {} : { initialId: request.initialId }),
+          ...(request.searchable === undefined ? {} : { searchable: request.searchable }),
           ...(request.onDefault === undefined
             ? {}
             : {
@@ -2109,6 +2110,7 @@ export class App {
         { id: 'confirm', label: this.i18n.t('modal.confirm.ok') },
       ],
       initialId: 'cancel',
+      searchable: false,
     })
     return selected === 'confirm'
   }
