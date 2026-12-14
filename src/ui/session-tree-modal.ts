@@ -8,8 +8,8 @@ import {
 import type { TranscriptState } from '../dsh/types.js'
 import type { I18n } from '../i18n/index.js'
 import { modalRows, MODAL_CHROME_ROWS } from './modal.js'
-import { sanitizeLine } from './sanitize.js'
 import { buildBranchRows, buildSessionTree, type TreeRow, type TreeTarget } from './session-tree.js'
+import { formatTreeRow, treeLabelWidth } from './session-tree-layout.js'
 import type { Theme } from './theme.js'
 
 export interface SessionTreeModalOptions {
@@ -148,10 +148,13 @@ export class SessionTreeModal implements Component, Focusable {
     const start = Math.max(0, Math.min(this.index() - Math.floor(available / 2), this.rows.length - available))
     const end = Math.min(this.rows.length, start + available)
     const body: string[] = []
+    // Measure columns over the complete unwindowed row set so scrolling never
+    // shifts the content column; expanding a longer label grows it once.
+    const labelWidth = treeLabelWidth(this.rows, inner)
     for (let index = start; index < end; index += 1) {
       const row = this.rows[index]
       if (row === undefined) continue
-      body.push(this.rowLine(row, index === this.index(), inner))
+      body.push(this.rowLine(row, index === this.index(), inner, labelWidth))
     }
     if (windowed) {
       body.push(theme.muted(`  ${i18n.t('modal.tree.position', { current: this.index() + 1, total: this.rows.length })}`))
@@ -162,17 +165,18 @@ export class SessionTreeModal implements Component, Focusable {
     return modalRows(i18n.t(titleKey), body, width, theme)
   }
 
-  private rowLine(row: TreeRow, selected: boolean, inner: number): string {
+  private rowLine(row: TreeRow, selected: boolean, inner: number, labelWidth: number): string {
     const theme = this.options.theme
-    const indent = '  '.repeat(row.depth)
-    const cursor = selected ? '❯ ' : '  '
-    const marker = row.foldable ? (row.expanded ? '▾ ' : '▸ ') : '  '
-    const content = row.text === '' ? '' : `  ${row.kind === 'user' ? theme.text(row.text) : row.text}`
-    const label = sanitizeLine(row.label)
-    const plain = `${indent}${cursor}${marker}${label}${content}`
-    if (selected) return theme.selected(truncateToWidth(plain, inner, '…'))
-    if (row.muted) return theme.muted(truncateToWidth(plain, inner, '…'))
-    return `${theme.muted(`${indent}${cursor}${marker}`)}${theme.muted(label)}${content}`
+    const layout = formatTreeRow(row, { selected, inner, labelWidth })
+    if (selected) return theme.selected(layout.plain)
+    if (row.muted) return theme.muted(layout.plain)
+    return layout.segments
+      .map((segment) => {
+        if (segment.role === 'muted') return theme.muted(segment.text)
+        if (segment.role === 'user') return theme.text(segment.text)
+        return segment.text
+      })
+      .join('')
   }
 
   private maxRows(): number {

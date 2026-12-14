@@ -22,6 +22,13 @@ const i18n = new I18n(en)
 const theme = createTheme('256color')
 const plain = (lines: readonly string[]): string => lines.map((line) => stripTerminalSequences(line)).join('\n')
 
+/** Visible column where `needle` begins on one stripped row. */
+function contentColumn(line: string, needle: string): number {
+  const index = line.indexOf(needle)
+  assert.ok(index >= 0, `missing "${needle}" in ${line}`)
+  return visibleWidth(line.slice(0, index))
+}
+
 function settledTurn() {
   resetFixtureSeq()
   let state = emptyTranscriptState()
@@ -66,17 +73,17 @@ function createBranch(
 test('renders user and assistant by default and expands the user group with right', () => {
   const modal = create()
   const collapsed = plain(modal.render(80))
-  assert.match(collapsed, /❯ ▸ user {2}run tests/u)
-  assert.match(collapsed, /assistant {2}done/u)
+  assert.match(collapsed, /❯ ▸ user\s+run tests/u)
+  assert.match(collapsed, /assistant\s+done/u)
   assert.doesNotMatch(collapsed, /npm test/u)
 
   modal.handleInput('\u001b[C')
   const expanded = plain(modal.render(80))
-  assert.match(expanded, /❯ ▾ user {2}run tests/u)
-  assert.match(expanded, /thinking {2}reasoning/u)
-  assert.match(expanded, /bash {2}command="npm test"/u)
+  assert.match(expanded, /❯ ▾ user\s+run tests/u)
+  assert.match(expanded, /thinking\s+reasoning/u)
+  assert.match(expanded, /bash\s+command="npm test"/u)
   assert.match(expanded, /notice/u)
-  assert.match(expanded, /assistant {2}done/u)
+  assert.match(expanded, /assistant\s+done/u)
 
   modal.handleInput('\u001b[D')
   assert.doesNotMatch(plain(modal.render(80)), /npm test/u)
@@ -98,6 +105,147 @@ test('right enters the first child, left returns to the parent, Enter jumps', ()
   assert.match(plain(modal.render(80)), /❯\s+assistant/u)
   modal.handleInput('\r')
   assert.equal(targets[1]?.part, 'text')
+})
+
+test('tree rows share one content column across depth 0 and depth 1', () => {
+  const modal = create()
+  modal.handleInput('\u001b[C')
+  for (const width of [80, 120]) {
+    const lines = plain(modal.render(width)).split('\n')
+    const columns = [
+      contentColumn(lines.find((line) => line.includes('run tests')) ?? '', 'run tests'),
+      contentColumn(lines.find((line) => line.includes('reasoning')) ?? '', 'reasoning'),
+      contentColumn(lines.find((line) => line.includes('command=')) ?? '', 'command='),
+      contentColumn(lines.find((line) => line.includes('assistant')) ?? '', 'done'),
+    ]
+    assert.equal(
+      new Set(columns).size,
+      1,
+      `width ${width}: content columns differ (${columns.join(',')})\n${lines.join('\n')}`,
+    )
+  }
+})
+
+test('selection keeps the label and content columns unchanged', () => {
+  const modal = create()
+  const snapshot = (): {
+    userLabel: number
+    userContent: number
+    assistantLabel: number
+    assistantContent: number
+    userCursor: number
+    assistantCursor: number
+  } => {
+    const lines = plain(modal.render(80)).split('\n')
+    const user = lines.find((line) => line.includes('run tests')) ?? ''
+    const assistant = lines.find((line) => line.includes('assistant')) ?? ''
+    return {
+      userLabel: contentColumn(user, 'user'),
+      userContent: contentColumn(user, 'run tests'),
+      assistantLabel: contentColumn(assistant, 'assistant'),
+      assistantContent: contentColumn(assistant, 'done'),
+      userCursor: user.indexOf('❯'),
+      assistantCursor: assistant.indexOf('❯'),
+    }
+  }
+  const before = snapshot()
+  assert.ok(before.userCursor >= 0, 'the latest user row starts selected')
+  assert.equal(before.assistantCursor, -1)
+  modal.handleInput('\u001b[B')
+  const after = snapshot()
+  assert.ok(after.assistantCursor >= 0, 'the assistant row is selected now')
+  assert.equal(after.userCursor, -1)
+  assert.equal(after.userLabel, before.userLabel)
+  assert.equal(after.userContent, before.userContent)
+  assert.equal(after.assistantLabel, before.assistantLabel)
+  assert.equal(after.assistantContent, before.assistantContent)
+})
+
+test('long tool labels truncate with an ellipsis and keep the content column', () => {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, userMessage('run'))
+  state = applySessionEvent(state, turnStart(1_000))
+  state = applySessionEvent(
+    state,
+    toolCall('call-1', 'mcp__very_long_tool_name', '{"command":"echo hi"}'),
+  )
+  state = applySessionEvent(state, toolResult('call-1', 'ok'))
+  state = applySessionEvent(state, assistantMessage('done'))
+  state = applySessionEvent(state, turnEnd('completed', 2_000))
+  const modal = create(state)
+  modal.handleInput('\u001b[C')
+  const lines = plain(modal.render(80)).split('\n')
+  const toolLine = lines.find((line) => line.includes('mcp__very…'))
+  assert.ok(toolLine !== undefined, lines.join('\n'))
+  assert.match(toolLine, /mcp__very…\s+command="echo hi"/u)
+  const userLine = lines.find((line) => line.includes('run')) ?? ''
+  assert.equal(contentColumn(toolLine, 'command='), contentColumn(userLine, 'run'))
+})
+
+test('scrolling a windowed tree never shifts the content column', () => {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  for (let turn = 0; turn < 12; turn += 1) {
+    state = applySessionEvent(state, userMessage(`question ${turn + 1}`))
+    state = applySessionEvent(state, turnStart(1_000 + turn * 10))
+    state = applySessionEvent(state, assistantMessage(`answer ${turn + 1}`))
+    state = applySessionEvent(state, turnEnd('completed', 2_000 + turn * 10))
+  }
+  const modal = new SessionTreeModal({
+    state,
+    i18n,
+    theme,
+    maxRows: () => 10,
+    onJump: () => {},
+    onCancel: () => {},
+  })
+  const column = (): number => {
+    const lines = plain(modal.render(80)).split('\n')
+    return contentColumn(
+      lines.find((line) => line.includes('answer')) ?? '',
+      'answer',
+    )
+  }
+  const first = column()
+  for (let step = 0; step < 8; step += 1) modal.handleInput('\u001b[A')
+  assert.equal(column(), first)
+})
+
+test('CJK labels align by display width inside the modal and stay bounded', () => {
+  const cjk = new I18n({ ...en, 'modal.tree.user': '助手', 'modal.tree.assistant': '模型回答' })
+  const modal = new SessionTreeModal({
+    state: settledTurn(),
+    i18n: cjk,
+    theme,
+    mode: 'branch',
+    maxRows: () => 16,
+    onBranch: () => {},
+    onCancel: () => {},
+  })
+  const lines = plain(modal.render(80)).split('\n')
+  const userLine = lines.find((line) => line.includes('助手'))
+  const assistantLine = lines.find((line) => line.includes('模型回答'))
+  assert.ok(userLine !== undefined && assistantLine !== undefined, lines.join('\n'))
+  assert.equal(contentColumn(userLine, 'run tests'), contentColumn(assistantLine, 'done'))
+  for (const line of modal.render(80)) assert.ok(visibleWidth(line) <= 80)
+})
+
+test('aligned rows stay inside 30, 80 and 120 columns without trailing spaces', () => {
+  const modal = create()
+  modal.handleInput('\u001b[C')
+  for (const width of [30, 80, 120]) {
+    for (const line of modal.render(width)) {
+      assert.ok(visibleWidth(line) <= width, `${width}: ${visibleWidth(line)} ${line}`)
+      if (line !== ' ') {
+        assert.equal(
+          stripTerminalSequences(line),
+          stripTerminalSequences(line).replace(/\s+$/u, ''),
+          `width ${width}: trailing whitespace`,
+        )
+      }
+    }
+  }
 })
 
 test('muted rows stay weak unless selected', () => {
@@ -183,8 +331,8 @@ test('starts on the first user of the latest turn, not the last leaf', () => {
   state = applySessionEvent(state, assistantMessage('answer'))
   state = applySessionEvent(state, turnEnd('completed', 2_000))
   const modal = create(state)
-  assert.match(plain(modal.render(80)), /❯ .*user {2}first/u)
-  assert.doesNotMatch(plain(modal.render(80)), /❯ .*user {2}second/u)
+  assert.match(plain(modal.render(80)), /❯ .*user\s+first/u)
+  assert.doesNotMatch(plain(modal.render(80)), /❯ .*user\s+second/u)
 })
 
 test('falls back to the last visible row when the latest turn has no user', () => {
@@ -198,7 +346,7 @@ test('falls back to the last visible row when the latest turn has no user', () =
   state = applySessionEvent(state, assistantMessage('latest answer'))
   state = applySessionEvent(state, turnEnd('completed', 4_000))
   const modal = create(state)
-  assert.match(plain(modal.render(80)), /❯ .*assistant {2}latest answer/u)
+  assert.match(plain(modal.render(80)), /❯ .*assistant\s+latest answer/u)
 })
 
 test('tree sanitizes user text and emits no ANSI with colours disabled', () => {
@@ -228,8 +376,8 @@ test('branch mode renders the flat user and assistant list and branches on Enter
   const modal = createBranch(settledTurn(), (row) => picked.push(row))
   const text = plain(modal.render(80))
   assert.match(text, /Branch session/u)
-  assert.match(text, /user {2}run tests/u)
-  assert.match(text, /assistant {2}done/u)
+  assert.match(text, /user\s+run tests/u)
+  assert.match(text, /assistant\s+done/u)
   assert.match(text, /Enter branch/u)
   assert.doesNotMatch(text, /▸|▾/u, 'no fold markers')
   assert.doesNotMatch(text, /thinking|bash|notice/u)
