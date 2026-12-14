@@ -228,8 +228,8 @@ test('dock groups follow live status, subagent and job transitions', async () =>
 
   const rendered = screen(tui)
   assert.match(rendered, /sessions\(●:1\)/, 'the current session is not counted')
-  assert.match(rendered, /subagents\(●:1\)/, 'only the running child is counted')
-  assert.match(rendered, /jobs\(●:1\)/, 'only the running job is counted')
+  assert.match(rendered, /subagents\(●:1\|●:1\)/, 'completed and running children both count')
+  assert.match(rendered, /jobs\(●:1\|●:1\)/, 'completed and running jobs both count')
   assert.ok(jobs.calls >= 1)
 
   status.observe('other-2', {})
@@ -242,7 +242,7 @@ test('dock groups follow live status, subagent and job transitions', async () =>
   await settle()
   tui.renderNow(true)
   assert.match(screen(tui), /sessions\(●:1\|●:1\)/)
-  assert.match(screen(tui), /jobs\(●:1\)/, 'settled jobs never add a dot')
+  assert.match(screen(tui), /jobs\(●:1\|●:1\|●:1\)/, 'settled jobs keep their green / red dots')
 })
 
 test('job lifecycle events drive the dock count without a turn transition', async () => {
@@ -273,7 +273,7 @@ test('job lifecycle events drive the dock count without a turn transition', asyn
   jobs.emit(sessionId, 'settled')
   await settle()
   tui.renderNow(true)
-  assert.doesNotMatch(screen(tui), /jobs\(/, 'settlement clears the live count')
+  assert.match(screen(tui), /jobs\(●:1\)/, 'settlement keeps the completed count')
 
   jobs.items = [{ id: 'j1', label: 'run', status: 'running', owner: sessionId }]
   jobs.emit(sessionId, 'registered')
@@ -428,7 +428,7 @@ test('a running job parks its session and a settled one lets the switch dispose 
   jobs.emit(first, 'settled')
   await settle()
   tui.renderNow(true)
-  assert.doesNotMatch(screen(tui), /jobs\(/)
+  assert.match(screen(tui), /jobs\(●:1\)/, 'the completed job stays visible while the session lives')
 
   await switchTo()
   await settle()

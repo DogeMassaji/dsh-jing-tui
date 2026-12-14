@@ -8,9 +8,7 @@
  *
  * @module dsh/dock-status
  */
-import type { SubagentSummary } from './background.js'
-import { isLiveJobStatus } from './job-history.js'
-import { subagentIsLive } from './subagent-status.js'
+import { jobRunState, type SubagentSummary } from './background.js'
 import type { SessionRunState, SessionStatusSource } from './session-status.js'
 import type { JobLike } from './services.js'
 
@@ -84,33 +82,34 @@ export function groupDockSessions(input: DockGroupsInput): DockGroupCount | unde
 }
 
 /**
- * Children of the current session that still have live work. The dock is a
- * workload view: a settled child (`completed` / `failed`) is history even when
- * its Session is still resident, so only running / starting rows light the
- * yellow bucket. After a restart every child is cold, so the group stays
- * hidden; `/bg` owns the durable history.
+ * Children of the current session. This process's status store keeps the last
+ * turn outcome: a child that finished while the session stayed alive remains
+ * green / red even when the catalog says `inactive`. After a restart the store
+ * is empty and the child is cold, so the group stays hidden; `/bg` owns the
+ * durable history.
  */
 export function groupDockSubagents(input: DockGroupsInput): DockGroupCount | undefined {
   const rows = input.subagents
   if (rows === undefined) return undefined
-  const count = countDockStates(
-    rows
-      .filter((row) => row.kind === 'child' && subagentIsLive(row, input.status))
-      .map(() => 'running' as const),
-  )
+  const states: Array<DockRunState | undefined> = []
+  for (const row of rows) {
+    if (row.kind !== 'child') continue
+    const known = input.status?.get(row.id)
+    states.push(known ?? (row.activity === 'running' ? 'running' : undefined))
+  }
+  const count = countDockStates(states)
   return count.total > 0 ? count : undefined
 }
 
 /**
- * The current session's live background jobs. The dock is a workload view, so
- * only `running` / `stopping` count; completed, killed, failed and
- * interrupted rows belong to the `/bg` history and never light a dot.
+ * The current session's in-process job roster. Completed / failed / killed
+ * rows stay counted while the registry still holds them; a restart or owner
+ * disposal empties the roster, so no historical row lights the dock. Unknown
+ * statuses are ignored.
  */
 export function groupDockJobs(jobs: readonly JobLike[] | undefined): DockGroupCount | undefined {
   if (jobs === undefined) return undefined
-  const count = countDockStates(
-    jobs.map((job) => (isLiveJobStatus(job.status) ? 'running' : undefined)),
-  )
+  const count = countDockStates(jobs.map((job) => jobRunState(job.status)))
   return count.total > 0 ? count : undefined
 }
 
