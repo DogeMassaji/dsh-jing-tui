@@ -172,8 +172,9 @@ export function summarizeTasks(tasks: readonly TeamTaskLike[]): TaskSummary[] {
 /**
  * Background job lifecycle to the shared dot state. `completed` is green,
  * `running` / `stopping` are yellow, and `failed` / `killed` / `interrupted`
- * are red; other states keep the empty status column. The `/bg` jobs tab and
- * the dock job counter share this mapping so they cannot disagree.
+ * are red; other states keep the empty status column. The `/bg` jobs tab uses
+ * this mapping; the dock keeps only live rows, so it never renders a settled
+ * job's dot.
  */
 export function jobRunState(status: string): SessionRunState | undefined {
   switch (status) {

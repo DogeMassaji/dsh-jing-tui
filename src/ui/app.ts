@@ -1351,9 +1351,10 @@ export class App {
   private subscribeDockJobs(): void {
     this.unsubscribeDockJobs()
     const adapter = this.adapter
-    const events = this.options.runtime.jobs?.events
-    if (adapter === undefined || events === undefined) return
+    if (adapter === undefined) return
     try {
+      const events = this.options.runtime.jobs?.events
+      if (events === undefined) return
       this.removeJobEventListener = events.subscribe(
         { owner: adapter.sessionId },
         (event) => {

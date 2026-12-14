@@ -127,7 +127,7 @@ fullscreen 期间宿主写入 stderr 的日志会改道到 `$DSH_HOME/logs/dsh-j
 
 `jobs` 与 `team` 是两个不同来源：`jobs` 合并 DSH 的内存 registry 与当前会话 append-only 日志里的 `job/registered` / `job/settled`。live 行以 `ctx.jobs.list(sessionId)` 的状态与 progress 为准；registry 在 owner dispose 时丢弃的已结束行从日志恢复，所以切走再切回、或退出后用 `/resume` 回到同一会话，仍能看到这些历史行。日志只保留 `owner` 等于当前会话的事件，fork 复制来的父会话 job 不显示，同一 jobId 只显示一行。行内显示 id、状态、label、progress / detail，行尾弱色显示时间：running 显示已运行时长，已结束行显示完成时间，只有 registered、没有 settled 的记录显示 `interrupted`（红点），不会伪装成 running。`/jobs` 不显示 job 输出；列表不设条数上限，用 `↑` / `↓`、`PgUp` / `PgDn` 与 `(n/N)` pager 浏览，检索同时匹配 id、label 与时间文本。`team` 读取 Agent Teams 的任务板，只有该会话启用 Team 模式后才有数据。二者都只读。
 
-`/resume` 列出**本次 jing-tui 进程启动后成功切换过**的会话，跨工作区，按最近访问倒序，当前会话置顶并标 `[current]`；检索匹配标题与工作区路径。访问历史只保存在内存里，重启后清空，不会列出本次启动从未进入过的会话。
+`/resume` 列出**成功访问过**的会话（最多保留 20 条，持久化在 jing-tui defaults，重启后保留），跨工作区，按最近访问倒序，当前会话置顶并标 `[current]`；检索匹配标题与工作区路径。不会列出从未访问过的会话。
 
 `/bg` 四标签的每一行前置静态状态点（`/resume` 的会话行沿用同一套绿 / 黄 / 红）：绿色 = 最后一次 turn 正常 `completed`；黄色 = 正在工作（session / job running、Team `in_progress`、subagent running）或排队 / 未开始（如 Team `pending`）；红色 = 被取消 / 打断 / 报错等非正常结束（含 `blocked`、`max-tokens`，job 的 `killed` / `failed` / `interrupted`）；空列 = 从未运行、没有结果或不在本进程内的冷会话。所有黄点都不闪烁。`/bg` 的 workspace 点取子会话的最坏状态（红 > 黄 > 绿）。dock 第二行的 `jobs(...)` 只统计当前会话里 `running` / `stopping` 的 job（黄色）；`completed` / `killed` / `failed` / `interrupted` 的历史行只出现在 `/bg` 的 jobs 列表，不点亮 dock。dock 在 job 的 registered / stopping / settled / removed 事件后重算，不依赖 turn 状态迁移，也不因 output / progress 事件重算。会话状态由进程内 `agent/status` 与 `session/event` 实时推送；jobs / subagents / team 在存在运行中行时每秒重读当前标签，结束后停表。其它 DSH 进程里的会话不会显示实时状态。
 
