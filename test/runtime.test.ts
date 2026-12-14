@@ -7,11 +7,14 @@ import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import { DefaultsStore } from '../src/dsh/defaults.js'
 import { DshRuntime, type AgentRegistryLike, type RuntimeServices } from '../src/dsh/runtime.js'
+import { SessionStatusStore } from '../src/dsh/session-status.js'
 import type {
   AgentPresetsLike,
   JobLike,
   JobsLike,
   PermissionPresetsLike,
+  SubagentDescendantLike,
+  SubagentsLike,
   WorkspaceEntityLike,
   WorkspaceRegistryLike,
 } from '../src/dsh/services.js'
@@ -234,30 +237,30 @@ test('dispose releases the current session and every parked one', async () => {
   assert.equal(agents.disposed, 3)
 })
 
-test('shouldPark mirrors running turns, open turns and queued input', () => {
+test('shouldPark mirrors running turns, open turns and queued input', async () => {
   const agents = new FakeRegistry()
   const runtime = new DshRuntime({ agents })
   const idle = fakeAgent('idle')
-  assert.equal(runtime.shouldPark(idle), false)
+  assert.equal(await runtime.shouldPark(idle), false)
 
-  assert.equal(runtime.shouldPark(fakeAgent('running', { status: 'running' })), true)
+  assert.equal(await runtime.shouldPark(fakeAgent('running', { status: 'running' })), true)
 
   agents.turnBoundary = () => ({ openTurnStartSeq: 7, lastTurn: 1 })
-  assert.equal(runtime.shouldPark(idle), true)
+  assert.equal(await runtime.shouldPark(idle), true)
   agents.turnBoundary = () => ({ openTurnStartSeq: null, lastTurn: 1 })
-  assert.equal(runtime.shouldPark(idle), false)
+  assert.equal(await runtime.shouldPark(idle), false)
 
-  assert.equal(runtime.shouldPark(fakeAgent('queued', { inbox: { nextTurn: [{}] } })), true)
-  assert.equal(runtime.shouldPark(fakeAgent('steering', { inbox: { nextStep: [{}] } })), true)
+  assert.equal(await runtime.shouldPark(fakeAgent('queued', { inbox: { nextTurn: [{}] } })), true)
+  assert.equal(await runtime.shouldPark(fakeAgent('steering', { inbox: { nextStep: [{}] } })), true)
 
   // A broken turn-boundary projection must not keep a dead session alive.
   agents.turnBoundary = () => {
     throw new Error('broken')
   }
-  assert.equal(runtime.shouldPark(idle), false)
+  assert.equal(await runtime.shouldPark(idle), false)
 })
 
-test('shouldPark keeps a session whose owned job is still live', () => {
+test('shouldPark keeps a session whose owned job is still live', async () => {
   const agents = new FakeRegistry()
   const rows = new Map<string, JobLike[]>()
   const calls: Array<string | undefined> = []
@@ -277,32 +280,32 @@ test('shouldPark keeps a session whose owned job is still live', () => {
   })
 
   rows.set('s1', [job('running')])
-  assert.equal(runtime.shouldPark(idle), true)
+  assert.equal(await runtime.shouldPark(idle), true)
   rows.set('s1', [job('stopping')])
-  assert.equal(runtime.shouldPark(idle), true, 'stopping still holds producer resources')
+  assert.equal(await runtime.shouldPark(idle), true, 'stopping still holds producer resources')
 
   for (const status of ['completed', 'killed', 'failed', 'interrupted']) {
     rows.set('s1', [job(status)])
-    assert.equal(runtime.shouldPark(idle), false, `${status} does not keep the session alive`)
+    assert.equal(await runtime.shouldPark(idle), false, `${status} does not keep the session alive`)
   }
 
   rows.set('s1', [job('running', 'other')])
-  assert.equal(runtime.shouldPark(idle), false, 'another owner does not park this session')
+  assert.equal(await runtime.shouldPark(idle), false, 'another owner does not park this session')
   rows.set('s1', [{ id: 'unowned', label: 'service-wide', status: 'running' }])
-  assert.equal(runtime.shouldPark(idle), false, 'unowned work is not tied to this session')
+  assert.equal(await runtime.shouldPark(idle), false, 'unowned work is not tied to this session')
   rows.set('s1', [])
-  assert.equal(runtime.shouldPark(idle), false)
+  assert.equal(await runtime.shouldPark(idle), false)
 
   // The existing conditions still win even when the roster has nothing live.
-  assert.equal(runtime.shouldPark(fakeAgent('busy', { status: 'running' })), true)
-  assert.equal(runtime.shouldPark(fakeAgent('queued', { inbox: { nextTurn: [{}] } })), true)
+  assert.equal(await runtime.shouldPark(fakeAgent('busy', { status: 'running' })), true)
+  assert.equal(await runtime.shouldPark(fakeAgent('queued', { inbox: { nextTurn: [{}] } })), true)
   assert.ok(calls.includes('s1'), 'the roster is read for the agent session id')
 })
 
-test('a missing or broken job roster falls back to the other park conditions', () => {
+test('a missing or broken job roster falls back to the other park conditions', async () => {
   const agents = new FakeRegistry()
   const missing = new DshRuntime({ agents })
-  assert.equal(missing.shouldPark(fakeAgent('s1')), false)
+  assert.equal(await missing.shouldPark(fakeAgent('s1')), false)
 
   const broken = new DshRuntime({
     agents,
@@ -312,9 +315,60 @@ test('a missing or broken job roster falls back to the other park conditions', (
       },
     },
   })
-  assert.equal(broken.shouldPark(fakeAgent('s1')), false)
-  assert.equal(broken.shouldPark(fakeAgent('busy', { status: 'running' })), true)
-  assert.equal(broken.shouldPark(fakeAgent('queued', { inbox: { nextStep: [{}] } })), true)
+  assert.equal(await broken.shouldPark(fakeAgent('s1')), false)
+  assert.equal(await broken.shouldPark(fakeAgent('busy', { status: 'running' })), true)
+  assert.equal(await broken.shouldPark(fakeAgent('queued', { inbox: { nextStep: [{}] } })), true)
+})
+
+test('shouldPark keeps a session whose subagent descendant is still live', async () => {
+  const agents = new FakeRegistry()
+  const status = new SessionStatusStore()
+  let rows: readonly SubagentDescendantLike[] = []
+  const subagents: SubagentsLike = {
+    listDescendants: async () => rows,
+  }
+  const runtime = new DshRuntime({ agents, subagents, sessionStatus: status })
+  const idle = fakeAgent('s1')
+
+  rows = [{ kind: 'child', id: 'child', activity: 'inactive' }]
+  status.set('child', 'running')
+  assert.equal(await runtime.shouldPark(idle), true, 'a running turn parks even when the session is resident')
+
+  status.set('child', 'completed')
+  assert.equal(await runtime.shouldPark(idle), false, 'a settled child does not park')
+
+  status.set('child', undefined)
+  rows = [{ kind: 'child', id: 'child', activity: 'running' }]
+  assert.equal(await runtime.shouldPark(idle), true, 'a starting resident child parks')
+
+  rows = [{ kind: 'child', id: 'child', activity: 'inactive' }]
+  assert.equal(await runtime.shouldPark(idle), false, 'an inactive unknown child does not park')
+
+  rows = [{ kind: 'diagnostic', id: 'broken', reason: 'unreadable' }]
+  assert.equal(await runtime.shouldPark(idle), false, 'a diagnostic row is not a child')
+})
+
+test('a broken subagent catalog conservatively parks and logs', async (t) => {
+  const warn = t.mock.method(console, 'warn')
+  const agents = new FakeRegistry()
+  const runtime = new DshRuntime({
+    agents,
+    subagents: {
+      listDescendants: async () => {
+        throw new Error('catalog offline')
+      },
+    },
+  })
+  assert.equal(await runtime.shouldPark(fakeAgent('s1')), true)
+  assert.equal(warn.mock.callCount(), 1)
+  assert.match(String(warn.mock.calls[0]?.arguments[0]), /catalog offline/u)
+})
+
+test('a missing subagent service falls back to the other park conditions', async () => {
+  const agents = new FakeRegistry()
+  const runtime = new DshRuntime({ agents })
+  assert.equal(await runtime.shouldPark(fakeAgent('s1')), false)
+  assert.equal(await runtime.shouldPark(fakeAgent('busy', { status: 'running' })), true)
 })
 
 test('a failed commit restores the previous live handle', async () => {

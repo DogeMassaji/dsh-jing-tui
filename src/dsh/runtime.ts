@@ -11,6 +11,7 @@ import type { SessionObservation, SessionQueryEngine } from '@deepseek-ai/dsh-se
 import type { CommandRuntime } from '@deepseek-ai/dsh-commands'
 import type { DefaultsStore } from './defaults.js'
 import { isLiveJobStatus } from './job-history.js'
+import { subagentIsLive } from './subagent-status.js'
 import type { ReclaimResult } from './session-reclaim.js'
 import type { SessionStatusStore } from './session-status.js'
 import type { ContextPressureService } from './session-adapter.js'
@@ -450,11 +451,12 @@ export class DshRuntime {
 
   /**
    * Whether switching away from this session must keep it live: it still has a
-   * running turn, an unclosed turn, queued input that will wake it again, or a
-   * background job that still owns execution resources. Evaluated once per
-   * switch; nothing observes later transitions.
+   * running turn, an unclosed turn, queued input that will wake it again, a
+   * background job that still owns execution resources, or a live subagent
+   * descendant whose completion notice needs a resident parent. Evaluated once
+   * per switch; nothing observes later transitions.
    */
-  shouldPark(agent: Agent): boolean {
+  async shouldPark(agent: Agent): Promise<boolean> {
     if (agent.status === 'running') return true
     const turnBoundaryOf = this.agents.turnBoundaryOf
     if (turnBoundaryOf !== undefined) {
@@ -465,7 +467,8 @@ export class DshRuntime {
       }
     }
     if (agent.inbox.nextTurn.length > 0 || agent.inbox.nextStep.length > 0) return true
-    return this.hasLiveOwnedJob(String(agent.id))
+    if (this.hasLiveOwnedJob(String(agent.id))) return true
+    return this.hasLiveSubagent(String(agent.id))
   }
 
   /**
@@ -487,10 +490,31 @@ export class DshRuntime {
   }
 
   /**
+   * A running child keeps its parent resident so the child's completion notice
+   * has somewhere to land. The durable catalog covers descendants whose
+   * intermediate creators already left. If the catalog cannot be read, keep
+   * the parent: disposing it could lose work we cannot see.
+   */
+  private async hasLiveSubagent(sessionId: string): Promise<boolean> {
+    const subagents = this.services.subagents
+    if (subagents === undefined) return false
+    try {
+      const rows = await subagents.listDescendants(sessionId)
+      const status = this.services.sessionStatus
+      return rows.some((row) => row.kind === 'child' && subagentIsLive(row, status))
+    } catch (error) {
+      console.warn(
+        `[dsh-jing-tui] could not list subagents for session ${sessionId}: ${errorMessage(error)}`,
+      )
+      return true
+    }
+  }
+
+  /**
    * Park decision for the currently bound session. Keeps "what is judged" and
    * "what gets parked" on the same object: callers do not pass an agent in.
    */
-  shouldParkCurrent(): boolean {
+  async shouldParkCurrent(): Promise<boolean> {
     return this.handle !== undefined && this.shouldPark(this.handle.agent)
   }
 

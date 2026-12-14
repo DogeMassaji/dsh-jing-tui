@@ -587,7 +587,7 @@ export class App {
       const parkPrevious =
         previousAdapter !== undefined
         && previousAdapter.agent !== prepared.agent
-        && this.options.runtime.shouldParkCurrent()
+        && (await this.options.runtime.shouldParkCurrent())
       await this.options.runtime.commit(prepared, { park: parkPrevious })
       committed = true
       if (this.quitting) {
