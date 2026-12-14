@@ -187,15 +187,23 @@ test('workspace data joins the registry and marks the live session', async () =>
 })
 
 test('workspace data fills activity from the injected resolver', async () => {
-  const records = [record(header('a1', '/a', 1)), record(header('a2', '/a', 2))]
+  const records = [
+    record(header('a1', '/a', 1)),
+    record(header('a2', '/a', 2)),
+    record(header('child', '/a', 3, 'subagent')),
+  ]
   const entity = workspaceEntity('w1', '/a', 'Project A', ['a2', 'a1'])
+  const requested: string[][] = []
   const data = await loadBackgroundData({
     tab: 'workspace',
     query: query(records),
     workspaceRegistry: registry([entity], { current: new Map([['/a', entity]]) }),
     currentSessionId: 'a1',
     currentCwd: '/a',
-    lastActivity: async () => new Map([['a2', 900], ['a1', 800]]),
+    lastActivity: async (ids) => {
+      requested.push([...ids])
+      return new Map([['a2', 900], ['a1', 800]])
+    },
   })
   assert.equal(data.kind, 'workspace')
   if (data.kind !== 'workspace') return
@@ -204,6 +212,7 @@ test('workspace data fills activity from the injected resolver', async () => {
     ['a2', 900],
     ['a1', 800],
   ])
+  assert.deepEqual(requested, [['a1', 'a2']], 'subagent logs are never stat-ed')
 })
 
 test('a failing activity resolver still returns the workspace board', async () => {

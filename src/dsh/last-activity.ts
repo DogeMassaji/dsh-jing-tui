@@ -37,6 +37,8 @@ interface CacheEntry {
 /** Resolve persisted session activity without reading a single event log. */
 export class LastActivityIndex {
   private readonly cache = new Map<string, CacheEntry>()
+  /** Persistence instance whose revisions the cache entries came from. */
+  private service: SessionPersistenceLike | undefined
   private readonly statFile: (path: string) => Promise<{ mtimeMs: number }>
   private readonly concurrency: number
 
@@ -54,6 +56,11 @@ export class LastActivityIndex {
     if (ids.length === 0) return result
     const service = this.options.persistence?.()
     if (service === undefined) return result
+    // Revisions are only comparable inside one persistence instance.
+    if (this.service !== service) {
+      this.cache.clear()
+      this.service = service
+    }
 
     const snapshots = await this.snapshots(service, ids)
     const pending: Array<{ id: string; snapshot: SessionPersistenceSnapshotLike }> = []

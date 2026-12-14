@@ -341,3 +341,49 @@ test('a failing activity resolver leaves the rows intact', async () => {
   assert.ok(rows.every((row) => row.lastActivityAt === undefined))
   browser.dispose()
 })
+
+test('a late activity result cannot overwrite a disposed browser', async () => {
+  let release!: (value: ReadonlyMap<string, number>) => void
+  const query = new FakeQuery([record('s1', 100)])
+  const browser = new SessionBrowser({
+    query: query.asQuery(),
+    cwd: '/w/a',
+    lastActivity: () => new Promise((resolve) => { release = resolve }),
+  })
+  const emissions: number[] = []
+  browser.subscribe((rows) => emissions.push(rows.length))
+  const pending = browser.load()
+  while (release === undefined) await Promise.resolve()
+  browser.dispose()
+  release(new Map([['s1', 900]]))
+  assert.deepEqual(await pending, [])
+  assert.deepEqual(emissions, [0], 'a disposed browser emits nothing')
+})
+
+test('a newer load wins over a late activity result from an older one', async () => {
+  let releaseFirst!: (value: ReadonlyMap<string, number>) => void
+  let calls = 0
+  const query = new FakeQuery([record('s1', 100)])
+  const browser = new SessionBrowser({
+    query: query.asQuery(),
+    cwd: '/w/a',
+    lastActivity: () => {
+      calls += 1
+      return calls === 1
+        ? new Promise((resolve) => { releaseFirst = resolve })
+        : Promise.resolve(new Map([['s1', 900]]))
+    },
+  })
+  const emissions: number[] = []
+  browser.subscribe((rows) => emissions.push(rows.length))
+  const first = browser.load()
+  while (releaseFirst === undefined) await Promise.resolve()
+  const second = browser.load()
+  const secondRows = await second
+  assert.equal(secondRows[0]?.lastActivityAt, 900)
+  releaseFirst(new Map([['s1', 100]]))
+  const firstRows = await first
+  assert.equal(firstRows[0]?.lastActivityAt, 900, 'the older load returns the newer rows')
+  assert.deepEqual(emissions, [0, 1], 'the stale load never emits')
+  browser.dispose()
+})

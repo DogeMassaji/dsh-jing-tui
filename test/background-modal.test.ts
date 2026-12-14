@@ -653,6 +653,20 @@ test('unselected rows keep the tree prefix muted without the pointer or highligh
   assert.ok(!raw.includes(theme.selected('❯')), 'unselected row is not highlighted')
 })
 
+test('selecting a workspace keeps the fold marker and tags muted', async () => {
+  const h = harness()
+  await tick()
+  h.modal.handleInput('\u001b[D')
+  const raw = h.modal.render(120).find((line) =>
+    stripTerminalSequences(line).includes('❯ ▾'),
+  )
+  assert.ok(raw !== undefined)
+  assert.ok(raw.includes(theme.selected('❯ ')), 'the cursor is highlighted')
+  assert.ok(raw.includes(theme.muted('▾ ')), 'the fold marker stays muted')
+  assert.ok(raw.includes(theme.selected('project')), 'the title is highlighted')
+  assert.ok(raw.includes(theme.muted(' [current]')), 'tags stay muted')
+})
+
 test('a degraded board renders a read-only tree without session rows', async () => {
   const h = harness({
     data: {
@@ -1440,4 +1454,36 @@ test('truncated workspace hints stay ANSI-free when color is disabled', async ()
     }
     assert.match(hintLines.join('\n'), /…|Alt\+A show archived/u)
   }
+})
+
+test('the workspace repaint timer stops on close and on tab switch', async (t) => {
+  const status = new SessionStatusStore()
+  status.set('s1', 'running')
+  t.mock.timers.enable({ apis: ['setInterval'] })
+
+  const closing = harness({ status, refreshIntervalMs: 25 })
+  await tick()
+  closing.modal.handleInput('\u001b')
+  const closedRenders = closing.renders
+  t.mock.timers.tick(100)
+  await tick()
+  assert.equal(closing.renders, closedRenders, 'a closed modal never repaints')
+
+  const switching = harness({
+    status,
+    refreshIntervalMs: 25,
+    data: {
+      jobs: { kind: 'jobs', items: [{ id: 'done', label: 'build', status: 'completed' }] },
+    },
+  })
+  await tick()
+  switching.modal.handleInput('\t')
+  await tick()
+  const callsAfterSwitch = [...switching.calls]
+  const rendersAfterSwitch = switching.renders
+  t.mock.timers.tick(100)
+  await tick()
+  assert.deepEqual(switching.calls, callsAfterSwitch, 'a settled jobs tab does not reload')
+  assert.equal(switching.renders, rendersAfterSwitch, 'the workspace timer does not survive the switch')
+  switching.modal.handleInput('\u001b')
 })

@@ -296,7 +296,11 @@ async function resolveLastActivity(
 ): Promise<ReadonlyMap<string, number> | undefined> {
   if (options.lastActivity === undefined) return undefined
   try {
-    return await options.lastActivity(records.map((record) => String(record.header.id)))
+    return await options.lastActivity(
+      records
+        .filter((record) => record.header.origin !== 'subagent')
+        .map((record) => String(record.header.id)),
+    )
   } catch {
     return undefined
   }

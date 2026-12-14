@@ -40,13 +40,14 @@ test('resolves mtimes once and caches them by id and revision', async () => {
 test('a changed revision invalidates only that row', async () => {
   let revision = 'r1'
   const stats: string[] = []
+  const service: SessionPersistenceLike = {
+    list: async () => [
+      snapshot('a', revision, '/logs/a.jsonl'),
+      snapshot('b', 'r1', '/logs/b.jsonl'),
+    ],
+  }
   const index = new LastActivityIndex({
-    persistence: () => ({
-      list: async () => [
-        snapshot('a', revision, '/logs/a.jsonl'),
-        snapshot('b', 'r1', '/logs/b.jsonl'),
-      ],
-    }),
+    persistence: () => service,
     statFile: async (path) => {
       stats.push(path)
       return { mtimeMs: 300 }
@@ -166,4 +167,28 @@ test('clear drops every cached mtime', async () => {
   index.clear()
   await index.resolve(['a'])
   assert.deepEqual(stats, ['/logs/a', '/logs/a'])
+})
+
+test('a replaced persistence service invalidates revision-compatible cache entries', async () => {
+  const stats: string[] = []
+  let revision = 'r1'
+  let service: SessionPersistenceLike = {
+    list: async () => [snapshot('a', revision, '/logs/a')],
+  }
+  const index = new LastActivityIndex({
+    persistence: () => service,
+    statFile: async (path) => {
+      stats.push(path)
+      return { mtimeMs: 1 }
+    },
+  })
+  await index.resolve(['a'])
+  await index.resolve(['a'])
+  assert.deepEqual(stats, ['/logs/a'])
+
+  // A re-mounted service may reuse the same revision token for other storage.
+  revision = 'r1'
+  service = { list: async () => [snapshot('a', revision, '/logs/a')] }
+  await index.resolve(['a'])
+  assert.deepEqual(stats, ['/logs/a', '/logs/a'], 'the old instance cache is discarded')
 })

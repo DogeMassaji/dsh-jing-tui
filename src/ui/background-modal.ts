@@ -208,9 +208,14 @@ export class BackgroundModal implements Component, Focusable {
     if (data.kind === 'workspace') {
       const status = this.options.status
       if (status === undefined) return false
-      for (const sessions of data.board.sessions.values()) {
-        for (const session of sessions) {
-          if (status.get(session.id) === 'running') return true
+      // Only rows the user can actually see justify a repaint: a hidden child
+      // still colors its visible workspace dot, but a filtered-out workspace
+      // must not keep an invisible timer alive.
+      for (const row of this.workspaceRows) {
+        if (row.kind === 'workspace') {
+          if (this.workspaceStatus(row.workspace) === 'running') return true
+        } else if (status.get(row.session.id) === 'running') {
+          return true
         }
       }
       return false
@@ -480,9 +485,12 @@ export class BackgroundModal implements Component, Focusable {
     // Both prefixes are four columns: the workspace spends them on marker, the
     // session on its depth indent. The dot therefore starts on the same column,
     // and so does the body after the dot and its one-column gap.
-    const prefix = row.kind === 'workspace'
-      ? `${selected ? '❯ ' : '  '}${row.foldable ? (row.expanded ? '▾ ' : '▸ ') : '  '}`
-      : `${'  '.repeat(row.depth)}${selected ? '❯ ' : '  '}`
+    const indent = row.kind === 'workspace' ? '' : '  '.repeat(row.depth)
+    const cursor = selected ? '❯ ' : '  '
+    const marker = row.kind === 'workspace'
+      ? (row.foldable ? (row.expanded ? '▾ ' : '▸ ') : '  ')
+      : ''
+    const prefix = `${indent}${cursor}${marker}`
     const state = row.kind === 'workspace'
       ? this.workspaceStatus(row.workspace)
       : this.options.status?.get(row.session.id)
@@ -508,7 +516,10 @@ export class BackgroundModal implements Component, Focusable {
         return segment.text
       })
       .join('')
-    const line = `${selected ? theme.selected(prefix) : theme.muted(prefix)}${dot} ${painted}`
+    const paintedPrefix = selected
+      ? `${theme.muted(indent)}${theme.selected(cursor)}${marker === '' ? '' : theme.muted(marker)}`
+      : theme.muted(prefix)
+    const line = `${paintedPrefix}${dot} ${painted}`
     return truncateToWidth(line, inner, '…')
   }
 
