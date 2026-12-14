@@ -81,15 +81,20 @@ function fakeQuery(events: readonly unknown[] = []): SessionQueryEngine {
 interface FakeSubagents extends SubagentsLike {
   rows: readonly SubagentDescendantLike[]
   calls: Array<{ sessionId: string; signal?: AbortSignal }>
+  drained: string[][]
 }
 
 function fakeSubagents(rows: readonly SubagentDescendantLike[] = []): FakeSubagents {
   const service: FakeSubagents = {
     rows,
     calls: [],
+    drained: [],
     listDescendants: async (sessionId, signal) => {
       service.calls.push({ sessionId, ...(signal === undefined ? {} : { signal }) })
       return service.rows
+    },
+    drainDescendants: async (parents) => {
+      service.drained.push(parents.map((parent) => String(parent.id)))
     },
   }
   return service
@@ -145,6 +150,10 @@ async function startLive(terminal: FakeTerminal, registry: SwitchRegistry): Prom
 
 function screen(tui: TuiAltScreen): string {
   return stripTerminalSequences(tui.getScreenLines().join('\n'))
+}
+
+function switchSession(app: App, id?: string): Promise<void> {
+  return (app as unknown as { switchSession(id?: string): Promise<void> }).switchSession(id)
 }
 
 function makeApp(options: {
@@ -217,7 +226,7 @@ test('dock groups follow live status, subagent and job transitions', async () =>
 
   const rendered = screen(tui)
   assert.match(rendered, /sessions\(●:1\)/, 'the current session is not counted')
-  assert.match(rendered, /subagents\(●:1\|●:1\)/, 'unknown inactive children are excluded from the denominator')
+  assert.match(rendered, /subagents\(●:1\)/, 'only the running child is counted')
   assert.match(rendered, /jobs\(●:1\)/, 'only the running job is counted')
   assert.ok(jobs.calls >= 1)
 
@@ -425,6 +434,80 @@ test('a running job parks its session and a settled one lets the switch dispose 
   await app.dispose()
 })
 
+test('a running subagent parks its parent and is not drained', async () => {
+  const subagents = fakeSubagents([{ kind: 'child', id: 'child', activity: 'running' }])
+  const { app, tui, terminal, registry, runtime } = makeApp({ subagents })
+  await app.start()
+  await startLive(terminal, registry)
+  const first = registry.agent?.id
+  assert.ok(first !== undefined)
+
+  await switchSession(app)
+  const second = registry.agent?.id
+  assert.ok(second !== undefined && second !== first)
+  assert.equal(
+    (runtime as unknown as { parked: Map<string, unknown> }).parked.has(first),
+    true,
+    'the running child keeps the parent parked',
+  )
+  assert.equal(registry.disposed.includes(first), false)
+  assert.deepEqual(subagents.drained, [], 'a parked parent is not drained')
+
+  await switchSession(app, first)
+  await settle()
+  tui.renderNow(true)
+  assert.match(screen(tui), /subagents\(●:1\)/, 'the child is still live after returning')
+  await app.dispose()
+})
+
+test('a settled subagent is drained before the idle parent is disposed', async () => {
+  const subagents = fakeSubagents([{ kind: 'child', id: 'child', activity: 'inactive' }])
+  const { app, tui, terminal, registry } = makeApp({ subagents })
+  await app.start()
+  await startLive(terminal, registry)
+  const first = registry.agent?.id
+  assert.ok(first !== undefined)
+
+  await switchSession(app)
+  assert.equal(registry.disposed.includes(first), true, 'the idle parent is disposed')
+  assert.deepEqual(subagents.drained, [[first]], 'the child tree stops first')
+  await app.dispose()
+})
+
+test('a failed subagent drain aborts the switch and keeps the old session', async () => {
+  const subagents = fakeSubagents([{ kind: 'child', id: 'child', activity: 'inactive' }])
+  subagents.drainDescendants = async (parents) => {
+    subagents.drained.push(parents.map((parent) => String(parent.id)))
+    throw new Error('drain failed')
+  }
+  const { app, terminal, registry, runtime } = makeApp({ subagents })
+  await app.start()
+  await startLive(terminal, registry)
+  const first = registry.agent?.id
+  assert.ok(first !== undefined)
+
+  await switchSession(app)
+  assert.equal(
+    (app as unknown as { adapter?: { sessionId: string } }).adapter?.sessionId,
+    first,
+    'the old session stays current',
+  )
+  assert.equal((runtime as unknown as { handle?: { agent: { id: string } } }).handle?.agent.id, first)
+  assert.equal(registry.disposed.includes(first), false, 'a failed drain does not dispose the parent')
+  assert.deepEqual(subagents.drained, [[first]])
+  await app.dispose()
+})
+
+test('a cold settled subagent is hidden from the dock', async () => {
+  const subagents = fakeSubagents([{ kind: 'child', id: 'child', activity: 'inactive' }])
+  const { app, tui, terminal, registry } = makeApp({ subagents })
+  await app.start()
+  await startLive(terminal, registry)
+  tui.renderNow(true)
+  assert.doesNotMatch(screen(tui), /subagents\(/, 'dock history is not shown after a cold start')
+  await app.dispose()
+})
+
 test('missing subagent and job services hide their groups instead of faking zero', async () => {
   const { app, tui, terminal, registry, status } = makeApp()
   await app.start()
@@ -445,6 +528,9 @@ test('a slow subagent read from the previous session cannot overwrite the new on
   let calls = 0
   const subagents: SubagentsLike = {
     listDescendants: async (_sessionId, signal) => {
+      // The park probe is synchronous best-effort and carries no signal; keep
+      // the sequenced catalog reads for the dock's own refresh.
+      if (signal === undefined) return []
       calls += 1
       if (calls === 1) {
         firstSignal = signal
