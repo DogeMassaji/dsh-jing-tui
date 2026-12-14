@@ -420,6 +420,7 @@ export class App {
       ...(this.options.runtime.sessionProjectionCache === undefined
         ? {}
         : { cache: this.options.runtime.sessionProjectionCache }),
+      lastActivity: (ids) => this.lastActivity.resolve(ids),
       cwd: this.currentCwd,
     })
     this.sessionBrowser.setCwd(this.currentCwd)

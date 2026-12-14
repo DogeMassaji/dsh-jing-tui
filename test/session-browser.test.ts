@@ -307,3 +307,37 @@ test('shortens home paths for display', () => {
   assert.equal(workspaceLabel('/home/me/project', '/home/me'), '~/project')
   assert.equal(workspaceLabel('/tmp/project', '/home/me'), '/tmp/project')
 })
+
+test('fills lastActivityAt without changing the visit projection', async () => {
+  const query = new FakeQuery([record('s1', 100), record('s2', 200)])
+  const requested: string[][] = []
+  const browser = new SessionBrowser({
+    query: query.asQuery(),
+    cwd: '/w/a',
+    lastActivity: async (ids) => {
+      requested.push([...ids])
+      return new Map([['s1', 900]])
+    },
+  })
+  const rows = await browser.load()
+  assert.deepEqual(rows.map((row) => row.id), ['s2', 's1'])
+  assert.equal(rows.find((row) => row.id === 's1')?.lastActivityAt, 900)
+  assert.equal(rows.find((row) => row.id === 's2')?.lastActivityAt, undefined)
+  assert.deepEqual(requested, [['s1', 's2']], 'the resolver sees the corpus order')
+  browser.dispose()
+})
+
+test('a failing activity resolver leaves the rows intact', async () => {
+  const query = new FakeQuery([record('s1', 100), record('s2', 200)])
+  const browser = new SessionBrowser({
+    query: query.asQuery(),
+    cwd: '/w/a',
+    lastActivity: async () => {
+      throw new Error('persistence offline')
+    },
+  })
+  const rows = await browser.load()
+  assert.deepEqual(rows.map((row) => row.id), ['s2', 's1'])
+  assert.ok(rows.every((row) => row.lastActivityAt === undefined))
+  browser.dispose()
+})

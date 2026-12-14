@@ -6,6 +6,8 @@ export interface SessionRow {
   id: string
   cwd: string
   createdAt: number
+  /** Last observed or persisted activity; absent until a resolver fills it. */
+  lastActivityAt?: number
   live: boolean
   title?: string
 }
@@ -23,6 +25,8 @@ export interface SessionBrowserOptions {
   cache?: SessionProjectionCacheLike
   /** Newest rows kept across all workspaces; unlimited when omitted. */
   maxSessions?: number
+  /** Resolve cold-session activity once per load; absence leaves the field out. */
+  lastActivity?: (ids: readonly string[]) => Promise<ReadonlyMap<string, number>>
 }
 
 /**
@@ -95,10 +99,14 @@ export class SessionBrowser {
     if (generation !== this.generation || this.disposed) return this.rows
 
     const allowed = onlySessionIds === undefined ? undefined : new Set(onlySessionIds)
-    const rows = records
+    const selected = records
       .filter((record) => record.header.origin !== 'subagent')
       .filter((record) => allowed === undefined || allowed.has(String(record.header.id)))
-      .map((record) => this.rowOf(record))
+    const activity = await this.resolveLastActivity(selected)
+    // The resolver may yield; a newer load or dispose wins over this emission.
+    if (generation !== this.generation || this.disposed) return this.rows
+    const rows = selected
+      .map((record) => this.rowOf(record, activity?.get(String(record.header.id))))
       .sort(compareRows)
     this.rows = this.options.maxSessions === undefined
       ? rows
@@ -126,13 +134,29 @@ export class SessionBrowser {
     this.listeners.clear()
   }
 
-  private rowOf(record: { header: SessionHeader; live: boolean }): SessionRow {
+  private async resolveLastActivity(
+    records: readonly { header: SessionHeader }[],
+  ): Promise<ReadonlyMap<string, number> | undefined> {
+    if (this.options.lastActivity === undefined) return undefined
+    try {
+      return await this.options.lastActivity(records.map((record) => String(record.header.id)))
+    } catch {
+      // A failing resolver only costs the optional activity field.
+      return undefined
+    }
+  }
+
+  private rowOf(
+    record: { header: SessionHeader; live: boolean },
+    lastActivityAt?: number,
+  ): SessionRow {
     const header = record.header
     const title = cachedTitleOf(this.options.cache, header)
     const row: SessionRow = {
       id: String(header.id),
       cwd: header.cwd ?? this.options.cwd,
       createdAt: header.createdAt,
+      ...(lastActivityAt === undefined ? {} : { lastActivityAt }),
       live: record.live,
       ...(title === undefined ? {} : { title }),
     }
