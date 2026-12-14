@@ -4,6 +4,7 @@ import { stripTerminalSequences, TuiAltScreen, visibleWidth } from '@earendil-wo
 import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
 import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import type {
+  JobEventLike,
   JobLike,
   JobsLike,
   SubagentDescendantLike,
@@ -17,6 +18,7 @@ import { App } from '../src/ui/app.js'
 import { createTheme } from '../src/ui/theme.js'
 import { FakeAgent } from './fake-dsh.js'
 import { FakeTerminal } from './fake-terminal.js'
+import { event } from './fixtures/events.js'
 
 const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
@@ -46,14 +48,14 @@ class SwitchRegistry implements AgentRegistryLike {
   }
 }
 
-function fakeQuery(): SessionQueryEngine {
+function fakeQuery(events: readonly unknown[] = []): SessionQueryEngine {
   return {
     observeSession: async (id: string) => ({
       source: 'live',
       header: { id },
       inheritedEventCount: 0,
-      events: [],
-      cursor: -1,
+      events,
+      cursor: events.length - 1,
       retain() {
         return this
       },
@@ -87,15 +89,36 @@ function fakeSubagents(rows: readonly SubagentDescendantLike[] = []): FakeSubage
 interface FakeJobs extends JobsLike {
   items: JobLike[]
   calls: number
+  /** Live listeners by owner filter; each disposer removes exactly one. */
+  listeners: Map<string, Set<(event: JobEventLike) => void>>
+  unsubscribed: number
+  emit(owner: string, type: string): void
 }
 
 function fakeJobs(): FakeJobs {
   const service: FakeJobs = {
     items: [],
     calls: 0,
+    listeners: new Map(),
+    unsubscribed: 0,
     list: () => {
       service.calls += 1
       return service.items
+    },
+    events: {
+      subscribe: (filter, listener) => {
+        const set = service.listeners.get(filter.owner) ?? new Set()
+        set.add(listener)
+        service.listeners.set(filter.owner, set)
+        return () => {
+          if (!set.delete(listener)) return
+          service.unsubscribed += 1
+          if (set.size === 0) service.listeners.delete(filter.owner)
+        }
+      },
+    },
+    emit: (owner, type) => {
+      for (const listener of [...(service.listeners.get(owner) ?? [])]) listener({ type })
     },
   }
   return service
@@ -118,6 +141,7 @@ function screen(tui: TuiAltScreen): string {
 function makeApp(options: {
   subagents?: SubagentsLike
   jobs?: JobsLike
+  query?: SessionQueryEngine
   columns?: number
   rows?: number
 } = {}): {
@@ -135,7 +159,7 @@ function makeApp(options: {
   const status = new SessionStatusStore()
   const runtime = new DshRuntime({
     agents: registry,
-    sessionQuery: fakeQuery(),
+    sessionQuery: options.query ?? fakeQuery(),
     sessionStatus: status,
     ...(options.subagents === undefined ? {} : { subagents: options.subagents }),
     ...(options.jobs === undefined ? {} : { jobs: options.jobs }),
@@ -184,7 +208,7 @@ test('dock groups follow live status, subagent and job transitions', async () =>
   const rendered = screen(tui)
   assert.match(rendered, /sessions\(●:1\)/, 'the current session is not counted')
   assert.match(rendered, /subagents\(●:1\|●:1\)/, 'unknown inactive children are excluded from the denominator')
-  assert.match(rendered, /jobs\(●:1\|●:1\)/, 'running shares the yellow bucket')
+  assert.match(rendered, /jobs\(●:1\)/, 'only the running job is counted')
   assert.ok(jobs.calls >= 1)
 
   status.observe('other-2', {})
@@ -197,7 +221,156 @@ test('dock groups follow live status, subagent and job transitions', async () =>
   await settle()
   tui.renderNow(true)
   assert.match(screen(tui), /sessions\(●:1\|●:1\)/)
-  assert.match(screen(tui), /jobs\(●:1\|●:1\|●:1\)/, 'jobs refresh with session transitions')
+  assert.match(screen(tui), /jobs\(●:1\)/, 'settled jobs never add a dot')
+})
+
+test('job lifecycle events drive the dock count without a turn transition', async () => {
+  const jobs = fakeJobs()
+  const { app, tui, terminal, registry } = makeApp({ jobs })
+  await app.start()
+  await startLive(terminal, registry)
+  const sessionId = registry.agent?.id
+  assert.ok(sessionId !== undefined)
+  assert.doesNotMatch(screen(tui), /jobs\(/)
+  assert.equal(jobs.listeners.get(sessionId)?.size, 1, 'the session roster is watched')
+
+  jobs.items = [{ id: 'j1', label: 'run', status: 'running', owner: sessionId }]
+  const callsBefore = jobs.calls
+  jobs.emit(sessionId, 'output')
+  jobs.emit(sessionId, 'progress')
+  await settle()
+  tui.renderNow(true)
+  assert.doesNotMatch(screen(tui), /jobs\(/)
+  assert.equal(jobs.calls, callsBefore, 'output and progress do not trigger a roster read')
+
+  jobs.emit(sessionId, 'registered')
+  await settle()
+  tui.renderNow(true)
+  assert.match(screen(tui), /jobs\(●:1\)/, 'registration lights the dock without a turn event')
+
+  jobs.items = [{ id: 'j1', label: 'run', status: 'completed', owner: sessionId }]
+  jobs.emit(sessionId, 'settled')
+  await settle()
+  tui.renderNow(true)
+  assert.doesNotMatch(screen(tui), /jobs\(/, 'settlement clears the live count')
+
+  jobs.items = [{ id: 'j1', label: 'run', status: 'running', owner: sessionId }]
+  jobs.emit(sessionId, 'registered')
+  jobs.items = []
+  jobs.emit(sessionId, 'removed')
+  await settle()
+  tui.renderNow(true)
+  assert.doesNotMatch(screen(tui), /jobs\(/, 'removal clears the live count')
+  await app.dispose()
+})
+
+test('switching sessions releases the old job watch and never stacks subscriptions', async () => {
+  const jobs = fakeJobs()
+  const { app, tui, terminal, registry } = makeApp({ jobs })
+  await app.start()
+  await startLive(terminal, registry)
+  const first = registry.agent?.id
+  assert.ok(first !== undefined)
+
+  terminal.input('/new')
+  terminal.input('\r')
+  await settle()
+  const second = registry.agent?.id
+  assert.ok(second !== undefined && second !== first)
+  assert.equal(jobs.listeners.get(first)?.size ?? 0, 0, 'the old session is unsubscribed')
+  assert.equal(jobs.listeners.get(second)?.size, 1, 'the new session is watched')
+  assert.equal(
+    [...jobs.listeners.values()].reduce((count, set) => count + set.size, 0),
+    1,
+    'one listener survives repeated switches',
+  )
+
+  jobs.items = [{ id: 'old', label: 'old', status: 'running', owner: first }]
+  jobs.emit(first, 'registered')
+  await settle()
+  tui.renderNow(true)
+  assert.doesNotMatch(screen(tui), /jobs\(/, 'a stale owner event cannot touch the new session')
+
+  jobs.items = [{ id: 'new', label: 'new', status: 'running', owner: second }]
+  jobs.emit(second, 'registered')
+  await settle()
+  tui.renderNow(true)
+  assert.match(screen(tui), /jobs\(●:1\)/, 'the new session owns the count')
+
+  await app.dispose()
+  assert.equal(
+    [...jobs.listeners.values()].reduce((count, set) => count + set.size, 0),
+    0,
+    'dispose releases the job watch',
+  )
+})
+
+test('/jobs opens with the adapter durable history and filters a fork parent owner', async () => {
+  const query = {
+    observeSession: async (id: string) => ({
+      source: 'live' as const,
+      header: { id },
+      inheritedEventCount: 0,
+      events: [
+        event(
+          'job/registered',
+          { jobId: 'bash-old', owner: id, kind: 'bash', label: 'old build', startedAt: 1_000 },
+          { seq: 1 },
+        ),
+        event(
+          'job/settled',
+          {
+            jobId: 'bash-old',
+            owner: id,
+            kind: 'bash',
+            label: 'old build',
+            startedAt: 1_000,
+            finishedAt: 2_000,
+            status: 'completed',
+            cause: 'producer',
+            producerReported: true,
+          },
+          { seq: 2 },
+        ),
+        event(
+          'job/registered',
+          {
+            jobId: 'bash-parent',
+            owner: 'parent',
+            kind: 'bash',
+            label: 'parent work',
+            startedAt: 3_000,
+          },
+          { seq: 3 },
+        ),
+      ],
+      cursor: 3,
+      retain() {
+        return this
+      },
+      [Symbol.dispose]: () => {},
+    }),
+    readSession: async () => {
+      throw new Error('unused')
+    },
+    listSessions: async () => [],
+    readTitleSnapshots: async () => [],
+  } as unknown as SessionQueryEngine
+  const { app, tui, terminal, registry } = makeApp({ query, jobs: fakeJobs() })
+
+  await app.start()
+  await startLive(terminal, registry)
+  terminal.input('/jobs')
+  terminal.input('\r')
+  await settle()
+  tui.renderNow(true)
+  const rendered = screen(tui)
+  assert.match(rendered, /bash-old\s+·\s+completed\s+·\s+old build/u)
+  assert.doesNotMatch(rendered, /bash-parent/u, 'fork-inherited parent jobs stay hidden')
+  assert.doesNotMatch(rendered, /jobs\(/, 'a completed history row does not light the dock')
+  terminal.input('\u001b')
+  await settle()
+  await app.dispose()
 })
 
 test('missing subagent and job services hide their groups instead of faking zero', async () => {

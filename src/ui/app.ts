@@ -175,6 +175,8 @@ export class App {
   private dockSubagentsSessionId: string | undefined
   private dockGroupsTimer: NodeJS.Timeout | undefined
   private dockGroupsAbort: AbortController | undefined
+  /** Registry lifecycle subscription for the current session's jobs. */
+  private removeJobEventListener: (() => void) | undefined
   /** Invalidates an in-flight subagent read when the session or refresh changes. */
   private dockGroupsGeneration = 0
   private readonly removeSessionStatusListener: (() => void) | undefined
@@ -1320,7 +1322,9 @@ export class App {
     this.recomputeDockGroups()
   }
 
-  /** Drop the previous session's roster and start a fresh catalog read. */
+  /**
+   * Drop the previous session's roster and start a fresh catalog read.
+   */
   private restartDockGroups(): void {
     if (this.quitting || this.dockGroupsStopped) return
     this.dockGroupsGeneration += 1
@@ -1333,13 +1337,58 @@ export class App {
     this.dockSubagents = undefined
     this.dockSubagentsSessionId = undefined
     this.recomputeDockGroups()
+    this.subscribeDockJobs()
     if (this.options.runtime.subagents !== undefined) this.scheduleDockGroupsRefresh(0)
+  }
+
+  /**
+   * Keep the dock's live job count current. Job starts and settlements do not
+   * necessarily move the turn status, so the status store alone would leave a
+   * stale yellow dot. Only lifecycle events recompute; `output` and `progress`
+   * chatter is ignored because the count does not depend on it. A missing
+   * stream or a broken subscription degrades to the turn-driven path.
+   */
+  private subscribeDockJobs(): void {
+    this.unsubscribeDockJobs()
+    const adapter = this.adapter
+    const events = this.options.runtime.jobs?.events
+    if (adapter === undefined || events === undefined) return
+    try {
+      this.removeJobEventListener = events.subscribe(
+        { owner: adapter.sessionId },
+        (event) => {
+          if (this.quitting || this.dockGroupsStopped) return
+          if (
+            event.type === 'registered'
+            || event.type === 'stopping'
+            || event.type === 'settled'
+            || event.type === 'removed'
+          ) {
+            this.recomputeDockGroups()
+          }
+        },
+      )
+    } catch {
+      this.removeJobEventListener = undefined
+    }
+  }
+
+  private unsubscribeDockJobs(): void {
+    const remove = this.removeJobEventListener
+    this.removeJobEventListener = undefined
+    if (remove === undefined) return
+    try {
+      remove()
+    } catch {
+      // A disposed service may already have dropped the listener.
+    }
   }
 
   private stopDockGroups(): void {
     if (this.dockGroupsStopped) return
     this.dockGroupsStopped = true
     this.dockGroupsGeneration += 1
+    this.unsubscribeDockJobs()
     if (this.dockGroupsTimer !== undefined) {
       clearTimeout(this.dockGroupsTimer)
       this.dockGroupsTimer = undefined
@@ -1808,7 +1857,16 @@ export class App {
           ...(runtime.subagents === undefined ? {} : { subagents: runtime.subagents }),
           ...(adapter === undefined
             ? {}
-            : { agent: adapter.agent, sessionId: adapter.sessionId }),
+            : {
+                agent: adapter.agent,
+                sessionId: adapter.sessionId,
+                // Read per load: the jobs tab must see whichever fold is
+                // current when the user opens or refreshes it.
+                jobHistory: () => ({
+                  rows: adapter.jobHistoryRows,
+                  hydrated: adapter.isHydrated,
+                }),
+              }),
           ...(runtime.workspaceRegistry === undefined
             ? {}
             : { workspaceRegistry: runtime.workspaceRegistry }),
