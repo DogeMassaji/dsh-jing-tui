@@ -1487,3 +1487,28 @@ test('the workspace repaint timer stops on close and on tab switch', async (t) =
   assert.equal(switching.renders, rendersAfterSwitch, 'the workspace timer does not survive the switch')
   switching.modal.handleInput('\u001b')
 })
+
+test('filtering out the only running row pauses the repaint timer until it is visible again', async (t) => {
+  const status = new SessionStatusStore()
+  status.set('s1', 'running')
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  const h = harness({ status, refreshIntervalMs: 25, now: () => 3_000 })
+  await tick()
+  const calls = [...h.calls]
+
+  h.modal.handleInput('other')
+  await tick()
+  const quiet = h.renders
+  t.mock.timers.tick(100)
+  await tick()
+  assert.equal(h.renders, quiet, 'a filtered-out running row does not keep repainting')
+
+  for (let step = 0; step < 5; step += 1) h.modal.handleInput('\u007f')
+  await tick()
+  const resumed = h.renders
+  t.mock.timers.tick(25)
+  await tick()
+  assert.ok(h.renders > resumed, 'the timer resumes once the running row is visible')
+  assert.deepEqual(h.calls, calls, 'repainting still never reloads the board')
+  h.modal.handleInput('\u001b')
+})

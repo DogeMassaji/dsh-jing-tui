@@ -628,12 +628,14 @@ export class BackgroundModal implements Component, Focusable {
       showArchived: this.showArchived,
     })
     if (
-      this.workspaceCursorId !== undefined
-      && this.workspaceRows.some((row) => row.id === this.workspaceCursorId)
+      this.workspaceCursorId === undefined
+      || !this.workspaceRows.some((row) => row.id === this.workspaceCursorId)
     ) {
-      return
+      this.workspaceCursorId = this.fallbackWorkspaceCursor()
     }
-    this.workspaceCursorId = this.fallbackWorkspaceCursor()
+    // Visibility changes (search, fold, archived) can hide or reveal the only
+    // running row; the repaint timer follows the visible set, not the board.
+    this.syncRefreshTimer()
   }
 
   /** Keep the live session in view first, then the current workspace, then the first row. */
