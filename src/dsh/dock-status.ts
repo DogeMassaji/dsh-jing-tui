@@ -10,6 +10,7 @@
  */
 import type { SubagentSummary } from './background.js'
 import { isLiveJobStatus } from './job-history.js'
+import { subagentIsLive } from './subagent-status.js'
 import type { SessionRunState, SessionStatusSource } from './session-status.js'
 import type { JobLike } from './services.js'
 
@@ -83,22 +84,20 @@ export function groupDockSessions(input: DockGroupsInput): DockGroupCount | unde
 }
 
 /**
- * Children of the current session. The live status store wins over the catalog's
- * activity: a child that just finished must turn green / red even when the
- * roster snapshot still says `inactive`. Without a store result, only a running
- * activity is known; an inactive child with no last-turn result stays unknown
- * instead of being reported as completed or failed.
+ * Children of the current session that still have live work. The dock is a
+ * workload view: a settled child (`completed` / `failed`) is history even when
+ * its Session is still resident, so only running / starting rows light the
+ * yellow bucket. After a restart every child is cold, so the group stays
+ * hidden; `/bg` owns the durable history.
  */
 export function groupDockSubagents(input: DockGroupsInput): DockGroupCount | undefined {
   const rows = input.subagents
   if (rows === undefined) return undefined
-  const states: Array<DockRunState | undefined> = []
-  for (const row of rows) {
-    if (row.kind !== 'child') continue
-    const known = input.status?.get(row.id)
-    states.push(known ?? (row.activity === 'running' ? 'running' : undefined))
-  }
-  const count = countDockStates(states)
+  const count = countDockStates(
+    rows
+      .filter((row) => row.kind === 'child' && subagentIsLive(row, input.status))
+      .map(() => 'running' as const),
+  )
   return count.total > 0 ? count : undefined
 }
 

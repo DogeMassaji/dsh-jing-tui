@@ -54,28 +54,37 @@ test('a missing sessions source or an all-unknown snapshot hides the group', () 
   )
 })
 
-test('subagents prefer the live status store and fall back to activity', () => {
+test('subagents count only live rows and ignore settled residents', () => {
   const count = groupDockSubagents({
     subagents: [
-      child('finished-but-stale-roster', 'inactive'),
+      child('finished-but-stale-roster', 'running'),
       child('running-but-store-says-done', 'running'),
       child('unknown-inactive', 'inactive'),
       child('running-only', 'running'),
+      child('running-inactive', 'inactive'),
+      child('settled-inactive', 'inactive'),
       { kind: 'diagnostic', id: 'diagnostic', reason: 'unreadable' },
     ],
     status: statusSource({
       'finished-but-stale-roster': 'failed',
       'running-but-store-says-done': 'completed',
+      'running-inactive': 'running',
+      'settled-inactive': 'failed',
     }),
   })
-  assert.deepEqual(count, { completed: 1, running: 1, failed: 1, total: 3 })
+  assert.deepEqual(count, { completed: 0, running: 2, failed: 0, total: 2 })
 })
 
-test('subagents stay hidden without a service or without any known child', () => {
+test('subagents stay hidden without a service or without any live child', () => {
   assert.equal(groupDockSubagents({}), undefined)
   assert.equal(
     groupDockSubagents({ subagents: [child('a', 'inactive')], status: statusSource({}) }),
     undefined,
+  )
+  assert.equal(
+    groupDockSubagents({ subagents: [child('a', 'running')], status: statusSource({ a: 'completed' }) }),
+    undefined,
+    'a settled resident child is history, not live',
   )
 })
 
