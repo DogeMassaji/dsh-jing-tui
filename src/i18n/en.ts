@@ -268,6 +268,8 @@ export const en = {
   'modal.bg.workspaces.empty': 'No workspaces match.',
   'modal.bg.workspace.current': '[current]',
   'modal.bg.workspace.synthetic': '(unregistered)',
+  'modal.bg.workspace.sessionCount': '{count} sessions',
+  'modal.bg.workspace.sessionCountOne': '{count} session',
   'modal.bg.session.current': '[current]',
   'modal.bg.session.archived': '[archived]',
   'modal.bg.workspace.hint.nav': '↑/↓ move · → expand · ← collapse · Enter open · Tab switch · Esc close',

@@ -498,7 +498,7 @@ export class BackgroundModal implements Component, Focusable {
     const bodyWidth = Math.max(1, inner - visibleWidth(prefix) - 2)
     const segments = row.kind === 'workspace'
       ? layoutWorkspaceBody({
-          count: row.workspace.sessionCount,
+          sessionsLabel: this.workspaceSessionsLabel(row.workspace.sessionCount),
           title: sanitizeLine(row.workspace.title),
           tags: this.workspaceTags(row.workspace),
           path: sanitizeLine(workspaceLabel(row.workspace.path, this.options.home ?? process.env.HOME)),
@@ -537,6 +537,14 @@ export class BackgroundModal implements Component, Focusable {
       row.current ? i18n.t('modal.bg.workspace.current') : '',
       row.synthetic ? i18n.t('modal.bg.workspace.synthetic') : '',
     ].filter((tag) => tag !== '')
+  }
+
+  /** Right-edge label: `1 session` / `N sessions`, always including zero. */
+  private workspaceSessionsLabel(count: number): string {
+    const key = count === 1
+      ? 'modal.bg.workspace.sessionCountOne'
+      : 'modal.bg.workspace.sessionCount'
+    return this.options.i18n.t(key, { count })
   }
 
   private sessionTags(row: WorkspaceSessionRow): string[] {

@@ -2083,8 +2083,8 @@ test('/bg lists workspaces, jobs, team tasks and subagents and reloads each tab'
   tui.renderNow(true)
   assert.match(screen(), /Background/u)
   assert.match(screen(), /Background │ workspace\s+jobs\s+subagents\s+team/u)
-  assert.match(screen(), /\[2\] project/u)
-  assert.match(screen(), /\[1\] other/u)
+  assert.match(screen(), /project.*2 sessions/u)
+  assert.match(screen(), /other.*1 session/u)
   assertFits(tui, 120)
   assertModalHeight(tui, 40)
   assert.equal(listings, 1)
@@ -2736,7 +2736,7 @@ test('workspace tab renames, creates and removes registrations', async () => {
   terminal.input('\r')
   await settle()
   tui.renderNow(true)
-  assert.match(screen(), /▾\s+●\s+\[2\] Project A \[current\]/u)
+  assert.match(screen(), /▾\s+●\s+Project A \[current\].*2 sessions/u)
   assert.match(screen(), /Fix login/u)
   assert.match(screen(), /Write docs/u)
 
@@ -2980,7 +2980,7 @@ test('workspace sessions archive, pin and open, and new sessions use the workspa
   terminal.input('\r')
   await settle()
   tui.renderNow(true)
-  assert.match(screen(), /▾\s+\[2\] Other \[current\]/u)
+  assert.match(screen(), /▾\s+Other \[current\].*2 sessions/u)
   assert.match(screen(), /❯\s+\(untitled\) \[current\]/u)
 
   await app.quit(0)

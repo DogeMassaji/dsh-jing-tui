@@ -19,39 +19,54 @@ function assertFits(segments: readonly RowSegment[], width: number): string {
   return line
 }
 
-test('a workspace body renders count, title, tags and path in order', () => {
-  const line = assertFits(
-    layoutWorkspaceBody({ count: 3, title: 'project', tags: ['[current]'], path: '~/project' }, 80),
+test('a workspace body pins the session count to the right edge', () => {
+  const segments = layoutWorkspaceBody(
+    {
+      sessionsLabel: '3 sessions',
+      title: 'project',
+      tags: ['[current]'],
+      path: '~/project',
+    },
     80,
   )
-  assert.equal(line, '[3] project [current] · ~/project')
+  const line = assertFits(segments, 80)
+  assert.match(line, /^project \[current\] · ~\/project +3 sessions$/u)
+  assert.equal(visibleWidth(line), 80, 'the count ends on the right edge')
+  assert.ok(segments.some((segment) => segment.role === 'title' && segment.text === 'project'))
+  assert.ok(segments.some((segment) => segment.role === 'muted' && segment.text === '3 sessions'))
 })
 
-test('a zero count and no tags keep the row compact', () => {
+test('a zero count renders on the right without tags', () => {
   const line = assertFits(
-    layoutWorkspaceBody({ count: 0, title: 'empty', tags: [], path: '~/empty' }, 80),
+    layoutWorkspaceBody({ sessionsLabel: '0 sessions', title: 'empty', tags: [], path: '~/empty' }, 80),
     80,
   )
-  assert.equal(line, '[0] empty · ~/empty')
+  assert.match(line, /^empty · ~\/empty +0 sessions$/u)
 })
 
-test('a long workspace path truncates before the title', () => {
+test('a long workspace path truncates before the title and keeps the count', () => {
   const line = assertFits(
     layoutWorkspaceBody(
-      { count: 2, title: 'project', tags: [], path: '~/workspace/a-very-long-directory-name' },
+      {
+        sessionsLabel: '2 sessions',
+        title: 'project',
+        tags: [],
+        path: '~/workspace/a-very-long-directory-name',
+      },
       30,
     ),
     30,
   )
-  assert.match(line, /^\[2\] project · ~\/workspace/u)
-  assert.match(line, /…$/u)
+  assert.match(line, /^project · ~\/work/u)
+  assert.match(line, /… +2 sessions$/u)
+  assert.equal(visibleWidth(line), 30)
 })
 
-test('when both title and path compete the path gives up first', () => {
+test('when title and path compete the path gives up first and the count stays', () => {
   const line = assertFits(
     layoutWorkspaceBody(
       {
-        count: 12,
+        sessionsLabel: '12 sessions',
         title: 'a-very-long-workspace-title',
         tags: ['[current]'],
         path: '~/workspace/another-long-directory',
@@ -60,32 +75,54 @@ test('when both title and path compete the path gives up first', () => {
     ),
     34,
   )
-  assert.match(line, /^\[12\] a-very-long-works/u)
+  assert.match(line, /^a-very-long/u)
   assert.doesNotMatch(line, /·/u)
   assert.match(line, /…/u)
   assert.doesNotMatch(line, /workspace\//u)
+  assert.match(line, /12 sessions$/u)
 })
 
-test('a path that cannot fit is dropped instead of becoming one ellipsis', () => {
+test('a path that cannot fit is dropped and the title keeps its columns', () => {
   const line = assertFits(
-    layoutWorkspaceBody({ count: 1, title: 'project', tags: [], path: '~/workspace/project' }, 16),
-    16,
+    layoutWorkspaceBody(
+      { sessionsLabel: '1 session', title: 'project', tags: [], path: '~/workspace/project' },
+      20,
+    ),
+    20,
   )
   assert.doesNotMatch(line, / · /u)
   assert.doesNotMatch(line, /…/u)
-  assert.equal(line, '[1] project')
+  assert.match(line, /^project +1 session$/u)
 })
 
 test('workspace tags survive while the title keeps one column', () => {
   const line = assertFits(
     layoutWorkspaceBody(
-      { count: 1, title: 'project', tags: ['[current]', '(unregistered)'], path: '~/p' },
-      18,
+      {
+        sessionsLabel: '1 session',
+        title: 'project',
+        tags: ['[current]', '(unregistered)'],
+        path: '~/p',
+      },
+      24,
     ),
-    18,
+    24,
   )
-  assert.match(line, /^\[1\] /u)
+  assert.match(line, /^… /u)
   assert.match(line, /\[current\]/u)
+  assert.match(line, /1 session$/u)
+})
+
+test('the count label is dropped at an extreme width before the title', () => {
+  const line = assertFits(
+    layoutWorkspaceBody(
+      { sessionsLabel: '3 sessions', title: 'project', tags: [], path: '~/p' },
+      5,
+    ),
+    5,
+  )
+  assert.doesNotMatch(line, /sessions/u)
+  assert.match(line, /^proj/u)
 })
 
 test('a session body pins the time to the right edge', () => {
@@ -150,21 +187,24 @@ test('CJK titles are measured by display width', () => {
 })
 
 test('zero width yields no segments', () => {
-  assert.deepEqual(layoutWorkspaceBody({ count: 1, title: 'x', tags: [], path: '~/x' }, 0), [])
+  assert.deepEqual(
+    layoutWorkspaceBody({ sessionsLabel: '1 session', title: 'x', tags: [], path: '~/x' }, 0),
+    [],
+  )
   assert.deepEqual(layoutSessionBody({ pinned: false, title: 'x', tags: [], time: '5m' }, 0), [])
 })
 
 test('every row layout fits every width from 0 through 80', () => {
   const workspaces = [
-    { count: 3, title: 'project', tags: ['[current]'], path: '~/p' },
+    { sessionsLabel: '3 sessions', title: 'project', tags: ['[current]'], path: '~/p' },
     {
-      count: 123,
+      sessionsLabel: '123 sessions',
       title: 'a-very-long-workspace-title',
       tags: ['[current]', '(unregistered)'],
       path: '~/workspace/another-long-directory',
     },
-    { count: 0, title: '', tags: [], path: '' },
-    { count: 1, title: '修复登录页', tags: ['[current]'], path: '~/项目/修复' },
+    { sessionsLabel: '0 sessions', title: '', tags: [], path: '' },
+    { sessionsLabel: '1 session', title: '修复登录页', tags: ['[current]'], path: '~/项目/修复' },
   ]
   const sessions = [
     { pinned: true, title: 'Fix', tags: ['[current]'], time: '5m' },

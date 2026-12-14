@@ -154,8 +154,8 @@ test('workspace renders one collapsible tree and hides archived sessions by defa
   const text = screen(h.modal)
   assert.ok(raw.includes(theme.selected(' workspace ')), 'the initial tab is highlighted')
   assert.doesNotMatch(text.split('\n').slice(2).join('\n'), /│/u, 'the two-pane separator is gone')
-  assert.match(text, /▾\s+\[2\] project \[current\] · ~\/project/u)
-  assert.match(text, /▸\s+\[1\] other · \/srv\/other/u)
+  assert.match(text, /▾\s+project \[current\] · ~\/project\s+2 sessions/u)
+  assert.match(text, /▸\s+other · \/srv\/other\s+1 session/u)
   assert.match(text, /❯\s+★ Fix login page \[current\]/u)
   const nested = text.split('\n').find((line) => line.includes('Write docs'))
   assert.match(nested ?? '', /^\s{9}Write docs/u, `session row is indented: ${nested}`)
@@ -219,9 +219,9 @@ test('session and workspace rows show live status dots with the worst child', as
     assert.ok(line !== undefined, `missing row: ${needle}`)
     return line
   }
-  const project = find('[2] project')
+  const project = find('2 sessions')
   assert.ok(project.includes(theme.error('●')), 'project aggregates completed + failed to red')
-  const other = find('[1] other')
+  const other = find('1 session')
   assert.ok(other.includes(theme.warning('●')), 'other aggregates its running child to yellow')
   assert.ok(find('Fix login page').includes(theme.success('●')), 'completed session is green')
   assert.ok(find('Write docs').includes(theme.error('●')), 'failed session is red')
@@ -274,7 +274,7 @@ test('the current synthetic workspace keeps both tags at narrow widths', async (
   assert.doesNotMatch(screen(h.modal), /Alt\+D remove workspace/u, 'a synthetic workspace cannot be removed')
   for (const width of [80, 120]) {
     const text = screen(h.modal, width)
-    assert.match(text, /\[1\] b \[current\] \(unregistered\) · \/b/u)
+    assert.match(text, /b \[current\] \(unregistered\) · \/b\s+1 session/u)
     for (const line of h.modal.render(width)) {
       assert.ok(visibleWidth(stripTerminalSequences(line)) <= width)
     }
@@ -294,7 +294,7 @@ test('a live status change repaints the tree without reloading it', async () => 
   assert.deepEqual(h.calls, calls, 'a status event never re-reads the board')
   const project = h.modal
     .render(120)
-    .find((line) => stripTerminalSequences(line).includes('[2] project'))
+    .find((line) => stripTerminalSequences(line).includes('2 sessions'))
   assert.ok(project?.includes(theme.error('●')) ?? false, 'the workspace dot follows its child')
 
   h.modal.handleInput('\u001b')
@@ -402,8 +402,8 @@ test('only the current workspace starts expanded', async () => {
   })
   await tick()
   const text = screen(h.modal)
-  assert.match(text, /▸\s+\[1\] first/u)
-  assert.match(text, /▾\s+\[1\] CURRENT \[current\]/u)
+  assert.match(text, /▸\s+first/u)
+  assert.match(text, /▾\s+CURRENT \[current\]/u)
   assert.match(text, /❯\s+NEW SESSION \[current\]/u)
   assert.doesNotMatch(text, /first session/u)
 })
@@ -414,15 +414,15 @@ test('right expands and enters the first session, left collapses and returns to 
 
   // Start on the current session; left returns to the parent row.
   h.modal.handleInput('\u001b[D')
-  assert.match(screen(h.modal), /❯ ▾\s+\[2\] project \[current\]/u)
+  assert.match(screen(h.modal), /❯ ▾\s+project \[current\]/u)
   h.modal.handleInput('\r')
   assert.deepEqual(h.actions, [], 'Enter on a workspace row is inert')
 
   // Left collapses; right re-expands and then enters the first child.
   h.modal.handleInput('\u001b[D')
-  assert.match(screen(h.modal), /▸\s+\[2\] project \[current\]/u)
+  assert.match(screen(h.modal), /▸\s+project \[current\]/u)
   h.modal.handleInput('\u001b[C')
-  assert.match(screen(h.modal), /▾\s+\[2\] project \[current\]/u)
+  assert.match(screen(h.modal), /▾\s+project \[current\]/u)
   h.modal.handleInput('\u001b[C')
   assert.match(screen(h.modal), /❯\s+★ Fix login page/u)
 
@@ -444,7 +444,7 @@ test('search covers workspace and session names and restores the fold state', as
   // Session hit: the parent header plus only the matching session.
   h.modal.handleInput('docs')
   let text = screen(h.modal)
-  assert.match(text, /\[2\] project \[current\]/u)
+  assert.match(text, /project \[current\]/u)
   assert.match(text, /Write docs/u)
   assert.doesNotMatch(text, /Fix login page/u)
   assert.doesNotMatch(text, /Old notes/u)
@@ -453,13 +453,13 @@ test('search covers workspace and session names and restores the fold state', as
   for (let step = 0; step < 4; step += 1) h.modal.handleInput('\u007f')
   h.modal.handleInput('other')
   text = screen(h.modal)
-  assert.match(text, /\[1\] other/u)
+  assert.match(text, /other · \/srv\/other/u)
   assert.doesNotMatch(text, /Other work/u)
 
   // Clearing restores the expanded current workspace and the pre-search cursor.
   for (let step = 0; step < 5; step += 1) h.modal.handleInput('\u007f')
   text = screen(h.modal)
-  assert.match(text, /▾\s+\[2\] project \[current\]/u)
+  assert.match(text, /▾\s+project \[current\]/u)
   assert.match(text, /❯\s+★ Fix login page/u)
 
   // Session ids and case-insensitive titles are both searchable.
@@ -479,14 +479,14 @@ test('workspace search reports no matches and never rewrites fold state', async 
   // A collapsed non-current workspace shows a session hit only while searching.
   h.modal.handleInput('Other work')
   let text = screen(h.modal)
-  assert.match(text, /\[1\] other/u)
+  assert.match(text, /other · \/srv\/other/u)
   assert.match(text, /Other work/u)
-  assert.doesNotMatch(text, /\[2\] project \[current\]/u)
+  assert.doesNotMatch(text, /project \[current\]/u)
   assert.doesNotMatch(text, /Fix login page/u)
 
   for (let step = 0; step < 10; step += 1) h.modal.handleInput('\u007f')
   text = screen(h.modal)
-  assert.match(text, /▸\s+\[1\] other/u, 'the search expansion was temporary')
+  assert.match(text, /▸\s+other · \/srv\/other/u, 'the search expansion was temporary')
 
   h.modal.handleInput('zzz')
   assert.match(screen(h.modal), /No matches\./u)
@@ -514,8 +514,8 @@ test('a degraded board filters workspaces and reports no matches', async () => {
   await tick()
   h.modal.handleInput('beta')
   const text = screen(h.modal)
-  assert.match(text, /\[1\] beta \[current\]/u)
-  assert.doesNotMatch(text, /\[1\] alpha/u)
+  assert.match(text, /beta \[current\]/u)
+  assert.doesNotMatch(text, /alpha/u)
   for (let step = 0; step < 4; step += 1) h.modal.handleInput('\u007f')
   h.modal.handleInput('zzz')
   assert.match(screen(h.modal), /No matches\./u)
@@ -646,7 +646,7 @@ test('unselected rows keep the tree prefix muted without the pointer or highligh
   const h = harness()
   await tick()
   const raw = h.modal.render(120).find((line) =>
-    stripTerminalSequences(line).includes('[1] other'),
+    stripTerminalSequences(line).includes('other · /srv/other'),
   )
   assert.ok(raw !== undefined)
   assert.ok(raw.includes(theme.muted('  ▸ ')), 'unselected workspace label is muted')
@@ -688,7 +688,7 @@ test('a degraded board renders a read-only tree without session rows', async () 
   const text = screen(h.modal)
   assert.doesNotMatch(text.split('\n').slice(2).join('\n'), /│/u)
   assert.match(text, /Read-only/u)
-  assert.match(text, /\[1\] a \[current\] · \/a/u)
+  assert.match(text, /a \[current\] · \/a/u)
   assert.doesNotMatch(text, /One/u, 'a degraded board has no session children')
   h.modal.handleInput('\u001b[C')
   h.modal.handleInput('\r')
@@ -1316,13 +1316,13 @@ test('session rows indent two columns past their workspace row', async () => {
   const h = harness({ status })
   await tick()
   const raw = h.modal.render(120)
-  const workspace = raw.find((line) => stripTerminalSequences(line).includes('[2] project'))
+  const workspace = raw.find((line) => stripTerminalSequences(line).includes('2 sessions'))
   const session = raw.find((line) => stripTerminalSequences(line).includes('Fix login page'))
   assert.ok(workspace !== undefined && session !== undefined)
   const workspacePlain = stripTerminalSequences(workspace)
   const sessionPlain = stripTerminalSequences(session)
   assert.equal(sessionPlain.indexOf('●'), workspacePlain.indexOf('●') + 2, 'sessions indent two columns')
-  assert.equal(sessionPlain.indexOf('★'), workspacePlain.indexOf('[2]') + 2, 'the body follows the indent')
+  assert.equal(sessionPlain.indexOf('★'), workspacePlain.indexOf('project') + 2, 'the body follows the indent')
   assert.doesNotMatch(workspacePlain, /\bworkspace\b/u)
   assert.doesNotMatch(sessionPlain, /\bsession\b/u)
   assert.ok(session.includes(theme.muted(' [current]')), `the selected row keeps its tag muted: ${JSON.stringify(session)}`)
@@ -1548,4 +1548,36 @@ test('archiving a session lands the cursor on the row above it', async () => {
   const text = screen(h.modal)
   assert.doesNotMatch(text, /Third/u, 'the archived row leaves the default list')
   assert.match(text, /❯\s+Write docs/u, 'the cursor stays on the row above it')
+})
+
+test('workspace session counts are right-aligned with singular and zero labels', async () => {
+  const h = harness({
+    data: {
+      workspace: {
+        kind: 'workspace',
+        board: {
+          workspaces: [
+            { id: 'w1', path: '/a', title: 'project', sessionCount: 1, current: true, synthetic: false },
+            { id: 'w2', path: '/b', title: 'quiet', sessionCount: 0, current: false, synthetic: false },
+          ],
+          sessions: new Map([
+            ['id:w1', [{ id: 's1', title: 'Only', createdAt: 1, current: true, archived: false, pinned: false }]],
+            ['id:w2', []],
+          ]),
+          managed: true,
+        },
+      },
+    },
+  })
+  await tick()
+  for (const width of [80, 120]) {
+    const lines = h.modal.render(width).map((line) => stripTerminalSequences(line))
+    const project = lines.find((line) => line.includes('project'))
+    const quiet = lines.find((line) => line.includes('quiet'))
+    assert.ok(project !== undefined && quiet !== undefined)
+    assert.match(project, /project \[current\] · \/a\s+1 session$/u)
+    assert.match(quiet, /quiet · \/b\s+0 sessions$/u)
+    assert.equal(visibleWidth(project), width - 1, 'the count ends at the row edge')
+    assert.equal(visibleWidth(quiet), width - 1)
+  }
 })

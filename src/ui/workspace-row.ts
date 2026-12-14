@@ -20,8 +20,8 @@ export interface RowSegment {
 }
 
 export interface WorkspaceBodyInput {
-  /** Active session count; rendered as `[N]` even when zero. */
-  readonly count: number
+  /** Right-aligned localized count label such as `3 sessions`; empty hides it. */
+  readonly sessionsLabel: string
   readonly title: string
   /** Localized status tags such as `[current]`; already sanitized. */
   readonly tags: readonly string[]
@@ -42,22 +42,22 @@ const MIN_TITLE = 1
 /** Below this a truncated path is only an ellipsis, so drop the whole cell. */
 const MIN_PATH = 3
 
-/** `[N] title tags · path`, with the path giving up columns before the title. */
+/** `title tags · path` with `N sessions` pinned to the right edge. */
 export function layoutWorkspaceBody(input: WorkspaceBodyInput, width: number): RowSegment[] {
   if (width <= 0) return []
-  const countText = fit(`[${input.count}]`, width)
-  if (countText === '') return []
-  if (visibleWidth(countText) >= width) return [{ text: countText, role: 'text' }]
-
-  const available = width - visibleWidth(countText) - 1
-  if (available <= 0) return [{ text: countText, role: 'text' }]
+  const count = input.sessionsLabel
+  const countWidth = visibleWidth(count)
+  // Keep the count while at least one left column fits; otherwise the label is
+  // the first thing dropped at an extreme width.
+  const keepCount = count !== '' && countWidth + 2 <= width
+  const leftWidth = keepCount ? width - countWidth - 1 : width
   const tags = input.tags.filter((tag) => tag !== '').join(' ')
   const tagText = tags === '' ? '' : ` ${tags}`
   // Tags are fixed until they would leave no title column; only then clip them.
-  const tagOut = visibleWidth(tagText) > available - MIN_TITLE
-    ? fit(tagText, Math.max(0, available - MIN_TITLE))
+  const tagOut = visibleWidth(tagText) > leftWidth - MIN_TITLE
+    ? fit(tagText, Math.max(0, leftWidth - MIN_TITLE))
     : tagText
-  const textBudget = available - visibleWidth(tagOut)
+  const textBudget = leftWidth - visibleWidth(tagOut)
   const titleWidth = visibleWidth(input.title)
 
   let titleOut = fit(input.title, textBudget)
@@ -71,14 +71,14 @@ export function layoutWorkspaceBody(input: WorkspaceBodyInput, width: number): R
     }
   }
 
-  const segments: RowSegment[] = [
-    { text: countText, role: 'text' },
-    { text: ' ', role: 'text' },
-    { text: titleOut, role: 'title' },
-  ]
+  const segments: RowSegment[] = [{ text: titleOut, role: 'title' }]
   if (tagOut !== '') segments.push({ text: tagOut, role: 'muted' })
   if (pathOut !== '') segments.push({ text: SEPARATOR, role: 'muted' }, { text: pathOut, role: 'muted' })
-  return trimTrailing(segments)
+  const left = trimTrailing(segments)
+  if (!keepCount) return left
+  const gap = Math.max(1, width - visibleWidth(rowSegmentsText(left)) - countWidth)
+  left.push({ text: ' '.repeat(gap), role: 'text' }, { text: count, role: 'muted' })
+  return left
 }
 
 /** `★ title tags · time`, with the time pinned to the right edge. */
