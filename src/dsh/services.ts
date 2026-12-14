@@ -195,6 +195,8 @@ export interface TeamTaskLike {
  *
  * `status` is the job lifecycle (`running` / `stopping` / `completed` /
  * `killed` / `failed`); `progress` and `detail` are optional producer notes.
+ * `owner`, `startedAt` and `finishedAt` are optional so a bare test double can
+ * provide only the rendered fields; the real registry always supplies them.
  */
 export interface JobLike {
   readonly id: string
@@ -202,6 +204,30 @@ export interface JobLike {
   readonly status: string
   readonly progress?: string
   readonly detail?: string
+  /** Owning session; absent for an unowned job. */
+  readonly owner?: string
+  /** Epoch milliseconds when the job registered. */
+  readonly startedAt?: number
+  /** Epoch milliseconds when the job settled; absent while live. */
+  readonly finishedAt?: number
+}
+
+/**
+ * One registry lifecycle event. Only `type` matters to the TUI: dock counts are
+ * a synchronous `list()` read, and output / progress chatter must not trigger
+ * a recompute.
+ */
+export interface JobEventLike {
+  readonly type: string
+}
+
+/**
+ * Registry event stream (`ctx.jobs.events`), narrowed to the owner-filtered
+ * subscribe the TUI uses. Optional because older compositions may not expose
+ * the stream; the dock then falls back to turn-driven recomputes.
+ */
+export interface JobEventsLike {
+  subscribe(filter: { readonly owner: string }, listener: (event: JobEventLike) => void): () => void
 }
 
 /**
@@ -213,6 +239,7 @@ export interface JobLike {
  */
 export interface JobsLike {
   list(caller?: string): readonly JobLike[]
+  readonly events?: JobEventsLike
 }
 
 /**

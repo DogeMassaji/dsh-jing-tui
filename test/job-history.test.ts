@@ -1,0 +1,272 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import {
+  JobHistory,
+  isLiveJobStatus,
+  mergeJobRows,
+  type JobHistoryRow,
+} from '../src/dsh/job-history.js'
+import { event } from './fixtures/events.js'
+
+function registered(
+  jobId: string,
+  owner = 's1',
+  options: { label?: string; startedAt?: number; seq?: number } = {},
+) {
+  return event(
+    'job/registered',
+    {
+      jobId,
+      owner,
+      kind: 'bash',
+      label: options.label ?? `run ${jobId}`,
+      startedAt: options.startedAt ?? 1_000,
+    },
+    options.seq === undefined ? {} : { seq: options.seq },
+  )
+}
+
+function settled(
+  jobId: string,
+  owner = 's1',
+  options: {
+    status?: 'completed' | 'killed' | 'failed'
+    label?: string
+    startedAt?: number
+    finishedAt?: number
+    detail?: string
+    seq?: number
+  } = {},
+) {
+  return event(
+    'job/settled',
+    {
+      jobId,
+      owner,
+      kind: 'bash',
+      label: options.label ?? `run ${jobId}`,
+      startedAt: options.startedAt ?? 1_000,
+      finishedAt: options.finishedAt ?? 2_000,
+      status: options.status ?? 'completed',
+      cause: 'producer',
+      producerReported: true,
+      ...(options.detail === undefined ? {} : { detail: options.detail }),
+    },
+    options.seq === undefined ? {} : { seq: options.seq },
+  )
+}
+
+function history(events: Parameters<JobHistory['apply']>[0], sessionId = 's1'): JobHistory {
+  const fold = new JobHistory(sessionId)
+  fold.apply(events)
+  return fold
+}
+
+test('folds registration and settlement into one row per job id', () => {
+  const fold = history([
+    registered('bash-1', 's1', { label: 'npm test', startedAt: 100 }),
+    registered('bash-2', 's1', { label: 'build', startedAt: 200 }),
+    settled('bash-2', 's1', {
+      status: 'failed',
+      label: 'build',
+      startedAt: 200,
+      finishedAt: 900,
+      detail: 'exit code: 1',
+    }),
+  ])
+  assert.deepEqual(fold.rows, [
+    { id: 'bash-1', owner: 's1', label: 'npm test', status: 'running', startedAt: 100 },
+    {
+      id: 'bash-2',
+      owner: 's1',
+      label: 'build',
+      status: 'failed',
+      startedAt: 200,
+      finishedAt: 900,
+      detail: 'exit code: 1',
+    },
+  ])
+})
+
+test('a settlement without a retained registration still materializes a row', () => {
+  const fold = history([settled('bash-9', 's1', { status: 'killed', detail: 'cancelled by the user' })])
+  assert.deepEqual(fold.rows, [
+    {
+      id: 'bash-9',
+      owner: 's1',
+      label: 'run bash-9',
+      status: 'killed',
+      startedAt: 1_000,
+      finishedAt: 2_000,
+      detail: 'cancelled by the user',
+    },
+  ])
+})
+
+test('only the current session owner is retained', () => {
+  const fold = history(
+    [
+      registered('parent-job', 'parent'),
+      settled('parent-job', 'parent'),
+      registered('child-job', 'child'),
+      settled('child-job', 'child'),
+    ],
+    'child',
+  )
+  assert.deepEqual(fold.rows, [
+    {
+      id: 'child-job',
+      owner: 'child',
+      label: 'run child-job',
+      status: 'completed',
+      startedAt: 1_000,
+      finishedAt: 2_000,
+    },
+  ])
+})
+
+test('malformed payloads are ignored instead of throwing', () => {
+  const fold = history([
+    event('job/registered', null),
+    event('job/registered', { jobId: '', owner: 's1', label: 'x', startedAt: 1 }),
+    event('job/registered', { jobId: 'no-owner', label: 'x', startedAt: 1 }),
+    event('job/registered', { jobId: 'no-label', owner: 's1', startedAt: 1 }),
+    event('job/registered', { jobId: 'no-time', owner: 's1', label: 'x' }),
+    event('job/registered', { jobId: 'nan', owner: 's1', label: 'x', startedAt: Number.NaN }),
+    event('job/settled', { jobId: 'bad-status', owner: 's1', label: 'x', startedAt: 1, finishedAt: 2, status: 'bogus' }),
+    event('job/settled', { jobId: 'no-finish', owner: 's1', label: 'x', startedAt: 1, status: 'completed' }),
+    event('job/registered', { jobId: 'ok', owner: 's1', label: 'x', startedAt: 1 }),
+    event('user/message', { text: 'unrelated' }),
+  ])
+  assert.deepEqual(fold.rows, [
+    { id: 'ok', owner: 's1', label: 'x', status: 'running', startedAt: 1 },
+  ])
+})
+
+test('the last event for a job id wins', () => {
+  const fold = history([
+    registered('bash-1', 's1', { label: 'first', startedAt: 100 }),
+    settled('bash-1', 's1', { status: 'completed', label: 'first', finishedAt: 200 }),
+    registered('bash-1', 's1', { label: 'second', startedAt: 300 }),
+  ])
+  assert.deepEqual(fold.rows, [
+    { id: 'bash-1', owner: 's1', label: 'second', status: 'running', startedAt: 300 },
+  ])
+})
+
+test('live rows win over history for the same id', () => {
+  const live = [
+    {
+      id: 'bash-1',
+      label: 'live label',
+      status: 'stopping',
+      progress: '9/10',
+      detail: 'stop requested',
+      startedAt: 50,
+      owner: 's1',
+    },
+  ]
+  const durable: JobHistoryRow[] = [
+    {
+      id: 'bash-1',
+      owner: 's1',
+      label: 'history label',
+      status: 'running',
+      startedAt: 100,
+      detail: 'old detail',
+    },
+  ]
+  assert.deepEqual(mergeJobRows(live, durable, true), [
+    {
+      id: 'bash-1',
+      label: 'live label',
+      status: 'stopping',
+      progress: '9/10',
+      detail: 'stop requested',
+      startedAt: 50,
+    },
+  ])
+})
+
+test('history fills rows the registry dropped and marks orphaned running as interrupted', () => {
+  const live = [{ id: 'live-1', label: 'current', status: 'running', startedAt: 200 }]
+  const durable: JobHistoryRow[] = [
+    { id: 'done-1', owner: 's1', label: 'finished', status: 'completed', startedAt: 100, finishedAt: 150 },
+    { id: 'orphan-1', owner: 's1', label: 'crashed', status: 'running', startedAt: 50 },
+  ]
+  assert.deepEqual(mergeJobRows(live, durable, true), [
+    { id: 'live-1', label: 'current', status: 'running', startedAt: 200 },
+    { id: 'done-1', label: 'finished', status: 'completed', startedAt: 100, finishedAt: 150 },
+    { id: 'orphan-1', label: 'crashed', status: 'interrupted', startedAt: 50 },
+  ])
+})
+
+test('before hydration a history-only running row is not marked interrupted', () => {
+  const durable: JobHistoryRow[] = [
+    { id: 'running-1', owner: 's1', label: 'still going', status: 'running', startedAt: 1 },
+  ]
+  assert.deepEqual(mergeJobRows([], durable, false), [
+    { id: 'running-1', label: 'still going', status: 'running', startedAt: 1 },
+  ])
+})
+
+test('orders live rows by start ascending, then settled rows by finish descending', () => {
+  const live = [
+    { id: 'live-late', label: 'late', status: 'running', startedAt: 300 },
+    { id: 'live-early', label: 'early', status: 'stopping', startedAt: 100 },
+    { id: 'live-mid', label: 'mid', status: 'running', startedAt: 200 },
+  ]
+  const durable: JobHistoryRow[] = [
+    { id: 'h-old', owner: 's1', label: 'old', status: 'completed', startedAt: 10, finishedAt: 20 },
+    { id: 'h-new', owner: 's1', label: 'new', status: 'failed', startedAt: 30, finishedAt: 90 },
+    { id: 'h-nofinish', owner: 's1', label: 'no finish', status: 'killed', startedAt: 60 },
+    { id: 'h-middle', owner: 's1', label: 'middle', status: 'completed', startedAt: 40, finishedAt: 70 },
+  ]
+  assert.deepEqual(
+    mergeJobRows(live, durable, true).map((row) => row.id),
+    ['live-early', 'live-mid', 'live-late', 'h-new', 'h-middle', 'h-nofinish', 'h-old'],
+  )
+})
+
+test('equal sort keys keep the input order', () => {
+  const live = [
+    { id: 'a', label: 'a', status: 'running', startedAt: 100 },
+    { id: 'b', label: 'b', status: 'running', startedAt: 100 },
+  ]
+  const durable: JobHistoryRow[] = [
+    { id: 'c', owner: 's1', label: 'c', status: 'completed', startedAt: 1, finishedAt: 5 },
+    { id: 'd', owner: 's1', label: 'd', status: 'completed', startedAt: 2, finishedAt: 5 },
+  ]
+  assert.deepEqual(
+    mergeJobRows(live, durable, true).map((row) => row.id),
+    ['a', 'b', 'c', 'd'],
+  )
+})
+
+test('keeps every row without a count cap', () => {
+  const durable: JobHistoryRow[] = []
+  for (let index = 0; index < 1000; index += 1) {
+    durable.push({
+      id: `job-${index}`,
+      owner: 's1',
+      label: `label ${index}`,
+      status: 'completed',
+      startedAt: index,
+      finishedAt: index + 1,
+    })
+  }
+  const merged = mergeJobRows([], durable, true)
+  assert.equal(merged.length, 1000)
+  assert.equal(merged[0]?.id, 'job-999')
+  assert.equal(merged.at(-1)?.id, 'job-0')
+})
+
+test('live status helper only accepts running and stopping', () => {
+  assert.equal(isLiveJobStatus('running'), true)
+  assert.equal(isLiveJobStatus('stopping'), true)
+  assert.equal(isLiveJobStatus('completed'), false)
+  assert.equal(isLiveJobStatus('killed'), false)
+  assert.equal(isLiveJobStatus('failed'), false)
+  assert.equal(isLiveJobStatus('interrupted'), false)
+  assert.equal(isLiveJobStatus('future'), false)
+})
