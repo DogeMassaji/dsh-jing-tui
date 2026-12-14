@@ -58,6 +58,8 @@ export interface WorkspaceBoardOptions {
   cache?: SessionProjectionCacheLike
   currentSessionId?: string
   currentCwd: string
+  /** Resolve cold-session activity once for every row in this load. */
+  lastActivity?: (ids: readonly string[]) => Promise<ReadonlyMap<string, number>>
   /** Cancels the corpus listing and the registry lookup. */
   signal?: AbortSignal
 }

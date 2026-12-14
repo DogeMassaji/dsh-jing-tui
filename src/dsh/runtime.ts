@@ -23,6 +23,7 @@ import type {
   LlmLike,
   PermissionPresetsLike,
   SessionProjectionCacheLike,
+  SessionPersistenceLike,
   SessionTitleLike,
   SubagentsLike,
   WorkspaceEntityLike,
@@ -82,6 +83,8 @@ export interface RuntimeServices {
   sessionTitle?: SessionTitleLike
   /** Persisted projection cache; gives the picker zero-I/O row metadata. */
   sessionProjectionCache?: SessionProjectionCacheLike
+  /** Durable session store; supplies the cold-session mtime when mounted. */
+  sessionPersistence?: SessionPersistenceLike
   llm?: LlmLike
   /** Durable attachment read capability; absent when the profile mounts no store. */
   attachments?: AttachmentsLike
@@ -234,6 +237,10 @@ export class DshRuntime {
 
   get sessionProjectionCache(): SessionProjectionCacheLike | undefined {
     return this.services.sessionProjectionCache
+  }
+
+  get sessionPersistence(): SessionPersistenceLike | undefined {
+    return this.services.sessionPersistence
   }
 
   get llm(): LlmLike | undefined {

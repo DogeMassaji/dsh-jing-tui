@@ -7,6 +7,7 @@ import { DefaultsStore } from './dsh/defaults.js'
 import type { RuntimeServices } from './dsh/runtime.js'
 import type {
   PermissionPresetsLike,
+  SessionPersistenceLike,
   SessionProjectionCacheLike,
   SessionTitleLike,
 } from './dsh/services.js'
@@ -154,6 +155,9 @@ export function runtimeServices(
     },
     get sessionQuery(): RuntimeServices['sessionQuery'] {
       return ctx.get('sessionQuery') as RuntimeServices['sessionQuery']
+    },
+    get sessionPersistence(): SessionPersistenceLike | undefined {
+      return ctx.get('sessionPersistence') as SessionPersistenceLike | undefined
     },
     get commands(): RuntimeServices['commands'] {
       return ctx.get('commands') as RuntimeServices['commands']

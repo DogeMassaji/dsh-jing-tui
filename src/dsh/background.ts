@@ -91,6 +91,8 @@ export interface BackgroundLoadOptions {
   currentCwd?: string
   /** Per-modal cache so a refresh does not re-read every inactive child. */
   subagentOutcomeCache?: Map<string, 'completed' | 'failed' | 'none'>
+  /** Resolve cold-session activity for the workspace board. */
+  lastActivity?: (ids: readonly string[]) => Promise<ReadonlyMap<string, number>>
   signal?: AbortSignal
 }
 
@@ -110,6 +112,7 @@ export async function loadBackgroundData(options: BackgroundLoadOptions): Promis
         ...(options.currentSessionId === undefined
           ? {}
           : { currentSessionId: options.currentSessionId }),
+        ...(options.lastActivity === undefined ? {} : { lastActivity: options.lastActivity }),
         ...(options.signal === undefined ? {} : { signal: options.signal }),
         currentCwd: options.currentCwd ?? '',
       })

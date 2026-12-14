@@ -34,6 +34,7 @@ import type { StatusSnapshot } from '../dsh/status-projector.js'
 import type { TranscriptEntry, TranscriptState } from '../dsh/types.js'
 import { orderByVisit, workspaceLabel, SessionBrowser, type SessionRow } from '../dsh/session-browser.js'
 import { FileCompletionProvider } from '../dsh/file-completion.js'
+import { LastActivityIndex } from '../dsh/last-activity.js'
 import { loadBackgroundData, type BackgroundTab, type SubagentSummary } from '../dsh/background.js'
 import { buildDockGroups, type DockGroups } from '../dsh/dock-status.js'
 import { ModelCatalog, applyModelSelection, currentSelection } from '../dsh/model-catalog.js'
@@ -143,6 +144,7 @@ export class App {
   private pendingImages: PendingImage[] = []
   private imageCounter = 0
   private sessionBrowser: SessionBrowser | undefined
+  private readonly lastActivity: LastActivityIndex
   /** Session ids in most-recently-used order; current first, persisted on success. */
   private readonly visitedSessionIds: string[] = []
   private readonly fileCompletion: FileCompletionProvider
@@ -200,6 +202,9 @@ export class App {
 
   constructor(options: AppOptions) {
     this.options = options
+    this.lastActivity = new LastActivityIndex({
+      persistence: () => this.options.runtime.sessionPersistence,
+    })
     this.tui = options.tui
     this.i18n = options.i18n
     this.theme = options.theme
@@ -1873,6 +1878,7 @@ export class App {
             : { workspaceRegistry: runtime.workspaceRegistry }),
           currentCwd: this.currentCwd,
           subagentOutcomeCache,
+          lastActivity: (ids) => this.lastActivity.resolve(ids),
           ...(adapter === undefined ? {} : { currentSessionId: adapter.sessionId }),
         })
       },

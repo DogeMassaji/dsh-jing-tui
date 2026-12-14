@@ -140,6 +140,7 @@ test('runtimeServices forwards every optional capability from the live context',
     agentTeams: { listTasks: () => [] },
     subagents: { listDescendants: async () => [] },
     workspaceRegistry: { list: () => [] },
+    sessionPersistence: { list: async () => [] },
   }
   for (const [name, value] of Object.entries(values)) host[name] = value
 
@@ -155,6 +156,7 @@ test('runtimeServices forwards every optional capability from the live context',
   assert.equal(services.agentTeams, values.agentTeams as never)
   assert.equal(services.subagents, values.subagents as never)
   assert.equal(services.workspaceRegistry, values.workspaceRegistry as never)
+  assert.equal(services.sessionPersistence, values.sessionPersistence as never)
   // The late-arrival probes are stable wrappers, not the raw services.
   assert.equal(typeof services.sessionTitle?.rename, 'function')
   assert.equal(typeof services.sessionProjectionCache?.cachedSnapshot, 'function')
@@ -185,6 +187,7 @@ test('runtimeServices reads the documented injection names', () => {
   void services.agentTeams
   void services.subagents
   void services.workspaceRegistry
+  void services.sessionPersistence
 
   assert.deepEqual(new Set(requested), new Set([
     'sessionQuery',
@@ -199,5 +202,6 @@ test('runtimeServices reads the documented injection names', () => {
     'agentTeams',
     'subagents',
     'workspaceRegistry',
+    'sessionPersistence',
   ]))
 })
