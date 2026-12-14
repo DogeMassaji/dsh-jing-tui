@@ -511,6 +511,17 @@ export class DshRuntime {
   }
 
   /**
+   * Stop every subagent activation under an owned root before its handle is
+   * disposed. Throws so `commit` can restore the previous binding; exit paths
+   * wrap it in their own best-effort logging.
+   */
+  private async drainSubagents(agent: Agent): Promise<void> {
+    const subagents = this.services.subagents
+    if (subagents?.drainDescendants === undefined) return
+    await subagents.drainDescendants([agent])
+  }
+
+  /**
    * Park decision for the currently bound session. Keeps "what is judged" and
    * "what gets parked" on the same object: callers do not pass an agent in.
    */
@@ -534,6 +545,10 @@ export class DshRuntime {
       return
     }
     try {
+      // Descendants outlive a plain handle disposal; stop the tree first so a
+      // switch does not leave orphan activations behind. A failure here keeps
+      // the previous binding, matching the existing dispose-failure semantics.
+      await this.drainSubagents(previous.agent)
       await previous.dispose()
     } catch (error) {
       // Keep the old session live when the new handle cannot be committed.
@@ -605,6 +620,15 @@ export class DshRuntime {
       return
     }
     try {
+      // The parent handle is going away either way; a failed drain is worth a
+      // diagnostic but must not keep the exit path alive.
+      try {
+        await this.drainSubagents(handle.agent)
+      } catch (error) {
+        console.warn(
+          `[dsh-jing-tui] could not drain subagents for session ${String(handle.agent.id)}: ${errorMessage(error)}`,
+        )
+      }
       await handle.dispose()
     } finally {
       // Even a failed teardown gets a reclaim attempt: the lock probe decides
@@ -630,6 +654,13 @@ export class DshRuntime {
     const handles = [...this.parked.values()]
     this.parked.clear()
     for (const handle of handles) {
+      try {
+        await this.drainSubagents(handle.agent)
+      } catch (error) {
+        console.warn(
+          `[dsh-jing-tui] could not drain subagents for session ${String(handle.agent.id)}: ${errorMessage(error)}`,
+        )
+      }
       try {
         await handle.dispose()
       } catch (error) {

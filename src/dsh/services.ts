@@ -275,6 +275,11 @@ export interface SubagentsLike {
     rootSessionId: string,
     signal?: AbortSignal,
   ): Promise<readonly SubagentDescendantLike[]>
+  /**
+   * Stop every descendant activation under these roots and await cleanup.
+   * Optional so a host without the control surface can still show the catalog.
+   */
+  drainDescendants?(parents: readonly Agent[]): Promise<void>
 }
 
 /** One durable DSH workspace; only the fields the TUI renders and mutates. */

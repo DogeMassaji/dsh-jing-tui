@@ -87,6 +87,25 @@ class FakeRegistry implements AgentRegistryLike {
   }
 }
 
+interface FakeSubagents extends SubagentsLike {
+  readonly drained: string[][]
+}
+
+function fakeSubagents(
+  rows: readonly SubagentDescendantLike[] = [],
+  onDrain?: (parents: readonly Agent[]) => Promise<void> | void,
+): FakeSubagents {
+  const service: FakeSubagents = {
+    drained: [],
+    listDescendants: async () => rows,
+    drainDescendants: async (parents) => {
+      service.drained.push(parents.map((parent) => String(parent.id)))
+      await onDrain?.(parents)
+    },
+  }
+  return service
+}
+
 
 function fakeWorkspace(path = '/tmp/project'): {
   registry: WorkspaceRegistryLike
@@ -369,6 +388,88 @@ test('a missing subagent service falls back to the other park conditions', async
   const runtime = new DshRuntime({ agents })
   assert.equal(await runtime.shouldPark(fakeAgent('s1')), false)
   assert.equal(await runtime.shouldPark(fakeAgent('busy', { status: 'running' })), true)
+})
+
+test('a non-park switch drains subagents before disposing the old handle', async () => {
+  const agents = new FakeRegistry()
+  let disposedAtDrain: number | undefined
+  const subagents = fakeSubagents([], () => {
+    disposedAtDrain = agents.disposed
+  })
+  const runtime = new DshRuntime({ agents, subagents })
+  await runtime.open('a')
+  await runtime.commit(await runtime.prepare('b'))
+
+  assert.deepEqual(subagents.drained, [['a']], 'the previous root is drained once')
+  assert.equal(disposedAtDrain, 0, 'drain runs before dispose')
+  assert.equal(agents.disposed, 1)
+  assert.equal(runtime.agent?.id, 'b')
+})
+
+test('parking leaves the subagent tree running', async () => {
+  const agents = new FakeRegistry()
+  const subagents = fakeSubagents()
+  const runtime = new DshRuntime({ agents, subagents })
+  await runtime.open('a')
+  await runtime.commit(await runtime.prepare('b'), { park: true })
+
+  assert.deepEqual(subagents.drained, [])
+  assert.equal(agents.disposed, 0)
+  assert.equal((runtime as unknown as { parked: Map<string, unknown> }).parked.has('a'), true)
+})
+
+test('a failed subagent drain keeps the previous session bound', async () => {
+  const agents = new FakeRegistry()
+  const subagents = fakeSubagents([], () => {
+    throw new Error('drain failed')
+  })
+  const runtime = new DshRuntime({ agents, subagents })
+  await runtime.open('a')
+  const prepared = await runtime.prepare('b')
+
+  await assert.rejects(runtime.commit(prepared), /drain failed/u)
+  assert.equal(runtime.agent?.id, 'a', 'the previous session stays current')
+  assert.equal(agents.disposed, 0, 'the previous handle is not disposed')
+})
+
+test('releaseCurrent logs a drain failure and still disposes', async (t) => {
+  const warn = t.mock.method(console, 'warn')
+  const agents = new FakeRegistry()
+  const subagents = fakeSubagents([], () => {
+    throw new Error('drain failed')
+  })
+  const runtime = new DshRuntime({ agents, subagents })
+  await runtime.open('a')
+
+  await runtime.releaseCurrent()
+  assert.equal(agents.disposed, 1)
+  assert.equal(warn.mock.callCount(), 1)
+  assert.match(String(warn.mock.calls[0]?.arguments[0]), /drain failed/u)
+})
+
+test('dispose drains every parked session before releasing it', async () => {
+  const agents = new FakeRegistry()
+  const subagents = fakeSubagents()
+  const runtime = new DshRuntime({ agents, subagents })
+  await runtime.open('a')
+  await runtime.commit(await runtime.prepare('b'), { park: true })
+  await runtime.commit(await runtime.prepare('c'), { park: true })
+
+  await runtime.dispose()
+  assert.deepEqual(subagents.drained, [['c'], ['a'], ['b']])
+  assert.equal(agents.disposed, 3)
+})
+
+test('a borrowed session is never drained or disposed', async () => {
+  const agents = new FakeRegistry()
+  agents.live.set('borrowed', fakeAgent('borrowed'))
+  const subagents = fakeSubagents()
+  const runtime = new DshRuntime({ agents, subagents })
+  await runtime.open('borrowed')
+
+  await runtime.releaseCurrent()
+  assert.deepEqual(subagents.drained, [])
+  assert.equal(agents.disposed, 0)
 })
 
 test('a failed commit restores the previous live handle', async () => {
