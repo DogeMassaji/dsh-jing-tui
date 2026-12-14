@@ -90,10 +90,11 @@ export async function loadWorkspaceBoard(options: WorkspaceBoardOptions): Promis
   // The session header keeps the original project; currentCwd is the fallback
   // for a draft that has no session yet.
   const cwd = currentRecord?.header.cwd ?? options.currentCwd
+  const lastActivity = await resolveLastActivity(options, records)
 
   const registry = options.registry
   if (registry === undefined) {
-    return fallbackBoard(records, { cwd, currentSessionId, cache: options.cache })
+    return fallbackBoard(records, { cwd, currentSessionId, cache: options.cache }, lastActivity)
   }
 
   const archived = new Set((registry.archivedSessionIds ?? []).map(String))
@@ -123,6 +124,7 @@ export async function loadWorkspaceBoard(options: WorkspaceBoardOptions): Promis
     currentSessionId,
     archived,
     pinned,
+    lastActivity,
   }
   const workspaces: WorkspaceRow[] = []
   const sessions = new Map<string, readonly WorkspaceSessionRow[]>()
@@ -169,6 +171,7 @@ interface JoinContext {
   currentSessionId?: string
   archived: ReadonlySet<string>
   pinned: readonly string[]
+  lastActivity?: ReadonlyMap<string, number>
 }
 
 /**
@@ -212,10 +215,12 @@ function createdAtOf(context: JoinContext, id: string): number {
 
 function sessionRow(record: SessionRecord, id: string, context: JoinContext): WorkspaceSessionRow {
   const title = cachedTitleOf(context.cache, record.header)
+  const lastActivityAt = context.lastActivity?.get(id)
   return {
     id,
     ...(title === undefined ? {} : { title }),
     createdAt: record.header.createdAt,
+    ...(lastActivityAt === undefined ? {} : { lastActivityAt }),
     current: context.currentSessionId === id,
     archived: context.archived.has(id),
     pinned: context.pinned.includes(id),
@@ -229,7 +234,11 @@ interface FallbackOptions {
 }
 
 /** The pre-registry behaviour: one row per cwd, newest workspace first. */
-function fallbackBoard(records: readonly SessionRecord[], options: FallbackOptions): WorkspaceBoard {
+function fallbackBoard(
+  records: readonly SessionRecord[],
+  options: FallbackOptions,
+  lastActivity?: ReadonlyMap<string, number>,
+): WorkspaceBoard {
   const groups = new Map<string, { latestAt: number; rows: WorkspaceSessionRow[] }>()
   for (const record of records) {
     const header = record.header
@@ -238,10 +247,12 @@ function fallbackBoard(records: readonly SessionRecord[], options: FallbackOptio
     if (path === undefined || path === '') continue
     const id = String(header.id)
     const title = cachedTitleOf(options.cache, header)
+    const lastActivityAt = lastActivity?.get(id)
     const row: WorkspaceSessionRow = {
       id,
       ...(title === undefined ? {} : { title }),
       createdAt: header.createdAt,
+      ...(lastActivityAt === undefined ? {} : { lastActivityAt }),
       current: options.currentSessionId === id,
       archived: false,
       pinned: false,
@@ -273,4 +284,20 @@ function fallbackBoard(records: readonly SessionRecord[], options: FallbackOptio
     workspaces.push(row)
   }
   return { workspaces, sessions, managed: false }
+}
+
+/**
+ * Activity resolution is best effort: a failing resolver only costs the time
+ * label, never the board itself.
+ */
+async function resolveLastActivity(
+  options: WorkspaceBoardOptions,
+  records: readonly SessionRecord[],
+): Promise<ReadonlyMap<string, number> | undefined> {
+  if (options.lastActivity === undefined) return undefined
+  try {
+    return await options.lastActivity(records.map((record) => String(record.header.id)))
+  } catch {
+    return undefined
+  }
 }

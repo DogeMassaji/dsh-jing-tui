@@ -1347,3 +1347,55 @@ test('hiding the two-line workspace hint returns three list rows', async () => {
   assert.equal(listRows(), before + 3, 'the blank separator and both hint lines return to the list')
   assert.doesNotMatch(screen(h.modal), /↑\/↓ move/u)
 })
+
+test('session rows prefer the live store, then the loaded value, then createdAt', async () => {
+  const status = new SessionStatusStore()
+  const h = harness({
+    now: () => 3_600_000,
+    status,
+    data: {
+      workspace: {
+        kind: 'workspace',
+        board: {
+          workspaces: [{
+            id: 'w1', path: '/a', title: 'project', sessionCount: 4, current: true, synthetic: false,
+          }],
+          sessions: new Map([['id:w1', [
+            {
+              id: 'live', title: 'Live', createdAt: 1_000, lastActivityAt: 1_000,
+              current: true, archived: false, pinned: false,
+            },
+            {
+              id: 'cold', title: 'Cold', createdAt: 1_000, lastActivityAt: 1_800_000,
+              current: false, archived: false, pinned: false,
+            },
+            {
+              id: 'fallback', title: 'Fallback', createdAt: 1_000,
+              current: false, archived: false, pinned: false,
+            },
+            {
+              id: 'broken', title: 'Broken', createdAt: 3_599_000, lastActivityAt: Number.NaN,
+              current: false, archived: false, pinned: false,
+            },
+          ]]]),
+          managed: true,
+        },
+      },
+    },
+  })
+  status.applySessionEvent('live', {
+    type: 'user/message', seq: 1, time: 3_599_000, data: {},
+  } as never)
+  await tick()
+  const line = (needle: string): string => {
+    const found = h.modal.render(120)
+      .map((value) => stripTerminalSequences(value))
+      .find((value) => value.includes(needle))
+    assert.ok(found !== undefined, `missing ${needle}`)
+    return found
+  }
+  assert.match(line('Live'), /just now/u)
+  assert.match(line('Cold'), /30m ago/u)
+  assert.match(line('Fallback'), /59m ago/u)
+  assert.match(line('Broken'), /just now/u, 'an unusable value falls back to createdAt without NaN')
+})

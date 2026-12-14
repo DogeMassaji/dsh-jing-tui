@@ -186,6 +186,41 @@ test('workspace data joins the registry and marks the live session', async () =>
   assert.equal(data.board.sessions.get('id:w1')?.[1]?.current, true)
 })
 
+test('workspace data fills activity from the injected resolver', async () => {
+  const records = [record(header('a1', '/a', 1)), record(header('a2', '/a', 2))]
+  const entity = workspaceEntity('w1', '/a', 'Project A', ['a2', 'a1'])
+  const data = await loadBackgroundData({
+    tab: 'workspace',
+    query: query(records),
+    workspaceRegistry: registry([entity], { current: new Map([['/a', entity]]) }),
+    currentSessionId: 'a1',
+    currentCwd: '/a',
+    lastActivity: async () => new Map([['a2', 900], ['a1', 800]]),
+  })
+  assert.equal(data.kind, 'workspace')
+  if (data.kind !== 'workspace') return
+  const rows = data.board.sessions.get('id:w1') ?? []
+  assert.deepEqual(rows.map((row) => [row.id, row.lastActivityAt]), [
+    ['a2', 900],
+    ['a1', 800],
+  ])
+})
+
+test('a failing activity resolver still returns the workspace board', async () => {
+  const records = [record(header('a1', '/a', 1))]
+  const data = await loadBackgroundData({
+    tab: 'workspace',
+    query: query(records),
+    currentCwd: '/a',
+    lastActivity: async () => {
+      throw new Error('persistence offline')
+    },
+  })
+  assert.equal(data.kind, 'workspace')
+  if (data.kind !== 'workspace') return
+  assert.equal(data.board.sessions.get('cwd:/a')?.[0]?.lastActivityAt, undefined)
+})
+
 test('jobs read the session roster and fenced caller', async () => {
   const calls: Array<string | undefined> = []
   const jobs: JobsLike = {
