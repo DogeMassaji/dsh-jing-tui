@@ -54,6 +54,8 @@ interface Row {
   dot?: StatusDotState
   /** Weak time label rendered at the row's right edge; absent hides it. */
   time?: string
+  /** Underlying job summary; present on the jobs tab. */
+  job?: JobSummary
 }
 
 interface TabState {
@@ -78,6 +80,16 @@ export interface BackgroundWorkspaceActions {
   archiveSession(row: WorkspaceSessionRow): Promise<void> | void
   unarchiveSession(row: WorkspaceSessionRow): Promise<void> | void
   togglePin(row: WorkspaceSessionRow): Promise<void> | void
+}
+
+/**
+ * Job stop actions the dock delegates to the App: confirmations, service
+ * calls and notices live there. Resolving `false` means the request was
+ * cancelled or not attempted, so the modal does not reload the tab.
+ */
+export interface BackgroundJobActions {
+  killJob(row: JobSummary): Promise<boolean> | boolean
+  killAllJobs(rows: readonly JobSummary[]): Promise<boolean> | boolean
 }
 
 export interface BackgroundModalOptions {
@@ -109,6 +121,8 @@ export interface BackgroundModalOptions {
   refreshIntervalMs?: number
   /** Workspace mutations; absent when the composition has no registry. */
   actions?: BackgroundWorkspaceActions
+  /** Job stop actions; absent when the host has no `jobs.kill` control surface. */
+  jobActions?: BackgroundJobActions
   onCancel: () => void
 }
 
@@ -246,6 +260,16 @@ export class BackgroundModal implements Component, Focusable {
     if (this.tab === 'workspace') {
       this.handleWorkspaceInput(data)
       return
+    }
+    if (this.tab === 'jobs') {
+      if (matchesKey(data, 'ctrl+k')) {
+        this.killSelectedJob()
+        return
+      }
+      if (matchesKey(data, 'ctrl+x')) {
+        this.killAllJobs()
+        return
+      }
     }
     // Read-only tabs: Enter never opens or applies anything.
     if (matchesKey(data, 'enter')) return
@@ -667,6 +691,7 @@ export class BackgroundModal implements Component, Focusable {
 
   private runAction(action: (() => Promise<unknown> | unknown) | undefined): void {
     if (action === undefined) return
+    const tab = this.tab
     void Promise.resolve()
       .then(() => action())
       .then((result) => {
@@ -677,7 +702,60 @@ export class BackgroundModal implements Component, Focusable {
         // The App turns failures into notices; never surface them as rejections.
       })
       .then(() => {
-        if (!this.closed && this.tab === 'workspace') this.request('workspace', true)
+        if (!this.closed && this.tab === tab) this.request(tab, true)
+      })
+  }
+
+  // ---- jobs / subagents actions -------------------------------------------
+
+  /** Single kill of the job under the cursor; non-live rows only notify. */
+  private killSelectedJob(): void {
+    const actions = this.options.jobActions
+    if (actions === undefined) return
+    const job = this.filtered[this.selected]?.job
+    if (job === undefined || !isLiveJobStatus(job.status)) {
+      this.options.notify?.('command.bg.onlyLiveJob')
+      return
+    }
+    this.runListAction(this.tab, () => actions.killJob(job))
+  }
+
+  /**
+   * Kill every live job in the loaded tab, in list order. The filter only
+   * affects the cursor; the batch always covers the whole loaded roster.
+   */
+  private killAllJobs(): void {
+    const actions = this.options.jobActions
+    if (actions === undefined) return
+    const state = this.states.get(this.tab)
+    const items = state?.phase === 'ready' && state.data?.kind === 'jobs'
+      ? state.data.items
+      : []
+    const live = items.filter((item) => isLiveJobStatus(item.status))
+    if (live.length === 0) {
+      this.options.notify?.('command.bg.noLiveJobs')
+      return
+    }
+    this.runListAction(this.tab, () => actions.killAllJobs(live))
+  }
+
+  /**
+   * Run one list action and reload its originating tab when the action reports
+   * a request was attempted. The tab is captured so a delayed resolve after a
+   * tab switch or close never reloads the wrong view.
+   */
+  private runListAction(
+    tab: BackgroundTab,
+    action: () => Promise<boolean> | boolean,
+  ): void {
+    void Promise.resolve()
+      .then(() => action())
+      .then((refresh) => {
+        if (refresh === false) return
+        if (!this.closed && this.tab === tab) this.request(tab, true)
+      })
+      .catch(() => {
+        // The App owns notices; a rejected callback must not escape the modal.
       })
   }
 
@@ -912,7 +990,7 @@ export class BackgroundModal implements Component, Focusable {
       ? Math.max(0, maxRows - MODAL_FIXED_ROWS - 3)
       : 2
     if (allowed <= 0) return []
-    const text = this.options.i18n.t('modal.bg.hint')
+    const text = this.options.i18n.t(this.hintKey())
     const lines = wrap(text, inner)
     return capLines(lines, Math.min(2, allowed), inner)
   }
@@ -977,6 +1055,7 @@ export class BackgroundModal implements Component, Focusable {
           return {
             id: item.id,
             text: this.jobText(item),
+            job: item,
             ...(dot === undefined ? {} : { dot }),
             ...(time === undefined ? {} : { time }),
           }
@@ -1049,6 +1128,20 @@ export class BackgroundModal implements Component, Focusable {
     return sanitizeLine(`${name}  ·  ${mode}  ·  ${activity}`)
   }
 
+  /**
+   * Hints for the active tab. Jobs / subagents advertise stop keys only when
+   * the App injected their control actions; otherwise they explain the
+   * read-only degradation. Team keeps the shared hint.
+   */
+  private hintKey(): string {
+    if (this.tab === 'jobs') {
+      return this.options.jobActions === undefined
+        ? 'modal.bg.jobs.degradedHint'
+        : 'modal.bg.jobs.hint'
+    }
+    return 'modal.bg.hint'
+  }
+
   private unavailableText(reason: 'service' | 'noSession'): string {
     const i18n = this.options.i18n
     const tab = this.tab
@@ -1108,16 +1201,16 @@ function fitPlain(value: string, width: number): string {
 }
 
 function wrap(value: string, width: number): string[] {
-  // The hint is one sentence; wrapping it with the shared helper would pull in
-  // ANSI handling the line does not need, so a plain slice per width is enough.
-  const words = value.split(' ')
+  // Hints separate key phrases with ` · `; break only between phrases so a
+  // key combo such as `Ctrl+X kill all` never splits across two lines.
+  const pieces = value.split(' · ')
   const lines: string[] = []
   let current = ''
-  for (const word of words) {
-    const candidate = current === '' ? word : `${current} ${word}`
+  for (const piece of pieces) {
+    const candidate = current === '' ? piece : `${current} · ${piece}`
     if (current !== '' && candidate.length > width) {
       lines.push(current)
-      current = word
+      current = piece
     } else {
       current = candidate
     }

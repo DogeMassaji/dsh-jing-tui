@@ -35,7 +35,12 @@ import type { TranscriptEntry, TranscriptState } from '../dsh/types.js'
 import { orderByVisit, workspaceLabel, SessionBrowser, type SessionRow } from '../dsh/session-browser.js'
 import { FileCompletionProvider } from '../dsh/file-completion.js'
 import { LastActivityIndex } from '../dsh/last-activity.js'
-import { loadBackgroundData, type BackgroundTab, type SubagentSummary } from '../dsh/background.js'
+import {
+  loadBackgroundData,
+  type BackgroundTab,
+  type JobSummary,
+  type SubagentSummary,
+} from '../dsh/background.js'
 import { buildDockGroups, type DockGroups } from '../dsh/dock-status.js'
 import { ModelCatalog, applyModelSelection, currentSelection } from '../dsh/model-catalog.js'
 import type { ModelChoice, ModelSelectionChoice } from '../dsh/model-catalog.js'
@@ -44,7 +49,7 @@ import { validateSessionTitle } from '../dsh/session-title.js'
 import type { I18n } from '../i18n/index.js'
 import { SlashCommandProvider, TuiAutocompleteProvider } from './autocomplete.js'
 import { BackgroundModal } from './background-modal.js'
-import type { BackgroundWorkspaceActions } from './background-modal.js'
+import type { BackgroundJobActions, BackgroundWorkspaceActions } from './background-modal.js'
 import { ChoiceModal } from './choice-modal.js'
 import { AttachmentStrip } from './attachment-strip.js'
 import { createPendingImagePreview } from './pending-image-preview.js'
@@ -1903,6 +1908,9 @@ export class App {
       },
       notify: (messageKey) => this.pushNotice('warn', messageKey),
       actions: this.backgroundActions(),
+      ...(typeof runtime.jobs?.kill === 'function'
+        ? { jobActions: this.backgroundJobActions() }
+        : {}),
       onChange: () => this.tui.requestRender(),
       onCancel: () => {
         if (entry !== undefined) this.finishDockModal(entry)
@@ -1924,6 +1932,59 @@ export class App {
       unarchiveSession: (row) => this.unarchiveBackgroundSession(row),
       togglePin: (row) => this.toggleBackgroundPin(row),
     }
+  }
+
+  /** Job stop actions live in the App: confirm, call and notice there. */
+  private backgroundJobActions(): BackgroundJobActions {
+    return {
+      killJob: (row) => this.killBackgroundJob(row),
+      killAllJobs: (rows) => this.killAllBackgroundJobs(rows),
+    }
+  }
+
+  private async killBackgroundJob(row: JobSummary): Promise<boolean> {
+    const service = this.options.runtime.jobs
+    if (service === undefined || typeof service.kill !== 'function') {
+      this.pushNotice('warn', 'command.bg.jobControlUnavailable')
+      return false
+    }
+    const kill = service.kill.bind(service)
+    try {
+      // The caller scopes ownership checks; no custom reason is injected.
+      await kill(row.id, this.adapter?.sessionId)
+    } catch (error) {
+      this.pushNotice('error', 'command.bg.killJobFailed', { reason: errorMessage(error) })
+    }
+    return true
+  }
+
+  private async killAllBackgroundJobs(rows: readonly JobSummary[]): Promise<boolean> {
+    const service = this.options.runtime.jobs
+    if (service === undefined || typeof service.kill !== 'function') {
+      this.pushNotice('warn', 'command.bg.jobControlUnavailable')
+      return false
+    }
+    if (!(await this.confirmBackground('command.bg.killAllJobsTitle', 'command.bg.killAllJobsHint'))) {
+      return false
+    }
+    const kill = service.kill.bind(service)
+    const caller = this.adapter?.sessionId
+    let stopped = 0
+    let failed = 0
+    for (const row of rows) {
+      try {
+        await kill(row.id, caller)
+        stopped += 1
+      } catch {
+        failed += 1
+      }
+    }
+    this.pushNotice(
+      failed > 0 ? 'warn' : 'info',
+      'notice.bg.killAllJobs',
+      { stopped, total: rows.length, failed },
+    )
+    return true
   }
 
   private async renameWorkspaceRow(row: WorkspaceRow): Promise<void> {

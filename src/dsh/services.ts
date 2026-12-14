@@ -239,6 +239,13 @@ export interface JobEventsLike {
  */
 export interface JobsLike {
   list(caller?: string): readonly JobLike[]
+  /**
+   * Request a job to stop. DSH resolves `'requested'` or
+   * `'already-finished'`; the TUI treats either return as a successful stop
+   * request and reads the authoritative state from the next list refresh.
+   * Optional so a host without the control surface can still show the roster.
+   */
+  kill?(id: string, caller?: string, reason?: string): unknown
   readonly events?: JobEventsLike
 }
 
