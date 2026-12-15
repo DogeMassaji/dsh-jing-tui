@@ -1,0 +1,536 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import {
+  deepSeekClientMetadata,
+  logoutDeepSeekAccount,
+  logoutProviderFlow,
+  ProviderAuthorizationAttempt,
+  sanitizeAuthorizationNotice,
+  type AuthorizationPromptInput,
+  type AuthorizationSelectPromptInput,
+  type AuthorizationSurface,
+  type SanitizedNotice,
+} from '../src/dsh/provider-auth.js'
+import type {
+  ProviderAdminHost,
+  ProviderAuthorizationOutcome,
+  ProviderCredentialOutcome,
+  ProviderFlowView,
+  ProviderRouteView,
+  ProviderSnapshot,
+  ProviderWriteOutcome,
+} from '../src/dsh/provider-admin.js'
+import type {
+  AuthorizationInteractionLike,
+  AuthorizationRequestLike,
+  CredentialInfoLike,
+  DeepSeekClientMetadataLike,
+  LlmDiscoveredModelLike,
+} from '../src/dsh/services.js'
+
+function flow(overrides: Partial<ProviderFlowView> = {}): ProviderFlowView {
+  return {
+    key: 'llm-pi-ai/codex',
+    label: 'ChatGPT (Codex)',
+    methods: [{ id: 'oauth', label: 'Sign in with ChatGPT' }],
+    inFlight: false,
+    configured: false,
+    route: 'codex',
+    ...overrides,
+  }
+}
+
+function route(overrides: Partial<ProviderRouteView> = {}): ProviderRouteView {
+  return {
+    route: 'codex',
+    displayName: 'Codex',
+    active: false,
+    configurable: true,
+    declared: false,
+    settingsNs: 'llm-pi-ai',
+    settingsPath: ['providers', 'codex'],
+    configured: false,
+    removable: false,
+    userConfigured: false,
+    baseConfigured: false,
+    auth: { source: 'account', configured: false, recordKey: 'llm-pi-ai/codex' },
+    current: false,
+    default: false,
+    ...overrides,
+  }
+}
+
+function snapshot(overrides: Partial<ProviderSnapshot> = {}): ProviderSnapshot {
+  return {
+    routes: [route()],
+    namespaces: [{ ns: 'llm-pi-ai', value: { providers: {} }, revision: 5 }],
+    flows: [flow()],
+    writable: true,
+    capabilities: {
+      llm: true,
+      settings: true,
+      credentials: true,
+      authorization: true,
+      deepseekAccount: true,
+      discovery: true,
+    },
+    ...overrides,
+  }
+}
+
+class FakeHost implements ProviderAdminHost {
+  readonly calls: string[] = []
+  readonly mutations: Array<{ ns: string; ops: readonly unknown[]; revision: number | undefined }> = []
+  readonly deletedRecords: string[] = []
+  readonly cancelCalls: string[] = []
+  readonly requests: AuthorizationRequestLike[] = []
+  snapshot: ProviderSnapshot
+  beginImpl: (request: AuthorizationRequestLike) => Promise<ProviderAuthorizationOutcome>
+  mutateOutcome: ProviderWriteOutcome = { kind: 'written' }
+  deleteRecordOutcome: ProviderCredentialOutcome = { kind: 'ok' }
+  deepSeekOutcome: ProviderCredentialOutcome = { kind: 'ok' }
+  deepSeekCalls: DeepSeekClientMetadataLike[] = []
+  hasCancel = true
+
+  constructor(view: ProviderSnapshot = snapshot()) {
+    this.snapshot = view
+    this.beginImpl = async (request) => {
+      this.requests.push(request)
+      return { kind: 'authorized' }
+    }
+  }
+
+  async describe(): Promise<ProviderSnapshot> {
+    this.calls.push('describe')
+    return this.snapshot
+  }
+
+  async mutate(ns: string, ops: readonly unknown[], revision: number | undefined): Promise<ProviderWriteOutcome> {
+    this.calls.push('mutate')
+    this.mutations.push({ ns, ops, revision })
+    return this.mutateOutcome
+  }
+
+  async setCredential(): Promise<ProviderCredentialOutcome> {
+    return { kind: 'ok' }
+  }
+
+  async removeCredential(): Promise<ProviderCredentialOutcome> {
+    return { kind: 'ok' }
+  }
+
+  async describeCredential(): Promise<CredentialInfoLike | undefined> {
+    return undefined
+  }
+
+  async resolveCredential(): Promise<{ value: string; source?: string } | undefined> {
+    return undefined
+  }
+
+  async deleteRecord(key: string): Promise<ProviderCredentialOutcome> {
+    this.calls.push(`deleteRecord:${key}`)
+    this.deletedRecords.push(key)
+    return this.deleteRecordOutcome
+  }
+
+  async discoverModels(): Promise<{ kind: 'unavailable'; message: string }> {
+    return { kind: 'unavailable', message: 'unused' }
+  }
+
+  async beginAuthorization(request: AuthorizationRequestLike): Promise<ProviderAuthorizationOutcome> {
+    this.calls.push(`begin:${request.key}`)
+    this.requests.push(request)
+    return this.beginImpl(request)
+  }
+
+  cancelAuthorization = this.hasCancel
+    ? (key: string) => {
+        this.calls.push(`cancel:${key}`)
+        this.cancelCalls.push(key)
+      }
+    : undefined
+
+  async deepSeekSignOut(metadata: DeepSeekClientMetadataLike): Promise<ProviderCredentialOutcome> {
+    this.calls.push('deepSeekSignOut')
+    this.deepSeekCalls.push(metadata)
+    return this.deepSeekOutcome
+  }
+}
+
+class FakeSurface implements AuthorizationSurface {
+  readonly notices: SanitizedNotice[] = []
+  readonly textPrompts: AuthorizationPromptInput[] = []
+  readonly secretPrompts: AuthorizationPromptInput[] = []
+  readonly selectPrompts: AuthorizationSelectPromptInput[] = []
+  readonly answers: Array<string | undefined> = []
+  noticeError: unknown
+
+  notice(notice: SanitizedNotice): void {
+    this.notices.push(notice)
+    if (this.noticeError !== undefined) throw this.noticeError
+  }
+
+  async promptText(input: AuthorizationPromptInput): Promise<string | undefined> {
+    this.textPrompts.push(input)
+    return this.answers.shift()
+  }
+
+  async promptSecret(input: AuthorizationPromptInput): Promise<string | undefined> {
+    this.secretPrompts.push(input)
+    return this.answers.shift()
+  }
+
+  async promptSelect(input: AuthorizationSelectPromptInput): Promise<string | undefined> {
+    this.selectPrompts.push(input)
+    return this.answers.shift()
+  }
+}
+
+test('sanitizes authorization notices before rendering', () => {
+  assert.deepEqual(
+    sanitizeAuthorizationNotice({
+      message: 'open page\napi_key=sk-secret-1234',
+      url: 'https://auth.example/start?state=abc',
+      code: 'ABCD-1234',
+    }),
+    {
+      message: 'open page api_key=[redacted]',
+      url: 'https://auth.example/start?state=abc',
+      code: 'ABCD-1234',
+    },
+  )
+  assert.deepEqual(sanitizeAuthorizationNotice({ message: 'plain' }), { message: 'plain' })
+})
+
+test('authorization notices, prompts, success and minimal profile activation flow through', async () => {
+  const host = new FakeHost()
+  host.beginImpl = async (request) => {
+    host.requests.push(request)
+    request.interaction.notify({
+      message: 'Continue api_key=sk-secret-9999',
+      url: 'https://auth.example/start?x=1',
+      code: 'CODE-1',
+    })
+    const text = await request.interaction.prompt({ kind: 'text', message: 'Paste code', placeholder: 'code' })
+    const secret = await request.interaction.prompt({ kind: 'secret', message: 'Paste secret' })
+    const select = await request.interaction.prompt({
+      kind: 'select',
+      message: 'Pick account',
+      options: [
+        { id: 'a', label: 'Account A', description: 'desc' },
+        { id: 'b', label: 'Account B' },
+      ],
+    })
+    assert.equal(text, 'typed-code')
+    assert.equal(secret, 'sk-secret-typed')
+    assert.equal(select, 'b')
+    return { kind: 'authorized' }
+  }
+  const surface = new FakeSurface()
+  surface.answers.push('typed-code', 'sk-secret-typed', 'b')
+  const attempt = new ProviderAuthorizationAttempt(host, flow(), 'oauth', surface)
+  const result = await attempt.run()
+  assert.deepEqual(result, { kind: 'authorized', route: 'codex', profile: 'created' })
+  assert.equal(host.requests[0]?.method, 'oauth')
+  assert.deepEqual(surface.notices, [{
+    message: 'Continue api_key=[redacted]',
+    url: 'https://auth.example/start?x=1',
+    code: 'CODE-1',
+  }])
+  assert.equal(surface.textPrompts[0]?.message, 'Paste code')
+  assert.equal(surface.textPrompts[0]?.placeholder, 'code')
+  assert.equal(surface.secretPrompts[0]?.message, 'Paste secret')
+  assert.equal(surface.selectPrompts[0]?.options[1]?.label, 'Account B')
+  assert.deepEqual(host.mutations, [{
+    ns: 'llm-pi-ai',
+    ops: [{ op: 'set', path: ['providers', 'codex'], value: {} }],
+    revision: 5,
+  }])
+  assert.equal(JSON.stringify(result).includes('sk-secret'), false)
+})
+
+test('authorization succeeds without rewriting an existing profile or native route', async () => {
+  const existing = new FakeHost(snapshot({ routes: [route({ configured: true })] }))
+  const first = await new ProviderAuthorizationAttempt(existing, flow(), undefined, new FakeSurface()).run()
+  assert.deepEqual(first, { kind: 'authorized', route: 'codex', profile: 'existing' })
+  assert.equal(existing.mutations.length, 0)
+
+  const native = new FakeHost(snapshot({
+    routes: [route({ route: 'codex', settingsNs: 'llm-deepseek', settingsPath: [] })],
+  }))
+  const second = await new ProviderAuthorizationAttempt(native, flow(), undefined, new FakeSurface()).run()
+  assert.deepEqual(second, { kind: 'authorized', route: 'codex', profile: 'not-needed' })
+  assert.equal(native.mutations.length, 0)
+
+  const unrelated = new FakeHost(snapshot())
+  const third = await new ProviderAuthorizationAttempt(
+    unrelated,
+    flow({ key: 'other-scope/other', route: undefined }),
+    undefined,
+    new FakeSurface(),
+  ).run()
+  assert.deepEqual(third, { kind: 'authorized', route: 'other', profile: 'not-needed' })
+
+  const unknownRoute = await new ProviderAuthorizationAttempt(
+    unrelated,
+    flow({ key: 'loose-key', route: undefined }),
+    undefined,
+    new FakeSurface(),
+  ).run()
+  assert.deepEqual(unknownRoute, { kind: 'authorized', profile: 'not-needed' })
+})
+
+test('minimal profile failure reports signed in but not enabled without losing the credential', async () => {
+  const host = new FakeHost()
+  host.mutateOutcome = { kind: 'refused', message: 'profile failed api_key=sk-secret-9999' }
+  const result = await new ProviderAuthorizationAttempt(host, flow(), 'oauth', new FakeSurface()).run()
+  assert.equal(result.kind, 'authorized-needs-enable')
+  if (result.kind === 'authorized-needs-enable') {
+    assert.equal(result.route, 'codex')
+    assert.equal(result.error.key, 'provider.error.profileNotEnabled')
+    assert.equal(JSON.stringify(result).includes('sk-secret'), false)
+  }
+  assert.equal(host.mutations.length, 1)
+
+  const readOnly = new FakeHost(snapshot({ writable: false }))
+  const second = await new ProviderAuthorizationAttempt(readOnly, flow(), 'oauth', new FakeSurface()).run()
+  assert.equal(second.kind, 'authorized-needs-enable')
+  assert.equal(readOnly.mutations.length, 0)
+
+  const unavailable = new FakeHost(snapshot({
+    namespaces: [],
+  }))
+  const third = await new ProviderAuthorizationAttempt(unavailable, flow(), 'oauth', new FakeSurface()).run()
+  assert.equal(third.kind, 'authorized-needs-enable')
+
+  const brokenDescribe = new FakeHost()
+  brokenDescribe.describe = async () => {
+    throw new Error('describe failed api_key=sk-secret-9999')
+  }
+  const fourth = await new ProviderAuthorizationAttempt(brokenDescribe, flow(), 'oauth', new FakeSurface()).run()
+  assert.equal(fourth.kind, 'authorized-needs-enable')
+  if (fourth.kind === 'authorized-needs-enable') {
+    assert.equal(fourth.message.includes('sk-secret'), false)
+  }
+})
+
+test('declining a prompt cancels through the seam cancel hook', async () => {
+  const host = new FakeHost()
+  let cancelled = false
+  host.cancelAuthorization = (key: string) => {
+    host.cancelCalls.push(key)
+    cancelled = true
+  }
+  host.beginImpl = async (request) => {
+    try {
+      await request.interaction.prompt({ kind: 'text', message: 'Paste code' })
+    } catch {
+      if (cancelled) return { kind: 'cancelled' }
+      throw new Error('unexpected failure')
+    }
+    return { kind: 'authorized' }
+  }
+  const surface = new FakeSurface()
+  surface.answers.push(undefined)
+  const result = await new ProviderAuthorizationAttempt(host, flow(), 'oauth', surface).run()
+  assert.deepEqual(result, { kind: 'cancelled' })
+  assert.deepEqual(host.cancelCalls, ['llm-pi-ai/codex'])
+  assert.equal(surface.textPrompts[0]?.signal.aborted, true)
+})
+
+test('declining without a host cancel hook aborts the request signal', async () => {
+  const host = new FakeHost()
+  host.hasCancel = false
+  host.cancelAuthorization = undefined
+  let observedSignal: AbortSignal | undefined
+  host.beginImpl = async (request) => {
+    observedSignal = request.signal
+    await request.interaction.prompt({ kind: 'secret', message: 'Secret' })
+    return { kind: 'authorized' }
+  }
+  const surface = new FakeSurface()
+  surface.answers.push(undefined)
+  const result = await new ProviderAuthorizationAttempt(host, flow(), 'oauth', surface).run()
+  assert.deepEqual(result, { kind: 'cancelled' })
+  assert.equal(observedSignal?.aborted, true)
+})
+
+test('external abort and explicit cancel are idempotent and return cancelled', async () => {
+  const host = new FakeHost()
+  let release: (() => void) | undefined
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  host.cancelAuthorization = (key: string) => {
+    host.cancelCalls.push(key)
+    release?.()
+  }
+  host.beginImpl = async (request) => {
+    request.interaction.prompt({ kind: 'text', message: 'Waiting' }).catch(() => {})
+    await gate
+    return { kind: 'cancelled' }
+  }
+  const surface = new FakeSurface()
+  surface.promptText = async (input: AuthorizationPromptInput) => {
+    surface.textPrompts.push(input)
+    return new Promise<string | undefined>(() => {})
+  }
+  const external = new AbortController()
+  const attempt = new ProviderAuthorizationAttempt(host, flow(), 'oauth', surface, { signal: external.signal })
+  const running = attempt.run()
+  await Promise.resolve()
+  external.abort()
+  attempt.cancel()
+  attempt.cancel()
+  const result = await running
+  assert.deepEqual(result, { kind: 'cancelled' })
+  assert.equal(surface.textPrompts[0]?.signal.aborted, true)
+  assert.equal(host.cancelCalls.length, 1)
+
+  const freshHost = new FakeHost()
+  const alreadyAborted = new AbortController()
+  alreadyAborted.abort()
+  const second = new ProviderAuthorizationAttempt(freshHost, flow(), 'oauth', new FakeSurface(), { signal: alreadyAborted.signal })
+  assert.deepEqual(await second.run(), { kind: 'cancelled' })
+  assert.deepEqual(freshHost.calls, ['cancel:llm-pi-ai/codex'])
+})
+
+test('a prompt signal withdrawal only closes that prompt and leaves the attempt running', async () => {
+  const host = new FakeHost()
+  let promptSignal: AbortSignal | undefined
+  host.beginImpl = async (request) => {
+    const promptAbort = new AbortController()
+    const first = request.interaction.prompt({
+      kind: 'text',
+      message: 'Race prompt',
+      signal: promptAbort.signal,
+    })
+    promptSignal = promptAbort.signal
+    // The flow withdraws the losing prompt, then asks a second question.
+    promptAbort.abort()
+    await first.catch(() => {})
+    const second = await request.interaction.prompt({ kind: 'text', message: 'Second prompt' })
+    assert.equal(second, 'answer')
+    return { kind: 'authorized' }
+  }
+  const surface = new FakeSurface()
+  surface.answers.push('ignored', 'answer')
+  const result = await new ProviderAuthorizationAttempt(host, flow(), 'oauth', surface).run()
+  assert.equal(result.kind, 'authorized')
+  assert.equal(host.cancelCalls.length, 0)
+  assert.equal(surface.textPrompts.length, 2)
+  assert.equal(surface.textPrompts[0]?.signal.aborted, true)
+  assert.equal(surface.textPrompts[1]?.signal.aborted, false)
+  assert.equal(promptSignal?.aborted, true)
+})
+
+test('in-flight, unavailable and redacted failures are reported distinctly', async () => {
+  const inFlightHost = new FakeHost()
+  inFlightHost.beginImpl = async () => ({
+    kind: 'failed',
+    message: 'already running',
+    code: 'ALREADY_IN_FLIGHT',
+  })
+  const first = await new ProviderAuthorizationAttempt(inFlightHost, flow(), 'oauth', new FakeSurface()).run()
+  assert.equal(first.kind, 'failed')
+  if (first.kind === 'failed') assert.equal(first.error.key, 'provider.error.authorizationInFlight')
+
+  const unavailableHost = new FakeHost()
+  unavailableHost.beginImpl = async () => ({ kind: 'unavailable', message: 'not mounted' })
+  const second = await new ProviderAuthorizationAttempt(unavailableHost, flow(), 'oauth', new FakeSurface()).run()
+  assert.equal(second.kind, 'unavailable')
+  if (second.kind === 'unavailable') assert.equal(second.error.key, 'provider.error.authorizationUnavailable')
+
+  const failingHost = new FakeHost()
+  failingHost.beginImpl = async () => {
+    throw new Error('flow broke Bearer abc.def and sk-secret-9999')
+  }
+  const third = await new ProviderAuthorizationAttempt(failingHost, flow(), 'oauth', new FakeSurface()).run()
+  assert.equal(third.kind, 'failed')
+  if (third.kind === 'failed') {
+    assert.equal(third.error.key, 'provider.error.authorizationFailed')
+    assert.equal(JSON.stringify(third).includes('sk-secret'), false)
+    assert.equal(JSON.stringify(third).includes('abc.def'), false)
+  }
+
+  const cancelledHost = new FakeHost()
+  cancelledHost.beginImpl = async () => ({ kind: 'cancelled' })
+  const fourth = await new ProviderAuthorizationAttempt(cancelledHost, flow(), 'oauth', new FakeSurface()).run()
+  assert.deepEqual(fourth, { kind: 'cancelled' })
+
+  const brokenSurface = new FakeSurface()
+  brokenSurface.noticeError = new Error('surface broke')
+  brokenSurface.answers.push('text-answer')
+  const surfaceHost = new FakeHost()
+  surfaceHost.beginImpl = async (request) => {
+    request.interaction.notify({ message: 'hello' })
+    assert.equal(await request.interaction.prompt({ kind: 'text', message: 'Name' }), 'text-answer')
+    return { kind: 'authorized' }
+  }
+  const fifth = await new ProviderAuthorizationAttempt(surfaceHost, flow(), 'oauth', brokenSurface).run()
+  assert.equal(fifth.kind, 'authorized')
+})
+
+test('logout cancels in-flight attempts before deleting the record and flags the current model', async () => {
+  const host = new FakeHost()
+  const result = await logoutProviderFlow(host, flow({ inFlight: true }), { currentRoute: 'codex' })
+  assert.deepEqual(result, { kind: 'ok', route: 'codex', currentModelAffected: true })
+  assert.deepEqual(host.cancelCalls, ['llm-pi-ai/codex'])
+  assert.deepEqual(host.deletedRecords, ['llm-pi-ai/codex'])
+  assert.equal(host.calls.indexOf('cancel:llm-pi-ai/codex') < host.calls.indexOf('deleteRecord:llm-pi-ai/codex'), true)
+  assert.equal(host.mutations.length, 0)
+
+  const notCurrent = await logoutProviderFlow(host, flow(), { currentRoute: 'other' })
+  assert.equal(notCurrent.kind, 'ok')
+  if (notCurrent.kind === 'ok') assert.equal(notCurrent.currentModelAffected, false)
+
+  const failed = new FakeHost()
+  failed.deleteRecordOutcome = { kind: 'refused', message: 'denied api_key=sk-secret-9999' }
+  const refused = await logoutProviderFlow(failed, flow())
+  assert.equal(refused.kind, 'refused')
+  if (refused.kind === 'refused') {
+    assert.equal(refused.error.key, 'provider.error.logoutFailed')
+    assert.equal(JSON.stringify(refused).includes('sk-secret'), false)
+  }
+
+  const missing = new FakeHost()
+  missing.deleteRecord = async () => {
+    throw new Error('store missing sk-secret-9999')
+  }
+  const thrown = await logoutProviderFlow(missing, flow())
+  assert.equal(thrown.kind, 'refused')
+  if (thrown.kind === 'refused') assert.equal(JSON.stringify(thrown).includes('sk-secret'), false)
+})
+
+test('DeepSeek metadata, sign-out and unavailable degradation', async () => {
+  const now = new Date('2026-01-01T00:00:00Z')
+  const metadata = deepSeekClientMetadata({ version: '1.2.3', locale: 'zh-CN', now })
+  assert.deepEqual(metadata, {
+    version: '1.2.3',
+    locale: 'zh-CN',
+    timezoneOffsetSeconds: -now.getTimezoneOffset() * 60,
+  })
+  assert.equal(deepSeekClientMetadata({ version: '1', now }).locale, 'en')
+
+  const host = new FakeHost()
+  const ok = await logoutDeepSeekAccount(host, metadata)
+  assert.deepEqual(ok, { kind: 'ok', currentModelAffected: false })
+  assert.deepEqual(host.deepSeekCalls, [metadata])
+
+  const refusedHost = new FakeHost()
+  refusedHost.deepSeekOutcome = { kind: 'refused', message: 'signout api_key=sk-secret-9999' }
+  const refused = await logoutDeepSeekAccount(refusedHost, metadata)
+  assert.equal(refused.kind, 'refused')
+  if (refused.kind === 'refused') assert.equal(JSON.stringify(refused).includes('sk-secret'), false)
+
+  const unavailableHost = new FakeHost()
+  unavailableHost.deepSeekOutcome = { kind: 'unavailable', message: 'absent' }
+  const unavailable = await logoutDeepSeekAccount(unavailableHost, metadata)
+  assert.equal(unavailable.kind, 'unavailable')
+  if (unavailable.kind === 'unavailable') assert.equal(unavailable.error.key, 'provider.error.deepseekUnavailable')
+
+  const noService = new FakeHost()
+  noService.deepSeekSignOut = undefined
+  const missing = await logoutDeepSeekAccount(noService, metadata)
+  assert.equal(missing.kind, 'unavailable')
+})

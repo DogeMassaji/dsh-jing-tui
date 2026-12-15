@@ -1,0 +1,473 @@
+/**
+ * Provider authorization flow and DeepSeek account orchestration.
+ *
+ * Cancellation is expressed through the seam's cancel() or the request signal
+ * so the authorization service settles a human dismissal as `cancelled`, never
+ * as a system failure. Secrets only travel between the user's prompt surface
+ * and the authorization flow; notices and errors are redacted first.
+ */
+import { spawn } from 'node:child_process'
+import {
+  flowRouteId,
+  redactSecretText,
+  type ProviderAdminHost,
+  type ProviderCredentialOutcome,
+  type ProviderFlowView,
+  type ProviderSnapshot,
+} from './provider-admin.js'
+import type {
+  AuthorizationInteractionLike,
+  AuthorizationNoticeLike,
+  AuthorizationPromptLike,
+  DeepSeekClientMetadataLike,
+} from './services.js'
+
+export interface AuthMessageError {
+  readonly key: string
+  readonly params?: Readonly<Record<string, string | number>>
+}
+
+export interface SanitizedNotice {
+  readonly message: string
+  readonly url?: string
+  readonly code?: string
+}
+
+export interface AuthorizationPromptInput {
+  readonly message: string
+  readonly placeholder?: string
+  readonly signal: AbortSignal
+}
+
+export interface AuthorizationSelectPromptInput extends AuthorizationPromptInput {
+  readonly options: readonly {
+    readonly id: string
+    readonly label: string
+    readonly description?: string
+  }[]
+}
+
+/** Surface callbacks the App supplies; each returns undefined when declined. */
+export interface AuthorizationSurface {
+  notice(notice: SanitizedNotice): void
+  promptText(input: AuthorizationPromptInput): Promise<string | undefined>
+  promptSecret(input: AuthorizationPromptInput): Promise<string | undefined>
+  promptSelect(input: AuthorizationSelectPromptInput): Promise<string | undefined>
+}
+
+export type ProviderAuthorizationResult =
+  | {
+      readonly kind: 'authorized'
+      readonly route?: string
+      readonly profile: 'existing' | 'created' | 'not-needed'
+    }
+  | {
+      readonly kind: 'authorized-needs-enable'
+      readonly route?: string
+      readonly error: AuthMessageError
+      readonly message: string
+    }
+  | { readonly kind: 'cancelled' }
+  | { readonly kind: 'failed'; readonly error: AuthMessageError; readonly message: string }
+  | { readonly kind: 'unavailable'; readonly error: AuthMessageError; readonly message: string }
+
+export type ProviderLogoutResult =
+  | { readonly kind: 'ok'; readonly route?: string; readonly currentModelAffected: boolean }
+  | { readonly kind: 'refused'; readonly error: AuthMessageError; readonly message?: string }
+  | { readonly kind: 'unavailable'; readonly error: AuthMessageError; readonly message?: string }
+
+function cleanAuthText(value: string, extraSecrets: readonly string[] = []): string {
+  return redactSecretText(value, extraSecrets)
+    .replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ')
+    .replace(/\s+/gu, ' ')
+    .trim()
+}
+
+export function sanitizeAuthorizationNotice(notice: AuthorizationNoticeLike): SanitizedNotice {
+  return {
+    message: cleanAuthText(notice.message),
+    ...(notice.url === undefined ? {} : { url: cleanAuthText(notice.url) }),
+    ...(notice.code === undefined ? {} : { code: cleanAuthText(notice.code) }),
+  }
+}
+
+function abortError(): Error {
+  const error = new Error('authorization was cancelled')
+  error.name = 'AbortError'
+  return error
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+function errorCode(error: unknown): string | undefined {
+  const code = (error as { code?: unknown } | undefined)?.code
+  return typeof code === 'string' ? code : undefined
+}
+
+function linkAbort(primary: AbortSignal, secondary: AbortSignal): {
+  readonly signal: AbortSignal
+  readonly dispose: () => void
+} {
+  const controller = new AbortController()
+  const abort = (): void => {
+    if (!controller.signal.aborted) controller.abort()
+  }
+  if (primary.aborted || secondary.aborted) abort()
+  const onPrimary = (): void => abort()
+  const onSecondary = (): void => abort()
+  if (!primary.aborted) primary.addEventListener('abort', onPrimary, { once: true })
+  if (!secondary.aborted) secondary.addEventListener('abort', onSecondary, { once: true })
+  return {
+    signal: controller.signal,
+    dispose: () => {
+      primary.removeEventListener('abort', onPrimary)
+      secondary.removeEventListener('abort', onSecondary)
+    },
+  }
+}
+
+/** One interactive authorization attempt for a single flow. */
+export class ProviderAuthorizationAttempt {
+  private readonly cancelController = new AbortController()
+  private readonly requestController = new AbortController()
+  private readonly externalSignal: AbortSignal | undefined
+  private readonly onExternalAbort: (() => void) | undefined
+  private cancelled = false
+
+  constructor(
+    private readonly host: ProviderAdminHost,
+    private readonly flow: ProviderFlowView,
+    private readonly method: string | undefined,
+    private readonly surface: AuthorizationSurface,
+    options: { readonly signal?: AbortSignal } = {},
+  ) {
+    this.externalSignal = options.signal
+    if (options.signal !== undefined) {
+      this.onExternalAbort = () => {
+        this.cancel()
+      }
+      if (options.signal.aborted) {
+        this.cancel()
+      } else {
+        options.signal.addEventListener('abort', this.onExternalAbort, { once: true })
+      }
+    }
+  }
+
+  /** Cancel the attempt; prefer the seam's cancel() and fall back to aborting. */
+  cancel(): void {
+    if (this.cancelled) return
+    this.cancelled = true
+    this.cancelController.abort()
+    try {
+      if (typeof this.host.cancelAuthorization === 'function') {
+        this.host.cancelAuthorization(this.flow.key)
+      } else {
+        this.requestController.abort()
+      }
+    } catch {
+      // Cancellation stays idempotent even if the underlying seam throws.
+    }
+  }
+
+  private async ask(prompt: AuthorizationPromptLike): Promise<string> {
+    if (this.cancelled) throw abortError()
+    const linked = linkAbort(this.cancelController.signal, prompt.signal ?? new AbortController().signal)
+    let answer: string | undefined
+    try {
+      const placeholder = prompt.kind === 'select' ? undefined : prompt.placeholder
+      const input: AuthorizationPromptInput = {
+        message: cleanAuthText(prompt.message),
+        ...(placeholder === undefined ? {} : { placeholder: cleanAuthText(placeholder) }),
+        signal: linked.signal,
+      }
+      const waiting = prompt.kind === 'text'
+        ? this.surface.promptText(input)
+        : prompt.kind === 'secret'
+          ? this.surface.promptSecret(input)
+          : this.surface.promptSelect({
+              ...input,
+              options: prompt.options.map((option) => ({
+                id: option.id,
+                label: cleanAuthText(option.label),
+                ...(option.description === undefined ? {} : { description: cleanAuthText(option.description) }),
+              })),
+            })
+      const raced = new Promise<string | undefined>((resolve, reject) => {
+        const onAbort = (): void => reject(abortError())
+        if (linked.signal.aborted) onAbort()
+        else linked.signal.addEventListener('abort', onAbort, { once: true })
+        Promise.resolve(waiting).then(
+          (value) => {
+            linked.signal.removeEventListener('abort', onAbort)
+            resolve(value)
+          },
+          (error: unknown) => {
+            linked.signal.removeEventListener('abort', onAbort)
+            reject(error)
+          },
+        )
+      })
+      answer = await raced
+    } catch (error) {
+      linked.dispose()
+      throw error
+    }
+    if (answer === undefined) {
+      this.cancel()
+      linked.dispose()
+      throw abortError()
+    }
+    linked.dispose()
+    return answer
+  }
+
+  private interaction(): AuthorizationInteractionLike {
+    return {
+      notify: (notice) => {
+        try {
+          this.surface.notice(sanitizeAuthorizationNotice(notice))
+        } catch {
+          // Notice rendering must not break the flow.
+        }
+      },
+      prompt: (prompt) => this.ask(prompt),
+    }
+  }
+
+  async run(): Promise<ProviderAuthorizationResult> {
+    if (this.cancelled) return { kind: 'cancelled' }
+    const interaction = this.interaction()
+    let outcome: Awaited<ReturnType<ProviderAdminHost['beginAuthorization']>>
+    try {
+      outcome = await this.host.beginAuthorization({
+        key: this.flow.key,
+        ...(this.method === undefined ? {} : { method: this.method }),
+        interaction,
+        signal: this.requestController.signal,
+      })
+    } catch (error) {
+      if (this.cancelled) return { kind: 'cancelled' }
+      const code = errorCode(error)
+      const message = cleanAuthText(errorMessage(error))
+      return {
+        kind: 'failed',
+        error: code === 'ALREADY_IN_FLIGHT'
+          ? { key: 'provider.error.authorizationInFlight' }
+          : { key: 'provider.error.authorizationFailed', params: { reason: message } },
+        message,
+      }
+    } finally {
+      if (this.externalSignal !== undefined && this.onExternalAbort !== undefined) {
+        this.externalSignal.removeEventListener('abort', this.onExternalAbort)
+      }
+    }
+    if (this.cancelled || outcome.kind === 'cancelled') return { kind: 'cancelled' }
+    if (outcome.kind === 'unavailable') {
+      const message = cleanAuthText(outcome.message)
+      return {
+        kind: 'unavailable',
+        error: { key: 'provider.error.authorizationUnavailable' },
+        message,
+      }
+    }
+    if (outcome.kind === 'failed') {
+      const message = cleanAuthText(outcome.message)
+      return {
+        kind: 'failed',
+        error: outcome.code === 'ALREADY_IN_FLIGHT'
+          ? { key: 'provider.error.authorizationInFlight' }
+          : { key: 'provider.error.authorizationFailed', params: { reason: message } },
+        message,
+      }
+    }
+    return this.activateProfile()
+  }
+
+  private async activateProfile(): Promise<ProviderAuthorizationResult> {
+    const routeId = flowRouteId(this.flow.key)
+    let snapshot: ProviderSnapshot
+    try {
+      snapshot = await this.host.describe()
+    } catch (error) {
+      return {
+        kind: 'authorized-needs-enable',
+        ...(routeId === undefined ? {} : { route: routeId }),
+        error: { key: 'provider.error.profileNotEnabled' },
+        message: cleanAuthText(errorMessage(error)),
+      }
+    }
+    if (routeId === undefined) return { kind: 'authorized', profile: 'not-needed' }
+    const route = snapshot.routes.find((candidate) => candidate.route === routeId)
+    if (route === undefined) {
+      return { kind: 'authorized', route: routeId, profile: 'not-needed' }
+    }
+    if (route.settingsPath.length === 0) {
+      return { kind: 'authorized', route: routeId, profile: 'not-needed' }
+    }
+    if (route.configured) {
+      return { kind: 'authorized', route: routeId, profile: 'existing' }
+    }
+    const namespace = snapshot.namespaces.find((view) => view.ns === route.settingsNs)
+    if (namespace === undefined) {
+      return {
+        kind: 'authorized-needs-enable',
+        route: routeId,
+        error: { key: 'provider.error.profileNotEnabled' },
+        message: 'settings namespace is unavailable',
+      }
+    }
+    if (snapshot.capabilities.settings !== true || snapshot.writable !== true) {
+      return {
+        kind: 'authorized-needs-enable',
+        route: routeId,
+        error: { key: 'provider.error.profileNotEnabled' },
+        message: 'settings are read-only',
+      }
+    }
+    const written = await this.host.mutate(
+      namespace.ns,
+      [{ op: 'set', path: [...route.settingsPath], value: {} }],
+      namespace.revision,
+    )
+    if (written.kind !== 'written') {
+      return {
+        kind: 'authorized-needs-enable',
+        route: routeId,
+        error: { key: 'provider.error.profileNotEnabled' },
+        message: cleanAuthText(written.message),
+      }
+    }
+    return { kind: 'authorized', route: routeId, profile: 'created' }
+  }
+}
+
+function mapLogoutOutcome(
+  outcome: ProviderCredentialOutcome,
+  route: string | undefined,
+  currentModelAffected: boolean,
+): ProviderLogoutResult {
+  if (outcome.kind === 'ok') {
+    return {
+      kind: 'ok',
+      ...(route === undefined ? {} : { route }),
+      currentModelAffected,
+    }
+  }
+  const message = cleanAuthText(outcome.message)
+  if (outcome.kind === 'unavailable') {
+    return {
+      kind: 'unavailable',
+      error: { key: 'provider.error.credentialsUnavailable' },
+      message,
+    }
+  }
+  return {
+    kind: 'refused',
+    error: { key: 'provider.error.logoutFailed', params: { reason: message } },
+    message,
+  }
+}
+
+/** Cancel an in-flight attempt, remove the stored record and keep the profile. */
+export async function logoutProviderFlow(
+  host: ProviderAdminHost,
+  flow: ProviderFlowView,
+  options: { readonly currentRoute?: string } = {},
+): Promise<ProviderLogoutResult> {
+  if (flow.inFlight) {
+    try {
+      host.cancelAuthorization?.(flow.key)
+    } catch {
+      // Cancellation is best effort before deleting the local record.
+    }
+  }
+  let outcome: ProviderCredentialOutcome
+  try {
+    outcome = await host.deleteRecord(flow.key)
+  } catch (error) {
+    const message = cleanAuthText(errorMessage(error))
+    return {
+      kind: 'refused',
+      error: { key: 'provider.error.logoutFailed', params: { reason: message } },
+      message,
+    }
+  }
+  const affected = flow.route !== undefined && flow.route === options.currentRoute
+  return mapLogoutOutcome(outcome, flow.route, affected)
+}
+
+/** Build the client metadata sent with DeepSeek account operations. */
+export function deepSeekClientMetadata(options: {
+  readonly version: string
+  readonly locale?: string
+  readonly now?: Date
+}): DeepSeekClientMetadataLike {
+  const now = options.now ?? new Date()
+  return {
+    version: options.version,
+    locale: options.locale ?? 'en',
+    timezoneOffsetSeconds: -now.getTimezoneOffset() * 60,
+  }
+}
+
+/** Sign out of the optional DeepSeek account service. */
+export async function logoutDeepSeekAccount(
+  host: ProviderAdminHost,
+  metadata: DeepSeekClientMetadataLike,
+): Promise<ProviderLogoutResult> {
+  if (typeof host.deepSeekSignOut !== 'function') {
+    return {
+      kind: 'unavailable',
+      error: { key: 'provider.error.deepseekUnavailable' },
+      message: 'DeepSeek account service is unavailable',
+    }
+  }
+  let outcome: ProviderCredentialOutcome
+  try {
+    outcome = await host.deepSeekSignOut(metadata)
+  } catch (error) {
+    const message = cleanAuthText(errorMessage(error))
+    return {
+      kind: 'refused',
+      error: { key: 'provider.error.logoutFailed', params: { reason: message } },
+      message,
+    }
+  }
+  if (outcome.kind === 'unavailable') {
+    return {
+      kind: 'unavailable',
+      error: { key: 'provider.error.deepseekUnavailable' },
+      message: cleanAuthText(outcome.message),
+    }
+  }
+  if (outcome.kind === 'ok') return { kind: 'ok', currentModelAffected: false }
+  const message = cleanAuthText(outcome.message)
+  return {
+    kind: 'refused',
+    error: { key: 'provider.error.logoutFailed', params: { reason: message } },
+    message,
+  }
+}
+
+/** Best-effort system opener; failures never break the authorization UI. */
+export function defaultOpenUrl(url: string): void {
+  try {
+    const parsed = new URL(url)
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return
+  } catch {
+    return
+  }
+  const platform = process.platform
+  const command = platform === 'darwin' ? 'open' : platform === 'win32' ? 'cmd' : 'xdg-open'
+  const args = platform === 'win32' ? ['/c', 'start', '', url] : [url]
+  try {
+    const child = spawn(command, args, { stdio: 'ignore', detached: true })
+    child.on('error', () => {})
+    child.unref()
+  } catch {
+    // Best effort only; the URL text remains visible in the modal.
+  }
+}
