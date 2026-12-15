@@ -585,14 +585,23 @@ export class TranscriptView implements Component {
         cache: this.markdownCache,
         showThinking,
       })
-      const labelLines =
-        detailed.lines.length > 0 && !plan.assistantContinuations.has(entry.key)
-          ? [renderAssistantLabel(this.i18n, this.theme, width)]
-          : []
-      const prefixHeight = divider.length + labelLines.length
-      thinkingOffset = detailed.thinkingOffset === undefined ? undefined : detailed.thinkingOffset + prefixHeight
-      textOffset = detailed.textOffset === undefined ? undefined : detailed.textOffset + prefixHeight
-      lines = [...divider, ...labelLines, ...detailed.lines]
+      const labelText = !plan.assistantContinuations.has(entry.key)
+      const insertLabel = detailed.textOffset !== undefined && labelText
+      const labelLines = insertLabel ? [renderAssistantLabel(this.i18n, this.theme, width)] : []
+      const thinkingHeight = divider.length
+      const textShift = divider.length + (insertLabel ? 1 : 0)
+      thinkingOffset = detailed.thinkingOffset === undefined ? undefined : detailed.thinkingOffset + thinkingHeight
+      textOffset = detailed.textOffset === undefined ? undefined : detailed.textOffset + textShift
+      if (insertLabel && detailed.textOffset !== undefined) {
+        lines = [
+          ...divider,
+          ...detailed.lines.slice(0, detailed.textOffset),
+          ...labelLines,
+          ...detailed.lines.slice(detailed.textOffset),
+        ]
+      } else {
+        lines = [...divider, ...detailed.lines]
+      }
     } else if (entry.kind === 'tool') {
       const toolLines = renderToolCard(
         entry.tool,
@@ -663,8 +672,17 @@ export class TranscriptView implements Component {
       thinkingFrame: frame,
     })
     this.draftCacheKey = `${draft.text}\u0000${draft.thinking}`
-    const labelLines = detailed.lines.length > 0 ? [renderAssistantLabel(this.i18n, this.theme, width)] : []
-    const safe = sanitizeLines([...labelLines, ...detailed.lines])
+    const labelLines =
+      detailed.textOffset !== undefined ? [renderAssistantLabel(this.i18n, this.theme, width)] : []
+    const safe = sanitizeLines(
+      detailed.textOffset === undefined
+        ? detailed.lines
+        : [
+            ...detailed.lines.slice(0, detailed.textOffset),
+            ...labelLines,
+            ...detailed.lines.slice(detailed.textOffset),
+          ],
+    )
     this.draftBlock = {
       width,
       thinking: this.thinkingExpanded,

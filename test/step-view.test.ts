@@ -197,6 +197,26 @@ test('assistant outputs share a label only for adjacent blocks in a collapsed tu
   assert.equal(always.assistantContinuations.size, 0)
 })
 
+test('thinking-only assistant entries are not treated as labeled outputs', () => {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, userMessage('do it'))
+  state = applySessionEvent(state, turnStart(1_000))
+  state = applySessionEvent(state, assistantMessage('first'))
+  state = applySessionEvent(state, toolCall('call-a', 'bash', '{"command":"one"}'))
+  state = applySessionEvent(state, toolResult('call-a', 'one'))
+  state = applySessionEvent(state, assistantMessage('', 'thinking only'))
+  state = applySessionEvent(state, turnEnd('completed', 3_000))
+  const thinkingOnly = state.entries.find(
+    (entry) => entry.kind === 'assistant' && entry.text.trim() === '',
+  )
+  assert.ok(thinkingOnly !== undefined)
+  for (const view of ['afterTurn', 'expand'] as const) {
+    const plan = buildStepPlan(state, view, new Set())
+    assert.equal(plan.assistantContinuations.has(thinkingOnly.key), false)
+  }
+})
+
 test('a visible non-assistant row breaks the shared assistant label group', () => {
   resetFixtureSeq()
   let state = emptyTranscriptState()

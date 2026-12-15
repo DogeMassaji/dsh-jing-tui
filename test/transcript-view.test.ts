@@ -311,7 +311,7 @@ test('expands thinking as a header plus italic body', () => {
   assert.doesNotMatch(text, /inspect first\ninspect first/)
 })
 
-test('separates thinking from the assistant text with exactly one blank line', () => {
+test('separates thinking from the Assistant badge with exactly one blank line', () => {
   for (const expanded of [false, true]) {
     let state = emptyTranscriptState()
     state = applySessionEvent(state, assistantMessage('visible text', 'hidden reasoning'))
@@ -326,9 +326,48 @@ test('separates thinking from the assistant text with exactly one blank line', (
     else assert.equal(bodyIndex, -1)
     const textIndex = lines.indexOf(' visible text')
     assert.ok(textIndex > headerIndex)
-    assert.equal(lines[textIndex - 1], '', `blank line before text when expanded=${expanded}`)
-    assert.equal(lines.filter((line) => line === '').length, 1, `one blank line when expanded=${expanded}`)
+    assert.equal(lines[textIndex - 1].trim(), 'Assistant', `Assistant badge sits directly above the text when expanded=${expanded}`)
+    if (expanded) {
+      assert.equal(lines[textIndex - 2], '', `one blank line between thinking and the badge when expanded=${expanded}`)
+      assert.equal(lines.filter((line) => line === '').length, 1, `one blank line when expanded=${expanded}`)
+    }
   }
+})
+
+test('thinking stays outside the Assistant badge when steps and thinking are expanded', () => {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, assistantMessage('answer', 'reasoning'))
+  const view = new TranscriptView(i18n, theme)
+  view.setStepsView('expand')
+  view.setThinkingExpanded(true)
+  view.setState(state, undefined)
+  const raw = view.render(80)
+  const lines = plain(raw)
+  const thinking = lines.findIndex((line) => line.includes('Thinking...'))
+  const badge = lines.findIndex((line) => line.trim() === 'Assistant')
+  const answer = lines.findIndex((line) => line.trim() === 'answer')
+  assert.ok(thinking >= 0)
+  assert.ok(badge > thinking, 'the Assistant badge comes after thinking')
+  assert.equal(answer, badge + 1)
+  assert.equal(assistantBadgeCount(raw), 1)
+})
+
+test('a thinking-only assistant output never gets an Assistant badge', () => {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, assistantMessage('', 'reasoning only'))
+  const expanded = new TranscriptView(i18n, theme)
+  expanded.setStepsView('expand')
+  expanded.setThinkingExpanded(true)
+  expanded.setState(state, undefined)
+  const expandedLines = expanded.render(80)
+  assert.match(plain(expandedLines).join('\n'), /reasoning only/)
+  assert.equal(assistantBadgeCount(expandedLines), 0)
+
+  const collapsed = new TranscriptView(i18n, theme)
+  collapsed.setState(state, undefined)
+  assert.equal(assistantBadgeCount(collapsed.render(80)), 0)
 })
 
 test('reuses the user Markdown component until the text or width changes', () => {

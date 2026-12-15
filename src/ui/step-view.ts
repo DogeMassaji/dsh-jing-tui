@@ -147,20 +147,24 @@ export function buildStepPlan(
   for (const entry of state.entries) {
     const turn = state.turnIndexByKey.get(entry.key)
     if (entry.kind === 'assistant') {
-      const showThinking = !hiddenThinking.has(entry.key)
-      const visible =
-        entry.text.trim() !== '' ||
-        (showThinking && entry.thinking.trim() !== '') ||
-        entry.interrupted
-      if (!visible) continue
-      if (
-        turn !== undefined &&
-        previousAssistantTurn === turn &&
-        collapsedTurns.has(turn)
-      ) {
-        assistantContinuations.add(entry.key)
+      const hasText = entry.text.trim() !== ''
+      // Thinking is never part of an Assistant label group: a visible thinking
+      // block breaks adjacency, and a thinking-only entry is not an output.
+      const visibleThinking = !hiddenThinking.has(entry.key) && entry.thinking.trim() !== ''
+      if (visibleThinking) previousAssistantTurn = undefined
+      if (hasText) {
+        if (
+          turn !== undefined &&
+          previousAssistantTurn === turn &&
+          collapsedTurns.has(turn)
+        ) {
+          assistantContinuations.add(entry.key)
+        }
+        previousAssistantTurn = turn
+        if (entry.interrupted) previousAssistantTurn = undefined
+      } else if (entry.interrupted) {
+        previousAssistantTurn = undefined
       }
-      previousAssistantTurn = turn
       continue
     }
     if (entry.kind === 'tool' && hiddenTools.has(entry.key)) continue
