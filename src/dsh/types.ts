@@ -89,6 +89,8 @@ export type TranscriptEntry =
       reasonKind?: TurnEndReason['kind']
       /** Present only for completed turns whose start event was folded. */
       durationMs?: number
+      /** `turn/end` event time; all outcomes record it, completed renders it. */
+      endedAt?: number
     }
   | {
       kind: 'notice'

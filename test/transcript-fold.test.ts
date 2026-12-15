@@ -133,6 +133,7 @@ test('turn start/end records duration and cancels running tools on abort', () =>
   if (turn?.kind === 'turn') {
     assert.equal(turn.outcome, 'stopped')
     assert.equal(turn.durationMs, undefined)
+    assert.equal(turn.endedAt, 4_000)
   }
   assert.ok(!state.entries.some((item) => item.kind === 'notice' && item.messageKey === 'notice.turnInterrupted'))
 })
@@ -160,7 +161,10 @@ test('assigns turn numbers for user-first and turn-start-first event orders', ()
   assert.equal(state.turnOpen, false)
   const footer = state.entries.at(-1)
   assert.equal(footer?.kind, 'turn')
-  if (footer !== undefined) assert.equal(state.turnIndexByKey.get(footer.key), 1)
+  if (footer?.kind === 'turn') {
+    assert.equal(state.turnIndexByKey.get(footer.key), 1)
+    assert.equal(footer.endedAt, 3_000)
+  }
 
   state = applySessionEvent(state, userMessage('second turn'))
   assert.equal(state.turnCount, 2)
@@ -188,7 +192,10 @@ test('a failed turn keeps its reason notice and ends with a failed footer', () =
 
   const turn = state.entries.at(-1)
   assert.equal(turn?.kind, 'turn')
-  if (turn?.kind === 'turn') assert.equal(turn.outcome, 'failed')
+  if (turn?.kind === 'turn') {
+    assert.equal(turn.outcome, 'failed')
+    assert.equal(turn.endedAt, 3_000)
+  }
   const notice = state.entries.find((item) => item.kind === 'notice' && item.messageKey === 'notice.turnError')
   assert.ok(notice !== undefined)
 })
@@ -234,6 +241,7 @@ test('settles running tool cards on non-aborted turn ends', () => {
   if (turn?.kind === 'turn') {
     assert.equal(turn.outcome, 'completed')
     assert.equal(turn.durationMs, 1_000)
+    assert.equal(turn.endedAt, 2_000)
   }
 })
 
