@@ -83,6 +83,16 @@ test('builds the catalog from the DSH LLM directory and caches it', async () => 
   assert.ok(llm.calls.length > calls)
 })
 
+test('invalidate drops cached rows and re-reads the LLM catalog', async () => {
+  const llm = new FakeLlm()
+  const catalog = new ModelCatalog({ llm, ttlMs: 300_000 })
+  await catalog.list()
+  const calls = llm.calls.length
+  catalog.invalidate()
+  await catalog.list()
+  assert.ok(llm.calls.length > calls)
+})
+
 test('a broken provider or metadata lookup does not hide the rest', async () => {
   const llm = new FakeLlm()
   llm.failProvider = 'p2'

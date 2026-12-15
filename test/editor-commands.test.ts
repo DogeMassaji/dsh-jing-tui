@@ -42,6 +42,8 @@ function createHost(): CommandHost & {
     resumeSession: async () => { calls.push('resume') },
     chooseModel: async () => { calls.push('model') },
     chooseProvider: async () => { calls.push('provider') },
+    login: async () => { calls.push('login') },
+    logout: async () => { calls.push('logout') },
     chooseEffort: async () => { calls.push('effort') },
     choose: async (choice) => {
       choices.push(choice)
@@ -129,6 +131,8 @@ test('dispatches local commands and lists remote descriptors', async () => {
   assert.equal(await controller.execute('/resume', new AbortController().signal), true)
   assert.equal(await controller.execute('/model', new AbortController().signal), true)
   assert.equal(await controller.execute('/provider', new AbortController().signal), true)
+  assert.equal(await controller.execute('/login', new AbortController().signal), true)
+  assert.equal(await controller.execute('/logout', new AbortController().signal), true)
   assert.equal(await controller.execute('/effort high', new AbortController().signal), true)
   assert.equal(await controller.execute('/bg', new AbortController().signal), true)
   assert.equal(await controller.execute('/jobs now', new AbortController().signal), true)
@@ -144,6 +148,8 @@ test('dispatches local commands and lists remote descriptors', async () => {
     'resume',
     'model',
     'provider',
+    'login',
+    'logout',
     'effort',
     'background:workspace',
     'background:jobs',
@@ -157,7 +163,7 @@ test('dispatches local commands and lists remote descriptors', async () => {
   const help = host.notices.find((notice) => notice.key === 'command.help.body')
   assert.ok(help !== undefined)
   const helpBody = String(help.params?.commands ?? '')
-  assert.match(helpBody, /\/model .*\/effort .*\/provider .*\/permission/u)
+  assert.match(helpBody, /\/model .*\/effort .*\/provider .*\/login .*\/logout .*\/permission/u)
   assert.match(helpBody, /\/bg .*\/tree .*\/fork .*\/jobs .*\/team .*\/subagents/u)
   assert.match(helpBody, /\/goal /u)
   assert.deepEqual(controller.list().map((item) => item.name), [
@@ -166,6 +172,8 @@ test('dispatches local commands and lists remote descriptors', async () => {
     'model',
     'effort',
     'provider',
+    'login',
+    'logout',
     'permission',
     'preset',
     'settings',

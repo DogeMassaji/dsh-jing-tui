@@ -55,6 +55,11 @@ export class ModelCatalog {
     return this.options.llm !== undefined
   }
 
+  /** Drop the cached model rows after a provider or catalog change. */
+  invalidate(): void {
+    this.cached = undefined
+  }
+
   async list(signal?: AbortSignal): Promise<readonly ModelChoice[]> {
     const now = this.options.now?.() ?? Date.now()
     if (this.cached !== undefined && now - this.cached.at < (this.options.ttlMs ?? 30_000)) {

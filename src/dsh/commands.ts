@@ -60,6 +60,10 @@ export interface CommandHost {
   chooseModel(): Promise<void>
   /** Open the provider picker, then its model and effort steps. */
   chooseProvider(): Promise<void>
+  /** Open the account sign-in flow picker. */
+  login?(): Promise<void>
+  /** Open the account sign-out picker. */
+  logout?(): Promise<void>
   /** Change only the reasoning effort of the current model. */
   chooseEffort(): Promise<void>
   /** Open the read-only background view on one of its tabs. */
@@ -107,6 +111,8 @@ const LOCAL = new Set([
   'quit',
   'model',
   'provider',
+  'login',
+  'logout',
   'effort',
   'rename',
   'preset',
@@ -160,6 +166,8 @@ export class CommandController {
       { name: 'model', description: this.i18n.t('command.model.description') },
       { name: 'effort', description: this.i18n.t('command.effort.description') },
       { name: 'provider', description: this.i18n.t('command.provider.description') },
+      { name: 'login', description: this.i18n.t('command.login.description') },
+      { name: 'logout', description: this.i18n.t('command.logout.description') },
       {
         name: 'permission',
         description: this.i18n.t('command.permission.description'),
@@ -249,6 +257,12 @@ export class CommandController {
         return true
       case 'provider':
         await this.host.chooseProvider()
+        return true
+      case 'login':
+        await this.host.login?.()
+        return true
+      case 'logout':
+        await this.host.logout?.()
         return true
       case 'effort':
         await this.host.chooseEffort()
