@@ -95,8 +95,8 @@ function renderUserHeader(
 
 /**
  * The one-line footer that closes a turn: a muted, read-only status row. A
- * completed turn carries its duration; stopped/failed turns only carry the
- * outcome so the line stays short.
+ * completed turn carries its duration and the end clock; stopped/failed turns
+ * only carry the outcome so the line stays short.
  */
 export function renderTurnEntry(
   entry: Extract<TranscriptEntry, { kind: 'turn' }>,

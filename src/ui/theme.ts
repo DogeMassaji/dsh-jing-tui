@@ -66,9 +66,10 @@ const palette = {
 }
 
 /**
- * Background colors. `user` reuses the accent blue so the `YOU` badge matches
- * the message's left bar; `overlay` and `custom` are the reserved pi `*Bg`
- * tokens, expressed as OKHSL to stay consistent with pi's palette.
+ * Background colors. `user` reuses the accent blue so the `YOU` badge and the
+ * jump-to-latest badge share the same user highlight; `overlay` and `custom`
+ * are the reserved pi `*Bg` tokens, expressed as OKHSL to stay consistent with
+ * pi's palette.
  */
 const backgrounds = {
   user: palette.accent,
