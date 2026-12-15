@@ -140,9 +140,11 @@ test('the transcript scrollbar appears only while content overflows', () => {
   long.tui.renderNow(true)
   assert.equal(long.layout.isTranscriptScrollbarVisible, true)
   assert.equal(screenText(long.tui).some((line) => /[│┃]$/u.test(line)), true)
-  // pi-tui emits reset/OSC8 bookkeeping around the bar cell; no colour SGR may survive.
+  // pi-tui emits reset/OSC8 bookkeeping around the bar cell; no colour/style SGR may survive.
+  const bookkeeping = /\u001b\[0m|\u001b\]8;;\u0007/gu
   for (const line of long.tui.getScreenLines()) {
     assert.doesNotMatch(line, /\u001b\[(?:3[0-9]|4[0-9]|9[0-7]|10[0-7])m/u)
+    assert.doesNotMatch(line.replace(bookkeeping, ''), /\u001b/u, 'only reset/OSC8 bookkeeping may remain')
   }
   long.tui.stop()
 })
