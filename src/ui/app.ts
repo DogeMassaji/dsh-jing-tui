@@ -47,9 +47,22 @@ import type { ModelChoice, ModelSelectionChoice } from '../dsh/model-catalog.js'
 import { redactSecretText } from '../dsh/provider-admin.js'
 import type {
   ProviderAdminHost,
+  ProviderFlowView,
   ProviderRouteView,
   ProviderSnapshot,
 } from '../dsh/provider-admin.js'
+import {
+  deepSeekClientMetadata,
+  defaultOpenUrl,
+  logoutDeepSeekAccount,
+  logoutProviderFlow,
+  ProviderAuthorizationAttempt,
+  type AuthorizationPromptInput,
+  type AuthorizationSelectPromptInput,
+  type AuthorizationSurface,
+  type SanitizedNotice,
+} from '../dsh/provider-auth.js'
+import { ownPackageVersion } from '../version.js'
 import {
   editMenuItems,
   ProviderEditWizard,
@@ -90,7 +103,7 @@ import { createLayout } from './layout.js'
 import { ApprovalModal, QuestionModal } from './modal.js'
 import { ModelModal } from './model-modal.js'
 import { MultiSelectModal } from './multi-select-modal.js'
-import { PROVIDER_ADD_ID, ProviderModal, ProviderReviewModal } from './provider-modal.js'
+import { AuthorizationModal, PROVIDER_ADD_ID, ProviderModal, ProviderReviewModal } from './provider-modal.js'
 import { ResumeModal } from './resume-modal.js'
 import { SecretPromptModal } from './secret-prompt-modal.js'
 import { SettingsModal } from './settings-modal.js'
@@ -128,6 +141,8 @@ export interface AppOptions {
   clipboard?: ClipboardPasteSource
   /** Where Ctrl+V writes an image before inserting its path; defaults to `os.tmpdir()`. */
   pasteDirectory?: string
+  /** Best-effort browser opener for authorization URLs; defaults to the system opener. */
+  openUrl?: (url: string) => void | Promise<void>
 }
 
 type DockModalKind = 'picker' | 'approval' | 'question'
@@ -770,6 +785,8 @@ export class App {
         resumeSession: () => this.showResume(),
         chooseModel: () => this.showModel(),
         chooseProvider: () => this.showProvider(),
+        login: () => this.showLogin(),
+        logout: () => this.showLogout(),
         chooseEffort: () => this.showEffort(),
         background: async (tab) => this.showBackground(tab),
         settings: async () => this.showSettings(),
@@ -1968,7 +1985,7 @@ export class App {
         return
       }
       case 'deepseekLogin':
-        this.pushNotice('info', 'provider.action.deepseekLoginDescription')
+        this.pushNotice('info', 'provider.login.deepseekGuide')
         return
       case 'deepseekLogout':
         await this.runDeepSeekLogout(host)
@@ -2212,7 +2229,365 @@ export class App {
   }
 
   private async showLogin(): Promise<void> {
-    this.pushNotice('warn', 'command.provider.unavailable')
+    const host = this.options.runtime.providerAdmin
+    if (host === undefined) {
+      this.pushNotice('warn', 'command.provider.unavailable')
+      return
+    }
+    const snapshot = await this.describeProviderHost(host)
+    if (snapshot === undefined) return
+    await this.showLoginPicker(host, snapshot)
+  }
+
+  private async showLogout(): Promise<void> {
+    const host = this.options.runtime.providerAdmin
+    if (host === undefined) {
+      this.pushNotice('warn', 'command.provider.unavailable')
+      return
+    }
+    const snapshot = await this.describeProviderHost(host)
+    if (snapshot === undefined) return
+    const items: CommandChoiceItem[] = []
+    for (const flow of snapshot.flows) {
+      if (!flow.configured && !flow.inFlight) continue
+      items.push({
+        id: `flow:${flow.key}`,
+        label: sanitizeLine(flow.label),
+        description: [
+          ...(flow.route === undefined ? [] : [sanitizeLine(flow.route)]),
+          this.i18n.t('provider.logout.description'),
+        ].join(' · '),
+      })
+    }
+    if (snapshot.account?.status === 'credential-stored') {
+      items.push({
+        id: '__deepseek_account__',
+        label: this.i18n.t('provider.login.deepseekItem'),
+        description: this.i18n.t('provider.logout.description'),
+      })
+    }
+    if (items.length === 0) {
+      this.pushNotice('info', 'provider.logout.empty')
+      return
+    }
+    const selected = await this.choose({
+      title: this.i18n.t('provider.logout.title'),
+      hint: this.i18n.t('provider.logout.hint'),
+      items,
+      searchable: false,
+    })
+    if (selected === undefined) return
+    if (selected === '__deepseek_account__') {
+      await this.runDeepSeekLogout(host)
+      return
+    }
+    const key = selected.slice('flow:'.length)
+    const flow = snapshot.flows.find((candidate) => candidate.key === key)
+    if (flow === undefined) return
+    await this.logoutFlow(host, flow)
+  }
+
+  private async showLoginPicker(host: ProviderAdminHost, snapshot: ProviderSnapshot): Promise<void> {
+    const items: CommandChoiceItem[] = snapshot.flows.map((flow) => ({
+      id: `flow:${flow.key}`,
+      label: sanitizeLine(flow.label),
+      description: [
+        ...(flow.route === undefined ? [] : [sanitizeLine(flow.route)]),
+        flow.inFlight
+          ? this.i18n.t('provider.login.inFlight')
+          : flow.configured
+            ? this.i18n.t('provider.login.configured')
+            : this.i18n.t('provider.login.notConfigured'),
+      ].join(' · '),
+    }))
+    if (snapshot.account !== undefined) {
+      items.push({
+        id: '__deepseek_account__',
+        label: this.i18n.t('provider.login.deepseekItem'),
+        description: snapshot.account.status === 'credential-stored'
+          ? this.i18n.t('provider.login.deepseekSignedIn')
+          : this.i18n.t('provider.login.deepseekSignedOut'),
+      })
+    }
+    if (items.length === 0) {
+      this.pushNotice('info', 'provider.login.empty')
+      return
+    }
+    const selected = await this.choose({
+      title: this.i18n.t('provider.login.title'),
+      hint: this.i18n.t('provider.login.hint'),
+      items,
+      searchable: false,
+    })
+    if (selected === undefined) return
+    if (selected === '__deepseek_account__') {
+      if (snapshot.account?.status === 'credential-stored') {
+        this.pushNotice('info', 'provider.login.deepseekSignedInNotice')
+      } else {
+        this.pushNotice('info', 'provider.login.deepseekGuide')
+      }
+      return
+    }
+    const key = selected.slice('flow:'.length)
+    const flow = snapshot.flows.find((candidate) => candidate.key === key)
+    if (flow === undefined) return
+    await this.loginFlow(host, snapshot, flow)
+  }
+
+  private async loginFlow(
+    host: ProviderAdminHost,
+    snapshot: ProviderSnapshot,
+    flow: ProviderSnapshot['flows'][number],
+  ): Promise<void> {
+    if (flow.inFlight) {
+      const selected = await this.choose({
+        title: sanitizeLine(flow.label),
+        hint: this.i18n.t('provider.login.cancelOnlyHint'),
+        searchable: false,
+        initialId: 'cancel',
+        items: [{ id: 'cancel', label: this.i18n.t('provider.login.cancelOnly') }],
+      })
+      if (selected !== 'cancel') return
+      try {
+        host.cancelAuthorization?.(flow.key)
+      } catch {
+        // Cancellation stays best effort.
+      }
+      this.pushNotice('info', 'notice.provider.authCancelRequested')
+      return
+    }
+    if (!snapshot.capabilities.authorization) {
+      this.pushNotice('warn', 'provider.action.authorizationUnavailable')
+      return
+    }
+    const method = await this.choose({
+      title: this.i18n.t('provider.login.methodTitle', { label: sanitizeLine(flow.label) }),
+      hint: this.i18n.t('provider.login.methodHint'),
+      searchable: false,
+      items: flow.methods.map((candidate) => ({
+        id: candidate.id,
+        label: sanitizeLine(candidate.label),
+      })),
+    })
+    if (method === undefined) return
+    await this.runAuthorizationAttempt(host, flow, method)
+  }
+
+  private async logoutFlow(
+    host: ProviderAdminHost,
+    flow: ProviderSnapshot['flows'][number],
+  ): Promise<void> {
+    const currentRoute = this.currentProviderRoute()
+    const result = await logoutProviderFlow(host, flow, {
+      ...(currentRoute === undefined ? {} : { currentRoute }),
+    })
+    if (result.kind === 'ok') {
+      this.modelCatalog?.invalidate()
+      this.refreshStatus()
+      this.pushNotice('info', 'notice.provider.loggedOut', { label: sanitizeLine(flow.label) })
+      if (result.currentModelAffected) this.pushNotice('warn', 'notice.provider.loggedOutCurrent')
+    } else {
+      this.pushNotice(result.kind === 'unavailable' ? 'warn' : 'error', result.error.key, result.error.params)
+    }
+    this.tui.requestRender()
+  }
+
+  private currentProviderRoute(): string | undefined {
+    const agent = this.adapter?.agent
+    return agent === undefined ? undefined : currentSelection(agent)?.provider
+  }
+
+  private async runAuthorizationAttempt(
+    host: ProviderAdminHost,
+    flow: ProviderSnapshot['flows'][number],
+    method: string,
+  ): Promise<void> {
+    let latestNotice: SanitizedNotice | undefined
+    let attempt: ProviderAuthorizationAttempt | undefined
+    const authModal = new AuthorizationModal({
+      i18n: this.i18n,
+      theme: this.theme,
+      label: sanitizeLine(flow.label),
+      maxRows: () => this.modalMaxRows(),
+      onOpenUrl: (url) => this.openProviderUrl(url),
+      onCancel: () => attempt?.cancel(),
+    })
+    const hint = (baseKey: string): string => this.authPromptHint(baseKey, latestNotice)
+    const surface: AuthorizationSurface = {
+      notice: (notice) => {
+        latestNotice = notice
+        authModal.setNotice(notice)
+        this.tui.requestRender()
+      },
+      promptText: (input) => this.askAuthText(input, hint('modal.provider.auth.promptTextHint')),
+      promptSecret: (input) => this.askAuthSecret(input, hint('modal.provider.auth.promptSecretHint')),
+      promptSelect: (input) => this.askAuthSelect(input, hint('modal.provider.auth.promptSelectHint')),
+    }
+    attempt = new ProviderAuthorizationAttempt(host, flow, method, surface)
+    const entry = this.openDockModal(authModal, () => attempt?.cancel(), 'picker')
+    const result = await attempt.run()
+    this.finishDockModal(entry)
+    this.reportAuthorizationResult(result, flow)
+  }
+
+  private reportAuthorizationResult(
+    result: Awaited<ReturnType<ProviderAuthorizationAttempt['run']>>,
+    flow: ProviderSnapshot['flows'][number],
+  ): void {
+    const label = sanitizeLine(flow.label)
+    if (result.kind === 'authorized') {
+      this.modelCatalog?.invalidate()
+      this.refreshStatus()
+      this.pushNotice('info', 'notice.provider.authSuccess', { label })
+    } else if (result.kind === 'authorized-needs-enable') {
+      this.modelCatalog?.invalidate()
+      this.refreshStatus()
+      this.pushNotice('warn', 'provider.error.profileNotEnabledReason', {
+        reason: sanitizeLine(redactSecretText(result.message)),
+      })
+    } else if (result.kind === 'cancelled') {
+      this.pushNotice('info', 'notice.provider.authCancelled', { label })
+    } else {
+      this.pushNotice(result.kind === 'unavailable' ? 'warn' : 'error', result.error.key, result.error.params)
+    }
+    this.tui.requestRender()
+  }
+
+  private authPromptHint(baseKey: string, notice: SanitizedNotice | undefined): string {
+    const parts: string[] = []
+    if (notice !== undefined) {
+      if (notice.message !== '') parts.push(notice.message)
+      if (notice.url !== undefined) {
+        parts.push(this.i18n.t('modal.provider.auth.url', { url: notice.url }))
+      }
+      if (notice.code !== undefined) {
+        parts.push(this.i18n.t('modal.provider.auth.code', { code: notice.code }))
+      }
+    }
+    parts.push(this.i18n.t(baseKey))
+    return sanitizeLine(redactSecretText(parts.join(' · ')))
+  }
+
+  private askAuthText(
+    input: AuthorizationPromptInput,
+    hint: string,
+  ): Promise<string | undefined> {
+    return new Promise<string | undefined>((resolve) => {
+      if (input.signal.aborted) {
+        resolve(undefined)
+        return
+      }
+      let done = false
+      let entry: ActiveDockModal | undefined
+      const onAbort = (): void => finish(undefined)
+      const finish = (value: string | undefined): void => {
+        if (done) return
+        done = true
+        input.signal.removeEventListener('abort', onAbort)
+        if (entry !== undefined) this.finishDockModal(entry)
+        resolve(value)
+      }
+      input.signal.addEventListener('abort', onAbort, { once: true })
+      const modal = new TextPromptModal({
+        title: sanitizeLine(input.message),
+        hint,
+        ...(input.placeholder === undefined ? {} : { placeholder: sanitizeLine(input.placeholder) }),
+        i18n: this.i18n,
+        theme: this.theme,
+        maxRows: () => this.modalMaxRows(),
+        onSubmit: (value) => finish(value),
+        onCancel: () => finish(undefined),
+      })
+      entry = this.openDockModal(modal, () => modal.handleInput('\u001b'), 'picker')
+    })
+  }
+
+  private askAuthSecret(
+    input: AuthorizationPromptInput,
+    hint: string,
+  ): Promise<string | undefined> {
+    return new Promise<string | undefined>((resolve) => {
+      if (input.signal.aborted) {
+        resolve(undefined)
+        return
+      }
+      let done = false
+      let entry: ActiveDockModal | undefined
+      const onAbort = (): void => finish(undefined)
+      const finish = (value: string | undefined): void => {
+        if (done) return
+        done = true
+        input.signal.removeEventListener('abort', onAbort)
+        if (entry !== undefined) this.finishDockModal(entry)
+        resolve(value)
+      }
+      input.signal.addEventListener('abort', onAbort, { once: true })
+      const modal = new SecretPromptModal({
+        title: sanitizeLine(input.message),
+        hint,
+        ...(input.placeholder === undefined ? {} : { placeholder: sanitizeLine(input.placeholder) }),
+        i18n: this.i18n,
+        theme: this.theme,
+        maxRows: () => this.modalMaxRows(),
+        onSubmit: (value) => finish(value),
+        onCancel: () => finish(undefined),
+      })
+      entry = this.openDockModal(modal, () => modal.handleInput('\u001b'), 'picker')
+    })
+  }
+
+  private askAuthSelect(
+    input: AuthorizationSelectPromptInput,
+    hint: string,
+  ): Promise<string | undefined> {
+    return new Promise<string | undefined>((resolve) => {
+      if (input.signal.aborted) {
+        resolve(undefined)
+        return
+      }
+      let done = false
+      let entry: ActiveDockModal | undefined
+      const onAbort = (): void => finish(undefined)
+      const finish = (value: string | undefined): void => {
+        if (done) return
+        done = true
+        input.signal.removeEventListener('abort', onAbort)
+        if (entry !== undefined) this.finishDockModal(entry)
+        resolve(value)
+      }
+      input.signal.addEventListener('abort', onAbort, { once: true })
+      const modal = new ChoiceModal(
+        this.i18n,
+        this.theme,
+        sanitizeLine(input.message),
+        input.options.map((option) => ({
+          id: option.id,
+          label: sanitizeLine(option.label),
+          ...(option.description === undefined ? {} : { description: sanitizeLine(option.description) }),
+        })),
+        hint,
+        (item) => finish(item.id),
+        () => finish(undefined),
+        {
+          searchable: false,
+          maxVisible: () => this.dockWindowSize(),
+          maxRows: () => this.modalMaxRows(),
+        },
+      )
+      entry = this.openDockModal(modal, () => modal.handleInput('\u001b'), 'picker')
+    })
+  }
+
+  private openProviderUrl(url: string): void {
+    const opener = this.options.openUrl ?? defaultOpenUrl
+    try {
+      const result = opener(url)
+      if (result !== undefined && typeof (result as Promise<void>).then === 'function') {
+        void Promise.resolve(result).catch(() => {})
+      }
+    } catch {
+      // Opening a browser is best effort; the URL stays rendered in the modal.
+    }
   }
 
   private async runEditProvider(host: ProviderAdminHost, route: ProviderRouteView): Promise<void> {
@@ -2255,16 +2630,52 @@ export class App {
     this.reportWizardApply(result, successKey, current.route)
   }
 
-  private async runProviderLogin(_host: ProviderAdminHost, _route: ProviderRouteView): Promise<void> {
-    this.pushNotice('warn', 'command.provider.unavailable')
+  private async runProviderLogin(host: ProviderAdminHost, route: ProviderRouteView): Promise<void> {
+    const snapshot = await this.describeProviderHost(host)
+    if (snapshot === undefined) return
+    const flows = snapshot.flows.filter((flow) => flow.route === route.route)
+    if (flows.length === 0) {
+      await this.showLoginPicker(host, snapshot)
+      return
+    }
+    let flow: ProviderFlowView | undefined = flows[0]
+    if (flows.length > 1) {
+      const chosen = await this.choose({
+        title: this.i18n.t('provider.login.title'),
+        hint: this.i18n.t('provider.login.hint'),
+        searchable: false,
+        items: flows.map((candidate) => ({
+          id: candidate.key,
+          label: sanitizeLine(candidate.label),
+          ...(candidate.methods.length === 0 ? {} : { description: candidate.methods.map((method) => sanitizeLine(method.label)).join(' · ') }),
+        })),
+      })
+      if (chosen === undefined) return
+      flow = flows.find((candidate) => candidate.key === chosen)
+    }
+    if (flow === undefined) return
+    await this.loginFlow(host, snapshot, flow)
   }
 
-  private async runProviderLogout(_host: ProviderAdminHost, _flow: ProviderSnapshot['flows'][number]): Promise<void> {
-    this.pushNotice('warn', 'command.provider.unavailable')
+  private async runProviderLogout(host: ProviderAdminHost, flow: ProviderSnapshot['flows'][number]): Promise<void> {
+    await this.logoutFlow(host, flow)
   }
 
-  private async runDeepSeekLogout(_host: ProviderAdminHost): Promise<void> {
-    this.pushNotice('warn', 'command.provider.unavailable')
+  private async runDeepSeekLogout(host: ProviderAdminHost): Promise<void> {
+    const metadata = deepSeekClientMetadata({
+      version: ownPackageVersion() ?? '0.0.0',
+      locale: 'en',
+      now: new Date(this.clock()),
+    })
+    const result = await logoutDeepSeekAccount(host, metadata)
+    if (result.kind === 'ok') {
+      this.modelCatalog?.invalidate()
+      this.refreshStatus()
+      this.pushNotice('info', 'notice.provider.deepseekLoggedOut')
+    } else {
+      this.pushNotice(result.kind === 'unavailable' ? 'warn' : 'error', result.error.key, result.error.params)
+    }
+    this.tui.requestRender()
   }
 
   /** Legacy `/provider`: provider → models of the active provider → effort. */
