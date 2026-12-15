@@ -31,7 +31,8 @@ export const COPY_ICON = '⧉'
 
 /** Visible label-row copy icon shared by You and Assistant rows. */
 export function renderCopyButton(theme: Theme): { text: string; width: number } {
-  return { text: theme.accent(COPY_ICON), width: visibleWidth(COPY_ICON) }
+  const text = `[${COPY_ICON}]`
+  return { text: theme.accent(text), width: visibleWidth(text) }
 }
 
 function wrap(value: string, width: number): string[] {
@@ -111,7 +112,7 @@ export function renderUserEntry(
 }
 
 /**
- * ` You ⧉ HH:MM:SS` plus the pending-state hint. The clock is omitted
+ * ` You [⧉] HH:MM:SS` plus the pending-state hint. The clock is omitted
  * when the entry has no usable time; the copy button stays before the clock so
  * narrow rows keep it first. Empty (image-only / textless) entries omit it.
  */

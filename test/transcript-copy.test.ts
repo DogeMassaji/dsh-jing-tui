@@ -54,7 +54,7 @@ function continuationState() {
 }
 
 function copyColumn(line: string): number {
-  const column = plain(line).indexOf('⧉')
+  const column = plain(line).indexOf('[⧉]')
   assert.ok(column >= 0, `missing copy button in ${plain(line)}`)
   return column
 }
@@ -65,8 +65,8 @@ test('You and Assistant label rows render the copy icon and keep 80/120 columns 
     view.setState(continuationState(), undefined)
     const lines = view.render(width)
     const text = textOf(lines)
-    assert.match(text, /You ⧉/u)
-    assert.match(text, /Assistant ⧉/u)
+    assert.match(text, /You \[⧉\]/u)
+    assert.match(text, /Assistant \[⧉\]/u)
     for (const line of lines) {
       assert.ok(stripTerminalSequences(line).length <= width)
     }
@@ -78,8 +78,8 @@ test('colours disabled keeps copy buttons plain and width-bounded', () => {
   const view = new TranscriptView(i18n, noColor)
   view.setState(continuationState(), undefined)
   const lines = view.render(80)
-  assert.match(textOf(lines), /You ⧉/u)
-  assert.match(textOf(lines), /Assistant ⧉/u)
+  assert.match(textOf(lines), /You \[⧉\]/u)
+  assert.match(textOf(lines), /Assistant \[⧉\]/u)
   for (const line of lines) assert.doesNotMatch(line, /\u001b/u)
 })
 
@@ -88,8 +88,8 @@ test('clicking copy buttons emits pure payloads; clicking the label itself does 
   const view = new TranscriptView(i18n, theme, Date.now, undefined, (payload) => payloads.push(payload))
   view.setState(continuationState(), undefined)
   let lines = view.render(100)
-  const userRow = lines.findIndex((line) => plain(line).includes('You ⧉'))
-  const assistantRow = lines.findIndex((line) => plain(line).trim() === 'Assistant ⧉')
+  const userRow = lines.findIndex((line) => plain(line).includes('You [⧉]'))
+  const assistantRow = lines.findIndex((line) => plain(line).trim() === 'Assistant [⧉]')
   assert.ok(userRow >= 0 && assistantRow >= 0)
 
   assert.equal(view.handleMouse(click(0, userRow)), undefined)
@@ -122,7 +122,7 @@ test('clicking a streaming draft Assistant copy button copies the current text s
   }
   view.setState(emptyTranscriptState(), draft)
   const lines = view.render(80)
-  const row = lines.findIndex((line) => plain(line).trim() === 'Assistant ⧉')
+  const row = lines.findIndex((line) => plain(line).trim() === 'Assistant [⧉]')
   assert.ok(row >= 0)
   assert.deepEqual(view.handleMouse(click(copyColumn(lines[row] ?? ''), row)), { handled: true })
   assert.equal(payloads[0]?.text, 'streaming answer')
@@ -140,7 +140,7 @@ test('image-only user entries omit the copy button and keep the empty payload', 
   }
   const rendered = renderUserEntryDetailed(entry, 80, theme, new Map(), 0, () => ['[image]'], i18n)
   assert.equal(rendered.copyButton, undefined)
-  assert.doesNotMatch(textOf(rendered.lines), /⧉/u)
+  assert.doesNotMatch(textOf(rendered.lines), /\[⧉\]/u)
 })
 
 test('copy buttons keep priority over the clock at narrow widths', () => {
@@ -152,9 +152,9 @@ test('copy buttons keep priority over the clock at narrow widths', () => {
     time: Date.UTC(2026, 11, 15, 12, 20, 1),
   }
   const rendered = renderUserEntryDetailed(entry, 18, theme, new Map(), Date.UTC(2026, 11, 15, 12, 20, 1), undefined, i18n)
-  assert.match(plain(rendered.lines[0] ?? ''), /You ⧉/u)
+  assert.match(plain(rendered.lines[0] ?? ''), /You \[⧉\]/u)
   assert.equal(rendered.copyButton?.start, 6)
-  assert.equal(rendered.copyButton?.end, 7)
+  assert.equal(rendered.copyButton?.end, 9)
 })
 
 test('assistant copy button stays clickable on its label row with expanded thinking', () => {
@@ -167,7 +167,7 @@ test('assistant copy button stays clickable on its label row with expanded think
   view.setThinkingExpanded(true)
   view.setState(state, undefined)
   const lines = view.render(80)
-  const row = lines.findIndex((line) => plain(line).trim() === 'Assistant ⧉')
+  const row = lines.findIndex((line) => plain(line).trim() === 'Assistant [⧉]')
   assert.ok(row >= 0)
   assert.deepEqual(view.handleMouse(click(copyColumn(lines[row] ?? ''), row)), { handled: true })
   assert.equal(payloads[0]?.text, 'answer only')
