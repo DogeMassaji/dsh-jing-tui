@@ -175,6 +175,8 @@ export class TranscriptView implements Component {
   private stats: TranscriptRenderStats = { blocks: 0, renderedBlocks: 0, reusedBlocks: 0 }
   private draftCacheKey = ''
   private hitWidth = 0
+  /** Hit regions from the last rendered frame; consecutive clicks before a repaint still resolve. */
+  private renderedHitRegions: TranscriptHitRegion[] = []
 
   constructor(
     private readonly i18n: I18n,
@@ -333,7 +335,8 @@ export class TranscriptView implements Component {
    * pi-tui's selection, auto-scroll and wheel paths keep working.
    */
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
-    const target = hitTestTranscriptMouse(this.hitRegions(), event)
+    if (event.type !== 'click' || event.button !== 'left') return undefined
+    const target = hitTestTranscriptMouse(this.renderedHitRegions, event)
     if (target === undefined) return undefined
     switch (target.kind) {
       case 'steps':
@@ -357,7 +360,7 @@ export class TranscriptView implements Component {
     return { handled: true }
   }
 
-  private hitRegions(): TranscriptHitRegion[] {
+  private buildHitRegions(): TranscriptHitRegion[] {
     const regions: TranscriptHitRegion[] = []
     const width = Math.max(1, this.hitWidth)
     for (const block of this.blocks) {
@@ -430,6 +433,7 @@ export class TranscriptView implements Component {
     this.blockCache = new WeakMap()
     this.draftBlock = undefined
     this.draftCacheKey = ''
+    this.renderedHitRegions = []
     this.layoutWidth = -1
   }
 
@@ -447,7 +451,10 @@ export class TranscriptView implements Component {
   }
 
   render(width: number): readonly string[] {
-    if (width <= 0) return ['']
+    if (width <= 0) {
+      this.renderedHitRegions = []
+      return ['']
+    }
     this.hitWidth = width
     const now = this.now()
     const day = localDayKey(now)
@@ -498,6 +505,7 @@ export class TranscriptView implements Component {
       this.blockEnds.length = 0
       this.flat = banner.length === 0 ? [] : [...banner]
       this.lastBucket = bucket
+      this.renderedHitRegions = []
       this.stats = { blocks: 0, renderedBlocks: 0, reusedBlocks: 0 }
       return this.flat
     }
@@ -566,6 +574,7 @@ export class TranscriptView implements Component {
       renderedBlocks,
       reusedBlocks,
     }
+    this.renderedHitRegions = this.buildHitRegions()
     return this.flat
   }
 

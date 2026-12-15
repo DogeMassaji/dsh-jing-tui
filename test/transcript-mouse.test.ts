@@ -210,3 +210,33 @@ test('fold keeps the streaming draft thinking title-only and click cannot expand
   lines = view.render(80)
   assert.doesNotMatch(plain(lines), /running thought/)
 })
+
+test('two clicks before the next frame both resolve from the last rendered hit regions', () => {
+  const view = new TranscriptView(i18n, theme)
+  view.setStepsView('expand')
+  view.setState(twoSettledTurns(), undefined)
+  const lines = view.render(100)
+  const titleRows = lines
+    .map((line, index) => ({ line: stripTerminalSequences(line), index }))
+    .filter(({ line }) => /\bbash\b/u.test(line))
+    .map(({ index }) => index)
+  assert.equal(titleRows.length, 2)
+  const first = titleRows[0] as number
+  const second = titleRows[1] as number
+
+  assert.deepEqual(view.handleMouse(mouse('click', 3, first)), { handled: true })
+  assert.deepEqual(view.handleMouse(mouse('click', 3, second)), { handled: true })
+  const rendered = plain(view.render(100))
+  assert.match(rendered, /output one/)
+  assert.match(rendered, /output two/)
+})
+
+test('wheel, press, drag and release return before building hit regions', () => {
+  const view = new TranscriptView(i18n, theme)
+  view.setState(twoSettledTurns(), undefined)
+  const lines = view.render(100)
+  const row = rowOf(lines, 'Show steps')
+  for (const type of ['wheel', 'press', 'drag', 'release', 'move'] as const) {
+    assert.equal(view.handleMouse(mouse(type, 3, row)), undefined)
+  }
+})
