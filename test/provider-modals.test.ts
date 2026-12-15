@@ -1,0 +1,193 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { stripTerminalSequences, visibleWidth } from '@earendil-works/pi-tui'
+import { I18n } from '../src/i18n/index.js'
+import { en } from '../src/i18n/en.js'
+import { SecretPromptModal } from '../src/ui/secret-prompt-modal.js'
+import { MultiSelectModal } from '../src/ui/multi-select-modal.js'
+import { createTheme } from '../src/ui/theme.js'
+
+const i18n = new I18n(en)
+const theme = createTheme('256color')
+const plainTheme = createTheme('256color', false)
+
+function secretModal(overrides: Partial<ConstructorParameters<typeof SecretPromptModal>[0]> = {}) {
+  const submitted: string[] = []
+  let cancelled = 0
+  const modal = new SecretPromptModal({
+    title: 'API key',
+    hint: 'Paste the key; it stays masked.',
+    placeholder: 'Paste key',
+    i18n,
+    theme,
+    onSubmit: (value) => submitted.push(value),
+    onCancel: () => { cancelled += 1 },
+    ...overrides,
+  })
+  return { modal, submitted, cancelled: () => cancelled }
+}
+
+test('secret prompt masks every character, trims on submit and never echoes the value', () => {
+  const { modal, submitted } = secretModal()
+  modal.focused = true
+  assert.match(stripTerminalSequences(modal.render(80).join('\n')), /Paste key/u)
+  const secret = 'sk-XYZ987654321'
+  for (const char of secret) modal.handleInput(char)
+  const rendered = modal.render(80).join('\n')
+  assert.equal(rendered.includes(secret), false)
+  assert.equal(rendered.includes('XYZ'), false)
+  assert.match(stripTerminalSequences(rendered), new RegExp(`•{${secret.length}}`, 'u'))
+  modal.handleInput(' ')
+  modal.handleInput('\r')
+  assert.deepEqual(submitted, [secret])
+  for (const line of modal.render(80)) assert.ok(visibleWidth(line) <= 80)
+})
+
+test('secret prompt edits locally and supports bracketed paste and cancellation', () => {
+  const first = secretModal()
+  first.modal.handleInput('\u001b[200~sk-paste')
+  first.modal.handleInput('d-key\u001b[201~')
+  first.modal.handleInput('\r')
+  assert.deepEqual(first.submitted, ['sk-pasted-key'])
+
+  const second = secretModal()
+  second.modal.handleInput('abcdef')
+  second.modal.handleInput('\u001b[D\u001b[D')
+  second.modal.handleInput('\u001b[3~') // delete e
+  second.modal.handleInput('\u007f') // backspace removes d
+  second.modal.handleInput('\u0001') // home
+  second.modal.handleInput('\u0005') // end
+  second.modal.handleInput('\u0015') // ctrl+u clears
+  second.modal.handleInput('')
+  second.modal.handleInput('\r')
+  assert.deepEqual(second.submitted, [])
+
+  const third = secretModal()
+  third.modal.handleInput('\u001b[200~alpha\tbeta\u001b[201~')
+  third.modal.handleInput('\r')
+  assert.deepEqual(third.submitted, ['alpha    beta'])
+  third.modal.handleInput('\u001b')
+  assert.equal(third.cancelled(), 1)
+})
+
+test('secret prompt fits 80/120 widths, hints budgets and disables ANSI with colors off', () => {
+  const narrow = secretModal({
+    title: 'A very long secret title that must be truncated safely',
+    hint: 'This hint is long enough to wrap onto more than two lines and should be capped by the modal budget.',
+  })
+  narrow.modal.handleInput('x'.repeat(200))
+  for (const width of [80, 120]) {
+    for (const line of narrow.modal.render(width)) {
+      assert.ok(visibleWidth(line) <= width, `line exceeds ${width}`)
+    }
+  }
+  const budgeted = secretModal({
+    hint: 'first line\nsecond line\nthird line',
+    maxRows: () => 6,
+  })
+  assert.ok(budgeted.modal.render(80).length <= 6)
+
+  const plain = secretModal({ theme: plainTheme })
+  plain.modal.focused = false
+  plain.modal.handleInput('sk-secret-value')
+  for (const line of plain.modal.render(80)) {
+    assert.equal(line.includes('\u001b'), false, 'no ANSI when colors are disabled')
+  }
+})
+
+function multiModal(overrides: Partial<ConstructorParameters<typeof MultiSelectModal>[0]> = {}) {
+  const confirmed: Array<readonly string[]> = []
+  let cancelled = 0
+  const modal = new MultiSelectModal({
+    title: 'Select models',
+    hint: 'Space toggle · Enter confirm · Esc cancel',
+    items: [
+      { id: 'a', label: 'Model A', description: 'first' },
+      { id: 'b', label: 'Model B' },
+      { id: 'c', label: 'Model C', description: 'third' },
+    ],
+    selected: ['a'],
+    i18n,
+    theme,
+    onConfirm: (ids) => confirmed.push(ids),
+    onCancel: () => { cancelled += 1 },
+    ...overrides,
+  })
+  return { modal, confirmed, cancelled: () => cancelled }
+}
+
+test('multi-select toggles with Space, confirms in item order and cancels', () => {
+  const { modal, confirmed, cancelled } = multiModal()
+  const text = (): string => stripTerminalSequences(modal.render(80).join('\n'))
+  assert.match(text(), /❯ \[x\] Model A — first/u)
+  assert.match(text(), /  \[ \] Model B/u)
+  modal.handleInput(' ')
+  assert.match(text(), /❯ \[ \] Model A/u)
+  modal.handleInput('\u001b[B')
+  modal.handleInput(' ')
+  modal.handleInput('\u001b[B')
+  modal.handleInput(' ')
+  assert.match(text(), /❯ \[x\] Model C/u)
+  modal.handleInput('\r')
+  assert.deepEqual(confirmed, [['b', 'c']])
+  modal.handleInput('\u001b')
+  assert.equal(cancelled(), 1)
+})
+
+test('multi-select filters with typing, backspace and paste, shows empty state and keeps hidden selections', () => {
+  const { modal, confirmed } = multiModal({ selected: ['c'] })
+  const text = (): string => stripTerminalSequences(modal.render(80).join('\n'))
+  modal.handleInput('mo')
+  assert.match(text(), /Model A/u)
+  assert.match(text(), /Model B/u)
+  modal.handleInput('del c')
+  assert.match(text(), /Model C/u)
+  assert.doesNotMatch(text(), /Model A/u)
+  modal.handleInput('\r')
+  assert.deepEqual(confirmed, [['c']])
+
+  const pasted = multiModal()
+  pasted.modal.handleInput('\u001b[200~model b\u001b[201~')
+  assert.match(stripTerminalSequences(pasted.modal.render(80).join('\n')), /Model B/u)
+  pasted.modal.handleInput('\u0015')
+  pasted.modal.handleInput('zzz')
+  assert.match(stripTerminalSequences(pasted.modal.render(80).join('\n')), /No matching choices/iu)
+
+  const empty = multiModal({ items: [], emptyText: 'Nothing here' })
+  assert.match(stripTerminalSequences(empty.modal.render(80).join('\n')), /Nothing here/u)
+})
+
+test('multi-select windows long lists, respects row budgets and stays within 80/120 columns', () => {
+  const items = Array.from({ length: 20 }, (_, index) => ({ id: `m${index}`, label: `Model ${index}` }))
+  const { modal } = multiModal({ items, maxVisible: 4, selected: [] })
+  const text = (): string => stripTerminalSequences(modal.render(80).join('\n'))
+  assert.match(text(), /Model 0/u)
+  assert.doesNotMatch(text(), /Model 10/u)
+  for (let step = 0; step < 10; step += 1) modal.handleInput('\u001b[B')
+  assert.match(text(), /Model 10/u)
+  assert.match(text(), /\(11\/20\)/u)
+  modal.handleInput('\u001b[6~')
+  assert.match(text(), /Model 14/u)
+  modal.handleInput('\u001b[5~')
+  assert.match(text(), /Model 10/u)
+
+  const budgeted = multiModal({
+    items,
+    maxRows: () => 9,
+    hint: 'one\ntwo\nthree\nfour\nfive\nsix',
+  })
+  assert.ok(budgeted.modal.render(80).length <= 9)
+  for (const width of [80, 120]) {
+    for (const line of modal.render(width)) {
+      assert.ok(visibleWidth(line) <= width, `line exceeds ${width}`)
+    }
+  }
+})
+
+test('multi-select emits no ANSI when colors are off', () => {
+  const { modal } = multiModal({ theme: plainTheme })
+  modal.handleInput('model')
+  for (const line of modal.render(80)) {
+    assert.equal(line.includes('\u001b'), false)
+  }
+})
