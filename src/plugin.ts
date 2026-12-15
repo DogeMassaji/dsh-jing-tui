@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { ProcessTerminal, TuiAltScreen } from '@earendil-works/pi-tui'
 import type { Context } from '@deepseek-ai/cordis'
 import { DefaultsStore } from './dsh/defaults.js'
+import { createDshProviderAdminHost, redactSecretText } from './dsh/provider-admin.js'
 import type { RuntimeServices } from './dsh/runtime.js'
 import type {
   PermissionPresetsLike,
@@ -42,10 +43,7 @@ interface AppExitContext extends Context {
 }
 
 export function sanitizeLog(text: string): string {
-  return text.replace(
-    /((?:api[_-]?key|access[_-]?token|refresh[_-]?token|token|secret|authorization|password)\s*[:=]\s*)(?:Bearer\s+)?([^\s,;}]+)/giu,
-    '$1[redacted]',
-  )
+  return redactSecretText(text)
 }
 
 function errorMessage(error: unknown): string {
@@ -197,6 +195,7 @@ export function runtimeServices(
     get workspaceRegistry(): RuntimeServices['workspaceRegistry'] {
       return ctx.get('workspaceRegistry') as RuntimeServices['workspaceRegistry']
     },
+    providerAdmin: createDshProviderAdminHost(ctx),
     permissionPresets,
     defaults,
     ...(sessionStatus === undefined ? {} : { sessionStatus }),

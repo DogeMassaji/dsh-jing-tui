@@ -10,6 +10,7 @@ import type {
   SessionTitleLike,
 } from '../src/dsh/services.js'
 import { runtimeServices } from '../src/plugin.js'
+import { DshRuntime } from '../src/dsh/runtime.js'
 
 interface Host {
   [name: string]: unknown
@@ -204,4 +205,35 @@ test('runtimeServices reads the documented injection names', () => {
     'workspaceRegistry',
     'sessionPersistence',
   ]))
+})
+
+test('runtimeServices exposes a lazy provider admin host', async () => {
+  const host: Host = {}
+  const services = runtimeServices(fakeContext(host), '/w/a')
+  assert.ok(services.providerAdmin)
+  assert.equal(new DshRuntime(services).providerAdmin, services.providerAdmin)
+
+  const before = await services.providerAdmin.describe()
+  assert.equal(before.capabilities.llm, false)
+  assert.deepEqual(before.routes, [])
+
+  host.llm = {
+    listProviders: () => [{ id: 'p1', name: 'Provider one' }],
+    listModels: async () => [],
+    resolveModelInfo: async (provider: string, model: string) => ({ provider, id: model, name: model }),
+  }
+  host.settings = {
+    writable: true,
+    describe: () => [{
+      ns: 'llm-pi-ai',
+      value: { providers: { p1: {} } },
+      revision: 1,
+    }],
+    mutate: async () => {},
+  }
+  const after = await services.providerAdmin.describe()
+  assert.equal(after.capabilities.llm, true)
+  assert.equal(after.capabilities.settings, true)
+  assert.equal(after.writable, true)
+  assert.deepEqual(after.routes.map((route) => route.route), ['p1'])
 })

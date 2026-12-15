@@ -9,6 +9,7 @@ import {
 } from '@deepseek-ai/dsh-session'
 import type { SessionObservation, SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import type { CommandRuntime } from '@deepseek-ai/dsh-commands'
+import type { ProviderAdminHost } from './provider-admin.js'
 import type { DefaultsStore } from './defaults.js'
 import { isLiveJobStatus } from './job-history.js'
 import { subagentIsLive } from './subagent-status.js'
@@ -100,6 +101,8 @@ export interface RuntimeServices {
   subagents?: SubagentsLike
   /** Durable workspace registry; absent when the composition mounts no workspace row. */
   workspaceRegistry?: WorkspaceRegistryLike
+  /** Provider administration boundary; absent in bare test compositions. */
+  providerAdmin?: ProviderAdminHost
   /** Live session status observed by this process; absent in bare test compositions. */
   sessionStatus?: SessionStatusStore
   /** Persisted defaults for future sessions (agent preset and permission). */
@@ -273,6 +276,10 @@ export class DshRuntime {
 
   get workspaceRegistry(): WorkspaceRegistryLike | undefined {
     return this.services.workspaceRegistry
+  }
+
+  get providerAdmin(): ProviderAdminHost | undefined {
+    return this.services.providerAdmin
   }
 
   get defaults(): DefaultsStore | undefined {

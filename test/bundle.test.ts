@@ -139,5 +139,8 @@ test('missing service diagnostic writes stderr and exits', () => {
 test('host log redaction removes common credential fields', () => {
   assert.equal(sanitizeLog('api_key: sk-secret'), 'api_key: [redacted]')
   assert.equal(sanitizeLog('Authorization=Bearer abc.def'), 'Authorization=[redacted]')
+  assert.equal(sanitizeLog('failed with sk-live-1234567890'), 'failed with [redacted]')
+  assert.equal(sanitizeLog('Bearer abc.def rejected'), 'Bearer [redacted] rejected')
+  assert.equal(sanitizeLog('api_key=plain-secret'), 'api_key=[redacted]')
   assert.equal(sanitizeLog('ordinary line'), 'ordinary line')
 })
