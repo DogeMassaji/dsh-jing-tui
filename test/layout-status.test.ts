@@ -20,9 +20,9 @@ function text(value: string): Component {
   }
 }
 
-test('status bar renders environment, model, session and context rows', () => {
+test('status bar renders environment and session on row one, model on row two', () => {
   const bar = new StatusBar(i18n, theme, {
-    workspace: '~/workspace/dsh-jing-tui',
+    workspace: 'dsh-jing-tui',
     permission: 'danger-full-access',
     gitBranch: 'main',
     effort: 'high',
@@ -42,14 +42,13 @@ test('status bar renders environment, model, session and context rows', () => {
   const [first, second] = lines.map(plain)
   assert.equal(visibleWidth(lines[0]), 120)
   assert.equal(visibleWidth(lines[1]), 120)
-  assert.ok(first.startsWith('~/workspace/dsh-jing-tui · danger-full-access · main'))
-  assert.ok(first.endsWith('deepseek-v3 · high · standard'))
-  assert.ok(second.trimStart().startsWith('fix the login page · ctx 12% (123k/1M)'))
+  assert.equal(first, 'dsh-jing-tui · danger-full-access · main'.padEnd(120 - 'fix the login page · ctx 12% (123k/1M)'.length) + 'fix the login page · ctx 12% (123k/1M)')
+  assert.equal(second, 'deepseek-v3 · high · standard'.padStart(120))
 })
 
-test('a long session title at 80 columns keeps the context detail visible', () => {
+test('a long session title at 80 columns keeps the context detail visible on row one', () => {
   const bar = new StatusBar(i18n, theme, {
-    workspace: '~/workspace/dsh-jing-tui',
+    workspace: 'dsh-jing-tui',
     permission: 'workspace-write',
     gitBranch: 'main',
     effort: 'high',
@@ -57,16 +56,21 @@ test('a long session title at 80 columns keeps the context detail visible', () =
     sessionName: 'a very long session title that describes the whole task in detail',
     snapshot: { phase: 'running', elapsedMs: 0, model: 'deepseek-flash', contextPercent: 12, contextTokens: 123_000, contextWindow: 1_000_000 },
   })
-  const second = plain(bar.render(80)[1] ?? '')
-  assert.equal(visibleWidth(second), 80)
-  assert.match(second, /ctx 12% \(123k\/1M\)/)
-  assert.match(second, /a very long session/)
-  assert.match(second, /…/)
+  const [firstRow, secondRow] = bar.render(80)
+  const first = plain(firstRow ?? '')
+  const second = plain(secondRow ?? '')
+  assert.equal(visibleWidth(firstRow ?? ''), 80)
+  assert.equal(visibleWidth(secondRow ?? ''), 80)
+  assert.match(first, /ctx 12% \(123k\/1M\)$/)
+  assert.match(first, /a very long session/)
+  assert.match(first, /…/)
+  assert.doesNotMatch(first, /deepseek-flash/)
+  assert.match(second, /deepseek-flash · high · standard$/)
 })
 
-test('status bar stays bounded at 80 and 120 columns while truncating first', () => {
+test('status bar stays bounded at 80 and 120 columns with long workspace and session names', () => {
   const bar = new StatusBar(i18n, theme, {
-    workspace: '~/workspace/a-rather-long-workspace-name/dsh-jing-tui',
+    workspace: 'a-very-long-workspace-name-for-testing-tail',
     permission: 'workspace-write',
     gitBranch: 'feature/a-long-branch-name',
     effort: 'high',
@@ -81,19 +85,19 @@ test('status bar stays bounded at 80 and 120 columns while truncating first', ()
   }
 })
 
-test('status bar degrades every unknown field to a placeholder', () => {
+test('status bar degrades every unknown field to a placeholder on its new row', () => {
   const bar = new StatusBar(i18n, theme, { workspace: '~/w/x' })
   const lines = bar.render(60).map(plain)
   assert.equal(lines.length, 2)
   assert.ok(lines[0]?.startsWith('~/w/x · -- · --'))
-  assert.ok(lines[0]?.endsWith('-- · -- · --'))
-  assert.ok(lines[1]?.endsWith('-- · ctx --'))
+  assert.ok(lines[0]?.endsWith('-- · ctx --'))
+  assert.ok(lines[1]?.endsWith('-- · -- · --'))
 })
 
 test('status bar emits no ANSI when colors are off', () => {
   const plainTheme = createTheme('256color', false)
   const bar = new StatusBar(i18n, plainTheme, {
-    workspace: '~/w/x',
+    workspace: 'x',
     permission: 'read-only',
     gitBranch: 'main',
     effort: 'low',
@@ -140,22 +144,108 @@ test('truncateHead keeps the leaf directory and never exceeds the budget', () =>
   assert.equal(truncateHead('long/path/leaf', 0), '')
 })
 
-test('a narrow row shortens the workspace before the permission or branch', () => {
+test('row one truncates the workspace name from the head before touching the session name', () => {
   const bar = new StatusBar(i18n, theme, {
-    workspace: '~/workspace/dsh-jing-tui',
+    workspace: 'a-very-long-workspace-name-for-testing-tail',
     permission: 'workspace-write',
     gitBranch: 'main',
     effort: 'high',
     preset: 'standard',
     sessionName: 'fix the login page',
-    snapshot: { phase: 'running', elapsedMs: 0, model: 'deepseek-flash' },
+    snapshot: { phase: 'running', elapsedMs: 0, model: 'deepseek-flash', contextPercent: 12, contextTokens: 123_000, contextWindow: 1_000_000 },
   })
   const first = plain(bar.render(80)[0] ?? '')
   assert.equal(visibleWidth(first), 80)
-  assert.match(first, /workspace-write/)
-  assert.match(first, /main/)
-  assert.match(first, /deepseek-flash/)
+  assert.match(first, /^….*testing-tail · workspace-write · main /u)
+  assert.match(first, /fix the login page · ctx 12% \(123k\/1M\)$/)
+  assert.doesNotMatch(first, /deepseek-flash/)
+})
+
+test('row one truncates the session name only after the workspace is gone and keeps ctx', () => {
+  const bar = new StatusBar(i18n, theme, {
+    workspace: 'project',
+    permission: 'workspace-write',
+    gitBranch: 'main',
+    sessionName: 'a very long session title that describes the whole task in detail',
+    snapshot: { phase: 'running', elapsedMs: 0, model: 'deepseek-flash', contextPercent: 12, contextTokens: 123_000, contextWindow: 1_000_000 },
+  })
+  const first = plain(bar.render(80)[0] ?? '')
+  assert.equal(visibleWidth(first), 80)
+  assert.match(first, /^workspace-write · main /u)
+  assert.doesNotMatch(first, /project/)
   assert.match(first, /…/)
+  assert.match(first, /ctx 12% \(123k\/1M\)$/)
+})
+
+test('row two drops groups jobs then subagents then sessions before trimming model fields', () => {
+  const groups = {
+    sessions: { completed: 1, running: 1, failed: 1, total: 3 },
+    subagents: { completed: 1, running: 1, failed: 0, total: 2 },
+    jobs: { completed: 0, running: 1, failed: 0, total: 1 },
+  }
+  const bar = new StatusBar(i18n, theme, {
+    workspace: 'dsh-jing-tui',
+    permission: 'workspace-write',
+    gitBranch: 'main',
+    effort: 'high',
+    preset: 'standard',
+    sessionName: 'fix the login page',
+    snapshot: { phase: 'running', elapsedMs: 0, model: 'deepseek-v3', contextPercent: 12, contextTokens: 123_000, contextWindow: 1_000_000 },
+    groups,
+  })
+  const at = (width: number): string => {
+    const row = bar.render(width)[1] ?? ''
+    assert.ok(visibleWidth(row) <= width)
+    return plain(row)
+  }
+  const full = at(120)
+  assert.match(full, /^sessions\(●:1\|●:1\|●:1\) · subagents\(●:1\|●:1\) · jobs\(●:1\)/)
+  assert.match(full, /deepseek-v3 · high · standard$/)
+
+  const withoutJobs = at(80)
+  assert.match(withoutJobs, /^sessions\(/)
+  assert.match(withoutJobs, / · subagents\(/)
+  assert.doesNotMatch(withoutJobs, /jobs\(/)
+  assert.match(withoutJobs, /deepseek-v3 · high · standard$/)
+
+  const sessionsOnly = at(60)
+  assert.match(sessionsOnly, /^sessions\(/)
+  assert.doesNotMatch(sessionsOnly, /subagents\(|jobs\(/)
+  assert.match(sessionsOnly, /deepseek-v3 · high · standard$/)
+
+  const modelOnly = at(50)
+  assert.doesNotMatch(modelOnly, /sessions\(|subagents\(|jobs\(/)
+  assert.match(modelOnly, /deepseek-v3 · high · standard$/)
+
+  const noPreset = at(25)
+  assert.match(noPreset, /deepseek-v3 · high$/)
+  assert.doesNotMatch(noPreset, /standard/)
+
+  const modelAlone = at(16)
+  assert.match(modelAlone, /deepseek-v3$/)
+  assert.doesNotMatch(modelAlone, /high|standard/)
+
+  const truncated = at(8)
+  assert.match(truncated, /^deepsee…$/)
+  assert.equal(visibleWidth(truncated), 8)
+})
+
+test('the modelPending warning stays with the model field on row two', () => {
+  const bar = new StatusBar(i18n, theme, {
+    workspace: 'dsh-jing-tui',
+    permission: 'workspace-write',
+    gitBranch: 'main',
+    effort: 'high',
+    preset: 'standard',
+    sessionName: 'fix the login page',
+    snapshot: { phase: 'running', elapsedMs: 0, model: 'deepseek-v3', modelPending: true },
+  })
+  const at = (width: number): string => plain(bar.render(width)[1] ?? '')
+  assert.match(at(35), /deepseek-v3 next request · high$/)
+  assert.match(at(24), /deepseek-v3 next request$/)
+  const narrow = at(20)
+  assert.match(narrow, /^deepseek-v3/)
+  assert.match(narrow, /…$/)
 })
 
 test('alignStatusRow caps the right at 55% then truncates the left', () => {

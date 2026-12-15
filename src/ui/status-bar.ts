@@ -24,13 +24,15 @@ export interface StatusBarData {
   groups?: DockGroups
 }
 
+const SEPARATOR = ' · '
+
 /**
  * Two-row dock status.
  *
- * Row 1 — environment left, model right:
- *   `~/w/dsh-jing-tui · workspace-write · main        deepseek-v3 · high · standard`
- * Row 2 — observed status groups left, session right:
- *   `sessions(●:1|●:1|●:1)  subagents(●:1|●:1)  jobs(●:1)   修复登录页 · ctx 12% (123k/1m)`
+ * Row 1 — environment left, session right:
+ *   `dsh-jing-tui · workspace-write · main       修复登录页 · ctx 12% (123k/1m)`
+ * Row 2 — observed status groups left, model right:
+ *   `sessions(●:1) · subagents(●:1) · jobs(●:1)      deepseek-v3 · high · standard`
  *
  * Missing values degrade to `--` instead of disappearing or inventing a value.
  * Everything is a pure render: the App resolves services and passes a snapshot,
@@ -57,96 +59,126 @@ export class StatusBar implements Component {
 
   render(width: number): readonly string[] {
     if (width <= 0) return ['', '']
-    const unknown = this.theme.muted(this.i18n.t('status.unknown'))
-    const right = this.modelLine(unknown)
-    let left = this.environmentLine(unknown)
-    // The workspace path is the only field a user can infer from context, so a
-    // narrow terminal shortens it from the head before anything else loses room.
-    const overflow = visibleWidth(left) + visibleWidth(right) + 1 - width
-    if (overflow > 0) {
-      const workspaceWidth = visibleWidth(this.data.workspace)
-      const budget = Math.max(MIN_WORKSPACE_WIDTH, workspaceWidth - overflow)
-      if (budget < workspaceWidth) left = this.environmentLine(unknown, budget)
-    }
-    return [alignStatusRow(left, right, width), this.sessionLine(width, unknown)]
-  }
-
-  private environmentLine(unknown: string, workspaceWidth?: number): string {
-    const permission = this.data.permission
-    const branch = this.data.gitBranch
-    const workspace =
-      workspaceWidth === undefined ? this.data.workspace : truncateHead(this.data.workspace, workspaceWidth)
+    const unknownText = this.i18n.t('status.unknown')
     return [
-      this.theme.text(workspace),
-      permission === undefined
-        ? unknown
-        : permission === FULL_ACCESS
-          ? this.theme.warning(permission)
-          : this.theme.muted(permission),
-      branch === undefined ? unknown : this.theme.muted(branch),
-    ].join(this.theme.muted(' · '))
-  }
-
-  private modelLine(unknown: string): string {
-    const snapshot = this.data.snapshot
-    const model = snapshot?.model
-    const parts = [
-      model === undefined ? unknown : this.theme.accent(model),
+      this.environmentAndSessionLine(width, unknownText),
+      this.groupsAndModelLine(width, unknownText),
     ]
-    if (snapshot?.modelPending === true) {
-      parts.push(this.theme.warning(this.i18n.t('status.modelPending')))
-    }
-    parts.push(this.theme.muted(this.data.effort ?? unknown))
-    parts.push(this.theme.muted(this.data.preset ?? unknown))
-    return parts.join(this.theme.muted(' · '))
   }
 
   /**
-   * Session row: status groups on the left, title and context detail on the
-   * right. Groups are whole segments, so a narrow terminal drops jobs first,
-   * then subagents; the context detail is the field that must survive, so the
-   * title is truncated before any context is lost.
+   * Row 1: workspace/permission/branch on the left, session name + ctx on the
+   * right. A narrow row shrinks the workspace name first (keeping its tail),
+   * then the session name; the context detail is preserved.
    */
-  private sessionLine(width: number, unknown: string): string {
-    const name = this.data.sessionName
-    const separator = this.theme.muted(' · ')
+  private environmentAndSessionLine(width: number, unknownText: string): string {
+    const sep = this.theme.muted(SEPARATOR)
+    const permission = this.permissionText(unknownText)
+    const branch = this.branchText(unknownText)
+    const workspacePlain = this.data.workspace.trim() === '' ? unknownText : this.data.workspace
+    const workspaceStyled = this.theme.text(workspacePlain)
+    const rawName =
+      this.data.sessionName !== undefined && this.data.sessionName.trim() !== ''
+        ? this.data.sessionName
+        : undefined
+    const sessionStyled = rawName === undefined ? this.theme.muted(unknownText) : this.theme.text(rawName)
     const ctx = this.contextText()
-    const fullRight = `${name === undefined ? unknown : this.theme.text(name)}${separator}${ctx}`
-    const segments = dockGroupSegments(this.data.groups, this.i18n, this.theme)
-    if (segments.length > 0) {
-      const kept = fitDockGroups(segments, visibleWidth(fullRight), width)
-      if (kept.length === 0) return this.rightAligned(name, separator, ctx, fullRight, width, unknown)
-      const left = joinDockGroups(kept)
-      let gap = width - visibleWidth(left) - visibleWidth(fullRight)
-      if (gap >= 1) return `${left}${' '.repeat(gap)}${fullRight}`
-      // Only the sessions group can still be here. Truncate the title to make
-      // room; the context detail is never cut in this branch.
-      const nameBudget = width - visibleWidth(left) - visibleWidth(separator) - visibleWidth(ctx) - 1
-      if (nameBudget >= MIN_SESSION_NAME_WIDTH) {
-        const fittedName = name === undefined ? '' : truncateToWidth(name, nameBudget, '…')
-        const fitted = fittedName === '' ? unknown : this.theme.text(fittedName)
-        const right = `${fitted}${separator}${ctx}`
-        gap = width - visibleWidth(left) - visibleWidth(right)
-        if (gap >= 1) return `${left}${' '.repeat(gap)}${right}`
+    const rightFull = `${sessionStyled}${sep}${ctx}`
+    const leftFull = `${workspaceStyled}${sep}${permission}${sep}${branch}`
+
+    if (visibleWidth(leftFull) + visibleWidth(rightFull) + 1 <= width) {
+      return alignStatusRow(leftFull, rightFull, width)
+    }
+
+    const leftFixed = `${permission}${sep}${branch}`
+    const fmtWidth = visibleWidth(sep) + visibleWidth(leftFixed)
+    const rightWidth = visibleWidth(rightFull)
+    let left: string
+    const workspaceBudget = width - fmtWidth - rightWidth - 1
+    if (workspaceBudget >= 1) {
+      const fitted = truncateHead(workspacePlain, workspaceBudget)
+      left = `${this.theme.text(fitted)}${sep}${leftFixed}`
+    } else {
+      left = leftFixed
+    }
+    if (visibleWidth(left) + rightWidth + 1 <= width) {
+      return alignStatusRow(left, rightFull, width)
+    }
+
+    // Even with the workspace removed the row is too wide: shorten the
+    // session name next while keeping ctx intact.
+    const leftWidth = visibleWidth(left)
+    const availableRight = width - leftWidth - 1
+    const ctxWidth = visibleWidth(ctx)
+    const sepWidth = visibleWidth(sep)
+    if (availableRight >= sepWidth + ctxWidth + 1) {
+      const nameBudget = availableRight - sepWidth - ctxWidth
+      const fittedName =
+        rawName === undefined
+          ? visibleWidth(unknownText) <= nameBudget
+            ? this.theme.muted(unknownText)
+            : ''
+          : this.theme.text(truncateToWidth(rawName, Math.max(1, nameBudget), '…'))
+      if (fittedName !== '') {
+        return alignStatusRow(left, `${fittedName}${sep}${ctx}`, width)
       }
     }
-    return this.rightAligned(name, separator, ctx, fullRight, width, unknown)
+    // Extreme widths: keep ctx, dropping the left side before it if needed.
+    if (leftWidth + 1 + ctxWidth <= width) return alignStatusRow(left, ctx, width)
+    return alignStatusRow('', ctx, width)
   }
 
-  /** Right-only row used when no group fits; keeps the existing truncation order. */
-  private rightAligned(
-    name: string | undefined,
-    separator: string,
-    ctx: string,
-    fullRight: string,
-    width: number,
-    unknown: string,
-  ): string {
-    if (visibleWidth(fullRight) + 1 <= width) return alignStatusRow('', fullRight, width)
-    const nameBudget = width - visibleWidth(separator) - visibleWidth(ctx) - 1
-    if (nameBudget < MIN_SESSION_NAME_WIDTH) return alignStatusRow('', fullRight, width)
-    const fitted = truncateToWidth(name ?? '', nameBudget, '…')
-    return alignStatusRow('', `${fitted === '' ? unknown : this.theme.text(fitted)}${separator}${ctx}`, width)
+  /**
+   * Row 2: status groups on the left, model/effort/preset on the right. A
+   * narrow row first drops whole groups (jobs → subagents → sessions), then
+   * drops preset → effort before truncating the model field itself.
+   */
+  private groupsAndModelLine(width: number, unknownText: string): string {
+    const sep = this.theme.muted(SEPARATOR)
+    const fields = this.modelFields(unknownText)
+    const fullRight = fields.join(sep)
+    const segments = dockGroupSegments(this.data.groups, this.i18n, this.theme)
+    const kept = fitDockGroups(segments, visibleWidth(fullRight), width)
+    if (kept.length > 0) {
+      const left = joinDockGroups(kept, sep)
+      const gap = width - visibleWidth(left) - visibleWidth(fullRight)
+      if (gap >= 1) return `${left}${' '.repeat(gap)}${fullRight}`
+    }
+    const fitted = fitModelFields(fields, sep, width)
+    return alignStatusRow('', fitted, width)
+  }
+
+  private permissionText(unknownText: string): string {
+    const permission = this.data.permission
+    if (permission === undefined) return this.theme.muted(unknownText)
+    return permission === FULL_ACCESS
+      ? this.theme.warning(permission)
+      : this.theme.muted(permission)
+  }
+
+  private branchText(unknownText: string): string {
+    const branch = this.data.gitBranch
+    return branch === undefined ? this.theme.muted(unknownText) : this.theme.muted(branch)
+  }
+
+  private modelFields(unknownText: string): string[] {
+    const snapshot = this.data.snapshot
+    const model = snapshot?.model
+    const modelPart =
+      model === undefined || model === '' ? this.theme.muted(unknownText) : this.theme.accent(model)
+    const pending =
+      snapshot?.modelPending === true
+        ? ` ${this.theme.warning(this.i18n.t('status.modelPending'))}`
+        : ''
+    const effort =
+      this.data.effort === undefined || this.data.effort.trim() === ''
+        ? this.theme.muted(unknownText)
+        : this.theme.muted(this.data.effort)
+    const preset =
+      this.data.preset === undefined || this.data.preset.trim() === ''
+        ? this.theme.muted(unknownText)
+        : this.theme.muted(this.data.preset)
+    return [`${modelPart}${pending}`, effort, preset]
   }
 
   private contextText(): string {
@@ -171,11 +203,21 @@ export class StatusBar implements Component {
 /** Preset that grants unrestricted file access; surfaced as a warning. */
 const FULL_ACCESS = 'danger-full-access'
 
-/** Smallest workspace cell worth showing when a narrow row must shrink. */
-const MIN_WORKSPACE_WIDTH = 8
-
-/** Below this the session title is dropped instead of shown as an ellipsis. */
-const MIN_SESSION_NAME_WIDTH = 4
+/**
+ * Fit the model/effort/preset fields into `width`: remove preset first, then
+ * effort, then truncate the model group (including its pending warning).
+ */
+function fitModelFields(fields: readonly string[], separator: string, width: number): string {
+  const kept = [...fields]
+  while (kept.length > 1) {
+    const candidate = kept.join(separator)
+    if (visibleWidth(candidate) <= width) return candidate
+    kept.pop()
+  }
+  const only = kept[0] ?? ''
+  if (visibleWidth(only) <= width) return only
+  return truncateToWidth(only, Math.max(1, width), '…')
+}
 
 /**
  * Every field comes from outside the TUI (session header cwd, `.git/HEAD`, the
@@ -234,7 +276,7 @@ export function alignStatusRow(left: string, right: string, width: number): stri
   if (width <= 0) return ''
   const leftWidth = visibleWidth(left)
   const rightWidth = visibleWidth(right)
-  if (leftWidth + rightWidth + 1 <= width) {
+  if (leftWidth === 0 ? rightWidth <= width : leftWidth + rightWidth + 1 <= width) {
     return `${left}${' '.repeat(width - leftWidth - rightWidth)}${right}`
   }
 

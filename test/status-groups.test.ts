@@ -25,7 +25,7 @@ const groups: DockGroups = {
 }
 
 const barData = {
-  workspace: '~/workspace/dsh-jing-tui',
+  workspace: 'dsh-jing-tui',
   permission: 'workspace-write',
   gitBranch: 'main',
   effort: 'high',
@@ -72,7 +72,7 @@ test('narrow layouts drop jobs, then subagents, and never split a group', () => 
   assert.deepEqual(segments.map((segment) => segment.key), ['sessions', 'subagents', 'jobs'])
   assert.equal(
     plain(joinDockGroups(segments)),
-    segments.map((segment) => plain(segment.text)).join('  '),
+    segments.map((segment) => plain(segment.text)).join(' · '),
   )
 
   const full = groupWidth(segments)
@@ -90,51 +90,62 @@ test('narrow layouts drop jobs, then subagents, and never split a group', () => 
   )
   assert.deepEqual(
     fitDockGroups(segments, 0, 1).map((segment) => segment.key),
-    ['sessions'],
-    'the fitter leaves the final decision to the StatusBar',
+    [],
+    'the sessions group goes last when the row is too narrow',
   )
 })
 
-test('120 columns shows all three groups and the right session detail', () => {
+test('120 columns shows all three groups on row two and the session detail on row one', () => {
   const bar = new StatusBar(i18n, theme, barData)
   const lines = bar.render(120)
   assert.equal(lines.length, 2)
   assert.equal(visibleWidth(lines[1]!), 120)
+  const first = plain(lines[0]!)
+  assert.match(first, /^dsh-jing-tui · workspace-write · main/)
+  assert.match(first, /fix the login page · ctx 12% \(123k\/1M\)$/)
   const second = plain(lines[1]!)
-  assert.match(second, /^sessions\(●:1\|●:1\|●:1\)  subagents\(●:1\|●:1\)  jobs\(●:1\)/)
-  assert.match(second, /fix the login page · ctx 12% \(123k\/1M\)$/)
+  assert.match(second, /^sessions\(●:1\|●:1\|●:1\) · subagents\(●:1\|●:1\) · jobs\(●:1\)/)
+  assert.match(second, /deepseek-flash · high · standard$/)
 })
 
-test('80 columns drops jobs then subagents and keeps whole groups', () => {
+test('80 columns drops jobs and keeps whole groups joined by a muted separator', () => {
   const bar = new StatusBar(i18n, theme, barData)
-  const at80 = plain(bar.render(80)[1]!)
-  assert.equal(visibleWidth(at80), 80)
-  assert.match(at80, /^sessions\(●:1\|●:1\|●:1\)  subagents\(●:1\|●:1\)/)
+  const at80Row = bar.render(80)[1]!
+  const at80 = plain(at80Row)
+  assert.equal(visibleWidth(at80Row), 80)
+  assert.match(at80, /^sessions\(●:1\|●:1\|●:1\) · subagents\(●:1\|●:1\)/)
   assert.doesNotMatch(at80, /jobs\(/)
-  assert.match(at80, /ctx 12% \(123k\/1M\)/)
+  assert.match(at80, /deepseek-flash · high · standard$/)
+  assert.ok(at80Row.includes(theme.muted(' · ')), 'the group separator uses the muted theme')
 
-  const at79 = plain(bar.render(79)[1]!)
-  assert.equal(visibleWidth(at79), 79)
-  assert.match(at79, /^sessions\(●:1\|●:1\|●:1\)/)
-  assert.doesNotMatch(at79, /subagents\(|jobs\(/)
-  assert.match(at79, /ctx 12% \(123k\/1M\)/)
+  const at70 = plain(bar.render(70)[1]!)
+  assert.equal(visibleWidth(at70), 70)
+  assert.match(at70, /^sessions\(●:1\|●:1\|●:1\)/)
+  assert.doesNotMatch(at70, /subagents\(|jobs\(/)
+
+  const at50 = plain(bar.render(50)[1]!)
+  assert.equal(visibleWidth(at50), 50)
+  assert.doesNotMatch(at50, /sessions\(|subagents\(|jobs\(/)
+  assert.match(at50, /deepseek-flash · high · standard$/)
 })
 
-test('a narrower row truncates the session name but never the context detail', () => {
+test('row one truncates the session name but never the context detail at narrow widths', () => {
   const bar = new StatusBar(i18n, theme, {
     ...barData,
+    permission: undefined,
+    gitBranch: undefined,
     sessionName: 'a very long session title that describes the whole task in detail',
   })
-  for (const width of [60, 70]) {
-    const second = plain(bar.render(width)[1]!)
-    assert.equal(visibleWidth(second), width)
-    assert.match(second, /^sessions\(/)
-    assert.match(second, /…/)
-    assert.match(second, /ctx 12% \(123k\/1M\)$/)
+  for (const width of [40, 50]) {
+    const firstRow = bar.render(width)[0]!
+    const first = plain(firstRow)
+    assert.equal(visibleWidth(firstRow), width)
+    assert.match(first, /…/)
+    assert.match(first, /ctx 12% \(123k\/1M\)$/)
   }
 })
 
-test('an extremely narrow row hides every group and falls back to the right side', () => {
+test('an extremely narrow row hides every group and trims the model field', () => {
   const bar = new StatusBar(i18n, theme, barData)
   const second = plain(bar.render(24)[1]!)
   assert.equal(visibleWidth(second), 24)

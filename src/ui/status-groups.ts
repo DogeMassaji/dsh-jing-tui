@@ -23,8 +23,13 @@ export interface DockGroupSegment {
 /** Render order of the three groups. */
 const GROUP_ORDER: readonly DockGroupKey[] = ['sessions', 'subagents', 'jobs']
 
-/** Two spaces keep adjacent `)` and `(` from reading as one field. */
-const GROUP_GAP = '  '
+/** Drop order when the row is too narrow: least important group first. */
+const DROP_ORDER: readonly DockGroupKey[] = ['jobs', 'subagents', 'sessions']
+
+/** Plain separator between adjacent groups; `StatusBar` styles it muted. */
+export const DOCK_GROUP_SEPARATOR = ' · '
+
+const SEPARATOR_WIDTH = visibleWidth(DOCK_GROUP_SEPARATOR)
 
 const DOT = '●'
 
@@ -67,9 +72,8 @@ export function dockGroupSegments(
 
 /**
  * Drop whole groups until `left + one column + right` fits, in the fixed order
- * jobs → subagents. The sessions group is never dropped here: when it alone is
- * still too wide the StatusBar truncates the session name first, and only then
- * falls back to hiding every group.
+ * jobs → subagents → sessions. The caller falls back to truncating the right
+ * side when even an empty group row is too wide.
  */
 export function fitDockGroups(
   segments: readonly DockGroupSegment[],
@@ -77,31 +81,26 @@ export function fitDockGroups(
   width: number,
 ): readonly DockGroupSegment[] {
   const kept = [...segments]
-  while (kept.length > 0 && groupWidth(kept) + 1 + rightWidth > width) {
-    const jobs = kept.findIndex((segment) => segment.key === 'jobs')
-    if (jobs >= 0) {
-      kept.splice(jobs, 1)
-      continue
-    }
-    const subagents = kept.findIndex((segment) => segment.key === 'subagents')
-    if (subagents >= 0) {
-      kept.splice(subagents, 1)
-      continue
-    }
-    break
+  for (const key of DROP_ORDER) {
+    if (kept.length === 0 || groupWidth(kept) + 1 + rightWidth <= width) break
+    const index = kept.findIndex((segment) => segment.key === key)
+    if (index >= 0) kept.splice(index, 1)
   }
   return kept
 }
 
-/** Join segments with the fixed inter-group gap. */
-export function joinDockGroups(segments: readonly DockGroupSegment[]): string {
-  return segments.map((segment) => segment.text).join(GROUP_GAP)
+/** Join segments with the fixed inter-group separator. */
+export function joinDockGroups(
+  segments: readonly DockGroupSegment[],
+  separator: string = DOCK_GROUP_SEPARATOR,
+): string {
+  return segments.map((segment) => segment.text).join(separator)
 }
 
-/** Visible width of a segment run, gaps included. */
+/** Visible width of a segment run, separators included. */
 export function groupWidth(segments: readonly DockGroupSegment[]): number {
   if (segments.length === 0) return 0
-  let width = (segments.length - 1) * visibleWidth(GROUP_GAP)
+  let width = (segments.length - 1) * SEPARATOR_WIDTH
   for (const segment of segments) width += visibleWidth(segment.text)
   return width
 }
