@@ -130,10 +130,20 @@ test('cached wheel frames keep the hint pinned and hide it at the end', async ()
 
 test('the transcript scrollbar appears only while content overflows', () => {
   const shortTheme = createTheme('256color', false)
-  const short = makeTui(lines(5), shortTheme)
+  const shortWidths: number[] = []
+  const shortContent: Component = {
+    render: (width) => {
+      shortWidths.push(width)
+      return Array.from({ length: 5 }, (_, index) => `row ${index + 1}`)
+    },
+    invalidate: () => {},
+  }
+  const short = makeTui(shortContent, shortTheme)
   short.tui.renderNow(true)
   assert.equal(short.layout.isTranscriptScrollbarVisible, false)
   assert.equal(screenText(short.tui).some((line) => /[│┃]$/u.test(line)), false)
+  short.tui.renderNow(true)
+  assert.equal(shortWidths.at(-1), 80, 'fitted content gets the full width after layout settles')
   short.tui.stop()
 
   const long = makeTui(lines(120), shortTheme)
@@ -171,9 +181,8 @@ test('the scrollbar reserves one content column and coexists with jump hint, fol
   }
   const { tui, layout } = makeTui(long, createTheme('256color', false))
   tui.renderNow(true)
-  tui.renderNow(true)
   assert.equal(layout.isTranscriptScrollbarVisible, true)
-  assert.equal(widths.at(-1), 79, 'auto scrollbar reserves the rightmost column')
+  assert.equal(widths.at(-1), 79, 'auto scrollbar reserves the rightmost column on the first frame')
   for (const line of tui.getScreenLines()) assert.ok(visibleWidth(line) <= 80)
 
   layout.scrollTranscriptToLine(30)

@@ -50,12 +50,16 @@ export class JumpToLatestHintRow implements Component {
 export class TranscriptScrollView extends ScrollView {
   private lastFollowingEnd: boolean
   private readonly onFollowChange: (() => void) | undefined
-  private overflowing = false
+  private overflowing: boolean
 
   constructor(child: Component, options: ScrollViewOptions = {}, onFollowChange?: () => void) {
     super(child, options)
     this.lastFollowingEnd = this.isFollowingEnd
     this.onFollowChange = onFollowChange
+    // Content height is unknown until the first layout pass. Assume overflow
+    // for auto so the first frame already reserves the scrollbar column;
+    // updateLayout corrects it (and requests a repaint) when the content fits.
+    this.overflowing = this.scrollbar === 'auto'
   }
 
   /**
