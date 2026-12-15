@@ -10,6 +10,7 @@ import { TranscriptView } from '../src/ui/transcript-view.js'
 import { createTheme } from '../src/ui/theme.js'
 import {
   assistantMessage,
+  event,
   resetFixtureSeq,
   toolCall,
   toolResult,
@@ -89,7 +90,7 @@ test('afterTurn keeps running steps and collapses them at turn end', () => {
     'the turn summary sits under the prompt, before the assistant answer',
   )
   assert.match(after, /\n\n ▸ Show steps/u, 'one blank row separates the prompt from the summary')
-  assert.match(after, /▸ Show steps[^\n]*\n\n done/u, 'one blank row separates the summary from the answer')
+  assert.match(after, /▸ Show steps[^\n]*\n\n  assistant \n done/u, 'one blank row separates the summary from the assistant badge')
 })
 
 test('puts a turn summary under the first user prompt of that turn', () => {
@@ -163,4 +164,56 @@ test('toggleLatestSteps opens and closes the newest settled turn', () => {
   assert.match(opened, /npm test/)
   assert.equal(view.toggleLatestSteps(), true)
   assert.match(plain(view.render(80)), /Show steps \(2\)/)
+})
+
+
+function multiStepAssistantTurn() {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, userMessage('do it'))
+  state = applySessionEvent(state, turnStart(1_000))
+  state = applySessionEvent(state, assistantMessage('step one'))
+  state = applySessionEvent(state, toolCall('call-a', 'bash', '{"command":"one"}'))
+  state = applySessionEvent(state, toolResult('call-a', 'one'))
+  state = applySessionEvent(state, assistantMessage('step two'))
+  state = applySessionEvent(state, toolCall('call-b', 'bash', '{"command":"two"}'))
+  state = applySessionEvent(state, toolResult('call-b', 'two'))
+  state = applySessionEvent(state, assistantMessage('step three'))
+  state = applySessionEvent(state, turnEnd('completed', 3_000))
+  return state
+}
+
+test('assistant outputs share a label only for adjacent blocks in a collapsed turn', () => {
+  const state = multiStepAssistantTurn()
+  const keys = state.entries.filter((entry) => entry.kind === 'assistant').map((entry) => entry.key)
+  const closed = buildStepPlan(state, 'afterTurn', new Set())
+  assert.equal(closed.assistantContinuations.has(keys[0]!), false)
+  assert.equal(closed.assistantContinuations.has(keys[1]!), true)
+  assert.equal(closed.assistantContinuations.has(keys[2]!), true)
+
+  const opened = buildStepPlan(state, 'afterTurn', new Set([1]))
+  assert.equal(opened.assistantContinuations.size, 0, 'expanded steps give each output its own label')
+  const always = buildStepPlan(state, 'expand', new Set())
+  assert.equal(always.assistantContinuations.size, 0)
+})
+
+test('a visible non-assistant row breaks the shared assistant label group', () => {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, userMessage('do it'))
+  state = applySessionEvent(state, turnStart(1_000))
+  state = applySessionEvent(state, assistantMessage('first'))
+  state = applySessionEvent(state, toolCall('call-a', 'bash', '{"command":"one"}'))
+  state = applySessionEvent(state, toolResult('call-a', 'one'))
+  state = applySessionEvent(state, assistantMessage('second'))
+  state = applySessionEvent(state, event('assistant/attempt', { turn: 1, step: 2, stream: [] }))
+  state = applySessionEvent(state, toolCall('call-b', 'bash', '{"command":"two"}'))
+  state = applySessionEvent(state, toolResult('call-b', 'two'))
+  state = applySessionEvent(state, assistantMessage('third'))
+  state = applySessionEvent(state, turnEnd('completed', 3_000))
+  const keys = state.entries.filter((entry) => entry.kind === 'assistant').map((entry) => entry.key)
+  const plan = buildStepPlan(state, 'afterTurn', new Set())
+  assert.deepEqual(plan.assistantContinuations.has(keys[0]!), false)
+  assert.deepEqual(plan.assistantContinuations.has(keys[1]!), true)
+  assert.deepEqual(plan.assistantContinuations.has(keys[2]!), false, 'the notice breaks the group')
 })

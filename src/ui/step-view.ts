@@ -13,6 +13,8 @@ export interface StepPlan {
   hiddenTools: ReadonlySet<string>
   hiddenThinking: ReadonlySet<string>
   summaries: ReadonlyMap<number, StepSummary>
+  /** Assistant entries that share the preceding visible assistant block's label. */
+  assistantContinuations: ReadonlySet<string>
   /** Changes whenever the set of visible steps changes. */
   signature: string
 }
@@ -78,6 +80,7 @@ export function buildStepPlan(
       hiddenTools: new Set(),
       hiddenThinking: new Set(),
       summaries: new Map(),
+      assistantContinuations: new Set(),
       signature: `${stepsView}|empty`,
     }
   }
@@ -91,6 +94,7 @@ export function buildStepPlan(
   const hiddenTools = new Set<string>()
   const hiddenThinking = new Set<string>()
   const summaries = new Map<number, StepSummary>()
+  const collapsedTurns = new Set<number>()
   const signature: string[] = [stepsView, ...[...revealedTurns].sort((a, b) => a - b).join(',')]
 
   for (const turn of turns) {
@@ -111,6 +115,7 @@ export function buildStepPlan(
       } else {
         for (const tool of steps.tools) hiddenTools.add(tool.key)
         for (const thought of steps.thinking) hiddenThinking.add(thought.key)
+        collapsedTurns.add(turn)
         signature.push(`${turn}:closed:${count}`)
       }
       continue
@@ -122,10 +127,54 @@ export function buildStepPlan(
     }
 
     const live = latestStep(steps)
-    for (const tool of steps.tools) if (tool.key !== live) hiddenTools.add(tool.key)
-    for (const thought of steps.thinking) if (thought.key !== live) hiddenThinking.add(thought.key)
+    let hiddenAny = false
+    for (const tool of steps.tools) {
+      if (tool.key === live) continue
+      hiddenTools.add(tool.key)
+      hiddenAny = true
+    }
+    for (const thought of steps.thinking) {
+      if (thought.key === live) continue
+      hiddenThinking.add(thought.key)
+      hiddenAny = true
+    }
+    if (hiddenAny) collapsedTurns.add(turn)
     signature.push(`${turn}:live:${live ?? ''}:${count}`)
   }
 
-  return { hiddenTools, hiddenThinking, summaries, signature: signature.join('|') }
+  const assistantContinuations = new Set<string>()
+  let previousAssistantTurn: number | undefined
+  for (const entry of state.entries) {
+    const turn = state.turnIndexByKey.get(entry.key)
+    if (entry.kind === 'assistant') {
+      const showThinking = !hiddenThinking.has(entry.key)
+      const visible =
+        entry.text.trim() !== '' ||
+        (showThinking && entry.thinking.trim() !== '') ||
+        entry.interrupted
+      if (!visible) continue
+      if (
+        turn !== undefined &&
+        previousAssistantTurn === turn &&
+        collapsedTurns.has(turn)
+      ) {
+        assistantContinuations.add(entry.key)
+      }
+      previousAssistantTurn = turn
+      continue
+    }
+    if (entry.kind === 'tool' && hiddenTools.has(entry.key)) continue
+    previousAssistantTurn = undefined
+  }
+  if (assistantContinuations.size > 0) {
+    signature.push(`assistant:${[...assistantContinuations].sort().join(',')}`)
+  }
+
+  return {
+    hiddenTools,
+    hiddenThinking,
+    summaries,
+    assistantContinuations,
+    signature: signature.join('|'),
+  }
 }

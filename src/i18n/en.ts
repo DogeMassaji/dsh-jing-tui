@@ -24,6 +24,7 @@ export const en = {
 
   'transcript.thinkingCollapsed': 'Thinking...',
   'transcript.userLabel': 'YOU',
+  'transcript.assistantLabel': 'assistant',
   'transcript.pending.interject': 'Interjection',
   'transcript.pending.queue': 'Queued',
   'transcript.pending.status': 'pending',

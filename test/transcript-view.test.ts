@@ -55,12 +55,16 @@ test('renders user, assistant, thinking and markdown in order', () => {
   assert.match(text, /const x = 1/)
 })
 
-test('renders a YOU header for user messages without an assistant role label', () => {
+test('renders a YOU header for user messages and a yellow assistant badge for model output', () => {
   const view = new TranscriptView(i18n, theme, () => NOW)
   view.setState(stateWithMessages(), undefined)
-  const text = plain(view.render(80)).join('\n')
+  const lines = view.render(80)
+  const text = plain(lines).join('\n')
   assert.match(text, /YOU/)
-  assert.doesNotMatch(text, /Assistant/)
+  const badge = lines.find((line) => plainText(line).trim() === 'assistant')
+  assert.ok(badge !== undefined, 'model output carries an assistant badge')
+  assert.match(badge, /\u001b\[48;/, 'the assistant badge has a yellow background')
+  assert.match(badge, /\u001b\[1m/, 'the assistant badge text is bold')
 })
 
 test('renders a YOU header and a one-column-indented user body without a bar', () => {
@@ -181,12 +185,95 @@ test('separates a pending YOU header from the block above with one blank row', (
   assert.equal(lines[header + 1], ' hold on')
 })
 
-test('the assistant text has no background band', () => {
+test('the assistant body has no background band; only its badge does', () => {
   let state = emptyTranscriptState()
   state = applySessionEvent(state, assistantMessage('plain answer'))
   const view = new TranscriptView(i18n, theme)
   view.setState(state, undefined)
-  for (const line of view.render(40)) assert.doesNotMatch(line, /\u001b\[48;/)
+  const lines = view.render(40)
+  const badge = lines.find((line) => plainText(line).trim() === 'assistant')
+  assert.ok(badge !== undefined)
+  for (const line of lines) {
+    if (line === badge) continue
+    assert.doesNotMatch(line, /\u001b\[48;/, 'only the assistant label row carries a background')
+  }
+})
+
+function multiStepTurn() {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, userMessage('do the work'))
+  state = applySessionEvent(state, turnStart(1_000))
+  state = applySessionEvent(state, assistantMessage('step one'))
+  state = applySessionEvent(state, toolCall('call-1', 'bash', '{"command":"npm test"}'))
+  state = applySessionEvent(state, toolResult('call-1', 'ok'))
+  state = applySessionEvent(state, assistantMessage('step two'))
+  state = applySessionEvent(state, toolCall('call-2', 'bash', '{"command":"npm run build"}'))
+  state = applySessionEvent(state, toolResult('call-2', 'ok'))
+  state = applySessionEvent(state, assistantMessage('step three'))
+  state = applySessionEvent(state, turnEnd('completed', 3_000))
+  return state
+}
+
+const assistantBadgeCount = (lines: readonly string[]): number =>
+  lines.filter((line) => plainText(line).trim() === 'assistant').length
+
+test('collapsed steps show one assistant badge for adjacent outputs without moving the outputs', () => {
+  const state = multiStepTurn()
+  const view = new TranscriptView(i18n, theme)
+  view.setState(state, undefined)
+  const lines = view.render(100)
+  const text = plain(lines).join('\n')
+  assert.equal(assistantBadgeCount(lines), 1)
+  assert.ok(text.indexOf('step one') < text.indexOf('step two'))
+  assert.ok(text.indexOf('step two') < text.indexOf('step three'))
+  assert.doesNotMatch(text, /npm test/)
+  const one = plain(lines).findIndex((line) => line.trim() === 'step one')
+  const two = plain(lines).findIndex((line) => line.trim() === 'step two')
+  assert.equal(two, one + 2, 'the blocks stay separate with one blank row, only the extra badge is omitted')
+
+  assert.equal(view.toggleLatestSteps(), true)
+  const opened = view.render(100)
+  assert.equal(assistantBadgeCount(opened), 3, 'expanding rebuilds the badges')
+  assert.match(plain(opened).join('\n'), /npm test/)
+  assert.equal(view.toggleLatestSteps(), true)
+  assert.equal(assistantBadgeCount(view.render(100)), 1, 'collapsing restores the single badge')
+})
+
+test('expanded steps give every assistant output its own badge', () => {
+  const state = multiStepTurn()
+  const view = new TranscriptView(i18n, theme)
+  view.setStepsView('expand')
+  view.setState(state, undefined)
+  const lines = view.render(100)
+  assert.equal(assistantBadgeCount(lines), 3)
+  const text = plain(lines).join('\n')
+  assert.match(text, /assistant[^\n]*\n step one/)
+  assert.match(text, /assistant[^\n]*\n step two/)
+  assert.match(text, /assistant[^\n]*\n step three/)
+})
+
+test('a visible notice splits the collapsed assistant badge group', () => {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, userMessage('go'))
+  state = applySessionEvent(state, turnStart(1_000))
+  state = applySessionEvent(state, assistantMessage('first'))
+  state = applySessionEvent(state, toolCall('call-1', 'bash', '{"command":"one"}'))
+  state = applySessionEvent(state, toolResult('call-1', 'ok'))
+  state = applySessionEvent(state, assistantMessage('second'))
+  state = applySessionEvent(state, event('assistant/attempt', { turn: 1, step: 2, stream: [] }))
+  state = applySessionEvent(state, toolCall('call-2', 'bash', '{"command":"two"}'))
+  state = applySessionEvent(state, toolResult('call-2', 'ok'))
+  state = applySessionEvent(state, assistantMessage('third'))
+  state = applySessionEvent(state, turnEnd('completed', 3_000))
+  const view = new TranscriptView(i18n, theme)
+  view.setState(state, undefined)
+  const lines = view.render(100)
+  assert.equal(assistantBadgeCount(lines), 2)
+  const text = plain(lines).join('\n')
+  assert.ok(text.indexOf('first') < text.indexOf('Assistant attempt ended'))
+  assert.ok(text.indexOf('Assistant attempt ended') < text.indexOf('third'))
 })
 
 test('folds thinking into one italic weak line without a shortcut hint', () => {
@@ -335,9 +422,11 @@ test('renders the streaming draft at the tail', () => {
   })
   const view = new TranscriptView(i18n, theme)
   view.setState(stateWithMessages(), draft)
-  const lines = plain(view.render(80))
+  const raw = view.render(80)
+  const lines = plain(raw)
   assert.match(lines.join('\n'), /streaming now/)
   assert.equal(lines.at(-1)?.trim(), 'streaming now')
+  assert.equal(assistantBadgeCount(raw), 2, 'the streaming draft gets its own assistant badge')
 })
 
 test('stays width-bounded at 80 and 120 columns with wide characters', () => {

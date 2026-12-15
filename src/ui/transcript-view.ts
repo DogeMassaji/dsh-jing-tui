@@ -1,4 +1,4 @@
-import type { Component } from '@earendil-works/pi-tui'
+import { truncateToWidth, type Component } from '@earendil-works/pi-tui'
 import type { StepsViewSetting } from '../dsh/defaults.js'
 import type { I18n } from '../i18n/index.js'
 import type { StreamDraft } from '../dsh/stream-draft.js'
@@ -59,7 +59,13 @@ const EMPTY_PLAN: StepPlan = {
   hiddenTools: new Set(),
   hiddenThinking: new Set(),
   summaries: new Map(),
+  assistantContinuations: new Set(),
   signature: 'empty',
+}
+
+function renderAssistantLabel(i18n: I18n, theme: Theme, width: number): string {
+  const line = ` ${theme.assistantLabel(` ${i18n.t('transcript.assistantLabel')} `)}`
+  return truncateToWidth(line, Math.max(1, width), '…')
 }
 
 /** Numeric local calendar day, used to expire same-day-only clocks at midnight. */
@@ -579,10 +585,14 @@ export class TranscriptView implements Component {
         cache: this.markdownCache,
         showThinking,
       })
-      const dividerWidth = divider.length
-      thinkingOffset = detailed.thinkingOffset === undefined ? undefined : detailed.thinkingOffset + dividerWidth
-      textOffset = detailed.textOffset === undefined ? undefined : detailed.textOffset + dividerWidth
-      lines = [...divider, ...detailed.lines]
+      const labelLines =
+        detailed.lines.length > 0 && !plan.assistantContinuations.has(entry.key)
+          ? [renderAssistantLabel(this.i18n, this.theme, width)]
+          : []
+      const prefixHeight = divider.length + labelLines.length
+      thinkingOffset = detailed.thinkingOffset === undefined ? undefined : detailed.thinkingOffset + prefixHeight
+      textOffset = detailed.textOffset === undefined ? undefined : detailed.textOffset + prefixHeight
+      lines = [...divider, ...labelLines, ...detailed.lines]
     } else if (entry.kind === 'tool') {
       const toolLines = renderToolCard(
         entry.tool,
@@ -653,7 +663,8 @@ export class TranscriptView implements Component {
       thinkingFrame: frame,
     })
     this.draftCacheKey = `${draft.text}\u0000${draft.thinking}`
-    const safe = sanitizeLines(detailed.lines)
+    const labelLines = detailed.lines.length > 0 ? [renderAssistantLabel(this.i18n, this.theme, width)] : []
+    const safe = sanitizeLines([...labelLines, ...detailed.lines])
     this.draftBlock = {
       width,
       thinking: this.thinkingExpanded,

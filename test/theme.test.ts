@@ -29,6 +29,7 @@ test('background and emphasis painters are no-ops when colours are disabled', ()
     const theme = createTheme(mode, false)
     for (const name of bands) assert.equal(theme[name]('band'), 'band')
     assert.equal(theme.userLabel('YOU'), 'YOU')
+    assert.equal(theme.assistantLabel('assistant'), 'assistant')
     assert.equal(theme.italic('Thinking...'), 'Thinking...')
     assert.equal(theme.inverse('Jump to latest'), 'Jump to latest')
   }
@@ -43,6 +44,16 @@ test('the YOU badge paints white bold text on the same blue as the body bar', ()
   assert.ok(painted.includes(whiteBold), 'the badge uses white bold text')
   assert.match(painted, /\u001b\[49m$/u, 'the badge closes the background')
   assert.equal(stripTerminalSequences(painted), 'YOU')
+})
+
+test('the assistant badge paints dark bold text on warning yellow', () => {
+  const painted = createTheme('truecolor').assistantLabel('assistant')
+  const darkBold = styleText('assistant', { fg: parseColor('#1a1b26'), bold: true }, 'truecolor')
+  assert.match(painted, /^\u001b\[48;/u, 'the badge opens a background')
+  assert.ok(painted.includes('\u001b[48;2;224;175;104m'), 'the badge uses the warning yellow')
+  assert.ok(painted.includes(darkBold), 'the badge uses dark bold text')
+  assert.match(painted, /\u001b\[49m$/u, 'the badge closes the background')
+  assert.equal(stripTerminalSequences(painted), 'assistant')
 })
 
 test('the italic painter adds and restores the italic attribute', () => {
