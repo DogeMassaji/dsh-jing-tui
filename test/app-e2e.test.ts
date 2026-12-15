@@ -346,6 +346,8 @@ test('turn end appends the footer line', async () => {
   const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
   const registry = new Registry()
   const runtime = new DshRuntime({ agents: registry, sessionQuery: fakeQuery(), cwd: '/tmp/project' })
+  const completedAt = new Date(2026, 11, 15, 17, 42, 5).getTime()
+  const now = new Date(2026, 11, 15, 18, 0, 0).getTime()
   const app = new App({
     tui,
     terminal,
@@ -353,20 +355,21 @@ test('turn end appends the footer line', async () => {
     i18n: new I18n(en),
     theme: createTheme('256color'),
     onExit: () => {},
+    clock: () => now,
   })
 
   await app.start()
   const agent = await startLive(terminal, registry)
   agent.emitSession(userMessage('ship it'))
-  agent.emitSession(turnStart(1_000))
+  agent.emitSession(turnStart(completedAt - 35_000))
   agent.emitSession(assistantMessage('done'))
   tui.renderNow(true)
   assert.doesNotMatch(stripTerminalSequences(tui.getScreenLines().join('\n')), /Completed in/)
 
-  agent.emitSession(turnEnd('completed', 36_000))
+  agent.emitSession(turnEnd('completed', completedAt))
   tui.renderNow(true)
   const screen = stripTerminalSequences(tui.getScreenLines().join('\n'))
-  assert.match(screen, /Completed in 35s/)
+  assert.match(screen, /Completed in 35s · 17:42:05/)
   await app.quit(0)
 })
 

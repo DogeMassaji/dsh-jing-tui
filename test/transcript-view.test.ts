@@ -11,6 +11,7 @@ import {
   renderAssistantBlockDetailed,
   renderStepSummary,
   renderTurnDivider,
+  renderTurnEntry,
   renderUserEntry,
   type CachedMarkdown,
 } from '../src/ui/message-view.js'
@@ -583,16 +584,18 @@ test('an empty banner view keeps its banner when the first entry arrives', () =>
   assert.ok(lines.findIndex((line) => line.includes('first answer')) > 1)
 })
 
-test('renders the turn footer with duration and outcome, width-bounded', () => {
+test('renders the turn footer with duration, end time and outcome, width-bounded', () => {
   resetFixtureSeq()
+  const completedAt = new Date(2026, 11, 15, 17, 42, 5).getTime()
+  const now = new Date(2026, 11, 15, 18, 0, 0).getTime()
   let completed = emptyTranscriptState()
   completed = applySessionEvent(completed, userMessage('ship it'))
-  completed = applySessionEvent(completed, turnStart(1_000))
-  completed = applySessionEvent(completed, turnEnd('completed', 36_000))
-  const view = new TranscriptView(i18n, theme)
+  completed = applySessionEvent(completed, turnStart(completedAt - 35_000))
+  completed = applySessionEvent(completed, turnEnd('completed', completedAt))
+  const view = new TranscriptView(i18n, theme, () => now)
   view.setState(completed, undefined)
   const text = plain(view.render(80)).join('\n')
-  assert.match(text, /Completed in 35s/)
+  assert.match(text, /Completed in 35s · 17:42:05/)
   for (const width of [20, 80, 120]) {
     for (const line of view.render(width)) assert.ok(visibleWidth(line) <= width)
   }
@@ -601,7 +604,9 @@ test('renders the turn footer with duration and outcome, width-bounded', () => {
   stopped = applySessionEvent(stopped, turnStart(1_000))
   stopped = applySessionEvent(stopped, turnEnd('aborted', 2_000))
   view.setState(stopped, undefined)
-  assert.match(plain(view.render(80)).join('\n'), /Stopped/)
+  const stoppedText = plain(view.render(80)).join('\n')
+  assert.match(stoppedText, /Stopped/)
+  assert.doesNotMatch(stoppedText, /Stopped ·/)
 
   let failed = emptyTranscriptState()
   failed = applySessionEvent(failed, turnStart(1_000))
@@ -610,29 +615,32 @@ test('renders the turn footer with duration and outcome, width-bounded', () => {
   const failedText = plain(view.render(80)).join('\n')
   assert.match(failedText, /Failed/)
   assert.match(failedText, /Turn failed: boom/)
+  assert.doesNotMatch(failedText, /Failed ·/)
 })
 
-test('turn footer degrades without a start and under no colour', () => {
+test('turn footer without a start keeps the end time and degrades under no colour', () => {
   resetFixtureSeq()
+  const completedAt = new Date(2026, 11, 15, 17, 42, 5).getTime()
+  const now = new Date(2026, 11, 15, 18, 0, 0).getTime()
   let state = emptyTranscriptState()
-  state = applySessionEvent(state, turnEnd('completed', 5_000))
-  const view = new TranscriptView(i18n, theme)
+  state = applySessionEvent(state, turnEnd('completed', completedAt))
+  const view = new TranscriptView(i18n, theme, () => now)
   view.setState(state, undefined)
   const rows = view.render(80)
   assert.equal(rows.length, 2)
   assert.match(stripTerminalSequences(rows[0] ?? ''), /turn 1/u)
-  assert.equal(stripTerminalSequences(rows[1] ?? '').trim(), 'Completed')
+  assert.equal(plain(rows)[1]?.trim(), 'Completed · 17:42:05')
   const muted = /^\u001b\[[0-9;]+m/u.exec(theme.muted('x'))?.[0]
   assert.ok(muted !== undefined)
   assert.ok((rows[1] ?? '').includes(muted), 'footer is muted')
 
   const plainTheme = createTheme('256color', false)
-  const plainView = new TranscriptView(i18n, plainTheme)
+  const plainView = new TranscriptView(i18n, plainTheme, () => now)
   plainView.setState(state, undefined)
   const plainRows = plainView.render(80)
   assert.equal(plainRows.length, 2)
   assert.match(stripTerminalSequences(plainRows[0] ?? ''), /turn 1/u)
-  assert.equal(stripTerminalSequences(plainRows[1] ?? '').trim(), 'Completed')
+  assert.equal(plain(plainRows)[1]?.trim(), 'Completed · 17:42:05')
   assert.doesNotMatch(plainRows.join('\n'), /\u001b\[/)
 
   let stopped = emptyTranscriptState()
@@ -640,6 +648,54 @@ test('turn footer degrades without a start and under no colour', () => {
   stopped = applySessionEvent(stopped, turnEnd('interrupted', 2_000))
   view.setState(stopped, undefined)
   assert.match(plain(view.render(80)).join('\n'), /Stopped/)
+})
+
+test('Completed footer renders cross-day timestamps and omits missing or invalid end times', () => {
+  const base = {
+    kind: 'turn' as const,
+    key: 'turn:1',
+    seq: 1,
+    outcome: 'completed' as const,
+    durationMs: 5_000,
+  }
+  const now = new Date(2026, 11, 15, 18, 0, 0).getTime()
+  assert.equal(plain(renderTurnEntry(base, 80, i18n, theme, now))[0]?.trim(), 'Completed in 5.0s')
+  assert.equal(
+    plain(renderTurnEntry({ ...base, endedAt: Number.NaN }, 80, i18n, theme, now))[0]?.trim(),
+    'Completed in 5.0s',
+  )
+  assert.equal(
+    plain(renderTurnEntry({ ...base, endedAt: new Date(2026, 11, 15, 17, 42, 5).getTime() }, 80, i18n, theme, now))[0]?.trim(),
+    'Completed in 5.0s · 17:42:05',
+  )
+  assert.equal(
+    plain(renderTurnEntry({ ...base, endedAt: new Date(2026, 11, 14, 17, 42, 5).getTime() }, 80, i18n, theme, now))[0]?.trim(),
+    'Completed in 5.0s · 2026/12/14 17:42:05',
+  )
+  assert.equal(
+    plain(renderTurnEntry({ ...base, durationMs: undefined, endedAt: new Date(2026, 11, 15, 17, 42, 5).getTime() }, 80, i18n, theme, now))[0]?.trim(),
+    'Completed · 17:42:05',
+  )
+  const stopped = { ...base, endedAt: new Date(2026, 11, 15, 17, 42, 5).getTime(), outcome: 'stopped' as const }
+  assert.equal(plain(renderTurnEntry(stopped, 80, i18n, theme, now))[0]?.trim(), 'Stopped')
+})
+
+test('Completed cross-day timestamps repaint when the local day rolls over', () => {
+  resetFixtureSeq()
+  const endedAt = new Date(2026, 11, 15, 23, 59, 50).getTime()
+  const sameDayNow = new Date(2026, 11, 15, 23, 59, 55).getTime()
+  const nextDayNow = new Date(2026, 11, 16, 0, 0, 5).getTime()
+  let now = sameDayNow
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, turnStart(endedAt - 5_000))
+  state = applySessionEvent(state, turnEnd('completed', endedAt))
+  const view = new TranscriptView(i18n, theme, () => now)
+  view.setState(state, undefined)
+  assert.match(plain(view.render(80)).join('\n'), /Completed in 5.0s · 23:59:50/)
+  now = nextDayNow
+  const next = plain(view.render(80)).join('\n')
+  assert.match(next, /Completed in 5.0s · 2026\/12\/15 23:59:50/)
+  assert.ok(view.renderStats.renderedBlocks > 0, 'day rollover rebuilds cached turn blocks')
 })
 
 test('renders a centered turn divider with the turn number', () => {

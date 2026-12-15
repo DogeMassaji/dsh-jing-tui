@@ -597,7 +597,7 @@ export class TranscriptView implements Component {
       )
       lines = [...divider, ...toolLines]
     } else if (entry.kind === 'turn') {
-      lines = [...divider, ...renderTurnEntry(entry, width, this.i18n, this.theme)]
+      lines = [...divider, ...renderTurnEntry(entry, width, this.i18n, this.theme, now)]
     } else {
       lines = [...divider, ...renderNoticeEntry(entry, width, this.i18n, this.theme)]
     }
