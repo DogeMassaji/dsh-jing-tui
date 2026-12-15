@@ -104,7 +104,7 @@ fullscreen 期间宿主写入 stderr 的日志会改道到 `$DSH_HOME/logs/dsh-j
 | `Ctrl+T` | 展开 / 折叠 thinking（同时写入设置） |
 | `Ctrl+O` | 展开 / 折叠工具输出（同时写入设置） |
 | `Ctrl+E` | 切换最近一轮的步骤收起 / 展开（编辑器为空时；不写入设置） |
-| `Ctrl+End` | 回到底部并恢复跟随；离开底部时左下角显示跳转提示 |
+| `Ctrl+End` | 回到底部并恢复跟随；离开底部时左下角显示整条 `YOU` 样式的 `↓ Jump to latest · Ctrl+End` 跳转徽标 |
 | `Ctrl+C` | 模态打开时取消；运行中中断；空闲有文本时清空；空闲空文本时退出 |
 | `Ctrl+D` | 空闲空文本时退出（有文本时交给编辑器删除字符） |
 | `Esc` | 关闭模态 |
@@ -114,6 +114,15 @@ fullscreen 期间宿主写入 stderr 的日志会改道到 `$DSH_HOME/logs/dsh-j
 | `Alt+H` | `@` 补全时切换隐藏 / ignored 文件 |
 
 `Ctrl+V` 把剪贴板图片放进 editor 上方的待发送附件条（最多 4 张）；Enter 时经 `ctx.attachments` 准入，作为 `ImageBlock` 直接随用户消息发送，模型不需要再调用 `read_image`。附件条每张图一行编号；按 `Shift+Tab` 进入附件条后可用 `↑` / `↓` 选择、`Backspace` / `Delete` 删除，`Shift+Tab` / `Esc` 返回编辑器。Kitty 终端在附件条聚焦时显示每张图最大 20 列 × 3 行的缩略图，其他终端和图片读取失败时回退为编号文字列表。图片在支持 Kitty graphics 的终端（Ghostty、Kitty、WezTerm 等）内联显示，用户消息和工具结果都适用。`pi-tui` 在全屏模式下会主动关闭 iTerm2 图片，iTerm2、tmux、screen 与不支持内联图的终端回退为 `[Image: …]` 文本。
+
+`Ctrl+End` 显示在 transcript 下方的整条 `YOU` 样式徽标里，与 `Jump to latest` 共用同一标签背景；超宽时在徽标内部截断并保留 `…` 的背景，颜色关闭时退化为普通文本。
+
+transcript 区支持以下鼠标左键操作（不抢编辑器焦点，不写入会话 / 默认值）：
+
+- 点击任意已结束轮的 `▸ Show steps (N)` / `▾ Hide steps (N)` 整行，展开 / 收起该轮步骤组（与 `Ctrl+E`、`/tree` 共用 per-turn 临时状态，不写 `steps view`）。
+- 点击思考块标题行或根工具卡标题行，临时切换该条正文的展开 / 收起；单条点击 override 优先于全局 `thinking view` / `tools view`，全局 `Ctrl+T` / `Ctrl+O`、`/settings` 修改或切换会话 / `/new` 时清空。`fold` 模式下进行中的当前步骤仍强制只显示标题，点击不会绕过。
+- 点击 `You` / `Assistant` 标签旁的 `[Copy]` 复制该标签对应的纯文本正文（Assistant 连续正文按空行连接；不含 thinking / 工具输出 / notice / 时间 / 标签，也不复制图片二进制）；成功 / 失败显示 `Copied` / `Copy failed`。
+- 点击正文 / 输出 / 空白处不触发折叠，拖选、双击选词、滚轮和滚动条保持原有行为；终端不支持鼠标时仍可使用 `Ctrl+E` / `Ctrl+O` / `Ctrl+T` 与 `/tree`。
 
 如果当前 profile 没有挂载 attachment store，粘贴图片会回退到 pi 的临时路径方案：写入 `os.tmpdir()/jing-clipboard-*.png` 并插入路径，由模型调用 `read_image`。
 
@@ -141,7 +150,7 @@ fullscreen 期间宿主写入 stderr 的日志会改道到 `$DSH_HOME/logs/dsh-j
 
 - `/preset` 与 `/permission` 列表里，`·` 表示当前会话值，`(default)` 表示全局默认；Enter 应用到当前会话，Shift+Enter 把它设为全局默认（不改变当前会话）。
 - 初始默认是 preset `standard`、permission `workspace-write`；两者持久化在 `$DSH_HOME/dsh-jing-tui.defaults.json`（默认 `~/.dsh/dsh-jing-tui.defaults.json`）。
-- `steps view` / `thinking view` / `tools view` 存在同一文件的 `settings` 字段：`steps view` 初始 `afterTurn`，两个 view 初始 `fold`；`/settings`、`Ctrl+E`（临时）与 `Ctrl+T` / `Ctrl+O` 共用这套显示状态。
+- `steps view` / `thinking view` / `tools view` 存在同一文件的 `settings` 字段：`steps view` 初始 `afterTurn`，两个 view 初始 `fold`；`/settings`、`Ctrl+E`（临时）、`Ctrl+T` / `Ctrl+O` 与鼠标点击标题行产生的临时 override 共用这套显示状态；单条点击 override 不持久化，全局设置变化或切换会话时清空。
 - `send while running` 存在同一 `settings` 字段，初始 `interject`；可选 `queue`。它只影响 Agent 运行中的提交，空闲时仍按普通轮发送。
 - `model+effort` 走 DSH 的全局默认模型设置，但没有初始默认；选择模型时强制选 effort，所选即默认，之后模型列表与 effort 步骤会标 `(default)`。
 

@@ -1,6 +1,6 @@
 # transcript 区样式设计
 
-> 日期：2026-12-10 | 状态：已实现（2026-12-10）
+> 日期：2026-12-10 | 状态：已实现（2026-12-10；2026-12-15 同步 dev.7 交互）
 >
 > 基线：`dsh-jing-tui` v0.1.0-dev.1 当前工作树。现有样式的代码盘点见 `docs/01-项目概述/样式统一.md`。
 >
@@ -20,7 +20,7 @@
 | 思考块 | 折叠为斜体 `Thinking...`，无状态前缀 | 行首进度圈；结束后改为静态点；展开时保留标题行 |
 | 步骤显示 | 工具卡/思考块始终逐条显示 | 三档：`after turn`（默认，轮结束收起）/ `always fold`（进行中只留一行）/ `always show` |
 | 轮边界 | 空行分隔 | 整宽 `──── turn N ────` 分隔线，中间显示轮号 |
-| 跳转最新 | 无 | 不在底部时，transcript 左下角显示 `Jump to latest · Ctrl+End` 浮层 |
+| 跳转最新 | 无 | 不在底部时，transcript 左下角显示整条 `YOU` 样式徽标 `↓ Jump to latest · Ctrl+End`（dev.7 起键位提示也在徽标内） |
 | 用户消息 | 蓝色整宽背景 | **改为 YOU 头行 + 左侧竖条**（2026-12-11 调整）；徽标蓝底白字，正文不再铺整宽底色 |
 | 设置 | `thinking view` / `tools view` 两态 | 新增 `steps view` 三态，默认 `after turn` |
 | 快捷键 | `ctrl+o` / `ctrl+t` | 新增 `ctrl+e`，切换最近一轮的步骤收起/展开 |
@@ -191,6 +191,7 @@ interface GlobalSettings {
 ```
 
 - `▸` / `▾` 与 `Show steps` / `Hide steps` 用 `accent`，步骤数 `(3)` 与 `Ctrl+E` 用 muted；整行左 1 格 padding，超宽用 `…` 截断。
+- dev.7 起整行（含文案、计数与 `Ctrl+E` 提示）都是鼠标左键点击区域；点击任意已结束轮的收起行切换该轮步骤组，不写 `stepsView`。
 - 步骤数只统计该轮的根步骤（工具调用 + 思考块），PTC 子调用不单独计数。
 - 收起行是视图层 chrome，不进入 `TranscriptState.entries`，不写会话日志；恢复时按事件重新生成。
 - 位置固定在该轮第一个用户输入之后、该轮后续可见内容之前，与用户消息同块渲染；收起行上方和下方各留一个空行，间距与正文块一致。同一轮有多条用户消息时只挂在第一条下面。步骤展开后，工具/思考块仍按原始事件顺序出现在收起行之后、助手正文之前。
@@ -202,7 +203,7 @@ interface GlobalSettings {
 - 不修改 `stepsView` 设置，不持久化；切换会话或 `/new` 后回到该设置的默认表现。
 - 正在运行的轮不响应 `ctrl+e`；等它 `turn/end` 后再按。`expand` 模式下没有收起行，`ctrl+e` 为 no-op。
 - **与编辑器键位的冲突**：pi-tui 默认把 `Ctrl+E` 绑定为编辑器 end-of-line。本设计只在**编辑器为空**时把 `Ctrl+E` 用于步骤切换；编辑器已有文本时仍把 `Ctrl+E` 交给编辑器，避免打断正常输入。若后续认为这个条件切换不可接受，再评估改用 `Alt+E` 并同步所有提示文案。
-- **已知取舍**：本版不为每个历史收起行提供独立焦点/点击，`ctrl+e` 只服务最近一轮。要看更早轮次的完整步骤，把 `steps view` 切到 `always show`。原因是一次只保留一个键盘目标，避免给 transcript 引入光标与逐行焦点模型；后续若需要逐行展开，再单独设计。
+- **已知取舍**：键盘 `ctrl+e` 仍只服务最近一轮；dev.7 起可用鼠标点击任意已结束轮的收起行展开 / 收起，逐条思考 / 工具标题也可点击，但没有逐条键盘焦点等价，键盘路径仍是 `ctrl+o` / `ctrl+t` 与 `/tree`。避免给 transcript 引入光标与逐行焦点模型。
 - `ctrl+o` / `ctrl+t` 的语义不变，仍分别控制工具正文与思考正文；它们不改变步骤组是否收起。
 
 `/tree` 的 Enter 跳转也会使用同一套 per-turn 临时展开：目标步骤所在的轮若被收起，先展开该轮再滚动，不写入 `stepsView`。接口与边界见 `docs/03-设计决策/会话树命令设计.md`。
@@ -247,6 +248,18 @@ interface GlobalSettings {
 - 视口正在跟随底部时，收起后仍停在底部（新内容高度变小，但 follow-end 继续生效）。
 - 用户已向上滚动时，不强行拉回底部；尽量保持当前阅读位置（按顶部块锚定），并显示「跳转到最新」浮层。
 - 正在流式输出的助手正文不参与收起；只有工具卡与思考块被隐藏。
+
+### 5.8 鼠标点击与标签复制（dev.7）
+
+- 仅消费无拖动的鼠标左键 `click`；`press` / `release` / `drag` / `wheel` 继续交给 pi-tui 的选区、自动滚动与滚轮逻辑，点击不抢焦点、不输入字符、不写 notice / 会话记录。
+- 命中目标：
+  - 步骤收起行整行 → 切换该已结束轮的步骤展开状态（共享 `revealedTurns`，不写 `steps view`）；
+  - 思考块标题行 / 根工具卡标题行 → 切换该条正文的临时 override（不写 `thinking view` / `tools view`）；`fold` 进行中当前步骤强制标题一行，点击不绕过；步骤组收起时隐藏行不可点击；
+  - `You` / `Assistant` 标签旁的 `[Copy]` 按钮 → 复制该标签对应纯文本正文；按钮区域优先于同位置其它命中。
+- 逐条 override 的优先级为单条点击 > 全局 `thinking view` / `tools view`；全局 `Ctrl+T` / `Ctrl+O`、`/settings` 修改对应设置时清空，切换会话 / `reset()` 清空；resize 只重排，不清状态。
+- 复制按钮：`YOU` 标签行在标签与时间之间显示 `[Copy]`，时间因宽度不足先截断；`Assistant` 标签行在标签后显示 `[Copy]`，流式草稿同样显示，空正文不显示标签 / 按钮。按钮文案走 `transcript.copy`（默认 `Copy`，方括号为装饰符号），沿用 `accent`，不新增主题 token。
+- 复制载荷：只取源正文文本，不复制 ANSI、标签、时间、thinking、工具输出、notice 或 interrupted 标记；Assistant 连续正文（步骤收起导致共用同一标签）按出现顺序以空行连接；You 不复制图片二进制；空载荷保持剪贴板不变。控制字符按 `sanitizeCopyText` 清理并保留正常换行。
+- 剪贴板写入通过可注入 `ClipboardTextWriter`（默认 OSC 52，与 pi-tui 选区复制共用 writer）；成功 / 失败用 `TuiAltScreen.flash` 显示 `Copied` / `Copy failed`，不写 session / defaults / 日志。
 
 ---
 
@@ -329,8 +342,8 @@ interface GlobalSettings {
 ```
 
 - 一行，高 1 行；它是 transcript 之外的独立布局行，左侧距视口 1 列。出现时 transcript 视口少 1 行，因此提示不会覆盖任何正文行。
-- 整行使用反色（reverse video，SGR `7`）：终端前景/背景互换，形成浅底深字的标签带，不依赖固定背景色；颜色关闭时退化为普通文本。
-- 宽度不超过 transcript 视口宽度，超宽用 `…`；`80` 列下仍应完整显示或只截断提示部分。
+- dev.7 起整条文案（箭头 `↓`、`Jump to latest`、分隔符 `·` 与 `Ctrl+End`）都由同一个 `theme.userLabel`（蓝底白字粗体）徽标包围，不再对键位提示使用 `muted`，也不再使用 `inverse`；颜色关闭时退化为普通文本。
+- 宽度不超过 transcript 视口宽度；超宽时先对无样式文案做 `…` 截断再上色，保证截断后的 `…` 仍在标签背景内；优先保留 `Jump to latest` 部分，先裁掉 `Ctrl+End`。
 - 使用 non-capturing 行：不抢焦点、不拦截键盘；它不是 transcript 内容的一部分，不进入 transcript 的行缓存，也不随着滚动帧在正文里漂移。
 - 不采用 pi-tui 内置的 `scrollToEndIndicator` 作为最终实现：它固定居中，且只提供点击，不满足「下方左侧 + 自定义快捷键提示」；可以借鉴它的「仅在 follow-end 视图离开底部时出现」判据。
 
@@ -354,7 +367,7 @@ interface GlobalSettings {
 | `userBg` | 保留；取 `accent` 色，仅用于 `YOU` 徽标背景 |
 | `userLabel` | 新增；白色加粗前景 + `accent` 背景，用于 `YOU` 徽标 |
 | `toolPendingBg` / `toolSuccessBg` / `toolErrorBg` | 删除；工具卡不再有状态底色 |
-| `inverse` | 新增；跳转最新提示的整行反色（SGR `7`） |
+| `inverse` | dev.7 起不再用于跳转最新提示；保留 token 供显式调用方使用 |
 | `overlayBg` | 已无调用方；保留为后续浮层的背景 token，不再用于跳转最新提示 |
 | `muted` | running/cancelled 图标与状态词、参数、耗时、收起行的计数/快捷键、分隔线标签 |
 | `success` | ok 图标与状态词 |
@@ -376,6 +389,9 @@ interface GlobalSettings {
 | `transcript.stepsCount` | `({count})` |
 | `transcript.jumpToLatest` | `Jump to latest` |
 | `transcript.jumpToLatestKey` | `Ctrl+End` |
+| `transcript.copy` | `Copy` |
+| `transcript.copy.copied` | `Copied` |
+| `transcript.copy.failed` | `Copy failed` |
 | `modal.settings.stepsView` | `steps view` |
 | `modal.settings.stepsView.description` | 解释三档：after turn / always fold / always show |
 | `modal.settings.afterTurn` | `after turn` |
@@ -440,7 +456,8 @@ interface GlobalSettings {
 ### 10.4 跳转最新浮层
 
 - 在底部时不渲染；向上滚动后渲染；回底后消失。
-- 浮层位置在 transcript 左下角，不占布局高度；宽度受限不越界；resize 后重算。
+- 浮层位置在 transcript 左下角，是独立布局行（占 1 行、不覆盖正文）；宽度受限不越界；resize 后重算。
+- 整条提示（含 `Ctrl+End`）在同一个 `theme.userLabel` 背景内；超宽截断后的 `…` 仍有背景，颜色关闭无 ANSI。
 - `Ctrl+End` 回底并恢复 follow-end；浮层随之消失。
 - 浮层不抢焦点、不拦截输入；modal 打开时仍不破坏 modal 的键位。
 - 屏幕不在最新时新消息到达不自动回底，浮层保持。
@@ -460,7 +477,7 @@ interface GlobalSettings {
 - 不改变工具结果的内容与 presenters；只改状态呈现和卡片外壳。
 - 不改变 dock、modal、审批/提问、状态栏的两行布局。
 - 不做整轮折叠（轮尾摘要仍是只读一行）；收起的是步骤组，不是整轮。
-- 不做步骤组的逐行焦点/点击展开；`ctrl+e` 只服务最近一轮（见 5.3）。
+- 不做 transcript 的逐行键盘焦点模型；`ctrl+e` 仍只服务最近一轮，鼠标点击可切换任意已结束轮与逐条标题（见 5.3、5.8）。
 - 不新增依赖；动画复用 pi-tui `Loader` 的帧与间隔约定。
 - 不新增可配置的用户消息主题；`YOU` 徽标固定使用 `accent` 背景 + 白色加粗字，与左侧竖条同色。
 
@@ -481,11 +498,11 @@ interface GlobalSettings {
 
 ## 十三、已知取舍与后续
 
-1. **历史轮不能逐行展开**：`ctrl+e` 只切最近一轮；要看更早轮次，把 `steps view` 切到 `always show`。若后续需要逐行展开，再加 transcript 行焦点或鼠标命中，不在本版。
+1. **历史轮缺少逐条键盘路径**：`ctrl+e` 只切最近一轮；更早轮次可用鼠标点击收起行，或把 `steps view` 切到 `always show`；单条思考 / 工具标题没有逐条键盘等价，仍可用全局 `ctrl+t` / `ctrl+o` 或 `/tree`。
 2. **中途接入的轮号从 1 开始**：没有更早的 `turn/start` 可数；完整恢复不受影响。
 3. **收起行的位置固定在用户输入下方**：工具/正文交错时，收起行跟在第一条用户输入之后，不改变正文的事件顺序；展开后步骤仍出现在收起行与助手正文之间。
 4. **`fold` 模式不 pin 当前步骤行**：步骤行按事件位置出现，助手正文继续输出时可能把它推离视口；如果实际使用中觉得看不见进度，再评估是否改成视口底部的非捕获浮层。
-5. **反色提示不绑定固定背景**：跳转最新提示用 `inverse` 互换终端前景/背景，亮色与暗色主题都能成立；`overlayBg` 不再参与提示样式。
+5. **跳转提示复用用户徽标**：dev.7 起跳转最新整条提示使用与 `YOU` 徽标相同的 `theme.userLabel` 背景，不再使用 `inverse`；`overlayBg` 不参与提示样式。
 
 ---
 
