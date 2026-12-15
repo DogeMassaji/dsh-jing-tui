@@ -2442,9 +2442,14 @@ export class App {
     } else if (result.kind === 'authorized-needs-enable') {
       this.modelCatalog?.invalidate()
       this.refreshStatus()
-      this.pushNotice('warn', 'provider.error.profileNotEnabledReason', {
-        reason: sanitizeLine(redactSecretText(result.message)),
-      })
+      const reason = result.reasonKey !== undefined
+        ? sanitizeLine(redactSecretText(this.i18n.t(result.reasonKey, result.reasonParams)))
+        : sanitizeLine(redactSecretText(result.message))
+      if (reason === '') {
+        this.pushNotice('warn', 'provider.error.profileNotEnabled')
+      } else {
+        this.pushNotice('warn', 'provider.error.profileNotEnabledReason', { reason })
+      }
     } else if (result.kind === 'cancelled') {
       this.pushNotice('info', 'notice.provider.authCancelled', { label })
     } else {

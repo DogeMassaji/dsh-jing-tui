@@ -66,6 +66,8 @@ export type ProviderAuthorizationResult =
       readonly route?: string
       readonly error: AuthMessageError
       readonly message: string
+      readonly reasonKey?: string
+      readonly reasonParams?: Readonly<Record<string, string | number>>
     }
   | { readonly kind: 'cancelled' }
   | { readonly kind: 'failed'; readonly error: AuthMessageError; readonly message: string }
@@ -316,7 +318,8 @@ export class ProviderAuthorizationAttempt {
         kind: 'authorized-needs-enable',
         route: routeId,
         error: { key: 'provider.error.profileNotEnabled' },
-        message: 'settings namespace is unavailable',
+        message: '',
+        reasonKey: 'provider.error.settingsUnavailable',
       }
     }
     if (snapshot.capabilities.settings !== true || snapshot.writable !== true) {
@@ -324,7 +327,8 @@ export class ProviderAuthorizationAttempt {
         kind: 'authorized-needs-enable',
         route: routeId,
         error: { key: 'provider.error.profileNotEnabled' },
-        message: 'settings are read-only',
+        message: '',
+        reasonKey: 'provider.error.readOnly',
       }
     }
     const written = await this.host.mutate(
@@ -333,11 +337,32 @@ export class ProviderAuthorizationAttempt {
       namespace.revision,
     )
     if (written.kind !== 'written') {
+      const reason = cleanAuthText(written.message)
+      if (written.kind === 'conflict') {
+        return {
+          kind: 'authorized-needs-enable',
+          route: routeId,
+          error: { key: 'provider.error.profileNotEnabled' },
+          message: '',
+          reasonKey: 'provider.error.conflict',
+        }
+      }
+      if (written.kind === 'unavailable') {
+        return {
+          kind: 'authorized-needs-enable',
+          route: routeId,
+          error: { key: 'provider.error.profileNotEnabled' },
+          message: '',
+          reasonKey: 'provider.error.settingsUnavailable',
+        }
+      }
       return {
         kind: 'authorized-needs-enable',
         route: routeId,
         error: { key: 'provider.error.profileNotEnabled' },
-        message: cleanAuthText(written.message),
+        message: '',
+        reasonKey: 'provider.error.writeFailed',
+        reasonParams: { reason },
       }
     }
     return { kind: 'authorized', route: routeId, profile: 'created' }
