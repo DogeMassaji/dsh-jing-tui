@@ -295,6 +295,7 @@ export class App {
       attachments: this.attachmentStrip,
       editor: this.editor.component,
       statusBar: this.statusBar,
+      theme: this.theme,
     })
     this.removeInputListener = this.tui.addInputListener((data) => this.handleGlobalInput(data))
   }

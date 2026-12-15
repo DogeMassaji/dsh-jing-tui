@@ -1,5 +1,6 @@
 import { Container, VStack, type Component } from '@earendil-works/pi-tui'
 import { JumpToLatestHintRow, TranscriptScrollView } from './transcript-scroll.js'
+import type { Theme } from './theme.js'
 
 export interface LayoutParts {
   transcript: Component
@@ -17,6 +18,8 @@ export interface LayoutParts {
   attachments?: Component
   editor: Component
   statusBar: Component
+  /** Theme used to paint the transcript scrollbar; omitted means no styling. */
+  theme?: Pick<Theme, 'border' | 'muted'>
 }
 
 /**
@@ -51,13 +54,16 @@ export class AppLayout extends VStack {
 
   constructor(parts: LayoutParts) {
     const host = new DockModalHost()
+    const theme = parts.theme
     const transcript = new TranscriptScrollView(
       parts.transcript,
       {
         follow: 'end',
         primary: true,
         overscroll: 'chain',
-        scrollbar: 'hidden',
+        scrollbar: 'auto',
+        scrollbarTrackStyle: (value) => (theme === undefined ? value : theme.border(value)),
+        scrollbarThumbStyle: (value) => (theme === undefined ? value : theme.muted(value)),
       },
       parts.onFollowChange,
     )
@@ -137,6 +143,11 @@ export class AppLayout extends VStack {
   /** Whether the transcript is pinned to its newest line. */
   get isFollowingEnd(): boolean {
     return this.transcriptScroll.isFollowingEnd
+  }
+
+  /** Whether the transcript's auto scrollbar is currently painted. */
+  get isTranscriptScrollbarVisible(): boolean {
+    return this.transcriptScroll.isScrollbarVisible
   }
 
   /** Scroll so `line` is near the top, keeping one row of context when possible. */

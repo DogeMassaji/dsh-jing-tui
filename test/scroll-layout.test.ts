@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { stripTerminalSequences, TuiAltScreen, type Component } from '@earendil-works/pi-tui'
+import { stripTerminalSequences, TuiAltScreen, visibleWidth, type Component } from '@earendil-works/pi-tui'
 import { I18n } from '../src/i18n/index.js'
 import { en } from '../src/i18n/en.js'
 import { createLayout } from '../src/ui/layout.js'
@@ -33,18 +33,24 @@ function hintRowIndex(lines: readonly string[]): number {
   return lines.findIndex((line) => line.includes('Jump to latest'))
 }
 
-function makeTui(transcript: Component): { tui: TuiAltScreen; layout: ReturnType<typeof createLayout>; terminal: FakeTerminal } {
+function makeTui(
+  transcript: Component,
+  layoutTheme: ReturnType<typeof createTheme> = theme,
+  columns = 80,
+  rows = 24,
+): { tui: TuiAltScreen; layout: ReturnType<typeof createLayout>; terminal: FakeTerminal } {
   const terminal = new FakeTerminal()
-  terminal.columns = 80
-  terminal.rows = 24
+  terminal.columns = columns
+  terminal.rows = rows
   const tui = new TuiAltScreen(terminal, false, undefined, { mouse: true })
   const layout = createLayout({
     transcript,
-    jumpToLatestHint: renderJumpToLatestHint(i18n, theme),
+    jumpToLatestHint: renderJumpToLatestHint(i18n, layoutTheme),
     onFollowChange: () => tui.requestRender(),
     working: empty(),
     editor: { render: () => ['EDITOR'], invalidate: () => {} },
     statusBar: { render: () => ['STATUS'], invalidate: () => {} },
+    theme: layoutTheme,
   })
   tui.setLayoutRoot(layout)
   tui.start()
@@ -119,4 +125,81 @@ test('cached wheel frames keep the hint pinned and hide it at the end', async ()
   assert.equal(layout.isFollowingEnd, true)
   assert.equal(hintRowIndex(screenText(tui)), -1)
   tui.stop()
+})
+
+
+test('the transcript scrollbar appears only while content overflows', () => {
+  const shortTheme = createTheme('256color', false)
+  const short = makeTui(lines(5), shortTheme)
+  short.tui.renderNow(true)
+  assert.equal(short.layout.isTranscriptScrollbarVisible, false)
+  assert.equal(screenText(short.tui).some((line) => /[│┃]$/u.test(line)), false)
+  short.tui.stop()
+
+  const long = makeTui(lines(120), shortTheme)
+  long.tui.renderNow(true)
+  assert.equal(long.layout.isTranscriptScrollbarVisible, true)
+  assert.equal(screenText(long.tui).some((line) => /[│┃]$/u.test(line)), true)
+  // pi-tui emits reset/OSC8 bookkeeping around the bar cell; no colour SGR may survive.
+  for (const line of long.tui.getScreenLines()) {
+    assert.doesNotMatch(line, /\u001b\[(?:3[0-9]|4[0-9]|9[0-7]|10[0-7])m/u)
+  }
+  long.tui.stop()
+})
+
+test('the transcript scrollbar uses the border track and muted thumb from the theme', () => {
+  const colored = createTheme('truecolor')
+  const { tui, layout } = makeTui(lines(120), colored)
+  tui.renderNow(true)
+  const raw = tui.getScreenLines().join('\n')
+  assert.equal(layout.isTranscriptScrollbarVisible, true)
+  assert.ok(raw.includes(colored.border('│')), 'track uses theme.border')
+  assert.ok(raw.includes(colored.muted('┃')), 'thumb uses theme.muted')
+  tui.stop()
+})
+
+test('the scrollbar reserves one content column and coexists with jump hint, follow and target jumps', () => {
+  const widths: number[] = []
+  const long: Component = {
+    render: (width) => {
+      widths.push(width)
+      return Array.from({ length: 80 }, () => 'x'.repeat(width))
+    },
+    invalidate: () => {},
+  }
+  const { tui, layout } = makeTui(long, createTheme('256color', false))
+  tui.renderNow(true)
+  tui.renderNow(true)
+  assert.equal(layout.isTranscriptScrollbarVisible, true)
+  assert.equal(widths.at(-1), 79, 'auto scrollbar reserves the rightmost column')
+  for (const line of tui.getScreenLines()) assert.ok(visibleWidth(line) <= 80)
+
+  layout.scrollTranscriptToLine(30)
+  tui.renderNow(true)
+  assert.equal(layout.isFollowingEnd, false)
+  assert.equal(layout.isTranscriptScrollbarVisible, true)
+  assert.match(screenText(tui).join('\n'), /↓ Jump to latest · Ctrl\+End/u)
+
+  layout.scrollTranscriptToEnd()
+  tui.renderNow(true)
+  assert.equal(layout.isFollowingEnd, true)
+  assert.equal(layout.isTranscriptScrollbarVisible, true)
+  assert.doesNotMatch(screenText(tui).join('\n'), /Jump to latest/u)
+  tui.stop()
+})
+
+test('the scrollbar stays inside 80x24 and 120x40 without breaking the jump hint row', () => {
+  for (const [columns, rows] of [[80, 24], [120, 40]] as const) {
+    const { tui, layout } = makeTui(lines(120), createTheme('256color', false), columns, rows)
+    tui.renderNow(true)
+    assert.equal(layout.isTranscriptScrollbarVisible, true)
+    for (const line of tui.getScreenLines()) assert.ok(visibleWidth(line) <= columns)
+    layout.scrollTranscriptToLine(20)
+    tui.renderNow(true)
+    const screen = screenText(tui)
+    const hint = screen.findIndex((line) => line.includes('Jump to latest'))
+    assert.ok(hint >= 0)
+    assert.equal(screen.at(-1), 'STATUS')
+    tui.stop()
+  }
 })

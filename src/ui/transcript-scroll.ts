@@ -50,11 +50,28 @@ export class JumpToLatestHintRow implements Component {
 export class TranscriptScrollView extends ScrollView {
   private lastFollowingEnd: boolean
   private readonly onFollowChange: (() => void) | undefined
+  private overflowing = false
 
   constructor(child: Component, options: ScrollViewOptions = {}, onFollowChange?: () => void) {
     super(child, options)
     this.lastFollowingEnd = this.isFollowingEnd
     this.onFollowChange = onFollowChange
+  }
+
+  /**
+   * In `auto` mode the transcript keeps the scrollbar visible for as long as
+   * its content overflows the viewport, instead of only revealing it briefly
+   * after scroll activity.
+   */
+  override get isScrollbarVisible(): boolean {
+    if (this.scrollbar === 'auto') return this.overflowing
+    return super.isScrollbarVisible
+  }
+
+  /** Reserve one column for the auto scrollbar so content wraps inside it. */
+  override getContentWidth(width: number): number {
+    if (this.scrollbar === 'auto' && this.overflowing && width > 1) return width - 1
+    return super.getContentWidth(width)
   }
 
   override scrollTo(scrollTop: number, options: ScrollViewScrollToOptions = {}): void {
@@ -80,6 +97,11 @@ export class TranscriptScrollView extends ScrollView {
 
   override updateLayout(contentHeight: number, viewportHeight: number, requestRender: () => void): void {
     super.updateLayout(contentHeight, viewportHeight, requestRender)
+    const overflowing = viewportHeight > 0 && contentHeight > viewportHeight
+    if (overflowing !== this.overflowing) {
+      this.overflowing = overflowing
+      requestRender()
+    }
     this.syncFollowState()
   }
 
