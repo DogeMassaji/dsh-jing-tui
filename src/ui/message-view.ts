@@ -26,10 +26,12 @@ export interface UserEntryRender {
   copyButton?: CopyButtonSpan
 }
 
-/** Visible label-row copy button shared by You and Assistant rows. */
-export function renderCopyButton(i18n: I18n, theme: Theme): { text: string; width: number } {
-  const text = `[${i18n.t('transcript.copy')}]`
-  return { text: theme.accent(text), width: visibleWidth(text) }
+/** Terminal-native copy glyph; symbols stay out of i18n like other TUI glyphs. */
+export const COPY_ICON = '⧉'
+
+/** Visible label-row copy icon shared by You and Assistant rows. */
+export function renderCopyButton(theme: Theme): { text: string; width: number } {
+  return { text: theme.accent(COPY_ICON), width: visibleWidth(COPY_ICON) }
 }
 
 function wrap(value: string, width: number): string[] {
@@ -109,7 +111,7 @@ export function renderUserEntry(
 }
 
 /**
- * ` You [Copy] HH:MM:SS` plus the pending-state hint. The clock is omitted
+ * ` You ⧉ HH:MM:SS` plus the pending-state hint. The clock is omitted
  * when the entry has no usable time; the copy button stays before the clock so
  * narrow rows keep it first. Empty (image-only / textless) entries omit it.
  */
@@ -133,7 +135,7 @@ function renderUserHeader(
   if (!showCopy) {
     return { line: truncateToWidth(`${prefix}${rest}`, Math.max(1, width), '…') }
   }
-  const button = renderCopyButton(i18n, theme)
+  const button = renderCopyButton(theme)
   const start = visibleWidth(prefix)
   const end = start + button.width
   const withButton = `${prefix}${button.text}`

@@ -117,26 +117,26 @@ test('clicking You and Assistant copy buttons writes pure text and flashes feedb
     const followupsBefore = agent.followups.length
 
     let lines = screen(tui)
-    const userButton = findCell(lines, '[Copy]')
-    clickCell(terminal, userButton.column + 2, userButton.row)
+    const userButton = findCell(lines, '⧉')
+    clickCell(terminal, userButton.column, userButton.row)
     for (let step = 0; step < 4; step += 1) await tick()
     tui.renderNow(true)
     assert.deepEqual(writes, ['copy me'])
     assert.match(screen(tui).join('\n'), /Copied/u)
 
     lines = screen(tui)
-    const assistantRow = lines.findIndex((line) => line.includes('Assistant [Copy]'))
+    const assistantRow = lines.findIndex((line) => line.includes('Assistant ⧉'))
     assert.ok(assistantRow >= 0)
-    const assistantColumn = (lines[assistantRow] ?? '').indexOf('[Copy]')
-    clickCell(terminal, assistantColumn + 2, assistantRow)
+    const assistantColumn = (lines[assistantRow] ?? '').indexOf('⧉')
+    clickCell(terminal, assistantColumn, assistantRow)
     for (let step = 0; step < 4; step += 1) await tick()
     tui.renderNow(true)
     assert.deepEqual(writes, ['copy me', 'answer text'])
 
     result = 'clipboard unavailable'
     lines = screen(tui)
-    const again = findCell(lines, '[Copy]')
-    clickCell(terminal, again.column + 2, again.row)
+    const again = findCell(lines, '⧉')
+    clickCell(terminal, again.column, again.row)
     for (let step = 0; step < 4; step += 1) await tick()
     tui.renderNow(true)
     assert.equal(writes.length, 3)

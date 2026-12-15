@@ -255,9 +255,9 @@ interface GlobalSettings {
 - 命中目标：
   - 步骤收起行整行 → 切换该已结束轮的步骤展开状态（共享 `revealedTurns`，不写 `steps view`）；
   - 思考块标题行 / 根工具卡标题行 → 切换该条正文的临时 override（不写 `thinking view` / `tools view`）；`fold` 进行中当前步骤强制标题一行，点击不绕过；步骤组收起时隐藏行不可点击；
-  - `You` / `Assistant` 标签旁的 `[Copy]` 按钮 → 复制该标签对应纯文本正文；按钮区域优先于同位置其它命中。
+  - `You` / `Assistant` 标签旁的 `⧉` 图标 → 复制该标签对应纯文本正文；按钮区域优先于同位置其它命中。
 - 逐条 override 的优先级为单条点击 > 全局 `thinking view` / `tools view`；全局 `Ctrl+T` / `Ctrl+O`、`/settings` 修改对应设置时清空，切换会话 / `reset()` 清空；resize 只重排，不清状态。
-- 复制按钮：`YOU` 标签行在标签与时间之间显示 `[Copy]`，时间因宽度不足先截断；`Assistant` 标签行在标签后显示 `[Copy]`，流式草稿同样显示，空正文不显示标签 / 按钮。按钮文案走 `transcript.copy`（默认 `Copy`，方括号为装饰符号），沿用 `accent`，不新增主题 token。
+- 复制按钮：`YOU` 标签行在标签与时间之间显示 `⧉`，时间因宽度不足先截断；`Assistant` 标签行在标签后显示 `⧉`，流式草稿同样显示，空正文不显示标签 / 按钮。图标沿用 `accent`（`⧉` 为符号不进 i18n），不新增主题 token。
 - 复制载荷：只取源正文文本，不复制 ANSI、标签、时间、thinking、工具输出、notice 或 interrupted 标记；Assistant 连续正文（步骤收起导致共用同一标签）按出现顺序以空行连接；You 不复制图片二进制；空载荷保持剪贴板不变。控制字符按 `sanitizeCopyText` 清理并保留正常换行。
 - 剪贴板写入通过可注入 `ClipboardTextWriter`（默认 OSC 52，与 pi-tui 选区复制共用 writer）；成功 / 失败用 `TuiAltScreen.flash` 显示 `Copied` / `Copy failed`，不写 session / defaults / 日志。
 
@@ -389,9 +389,10 @@ interface GlobalSettings {
 | `transcript.stepsCount` | `({count})` |
 | `transcript.jumpToLatest` | `Jump to latest` |
 | `transcript.jumpToLatestKey` | `Ctrl+End` |
-| `transcript.copy` | `Copy` |
 | `transcript.copy.copied` | `Copied` |
 | `transcript.copy.failed` | `Copy failed` |
+
+复制按钮的图标 `⧉` 是符号，不进 i18n。
 | `modal.settings.stepsView` | `steps view` |
 | `modal.settings.stepsView.description` | 解释三档：after turn / always fold / always show |
 | `modal.settings.afterTurn` | `after turn` |
