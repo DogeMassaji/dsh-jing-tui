@@ -36,6 +36,13 @@ import {
   type TranscriptHitRegion,
 } from './transcript-interaction.js'
 
+export type CopyButtonMode = 'always' | 'hover'
+
+export interface TranscriptViewOptions {
+  /** `always` keeps `[copy]` visible; `hover` reveals it only over the matching text. */
+  copyButtonMode?: CopyButtonMode
+}
+
 /** Column span of a copy button within its row. */
 interface CopyButtonBox extends CopyButtonSpan {
   /** Row offset relative to the block's lines. */
@@ -48,6 +55,8 @@ interface CachedBlock {
   thinking: boolean
   tools: boolean
   showThinking: boolean
+  /** Whether the label row currently paints `[copy]`. */
+  copyShown: boolean
   /** Plan-dependent inputs such as the step summary or label grouping. */
   planKey: string
   /** Coarse time bucket for running tool cards / streaming thinking. */
@@ -58,6 +67,8 @@ interface CachedBlock {
   stepSummaryOffset?: number
   toolTitleOffset?: number
   copyButton?: CopyButtonBox
+  /** Label row offset used to map hover ranges to their copy label. */
+  labelOffset?: number
 }
 
 type DraftCachedBlock = Omit<CachedBlock, 'tools'>
@@ -72,8 +83,15 @@ interface RenderedBlock {
   stepSummaryOffset?: number
   toolTitleOffset?: number
   copyButton?: CopyButtonBox
+  labelOffset?: number
   /** True when this block reused cached lines instead of rendering fresh. */
   reused?: boolean
+}
+
+interface TranscriptHoverRegion {
+  startY: number
+  endY: number
+  labelId: string
 }
 
 /** A tree jump target: one entry, optionally the thinking/text part of it. */
@@ -103,8 +121,12 @@ function renderAssistantLabel(
   i18n: I18n,
   theme: Theme,
   width: number,
+  showCopy = true,
 ): { line: string; copyButton?: CopyButtonSpan } {
   const badge = ` ${theme.assistantLabel(` ${i18n.t('transcript.assistantLabel')} `)}`
+  if (!showCopy) {
+    return { line: truncateToWidth(badge, Math.max(1, width), '…') }
+  }
   const button = renderCopyButton(i18n, theme)
   const start = visibleWidth(badge)
   const end = start + button.width
@@ -177,6 +199,13 @@ export class TranscriptView implements Component {
   private hitWidth = 0
   /** Hit regions from the last rendered frame; consecutive clicks before a repaint still resolve. */
   private renderedHitRegions: TranscriptHitRegion[] = []
+  private readonly copyButtonMode: CopyButtonMode
+  private hoveredLabelId: string | undefined
+  private readonly pendingHoverEntries = new Set<string>()
+  private renderedHoverRegions: TranscriptHoverRegion[] = []
+  private assistantLabelCache:
+    | { state: TranscriptState | undefined; signature: string; map: ReadonlyMap<string, string> }
+    | undefined
 
   constructor(
     private readonly i18n: I18n,
@@ -184,7 +213,10 @@ export class TranscriptView implements Component {
     private readonly now: () => number = Date.now,
     private readonly images?: ImageBlockRenderer,
     private readonly onCopyLabel?: (payload: LabelCopyPayload) => void,
-  ) {}
+    options: TranscriptViewOptions = {},
+  ) {
+    this.copyButtonMode = options.copyButtonMode ?? 'always'
+  }
 
   setState(state: TranscriptState, draft: StreamDraft | undefined): void {
     if (draft !== undefined && !hasVisibleDraft(draft)) draft = undefined
@@ -329,12 +361,23 @@ export class TranscriptView implements Component {
     return this.stats
   }
 
+  /** Clear transient copy-button hover (called when the pointer leaves the transcript). */
+  clearHover(): boolean {
+    return this.setHoveredLabel(undefined)
+  }
+
   /**
    * Handle an unmodified left click on a transcript hit target. Press, drag,
    * wheel and clicks outside the title / button regions stay unhandled so
-   * pi-tui's selection, auto-scroll and wheel paths keep working.
+   * pi-tui's selection, auto-scroll and wheel paths keep working. In hover mode
+   * `move` updates the hovered copy label and requests a repaint only on change.
    */
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+    if (event.type === 'move') {
+      if (this.copyButtonMode !== 'hover' || event.button !== 'none') return undefined
+      const labelId = this.hoveredLabelAt(event.y)
+      return this.setHoveredLabel(labelId) ? { handled: true, render: true } : undefined
+    }
     if (event.type !== 'click' || event.button !== 'left') return undefined
     const target = hitTestTranscriptMouse(this.renderedHitRegions, event)
     if (target === undefined) return undefined
@@ -418,6 +461,154 @@ export class TranscriptView implements Component {
     return regions
   }
 
+  private shouldShowCopy(labelId: string): boolean {
+    return this.copyButtonMode === 'always' || this.hoveredLabelId === labelId
+  }
+
+  private setHoveredLabel(labelId: string | undefined): boolean {
+    if (this.copyButtonMode !== 'hover') return false
+    if (this.hoveredLabelId === labelId) return false
+    const previous = this.hoveredLabelId
+    this.hoveredLabelId = labelId
+    if (previous !== undefined) this.pendingHoverEntries.add(previous)
+    if (labelId !== undefined) this.pendingHoverEntries.add(labelId)
+    return true
+  }
+
+  private hoveredLabelAt(y: number): string | undefined {
+    const regions = this.renderedHoverRegions
+    let low = 0
+    let high = regions.length - 1
+    let match = -1
+    while (low <= high) {
+      const middle = (low + high) >> 1
+      const region = regions[middle]
+      if (region === undefined) break
+      if (region.startY <= y) {
+        match = middle
+        low = middle + 1
+      } else {
+        high = middle - 1
+      }
+    }
+    if (match < 0) return undefined
+    const region = regions[match]
+    return region !== undefined && y < region.endY ? region.labelId : undefined
+  }
+
+  private assistantLabelIds(plan: StepPlan): ReadonlyMap<string, string> {
+    const cached = this.assistantLabelCache
+    if (
+      cached !== undefined &&
+      cached.state === this.state &&
+      cached.signature === plan.signature
+    ) {
+      return cached.map
+    }
+    const map = new Map<string, string>()
+    const state = this.state
+    if (state !== undefined) {
+      const hiddenTools = plan.hiddenTools
+      const hiddenThinking = plan.hiddenThinking
+      const continuations = plan.assistantContinuations
+      let active: string | undefined
+      for (const entry of state.entries) {
+        if (entry.kind === 'user') {
+          active = undefined
+          continue
+        }
+        if (entry.kind === 'assistant') {
+          const visibleThinking =
+            !hiddenThinking.has(entry.key) && entry.thinking.trim() !== ''
+          if (visibleThinking) active = undefined
+          if (entry.text.trim() !== '') {
+            if (continuations.has(entry.key) && active !== undefined) {
+              map.set(entry.key, active)
+            } else {
+              active = entry.key
+              map.set(entry.key, entry.key)
+            }
+            if (entry.interrupted) active = undefined
+          } else if (entry.interrupted) {
+            active = undefined
+          }
+          continue
+        }
+        if (entry.kind === 'tool' && hiddenTools.has(entry.key)) continue
+        active = undefined
+      }
+    }
+    this.assistantLabelCache = { state: this.state, signature: plan.signature, map }
+    return map
+  }
+
+  private buildHoverRegions(plan: StepPlan): TranscriptHoverRegion[] {
+    if (this.copyButtonMode !== 'hover') return []
+    const regions: TranscriptHoverRegion[] = []
+    const labelIds = this.assistantLabelIds(plan)
+    for (let index = 0; index < this.blocks.length; index += 1) {
+      const block = this.blocks[index]
+      if (block === undefined) continue
+      const blockEnd = this.blockEnds[index] ?? block.start + block.lines.length
+      if (block.source === DRAFT_SOURCE) {
+        if (
+          block.labelOffset !== undefined &&
+          this.draft !== undefined &&
+          this.draft.text.trim() !== ''
+        ) {
+          const startY = block.start + block.labelOffset
+          if (blockEnd > startY) regions.push({ startY, endY: blockEnd, labelId: DRAFT_LABEL_ID })
+        }
+        continue
+      }
+      const entry = block.source
+      if (entry.kind === 'user') {
+        if (entry.text.trim() === '') continue
+        const divider = this.firstEntryTurn.has(entry.key) ? 1 : 0
+        const startY = block.start + divider
+        const endY =
+          block.stepSummaryOffset === undefined
+            ? blockEnd
+            : block.start + block.stepSummaryOffset - 1
+        if (endY > startY) regions.push({ startY, endY, labelId: entry.key })
+        continue
+      }
+      if (entry.kind !== 'assistant') continue
+      const labelId = labelIds.get(entry.key)
+      if (labelId === undefined) continue
+      if (!plan.assistantContinuations.has(entry.key)) {
+        if (block.labelOffset === undefined) continue
+        const startY = block.start + block.labelOffset
+        if (blockEnd > startY) regions.push({ startY, endY: blockEnd, labelId })
+      } else {
+        const divider = this.firstEntryTurn.has(entry.key) ? 1 : 0
+        const startY = block.start + divider
+        if (blockEnd > startY) regions.push({ startY, endY: blockEnd, labelId })
+      }
+    }
+    return regions
+  }
+
+  private applyPendingHoverInvalidation(): void {
+    if (this.pendingHoverEntries.size === 0) return
+    let first = this.blocks.length
+    for (let index = 0; index < this.blocks.length; index += 1) {
+      const block = this.blocks[index]
+      if (block === undefined) continue
+      const key = block.source === DRAFT_SOURCE ? DRAFT_SOURCE : block.source.key
+      if (this.pendingHoverEntries.has(key)) {
+        first = index
+        break
+      }
+    }
+    this.pendingHoverEntries.clear()
+    if (first >= this.blocks.length) return
+    const prefixEnd = first <= 0 ? 0 : (this.blockEnds[first - 1] ?? 0)
+    this.blocks.length = first
+    this.blockEnds.length = first
+    this.flat.length = prefixEnd
+  }
+
   /** True while a spinner or streaming-thinking frame still needs repainting. */
   get needsAnimationTick(): boolean {
     if (this.draftThinkingRunning()) return true
@@ -434,6 +625,8 @@ export class TranscriptView implements Component {
     this.draftBlock = undefined
     this.draftCacheKey = ''
     this.renderedHitRegions = []
+    this.renderedHoverRegions = []
+    this.pendingHoverEntries.clear()
     this.layoutWidth = -1
   }
 
@@ -447,12 +640,15 @@ export class TranscriptView implements Component {
     this.previousPlan = undefined
     this.firstEntryTurn.clear()
     this.firstUserTurn.clear()
+    this.hoveredLabelId = undefined
+    this.assistantLabelCache = undefined
     this.invalidate()
   }
 
   render(width: number): readonly string[] {
     if (width <= 0) {
       this.renderedHitRegions = []
+      this.renderedHoverRegions = []
       return ['']
     }
     this.hitWidth = width
@@ -494,6 +690,7 @@ export class TranscriptView implements Component {
       this.rebuildFirstEntryTurns()
     }
     const sources = this.sources
+    this.applyPendingHoverInvalidation()
 
     const bucket = Math.floor(now / SPINNER_FRAME_MS)
     const frame = spinnerFrame(now)
@@ -506,6 +703,7 @@ export class TranscriptView implements Component {
       this.flat = banner.length === 0 ? [] : [...banner]
       this.lastBucket = bucket
       this.renderedHitRegions = []
+      this.renderedHoverRegions = []
       this.stats = { blocks: 0, renderedBlocks: 0, reusedBlocks: 0 }
       return this.flat
     }
@@ -575,6 +773,7 @@ export class TranscriptView implements Component {
       reusedBlocks,
     }
     this.renderedHitRegions = this.buildHitRegions()
+    this.renderedHoverRegions = this.buildHoverRegions(plan)
     return this.flat
   }
 
@@ -771,6 +970,11 @@ export class TranscriptView implements Component {
         : entry.kind === 'assistant'
           ? `assistant:${showThinking ? 1 : 0}:${plan.assistantContinuations.has(entry.key) ? 0 : 1}`
           : entry.kind
+    const copyShown =
+      (entry.kind === 'user' || entry.kind === 'assistant') &&
+      entry.text.trim() !== '' &&
+      (entry.kind === 'user' || !plan.assistantContinuations.has(entry.key)) &&
+      this.shouldShowCopy(entry.key)
 
     const cacheable = entry.kind !== 'tool' || entry.tool.status !== 'running'
     const cached = this.blockCache.get(entry)
@@ -780,6 +984,7 @@ export class TranscriptView implements Component {
       cached.thinking === thinkingExpanded &&
       cached.tools === toolsExpanded &&
       cached.showThinking === showThinking &&
+      cached.copyShown === copyShown &&
       cached.planKey === planKey
     ) {
       if (cacheable || cached.bucket === bucket) {
@@ -792,6 +997,7 @@ export class TranscriptView implements Component {
           ...(cached.stepSummaryOffset === undefined ? {} : { stepSummaryOffset: cached.stepSummaryOffset }),
           ...(cached.toolTitleOffset === undefined ? {} : { toolTitleOffset: cached.toolTitleOffset }),
           ...(cached.copyButton === undefined ? {} : { copyButton: cached.copyButton }),
+          ...(cached.labelOffset === undefined ? {} : { labelOffset: cached.labelOffset }),
         }
       }
     }
@@ -802,6 +1008,7 @@ export class TranscriptView implements Component {
     let stepSummaryOffset: number | undefined
     let toolTitleOffset: number | undefined
     let copyButton: CopyButtonBox | undefined
+    let labelOffset: number | undefined
     if (entry.kind === 'user') {
       const summaryLines = summary === undefined
         ? []
@@ -821,6 +1028,7 @@ export class TranscriptView implements Component {
         now,
         this.images,
         this.i18n,
+        copyShown,
       )
       const userLines = user.lines
       if (user.copyButton !== undefined) {
@@ -848,16 +1056,19 @@ export class TranscriptView implements Component {
       })
       const labelText = !plan.assistantContinuations.has(entry.key)
       const insertLabel = detailed.textOffset !== undefined && labelText
-      const label = insertLabel ? renderAssistantLabel(this.i18n, this.theme, width) : undefined
+      const label = insertLabel
+        ? renderAssistantLabel(this.i18n, this.theme, width, copyShown)
+        : undefined
       const labelLines = label === undefined ? [] : [label.line]
       const thinkingHeight = divider.length
       const textShift = divider.length + (insertLabel ? 1 : 0)
       thinkingOffset = detailed.thinkingOffset === undefined ? undefined : detailed.thinkingOffset + thinkingHeight
       textOffset = detailed.textOffset === undefined ? undefined : detailed.textOffset + textShift
       if (insertLabel && detailed.textOffset !== undefined) {
+        labelOffset = divider.length + detailed.textOffset
         if (label?.copyButton !== undefined) {
           copyButton = {
-            offset: divider.length + detailed.textOffset,
+            offset: labelOffset,
             ...label.copyButton,
           }
         }
@@ -897,6 +1108,7 @@ export class TranscriptView implements Component {
       thinking: thinkingExpanded,
       tools: toolsExpanded,
       showThinking,
+      copyShown,
       planKey,
       bucket,
       lines: safe,
@@ -905,6 +1117,7 @@ export class TranscriptView implements Component {
       ...(stepSummaryOffset === undefined ? {} : { stepSummaryOffset }),
       ...(toolTitleOffset === undefined ? {} : { toolTitleOffset }),
       ...(copyButton === undefined ? {} : { copyButton }),
+      ...(labelOffset === undefined ? {} : { labelOffset }),
     })
     return {
       source: entry,
@@ -915,6 +1128,7 @@ export class TranscriptView implements Component {
       ...(stepSummaryOffset === undefined ? {} : { stepSummaryOffset }),
       ...(toolTitleOffset === undefined ? {} : { toolTitleOffset }),
       ...(copyButton === undefined ? {} : { copyButton }),
+      ...(labelOffset === undefined ? {} : { labelOffset }),
     }
   }
 
@@ -929,12 +1143,14 @@ export class TranscriptView implements Component {
     const overrideKey = this.draftOverrideKey()
     const forcedCollapsed = this.isForcedCollapsed(overrideKey)
     const thinkingExpanded = forcedCollapsed ? false : this.effectiveThinkingExpanded(overrideKey)
+    const copyShown = draft.text.trim() !== '' && this.shouldShowCopy(DRAFT_LABEL_ID)
     const cached = this.draftBlock
     if (
       cached !== undefined &&
       cached.width === width &&
       cached.thinking === thinkingExpanded &&
       cached.showThinking &&
+      cached.copyShown === copyShown &&
       cached.planKey === 'draft' &&
       cached.bucket === bucket &&
       this.draftCacheKey === `${draft.text}\u0000${draft.thinking}`
@@ -946,6 +1162,7 @@ export class TranscriptView implements Component {
         ...(cached.thinkingOffset === undefined ? {} : { thinkingOffset: cached.thinkingOffset }),
         ...(cached.textOffset === undefined ? {} : { textOffset: cached.textOffset }),
         ...(cached.copyButton === undefined ? {} : { copyButton: cached.copyButton }),
+        ...(cached.labelOffset === undefined ? {} : { labelOffset: cached.labelOffset }),
       }
     }
     const detailed = renderAssistantBlockDetailed({
@@ -964,7 +1181,7 @@ export class TranscriptView implements Component {
     this.draftCacheKey = `${draft.text}\u0000${draft.thinking}`
     const label =
       detailed.textOffset !== undefined
-        ? renderAssistantLabel(this.i18n, this.theme, width)
+        ? renderAssistantLabel(this.i18n, this.theme, width, copyShown)
         : undefined
     const labelLines = label === undefined ? [] : [label.line]
     const safe = sanitizeLines(
@@ -981,6 +1198,7 @@ export class TranscriptView implements Component {
       detailed.textOffset === undefined
         ? undefined
         : detailed.textOffset + (labelLines.length > 0 ? 1 : 0)
+    const labelOffset = detailed.textOffset
     const copyButton: CopyButtonBox | undefined =
       label?.copyButton !== undefined && detailed.textOffset !== undefined
         ? { offset: detailed.textOffset, ...label.copyButton }
@@ -989,12 +1207,14 @@ export class TranscriptView implements Component {
       width,
       thinking: thinkingExpanded,
       showThinking: true,
+      copyShown,
       planKey: 'draft',
       bucket,
       lines: safe,
       ...(thinkingOffset === undefined ? {} : { thinkingOffset }),
       ...(textOffset === undefined ? {} : { textOffset }),
       ...(copyButton === undefined ? {} : { copyButton }),
+      ...(labelOffset === undefined ? {} : { labelOffset }),
     }
     return {
       source: DRAFT_SOURCE,
@@ -1003,6 +1223,7 @@ export class TranscriptView implements Component {
       ...(thinkingOffset === undefined ? {} : { thinkingOffset }),
       ...(textOffset === undefined ? {} : { textOffset }),
       ...(copyButton === undefined ? {} : { copyButton }),
+      ...(labelOffset === undefined ? {} : { labelOffset }),
     }
   }
 
@@ -1012,8 +1233,11 @@ export class TranscriptView implements Component {
     const effective = this.isForcedCollapsed(overrideKey)
       ? false
       : this.effectiveThinkingExpanded(overrideKey)
+    const copyShown =
+      (this.draft?.text.trim() ?? '') !== '' && this.shouldShowCopy(DRAFT_LABEL_ID)
     return (
       this.draftBlock.thinking === effective
+      && this.draftBlock.copyShown === copyShown
       && this.draftCacheKey === `${this.draft?.text ?? ''}\u0000${this.draft?.thinking ?? ''}`
     )
   }

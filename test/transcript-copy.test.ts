@@ -173,3 +173,69 @@ test('assistant copy button stays clickable on its label row with expanded think
   assert.equal(payloads[0]?.text, 'answer only')
   assert.doesNotMatch(payloads[0]?.text ?? '', /private reasoning/)
 })
+
+test('hover mode shows [copy] only over the matching text and forgets labels when leaving the label', () => {
+  let payloads: LabelCopyPayload[] = []
+  const view = new TranscriptView(
+    i18n,
+    theme,
+    Date.now,
+    undefined,
+    (payload) => payloads.push(payload),
+    { copyButtonMode: 'hover' },
+  )
+  const hover = (x: number, y: number): TuiMouseEvent => ({
+    type: 'move',
+    button: 'none',
+    x,
+    y,
+    screenX: x,
+    screenY: y,
+    width: 100,
+    height: 40,
+    shift: false,
+    alt: false,
+    ctrl: false,
+  })
+  const rowOf = (lines: readonly string[], needle: string): number => {
+    const row = lines.findIndex((line) => plain(line).includes(needle))
+    assert.ok(row >= 0, `missing row ${needle}`)
+    return row
+  }
+
+  view.setState(continuationState(), undefined)
+  let lines = view.render(100)
+  assert.doesNotMatch(textOf(lines), /\[copy\]/u)
+  const userBodyRow = rowOf(lines, 'run tests')
+  assert.deepEqual(view.handleMouse(hover(2, userBodyRow)), { handled: true, render: true })
+  lines = view.render(100)
+  assert.match(textOf(lines), /You \[copy\]/u)
+  assert.doesNotMatch(textOf(lines), /Assistant \[copy\]/u)
+  assert.ok(view.renderStats.renderedBlocks < view.renderStats.blocks, 'hovering only repaints affected blocks')
+  assert.ok(view.renderStats.reusedBlocks > 0, 'later blocks hit the cache')
+  assert.equal(view.handleMouse(hover(2, userBodyRow)), undefined, 'same label is not repainted again')
+
+  const assistantRow = rowOf(lines, 'first part')
+  assert.deepEqual(view.handleMouse(hover(2, assistantRow)), { handled: true, render: true })
+  lines = view.render(100)
+  assert.match(textOf(lines), /Assistant \[copy\]/u)
+  assert.doesNotMatch(textOf(lines), /You \[copy\]/u)
+  assert.ok(view.renderStats.renderedBlocks < view.renderStats.blocks)
+  assert.ok(view.renderStats.reusedBlocks > 0)
+
+  const continuationRow = rowOf(lines, 'second part')
+  assert.equal(view.handleMouse(hover(2, continuationRow)), undefined)
+  assert.match(textOf(view.render(100)), /Assistant \[copy\]/u)
+
+  // The turn divider is not message content: leaving the block clears the icon.
+  assert.deepEqual(view.handleMouse(hover(2, 0)), { handled: true, render: true })
+  lines = view.render(100)
+  assert.doesNotMatch(textOf(lines), /\[copy\]/u)
+
+  assert.deepEqual(view.handleMouse(hover(2, userBodyRow)), { handled: true, render: true })
+  lines = view.render(100)
+  const copyRow = rowOf(lines, 'You [copy]')
+  assert.deepEqual(view.handleMouse(click(copyColumn(lines[copyRow] ?? ''), copyRow)), { handled: true })
+  assert.deepEqual(payloads.map((payload) => payload.text), ['run tests'])
+  payloads = []
+})

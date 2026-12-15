@@ -73,6 +73,10 @@ function clickCell(terminal: FakeTerminal, column: number, row: number): void {
   terminal.input(`\u001b[<0;${column + 1};${row + 1}m`)
 }
 
+function moveCell(terminal: FakeTerminal, column: number, row: number): void {
+  terminal.input(`\u001b[<35;${column + 1};${row + 1}M`)
+}
+
 function findCell(lines: readonly string[], needle: string, offset = 0): { row: number; column: number } {
   const row = lines.findIndex((line) => line.includes(needle))
   assert.ok(row >= 0, `missing ${needle}`)
@@ -117,7 +121,16 @@ test('clicking You and Assistant copy buttons writes pure text and flashes feedb
     const followupsBefore = agent.followups.length
 
     let lines = screen(tui)
-    const userButton = findCell(lines, '[copy]')
+    assert.doesNotMatch(lines.join('\n'), /\[copy\]/u, 'hover mode hides copy until the pointer enters the text')
+
+    const userBody = findCell(lines, 'copy me', 2)
+    moveCell(terminal, userBody.column, userBody.row)
+    for (let step = 0; step < 4; step += 1) await tick()
+    tui.renderNow(true)
+    let withHover = screen(tui)
+    assert.match(withHover.join('\n'), /You \[copy\]/u)
+    assert.doesNotMatch(withHover.join('\n'), /Assistant \[copy\]/u)
+    const userButton = findCell(withHover, '[copy]')
     clickCell(terminal, userButton.column, userButton.row)
     for (let step = 0; step < 4; step += 1) await tick()
     tui.renderNow(true)
@@ -125,9 +138,16 @@ test('clicking You and Assistant copy buttons writes pure text and flashes feedb
     assert.match(screen(tui).join('\n'), /Copied/u)
 
     lines = screen(tui)
-    const assistantRow = lines.findIndex((line) => line.includes('Assistant [copy]'))
+    const assistantBody = findCell(lines, 'answer text', 2)
+    moveCell(terminal, assistantBody.column, assistantBody.row)
+    for (let step = 0; step < 4; step += 1) await tick()
+    tui.renderNow(true)
+    withHover = screen(tui)
+    assert.match(withHover.join('\n'), /Assistant \[copy\]/u)
+    assert.doesNotMatch(withHover.join('\n'), /You \[copy\]/u)
+    const assistantRow = withHover.findIndex((line) => line.includes('Assistant [copy]'))
     assert.ok(assistantRow >= 0)
-    const assistantColumn = (lines[assistantRow] ?? '').indexOf('[copy]')
+    const assistantColumn = (withHover[assistantRow] ?? '').indexOf('[copy]')
     clickCell(terminal, assistantColumn, assistantRow)
     for (let step = 0; step < 4; step += 1) await tick()
     tui.renderNow(true)
@@ -135,12 +155,22 @@ test('clicking You and Assistant copy buttons writes pure text and flashes feedb
 
     result = 'clipboard unavailable'
     lines = screen(tui)
-    const again = findCell(lines, '[copy]')
+    const userAgain = findCell(lines, 'copy me', 2)
+    moveCell(terminal, userAgain.column, userAgain.row)
+    for (let step = 0; step < 4; step += 1) await tick()
+    tui.renderNow(true)
+    withHover = screen(tui)
+    const again = findCell(withHover, '[copy]')
     clickCell(terminal, again.column, again.row)
     for (let step = 0; step < 4; step += 1) await tick()
     tui.renderNow(true)
     assert.equal(writes.length, 3)
     assert.match(screen(tui).join('\n'), /Copy failed/u)
+
+    moveCell(terminal, 1, screen(tui).length - 1)
+    for (let step = 0; step < 4; step += 1) await tick()
+    tui.renderNow(true)
+    assert.doesNotMatch(screen(tui).join('\n'), /\[copy\]/u, 'leaving the transcript clears the hovered icon')
     assert.equal(agent.log.length, logBefore, 'copying never writes transcript events')
     assert.equal(agent.followups.length, followupsBefore, 'clicking copy never submits the editor')
   } finally {

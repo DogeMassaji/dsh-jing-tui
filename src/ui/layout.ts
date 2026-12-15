@@ -1,4 +1,9 @@
-import { Container, VStack, type Component } from '@earendil-works/pi-tui'
+import {
+  Container,
+  VStack,
+  type Component,
+  type TuiMouseEvent,
+} from '@earendil-works/pi-tui'
 import { JumpToLatestHintRow, TranscriptScrollView, type JumpToLatestHint } from './transcript-scroll.js'
 import type { Theme } from './theme.js'
 
@@ -12,6 +17,8 @@ export interface LayoutParts {
    * render instead of reusing the previous frame's measured composer height.
    */
   onFollowChange?: () => void
+  /** Clear a hovered transcript copy label when the pointer is outside it. */
+  clearTranscriptHover?: () => void
   /** One-row `Working…` label above the editor; renders nothing while idle. */
   working: Component
   /** Pending image chips between the working label and the editor. */
@@ -51,6 +58,7 @@ class DockModalHost extends Container {
 export class AppLayout extends VStack {
   private readonly modalHost: DockModalHost
   private readonly transcriptScroll: TranscriptScrollView
+  private readonly clearTranscriptHover: (() => void) | undefined
 
   constructor(parts: LayoutParts) {
     const host = new DockModalHost()
@@ -130,6 +138,13 @@ export class AppLayout extends VStack {
     ])
     this.modalHost = host
     this.transcriptScroll = transcript
+    this.clearTranscriptHover = parts.clearTranscriptHover
+  }
+
+  /** Only pointer motion is observed here; clicks and selection keep their normal dispatch. */
+  override handleMouse(event: TuiMouseEvent): undefined {
+    if (event.type === 'move' && event.button === 'none') this.clearTranscriptHover?.()
+    return undefined
   }
 
   get modal(): Component | undefined {

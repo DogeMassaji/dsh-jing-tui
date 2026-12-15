@@ -118,8 +118,9 @@ import { dockWorkspaceName, workspaceKey, type WorkspaceRow, type WorkspaceSessi
 import type { StartupBannerData } from './startup-banner.js'
 import type { Theme } from './theme.js'
 import { SPINNER_FRAME_MS } from './tool-card-view.js'
-import { TranscriptView } from './transcript-view.js'
+import { TranscriptView, type CopyButtonMode } from './transcript-view.js'
 import { renderJumpToLatestHint } from './transcript-scroll.js'
+import { defaultCopyButtonMode } from './mouse-mode.js'
 import type { LabelCopyPayload } from './transcript-interaction.js'
 import { WorkingLabel } from './working-label.js'
 
@@ -143,6 +144,8 @@ export interface AppOptions {
   clipboard?: ClipboardPasteSource
   /** Test seam: plain-text clipboard writer; defaults to OSC 52 on the terminal. */
   clipboardText?: ClipboardTextWriter
+  /** Test seam: `[copy]` visibility; defaults to hover except in tmux/zellij/screen. */
+  copyButtonMode?: CopyButtonMode
   /** Where Ctrl+V writes an image before inserting its path; defaults to `os.tmpdir()`. */
   pasteDirectory?: string
   /** Best-effort browser opener for authorization URLs; defaults to the system opener. */
@@ -283,6 +286,7 @@ export class App {
       (payload) => {
         void this.copyLabelPayload(payload)
       },
+      { copyButtonMode: options.copyButtonMode ?? defaultCopyButtonMode() },
     )
     const persistedSettings = this.options.runtime.defaults?.settings()
     this.stepsView = persistedSettings?.stepsView ?? DEFAULT_SETTINGS.stepsView
@@ -347,6 +351,9 @@ export class App {
       transcript: this.transcriptView,
       jumpToLatestHint: renderJumpToLatestHint(this.i18n, this.theme),
       onFollowChange: () => this.tui.requestRender(),
+      clearTranscriptHover: () => {
+        if (this.transcriptView.clearHover()) this.tui.requestRender()
+      },
       working: this.workingLabel,
       attachments: this.attachmentStrip,
       editor: this.editor.component,

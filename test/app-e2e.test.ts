@@ -1092,6 +1092,7 @@ test('running sends show pending rows and ctrl+z follows the interjection settin
     onExit: () => {},
     clock: () => pendingAt,
     startupHintMs: 0,
+    copyButtonMode: 'always',
   })
   const screen = (): string => stripTerminalSequences(tui.getScreenLines().join('\n'))
   const settle = async (): Promise<void> => {

@@ -69,6 +69,7 @@ export function renderUserEntryDetailed(
   now: number,
   images?: ImageBlockRenderer,
   i18n?: I18n,
+  showCopy = true,
 ): UserEntryRender {
   const attached = entry.images ?? []
   const textLines =
@@ -83,7 +84,7 @@ export function renderUserEntryDetailed(
       ? renderImageFallback(attached, width, theme)
       : [...images(attached, width)]
   }
-  const header = renderUserHeader(entry, width, theme, i18n, now)
+  const header = renderUserHeader(entry, width, theme, i18n, now, showCopy)
   const lines =
     imageLines.length === 0
       ? [header.line, ...textLines]
@@ -119,6 +120,7 @@ function renderUserHeader(
   theme: Theme,
   i18n: I18n | undefined,
   now: number,
+  showCopy = true,
 ): { line: string; copyButton?: CopyButtonSpan } {
   const label = i18n?.t('transcript.userLabel') ?? 'You'
   const time = entry.time === undefined ? '' : formatMessageTime(entry.time, now)
@@ -129,8 +131,8 @@ function renderUserHeader(
     rest += ` ${theme.muted(`· ${state}`)}`
   }
   const prefix = ` ${theme.userLabel(` ${label} `)}`
-  const showCopy = i18n !== undefined && entry.text.trim() !== ''
-  if (!showCopy) {
+  const withCopy = showCopy && i18n !== undefined && entry.text.trim() !== ''
+  if (!withCopy) {
     return { line: truncateToWidth(`${prefix}${rest}`, Math.max(1, width), '…') }
   }
   const button = renderCopyButton(i18n, theme)
