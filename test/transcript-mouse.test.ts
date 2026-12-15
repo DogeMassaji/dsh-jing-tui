@@ -146,3 +146,67 @@ test('clicking the streaming draft thinking title toggles the draft reasoning', 
   assert.deepEqual(view.handleMouse(mouse('click', 1, titleRow)), { handled: true })
   assert.doesNotMatch(plain(view.render(80)), /draft reasoning/)
 })
+
+test('a draft thinking override stays on its own attempt and never leaks to the next draft', () => {
+  const view = new TranscriptView(i18n, theme)
+  view.setThinkingExpanded(true)
+  const draftA = {
+    ...createStreamDraft(),
+    attemptId: 'a',
+    revision: 1,
+    turn: 1,
+    step: 1,
+    thinking: 'first thought',
+    active: true,
+    indexes: new Set([0]),
+  }
+  view.setState(emptyTranscriptState(), draftA)
+  let lines = view.render(80)
+  assert.match(plain(lines), /first thought/)
+  const titleRow = rowOf(lines, 'Thinking...')
+  assert.deepEqual(view.handleMouse(mouse('click', 1, titleRow)), { handled: true })
+  assert.doesNotMatch(plain(view.render(80)), /first thought/)
+
+  const draftA2 = { ...draftA, revision: 2, thinking: 'first thought plus', indexes: new Set([0, 1]) }
+  view.setState(emptyTranscriptState(), draftA2)
+  assert.doesNotMatch(plain(view.render(80)), /first thought plus/, 'same attempt keeps the click override')
+
+  const draftB = {
+    ...createStreamDraft(),
+    attemptId: 'b',
+    revision: 1,
+    turn: 2,
+    step: 1,
+    thinking: 'second thought',
+    active: true,
+    indexes: new Set([0]),
+  }
+  view.setState(emptyTranscriptState(), draftB)
+  assert.match(plain(view.render(80)), /second thought/, 'next attempt follows the global setting again')
+})
+
+test('fold keeps the streaming draft thinking title-only and click cannot expand it', () => {
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, userMessage('live task'))
+  const draft = {
+    ...createStreamDraft(),
+    attemptId: 'live',
+    revision: 1,
+    turn: 1,
+    step: 1,
+    thinking: 'running thought',
+    active: true,
+    indexes: new Set([0]),
+  }
+  const view = new TranscriptView(i18n, theme)
+  view.setStepsView('fold')
+  view.setThinkingExpanded(true)
+  view.setState(state, draft)
+  let lines = view.render(80)
+  assert.match(plain(lines), /Thinking\.\.\./)
+  assert.doesNotMatch(plain(lines), /running thought/)
+  const titleRow = rowOf(lines, 'Thinking...')
+  assert.deepEqual(view.handleMouse(mouse('click', 1, titleRow)), { handled: true })
+  lines = view.render(80)
+  assert.doesNotMatch(plain(lines), /running thought/)
+})

@@ -60,6 +60,8 @@ interface CachedBlock {
   copyButton?: CopyButtonBox
 }
 
+type DraftCachedBlock = Omit<CachedBlock, 'tools'>
+
 interface RenderedBlock {
   source: TranscriptEntry | typeof DRAFT_LABEL_ID
   lines: readonly string[]
@@ -158,7 +160,7 @@ export class TranscriptView implements Component {
   private bannerCache: { width: number; lines: readonly string[] } | undefined
   private readonly markdownCache = new Map<string, CachedMarkdown>()
   private blockCache = new WeakMap<TranscriptEntry, CachedBlock>()
-  private draftBlock: CachedBlock | undefined
+  private draftBlock: DraftCachedBlock | undefined
   private blocks: RenderedBlock[] = []
   private flat: string[] = []
   private blockEnds: number[] = []
@@ -184,6 +186,16 @@ export class TranscriptView implements Component {
 
   setState(state: TranscriptState, draft: StreamDraft | undefined): void {
     if (draft !== undefined && !hasVisibleDraft(draft)) draft = undefined
+    const previous = this.draft
+    const previousKey =
+      previous === undefined ? undefined : `${previous.attemptId}\u0000${previous.turn}\u0000${previous.step}`
+    const nextKey =
+      draft === undefined ? undefined : `${draft.attemptId}\u0000${draft.turn}\u0000${draft.step}`
+    if (previousKey !== nextKey) {
+      for (const key of [...this.thinkingOverrides.keys()]) {
+        if (this.isDraftKey(key)) this.thinkingOverrides.delete(key)
+      }
+    }
     this.state = state
     this.draft = draft
   }
@@ -254,9 +266,10 @@ export class TranscriptView implements Component {
 
   /** Toggle one thinking block's temporary override. Returns false when fold mode forces it collapsed. */
   toggleThinkingEntry(entryKey: string): boolean {
-    if (this.isForcedCollapsed(entryKey)) return false
-    this.thinkingOverrides.set(entryKey, !this.effectiveThinkingExpanded(entryKey))
-    this.invalidateFromEntry(entryKey)
+    const key = entryKey === DRAFT_SOURCE ? this.draftOverrideKey() : entryKey
+    if (this.isForcedCollapsed(key)) return false
+    this.thinkingOverrides.set(key, !this.effectiveThinkingExpanded(key))
+    this.invalidateFromEntry(key)
     return true
   }
 
@@ -662,7 +675,7 @@ export class TranscriptView implements Component {
 
   /** Drop rendered blocks from one entry onward; other blocks stay cached for reuse. */
   private invalidateFromEntry(entryKey: string): void {
-    if (entryKey === DRAFT_SOURCE) {
+    if (this.isDraftKey(entryKey)) {
       this.draftBlock = undefined
       this.draftCacheKey = ''
       return
@@ -680,6 +693,16 @@ export class TranscriptView implements Component {
     this.flat.length = prefixEnd
   }
 
+  private isDraftKey(entryKey: string): boolean {
+    return entryKey === DRAFT_SOURCE || entryKey.startsWith(`${DRAFT_SOURCE}:`)
+  }
+
+  /** Override key scoped to one streaming draft attempt, so a new draft never inherits one. */
+  private draftOverrideKey(draft = this.draft): string {
+    if (draft === undefined) return DRAFT_SOURCE
+    return `${DRAFT_SOURCE}:${draft.attemptId}:${draft.turn}:${draft.step}`
+  }
+
   private effectiveThinkingExpanded(entryKey: string): boolean {
     return this.thinkingOverrides.get(entryKey) ?? this.thinkingExpanded
   }
@@ -691,6 +714,10 @@ export class TranscriptView implements Component {
   /** In `fold`, the running turn's visible current step stays title-only regardless of view settings. */
   private isForcedCollapsed(entryKey: string): boolean {
     if (this.stepsView !== 'fold' || this.state?.turnOpen !== true) return false
+    if (this.isDraftKey(entryKey)) {
+      const draft = this.draft
+      return draft !== undefined && draft.turn === this.state.turnCount
+    }
     const turn = this.state.turnIndexByKey.get(entryKey)
     return turn !== undefined && turn === this.state.turnCount
   }
@@ -890,7 +917,9 @@ export class TranscriptView implements Component {
   private renderDraft(width: number, bucket: number, frame: string): Omit<RenderedBlock, 'start'> {
     const draft = this.draft
     if (draft === undefined) return { source: DRAFT_SOURCE, lines: [] }
-    const thinkingExpanded = this.effectiveThinkingExpanded(DRAFT_SOURCE)
+    const overrideKey = this.draftOverrideKey()
+    const forcedCollapsed = this.isForcedCollapsed(overrideKey)
+    const thinkingExpanded = forcedCollapsed ? false : this.effectiveThinkingExpanded(overrideKey)
     const cached = this.draftBlock
     if (
       cached !== undefined &&
@@ -911,7 +940,7 @@ export class TranscriptView implements Component {
       }
     }
     const detailed = renderAssistantBlockDetailed({
-      key: '__draft__',
+      key: DRAFT_SOURCE,
       text: draft.text,
       thinking: draft.thinking,
       interrupted: false,
@@ -950,7 +979,6 @@ export class TranscriptView implements Component {
     this.draftBlock = {
       width,
       thinking: thinkingExpanded,
-      tools: this.toolsExpanded,
       showThinking: true,
       planKey: 'draft',
       bucket,
@@ -970,9 +998,13 @@ export class TranscriptView implements Component {
   }
 
   private draftMatches(): boolean {
+    if (this.draftBlock === undefined) return false
+    const overrideKey = this.draftOverrideKey()
+    const effective = this.isForcedCollapsed(overrideKey)
+      ? false
+      : this.effectiveThinkingExpanded(overrideKey)
     return (
-      this.draftBlock !== undefined
-      && this.draftBlock.thinking === this.effectiveThinkingExpanded(DRAFT_SOURCE)
+      this.draftBlock.thinking === effective
       && this.draftCacheKey === `${this.draft?.text ?? ''}\u0000${this.draft?.thinking ?? ''}`
     )
   }
