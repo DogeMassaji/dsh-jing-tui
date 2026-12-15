@@ -157,6 +157,8 @@ export interface ProviderAdminHost {
   ): Promise<ProviderWriteOutcome>
   setCredential(ref: string, value: string): Promise<ProviderCredentialOutcome>
   removeCredential(ref: string): Promise<ProviderCredentialOutcome>
+  /** Describe one reference without exposing its value; absent fakes treat it as unknown. */
+  describeCredential?(ref: string): Promise<CredentialInfoLike | undefined>
   resolveCredential(ref: string): Promise<{ readonly value: string; readonly source?: string } | undefined>
   deleteRecord(key: string): Promise<ProviderCredentialOutcome>
   discoverModels(
@@ -694,6 +696,15 @@ export function createDshProviderAdminHost(ctx: Context): ProviderAdminHost {
         return { kind: 'ok' }
       } catch (error) {
         return { kind: 'refused', message: cleanViewText(redactSecretText(errorMessage(error))) }
+      }
+    },
+    async describeCredential(ref) {
+      const live = credentials()
+      if (live === undefined) return undefined
+      try {
+        return await live.describe(ref)
+      } catch {
+        return undefined
       }
     },
     async resolveCredential(ref) {
