@@ -96,7 +96,16 @@ class FakeHost implements ProviderAdminHost {
   resolved: Record<string, ResolvedCredentialLike | undefined> = {}
   credentialInfo: Record<string, CredentialInfoLike | undefined> = {}
 
-  constructor(readonly view: ProviderSnapshot) {}
+  constructor(
+    readonly view: ProviderSnapshot,
+    options: {
+      credentialInfo?: Record<string, CredentialInfoLike | undefined>
+      resolved?: Record<string, ResolvedCredentialLike | undefined>
+    } = {},
+  ) {
+    this.credentialInfo = options.credentialInfo ?? {}
+    this.resolved = options.resolved ?? {}
+  }
 
   async describe(): Promise<ProviderSnapshot> {
     return this.view
@@ -258,7 +267,9 @@ test('replace adds apiKeyEnv to the profile and rolls back the credential on pro
     apiKeyEnv: undefined,
     auth: { source: 'unknown', configured: false },
   })])
-  const host = new FakeHost(view)
+  const host = new FakeHost(view, {
+    credentialInfo: { OPENAI_API_KEY: { configured: false } },
+  })
   host.mutateOutcome = { kind: 'refused', message: 'write failed' }
   const wizard = new ProviderEditWizard(view.routes[0]!, view, 'apiKey')
   await promptOf(wizard, host)
@@ -279,7 +290,9 @@ test('replace adds apiKeyEnv to the profile and rolls back the credential on pro
     apiKeyEnv: undefined,
     auth: { source: 'unknown', configured: false },
   })])
-  const storedHost = new FakeHost(storedView)
+  const storedHost = new FakeHost(storedView, {
+    credentialInfo: { OPENAI_API_KEY: { configured: true, source: 'stored' } },
+  })
   storedHost.resolved.OPENAI_API_KEY = { value: 'sk-old', source: 'stored' }
   storedHost.mutateOutcome = { kind: 'conflict', message: 'changed' }
   const second = new ProviderEditWizard(storedView.routes[0]!, storedView, 'apiKey')
@@ -298,7 +311,9 @@ test('replace adds apiKeyEnv to the profile and rolls back the credential on pro
   const successHost = new FakeHost(snapshot([route({
     apiKeyEnv: undefined,
     auth: { source: 'unknown', configured: false },
-  })]))
+  })]), {
+    credentialInfo: { OPENAI_API_KEY: { configured: false } },
+  })
   const third = new ProviderEditWizard(successHost.view.routes[0]!, successHost.view, 'apiKey')
   await promptOf(third, successHost)
   third.submit('replace')
@@ -325,14 +340,15 @@ test('remove deletes only the credential and protects shared references', async 
   const sharedView = snapshot([route(), route({ route: 'other', apiKeyEnv: 'OPENAI_API_KEY' })])
   const sharedHost = new FakeHost(sharedView)
   const shared = new ProviderEditWizard(sharedView.routes[0]!, sharedView, 'apiKey')
-  await promptOf(shared, sharedHost)
-  shared.submit('remove')
-  const confirm = await promptOf(shared, sharedHost)
-  assert.equal(confirm.kind, 'choice')
-  if (confirm.kind === 'choice') assert.equal(confirm.id, 'sharedConfirm')
-  shared.submit('confirm')
-  assert.equal((await shared.apply(sharedHost)).kind, 'applied')
-  assert.deepEqual(sharedHost.removes, ['OPENAI_API_KEY'])
+  const keyPrompt = await promptOf(shared, sharedHost)
+  if (keyPrompt.kind === 'choice') {
+    assert.equal(keyPrompt.items.find((item) => item.id === 'remove')?.disabled, true)
+  }
+  const blocked = shared.submit('remove')
+  assert.equal(blocked.ok, false)
+  if (!blocked.ok) assert.equal(blocked.error.key, 'provider.error.sharedKeyRemoveBlocked')
+  assert.equal((await promptOf(shared, sharedHost)).id, 'keyAction')
+  assert.deepEqual(sharedHost.removes, [])
 })
 
 test('native route key edits use the explicit apiKeyEnv ref without touching profile fields', async () => {
@@ -629,4 +645,54 @@ test('edit apply refuses read-only settings and invalid step answers', async () 
   assert.equal(early.kind, 'refused')
   assert.equal(third.submit('x').ok, true)
   assert.equal(third.submit('y').ok, false)
+})
+
+test('edit key failures and shared-confirm cancellation drop the secret draft', async () => {
+  const view = snapshot([route({ auth: { source: 'env', configured: true, origin: 'env' } }), route({ route: 'other', apiKeyEnv: 'OPENAI_API_KEY' })])
+  const host = new FakeHost(view, {
+    credentialInfo: { OPENAI_API_KEY: { configured: true, source: 'env' } },
+    resolved: { OPENAI_API_KEY: { value: 'env-value', source: 'env' } },
+  })
+  const wizard = new ProviderEditWizard(view.routes[0]!, view, 'apiKey')
+  await promptOf(wizard, host)
+  wizard.submit('replace')
+  await promptOf(wizard, host)
+  wizard.submit('sk-cancel-secret')
+  await promptOf(wizard, host)
+  assert.equal(wizard.submit('cancel').ok, true)
+  assert.equal(JSON.stringify(wizard).includes('sk-cancel-secret'), false)
+  assert.deepEqual(host.sets, [])
+
+  const failingHost = new FakeHost(snapshot([route({ apiKeyEnv: undefined, auth: { source: 'unknown', configured: false } })]), {
+    credentialInfo: { OPENAI_API_KEY: { configured: false } },
+  })
+  failingHost.setOutcome = { kind: 'refused', message: 'set rejected' }
+  const failing = new ProviderEditWizard(failingHost.view.routes[0]!, failingHost.view, 'apiKey')
+  await promptOf(failing, failingHost)
+  failing.submit('replace')
+  await promptOf(failing, failingHost)
+  failing.submit('sk-fail-secret')
+  const result = await failing.apply(failingHost)
+  assert.equal(result.kind, 'refused')
+  assert.equal(JSON.stringify(failing).includes('sk-fail-secret'), false)
+  assert.equal(JSON.stringify(result).includes('sk-fail-secret'), false)
+})
+
+test('replacing an unreadable existing key on a profile without apiKeyEnv does not delete it', async () => {
+  const view = snapshot([route({ apiKeyEnv: undefined, auth: { source: 'api-key', configured: true, origin: 'stored' } })])
+  const host = new FakeHost(view, {
+    credentialInfo: { OPENAI_API_KEY: { configured: true, source: 'stored' } },
+  })
+  host.mutateOutcome = { kind: 'refused', message: 'write failed' }
+  const wizard = new ProviderEditWizard(view.routes[0]!, view, 'apiKey')
+  await promptOf(wizard, host)
+  wizard.submit('replace')
+  await promptOf(wizard, host)
+  wizard.submit('sk-new')
+  const result = await wizard.apply(host)
+  assert.equal(result.kind, 'refused')
+  if (result.kind === 'refused') {
+    assert.ok(result.warnings.some((warning) => warning.key === 'provider.warning.keyMayHaveChanged'))
+  }
+  assert.deepEqual(host.removes, [])
 })

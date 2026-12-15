@@ -40,7 +40,6 @@ export interface ProviderAuthView {
   readonly source: ProviderAuthSource
   readonly configured: boolean
   readonly origin?: string
-  readonly masked?: string
   readonly envNames?: readonly string[]
   readonly recordKey?: string
 }
@@ -55,7 +54,6 @@ export interface ProviderRouteView {
   readonly settingsNs: string
   readonly settingsPath: readonly string[]
   readonly configured: boolean
-  readonly removable: boolean
   readonly userConfigured: boolean
   readonly baseConfigured: boolean
   readonly baseURL?: string
@@ -64,6 +62,8 @@ export interface ProviderRouteView {
   readonly apiKeyEnv?: string
   readonly auth: ProviderAuthView
   readonly error?: string
+  /** True when this route is backed by the optional DeepSeek account service. */
+  readonly account?: boolean
   readonly current: boolean
   readonly default: boolean
 }
@@ -93,7 +93,6 @@ export interface ProviderFlowView {
 
 export interface ProviderDeepSeekAccountView {
   readonly status: 'signed-out' | 'credential-stored'
-  readonly callbackAvailable: boolean
 }
 
 export interface ProviderCapabilities {
@@ -173,7 +172,6 @@ export interface ProviderAdminHost {
     readonly signal?: AbortSignal
   }): Promise<ProviderAuthorizationOutcome>
   cancelAuthorization?(key: string): void
-  deepSeekState?(): Promise<ProviderDeepSeekAccountView | undefined>
   deepSeekSignOut?(metadata: DeepSeekClientMetadataLike): Promise<ProviderCredentialOutcome>
   subscribe?(listener: (event: ProviderHostEvent) => void): () => void
 }
@@ -221,6 +219,11 @@ export function providerCapabilities(seams: {
 /** Derive the conventional credential reference for a provider route. */
 export function deriveKeyRef(route: string): string {
   return `${route.toUpperCase().replace(/[^A-Z0-9]+/g, '_')}_API_KEY`
+}
+
+/** Credential sources that are ambient environment values rather than managed keys. */
+export function isEnvironmentCredentialSource(source: string | undefined): boolean {
+  return source === 'env' || source === 'project-env' || source === 'user-env'
 }
 
 /** Owning route id encoded as the second segment of a CredentialKey. */
@@ -360,12 +363,11 @@ function deriveAuth(args: {
   const infoFor = (ref: string): CredentialInfoLike | undefined => credentialInfo?.[ref]
   if (apiKeyEnv !== undefined) {
     const info = infoFor(apiKeyEnv)
-    const isEnv = info?.source === 'env'
+    const isEnv = isEnvironmentCredentialSource(info?.source)
     return {
       source: isEnv ? 'env' : 'api-key',
       configured: info?.configured === true,
       ...(info?.source === undefined ? {} : { origin: info.source }),
-      ...(info?.masked === undefined ? {} : { masked: info.masked }),
       ...(isEnv ? { envNames: [apiKeyEnv] } : {}),
     }
   }
@@ -383,28 +385,30 @@ function deriveAuth(args: {
   const derived = deriveKeyRef(route)
   const derivedInfo = infoFor(derived)
   if (derivedInfo?.configured === true) {
-    const isEnv = derivedInfo.source === 'env'
+    const isEnv = isEnvironmentCredentialSource(derivedInfo.source)
     return {
       source: isEnv ? 'env' : 'api-key',
       configured: true,
       ...(derivedInfo.source === undefined ? {} : { origin: derivedInfo.source }),
-      ...(derivedInfo.masked === undefined ? {} : { masked: derivedInfo.masked }),
       ...(isEnv ? { envNames: [derived] } : {}),
+    }
+  }
+  const envNames = entry.nativeAuth?.env ?? []
+  const configuredEnv = envNames.find((name) => infoFor(name)?.configured === true)
+  if (configuredEnv !== undefined) {
+    const info = infoFor(configuredEnv)
+    return {
+      source: 'env',
+      configured: true,
+      ...(info?.source === undefined ? {} : { origin: info.source }),
+      envNames,
     }
   }
   if (flow !== undefined) {
     return { source: 'account', configured: false, recordKey: flow.key }
   }
-  const envNames = entry.nativeAuth?.env ?? []
   if (envNames.length > 0) {
-    const configuredEnv = envNames.find((name) => infoFor(name)?.configured === true)
-    const info = configuredEnv === undefined ? undefined : infoFor(configuredEnv)
-    return {
-      source: 'env',
-      configured: configuredEnv !== undefined,
-      ...(info?.source === undefined ? {} : { origin: info.source }),
-      envNames,
-    }
+    return { source: 'env', configured: false, envNames }
   }
   if (declared) {
     return { source: 'none', configured: profile !== undefined }
@@ -439,7 +443,8 @@ export function mergeProviderSnapshot(input: ProviderMergeInput): ProviderSnapsh
     const baseURL = stringField(profile, 'baseURL') ?? entry.defaultBaseURL
     const api = stringField(profile, 'api')
     const flow = flowByRoute.get(route)
-    const auth = deriveAuth({
+    const isAccountRoute = route === 'deepseek-account' || settingsNs === 'llm-deepseek-account'
+    let auth = deriveAuth({
       route,
       profile,
       apiKeyEnv,
@@ -449,6 +454,13 @@ export function mergeProviderSnapshot(input: ProviderMergeInput): ProviderSnapsh
       recordInfo: input.recordInfo,
       flow,
     })
+    if (input.account !== undefined && isAccountRoute) {
+      auth = {
+        source: 'account',
+        configured: input.account.status === 'credential-stored',
+        origin: 'stored',
+      }
+    }
     const error = entry.error === undefined ? undefined : cleanViewText(redactSecretText(entry.error))
     return {
       route,
@@ -459,7 +471,6 @@ export function mergeProviderSnapshot(input: ProviderMergeInput): ProviderSnapsh
       settingsNs,
       settingsPath: [...settingsPath],
       configured,
-      removable: userConfigured && !baseConfigured,
       userConfigured,
       baseConfigured,
       ...(baseURL === undefined ? {} : { baseURL }),
@@ -468,6 +479,7 @@ export function mergeProviderSnapshot(input: ProviderMergeInput): ProviderSnapsh
       ...(apiKeyEnv === undefined ? {} : { apiKeyEnv }),
       auth,
       ...(error === undefined || error === '' ? {} : { error }),
+      ...(isAccountRoute ? { account: true } : {}),
       current: input.currentRoute === route,
       default: input.defaultRoute === route,
     }
@@ -599,13 +611,14 @@ export function createDshProviderAdminHost(ctx: Context): ProviderAdminHost {
     const credentialInfo: Record<string, CredentialInfoLike> = {}
     let credentialError: string | undefined
     if (credentialsService !== undefined) {
-      for (const ref of refs) {
+      await Promise.all([...refs].map(async (ref) => {
         try {
-          credentialInfo[ref] = await credentialsService.describe(ref)
+          const info = await credentialsService.describe(ref)
+          credentialInfo[ref] = info
         } catch (error) {
           credentialError ??= cleanViewText(redactSecretText(errorMessage(error)))
         }
-      }
+      }))
     }
 
     let flows: ProviderFlowInput[] = []
@@ -623,20 +636,21 @@ export function createDshProviderAdminHost(ctx: Context): ProviderAdminHost {
     }
     const recordInfo: Record<string, CredentialRecordInfoLike> = {}
     if (credentialsService !== undefined) {
-      for (const flow of flows) {
+      await Promise.all(flows.map(async (flow) => {
         try {
-          recordInfo[flow.key] = await credentialsService.describeRecord(flow.key)
+          const info = await credentialsService.describeRecord(flow.key)
+          recordInfo[flow.key] = info
         } catch (error) {
           credentialError ??= cleanViewText(redactSecretText(errorMessage(error)))
         }
-      }
+      }))
     }
 
     let account: ProviderDeepSeekAccountView | undefined
     if (accountService !== undefined) {
       try {
         const state = await accountService.getState()
-        account = { status: state.status, callbackAvailable: false }
+        account = { status: state.status }
       } catch {
         account = undefined
       }
@@ -769,16 +783,6 @@ export function createDshProviderAdminHost(ctx: Context): ProviderAdminHost {
         // Cancellation is idempotent and must not throw into the UI.
       }
     },
-    async deepSeekState() {
-      const live = deepseekAccount()
-      if (live === undefined) return undefined
-      try {
-        const state = await live.getState()
-        return { status: state.status, callbackAvailable: false }
-      } catch {
-        return undefined
-      }
-    },
     async deepSeekSignOut(metadata: DeepSeekClientMetadataLike) {
       const live = deepseekAccount()
       if (live === undefined) return { kind: 'unavailable', message: 'DeepSeek account service is unavailable' }
@@ -799,6 +803,7 @@ export function createDshProviderAdminHost(ctx: Context): ProviderAdminHost {
         ['settings/document-updated', 'settings'],
         ['llm/adapters-updated', 'llm'],
         ['llm/models-updated', 'llm'],
+        ['deepseek-account/signed-out', 'credentials'],
       ]
       const disposers: Array<() => void> = []
       for (const [name, event] of names) {

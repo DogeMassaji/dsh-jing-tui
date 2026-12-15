@@ -317,11 +317,13 @@ test('minimal profile failure reports signed in but not enabled without losing t
 test('declining a prompt cancels through the seam cancel hook', async () => {
   const host = new FakeHost()
   let cancelled = false
+  let requestSignal: AbortSignal | undefined
   host.cancelAuthorization = (key: string) => {
     host.cancelCalls.push(key)
     cancelled = true
   }
   host.beginImpl = async (request) => {
+    requestSignal = request.signal
     try {
       await request.interaction.prompt({ kind: 'text', message: 'Paste code' })
     } catch {
@@ -336,6 +338,7 @@ test('declining a prompt cancels through the seam cancel hook', async () => {
   assert.deepEqual(result, { kind: 'cancelled' })
   assert.deepEqual(host.cancelCalls, ['llm-pi-ai/codex'])
   assert.equal(surface.textPrompts[0]?.signal.aborted, true)
+  assert.equal(requestSignal?.aborted, true)
 })
 
 test('declining without a host cancel hook aborts the request signal', async () => {

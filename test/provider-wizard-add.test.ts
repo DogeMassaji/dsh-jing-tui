@@ -263,6 +263,15 @@ test('validates route ids, display names, endpoints, protocols, keys and manual 
   const insecure = validateBaseURL('http://gateway.example/v1', true)
   assert.equal(insecure.ok, true)
   assert.equal(insecure.ok && insecure.warning?.key, 'provider.warning.insecureHttp')
+  const query = validateBaseURL('http://gateway.example/v1?api_key=sk-secret-9999', true)
+  assert.equal(query.ok, true)
+  assert.equal(JSON.stringify(query.ok ? query.warning : undefined).includes('sk-secret'), false)
+  assert.equal(query.ok && query.warning?.params?.url, 'http://gateway.example/v1')
+  const fakeLoopback = validateBaseURL('http://127.evil.com/v1', true)
+  assert.equal(fakeLoopback.ok, true)
+  assert.equal(fakeLoopback.ok && fakeLoopback.warning?.key, 'provider.warning.insecureHttp')
+  const loopbackIp = validateBaseURL('http://127.0.0.1:1234/v1', true)
+  assert.equal(loopbackIp.ok && loopbackIp.warning, undefined)
 
   assert.equal(validateProtocol('openai-completions').ok, true)
   assert.equal(validateProtocol('openai-responses').ok, true)
@@ -360,7 +369,14 @@ test('catalog all-model selection unsets models and keeps the profile minimal', 
     models: ['a', 'b'],
   })
   if (review.kind === 'review') {
-    assert.equal(review.lines.find((line) => line.labelKey === 'provider.review.models')?.value, 'all')
+    assert.equal(
+      review.lines.find((line) => line.labelKey === 'provider.review.models')?.valueKey,
+      'provider.review.value.all',
+    )
+  }
+  if (review.kind === 'review') {
+    assert.equal(review.lines.find((line) => line.labelKey === 'provider.review.credential')?.valueKey, 'provider.review.value.env')
+    assert.equal(review.lines.find((line) => line.labelKey === 'provider.review.models')?.valueKey, 'provider.review.value.all')
   }
   assert.equal(wizard.submit('confirm').ok, true)
   assert.equal((await wizard.apply(host)).kind, 'applied')
@@ -384,6 +400,10 @@ test('stored key over env source warns and clears the draft secret after apply',
   })
   if (review.kind === 'review') {
     assert.ok(review.warnings.some((warning) => warning.key === 'provider.warning.envOverridden'))
+    assert.equal(
+      review.lines.find((line) => line.labelKey === 'provider.review.credential')?.valueKey,
+      'provider.review.value.stored',
+    )
   }
   assert.equal(JSON.stringify(review).includes(secret), false)
   assert.equal(wizard.submit('confirm').ok, true)
@@ -481,6 +501,99 @@ test('custom add is disabled when no adapter namespace is available', async () =
   const result = wizard.submit('custom')
   assert.equal(result.ok, false)
   if (!result.ok) assert.equal(result.error.key, 'provider.error.customUnavailable')
+})
+
+test('discovery rejects invalid model ids and falls back to manual entry', async () => {
+  const host = new FakeHost(snapshot())
+  host.discoverOutcome = { kind: 'found', models: [{ id: '' }, { id: 'bad\nid' }, { id: 'x'.repeat(300) }] }
+  const wizard = new ProviderWizard(host.view)
+  assert.equal(wizard.submit('catalog').ok, true)
+  await promptOf(wizard, host)
+  assert.equal(wizard.submit('openai').ok, true)
+  await promptOf(wizard, host)
+  assert.equal(wizard.submit('').ok, true)
+  await promptOf(wizard, host)
+  assert.equal(wizard.submit('skip').ok, true)
+  await promptOf(wizard, host)
+  assert.equal(wizard.submit('').ok, true)
+  await promptOf(wizard, host)
+  assert.equal(wizard.submit('discover').ok, true)
+  await promptOf(wizard, host)
+  const outcome = await wizard.discover(host)
+  assert.equal(outcome.ok, false)
+  if (!outcome.ok) assert.equal(outcome.error.key, 'provider.error.discoveryInvalid')
+  assert.equal((await promptOf(wizard, host)).kind, 'text')
+})
+
+test('custom add only borrows a namespace from single-route profile entries', async () => {
+  const nativeOnly = snapshot({
+    routes: [
+      route({
+        route: 'deepseek-official',
+        settingsNs: 'llm-deepseek',
+        settingsPath: [],
+        active: true,
+        configured: true,
+        auth: { source: 'api-key', configured: true },
+      }),
+    ],
+    namespaces: [{ ns: 'llm-deepseek', value: {}, user: {}, revision: 3 }],
+  })
+  const nativeHost = new FakeHost(nativeOnly)
+  const disabled = new ProviderWizard(nativeHost.view)
+  const disabledPrompt = await promptOf(disabled, nativeHost)
+  if (disabledPrompt.kind === 'choice') {
+    assert.equal(disabledPrompt.items.find((item) => item.id === 'custom')?.disabled, true)
+  }
+  const refused = disabled.submit('custom')
+  assert.equal(refused.ok, false)
+  if (!refused.ok) assert.equal(refused.error.key, 'provider.error.customUnavailable')
+
+  const customNs = snapshot({
+    routes: [
+      route({
+        route: 'zeta',
+        settingsNs: 'llm-custom-adapter',
+        settingsPath: ['providers', 'zeta'],
+      }),
+    ],
+    namespaces: [{ ns: 'llm-custom-adapter', value: { providers: {} }, user: {}, revision: 4 }],
+  })
+  const customHost = new FakeHost(customNs)
+  const wizard = new ProviderWizard(customHost.view)
+  await toCustomReview(wizard, customHost, { route: 'my-gateway' })
+  assert.equal(wizard.submit('confirm').ok, true)
+  assert.equal((await wizard.apply(customHost)).kind, 'applied')
+  assert.deepEqual(customHost.mutations[0], {
+    ns: 'llm-custom-adapter',
+    ops: [{
+      op: 'set',
+      path: ['providers', 'my-gateway'],
+      value: {
+        baseURL: 'https://gateway.example/v1',
+        api: 'openai-completions',
+        models: [{ id: 'm1' }],
+      },
+    }],
+    revision: 4,
+  })
+})
+
+test('an unreadable existing key is never deleted during rollback', async () => {
+  const host = new FakeHost(snapshot(), {
+    credentialInfo: { OPENAI_API_KEY: { configured: true, source: 'stored' } },
+  })
+  host.mutateOutcome = { kind: 'refused', message: 'write failed' }
+  // resolveCredential stays undefined even though describe says configured.
+  const wizard = new ProviderWizard(host.view)
+  await toCatalogReview(wizard, host, { keyChoice: 'store', keyValue: 'sk-new', models: ['m1'] })
+  assert.equal(wizard.submit('confirm').ok, true)
+  const result = await wizard.apply(host)
+  assert.equal(result.kind, 'refused')
+  if (result.kind === 'refused') {
+    assert.ok(result.warnings.some((warning) => warning.key === 'provider.warning.keyMayHaveChanged'))
+  }
+  assert.deepEqual(host.removes, [])
 })
 
 test('discovery failure and abort fall back to manual model entry with a redacted reason', async () => {

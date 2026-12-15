@@ -143,6 +143,8 @@ export interface AppOptions {
   pasteDirectory?: string
   /** Best-effort browser opener for authorization URLs; defaults to the system opener. */
   openUrl?: (url: string) => void | Promise<void>
+  /** Provider model-discovery timeout; defaults to 15000 ms. */
+  providerDiscoveryTimeoutMs?: number
 }
 
 type DockModalKind = 'picker' | 'approval' | 'question'
@@ -1840,18 +1842,29 @@ export class App {
       let done = false
       let entry: ActiveDockModal | undefined
       let generation = 0
+      let reloadTimer: NodeJS.Timeout | undefined
       const reload = (): void => {
-        const current = ++generation
-        void host.describe(this.providerDescribeContext()).then((next) => {
-          if (done || this.quitting || current !== generation) return
-          modal.setSnapshot(next)
-          this.tui.requestRender()
-        }).catch(() => {})
+        if (done || reloadTimer !== undefined) return
+        reloadTimer = setTimeout(() => {
+          reloadTimer = undefined
+          if (done) return
+          const current = ++generation
+          void host.describe(this.providerDescribeContext()).then((next) => {
+            if (done || this.quitting || current !== generation) return
+            modal.setSnapshot(next)
+            this.tui.requestRender()
+          }).catch(() => {})
+        }, 0)
+        reloadTimer.unref?.()
       }
       const finish = (id: string | undefined): void => {
         if (done) return
         done = true
         generation += 1
+        if (reloadTimer !== undefined) {
+          clearTimeout(reloadTimer)
+          reloadTimer = undefined
+        }
         if (this.providerListReload === reload) this.providerListReload = undefined
         if (entry !== undefined) this.finishDockModal(entry)
         resolve(id)
@@ -1926,10 +1939,7 @@ export class App {
         })
       }
     }
-    if (
-      snapshot.account !== undefined
-      && (route.route === 'deepseek-account' || route.settingsNs === 'llm-deepseek-account')
-    ) {
+    if (snapshot.account !== undefined && route.account === true) {
       if (snapshot.account.status === 'credential-stored') {
         items.push({
           id: 'deepseekLogout',
@@ -1950,7 +1960,7 @@ export class App {
     }
     const initial = items.find((item) => item.disabled !== true)?.id
     return this.choose({
-      title: this.i18n.t('provider.action.title', { route: sanitizeLine(route.route) }),
+      title: this.i18n.t('provider.action.title', { route: this.safeExternalText(route.route) }),
       hint: this.i18n.t('provider.action.hint'),
       items,
       ...(initial === undefined ? {} : { initialId: initial }),
@@ -1993,7 +2003,6 @@ export class App {
     }
   }
 
-  /** Placeholder hooks filled by the add / edit / auth UI slices. */
   private async runAddProvider(host: ProviderAdminHost): Promise<void> {
     const snapshot = await this.describeProviderHost(host)
     if (snapshot === undefined) return
@@ -2034,8 +2043,12 @@ export class App {
     this.tui.requestRender()
   }
 
+  private safeExternalText(value: string): string {
+    return sanitizeLine(redactSecretText(value))
+  }
+
   private wizardText(key: string, params?: Readonly<Record<string, string | number>>): string {
-    return sanitizeLine(redactSecretText(this.i18n.t(key, params)))
+    return this.safeExternalText(this.i18n.t(key, params))
   }
 
   private async promptWizardSteps(
@@ -2043,27 +2056,58 @@ export class App {
       prompt(host: ProviderAdminHost): Promise<WizardPrompt | undefined>
       submit(answer: string | readonly string[]): WizardSubmitResult
       discover(host: ProviderAdminHost, signal?: AbortSignal): Promise<WizardSubmitResult>
+      cancel?(): void
       readonly canApply: boolean
     },
     host: ProviderAdminHost,
   ): Promise<'ready' | 'cancelled' | 'start-auth'> {
+    const cancelled = (): 'cancelled' => {
+      wizard.cancel?.()
+      return 'cancelled'
+    }
     while (true) {
-      if (this.quitting || this.switching) return 'cancelled'
+      if (this.quitting || this.switching) return cancelled()
       const prompt = await wizard.prompt(host)
-      if (prompt === undefined) return wizard.canApply ? 'ready' : 'cancelled'
+      if (prompt === undefined) return wizard.canApply ? 'ready' : cancelled()
       if (prompt.kind === 'start-auth') return 'start-auth'
       if (prompt.kind === 'review') {
         const confirmed = await this.confirmWizardReview(prompt)
-        if (!confirmed) return 'cancelled'
+        if (!confirmed) return cancelled()
         const result = wizard.submit('confirm')
         if (!result.ok) {
           this.pushNotice('warn', result.error.key, result.error.params)
           continue
         }
-        return wizard.canApply ? 'ready' : 'cancelled'
+        return wizard.canApply ? 'ready' : cancelled()
       }
       if (prompt.kind === 'discover') {
-        const result = await wizard.discover(host)
+        const controller = new AbortController()
+        let entry: ActiveDockModal | undefined
+        let finished = false
+        const finish = (): void => {
+          if (finished) return
+          finished = true
+          clearTimeout(timeout)
+          if (entry !== undefined) this.finishDockModal(entry)
+        }
+        const timeout = setTimeout(
+          () => controller.abort(),
+          this.options.providerDiscoveryTimeoutMs ?? 15_000,
+        )
+        timeout.unref?.()
+        const cancelModal = new ChoiceModal(
+          this.i18n,
+          this.theme,
+          this.wizardText(prompt.titleKey),
+          [{ id: 'cancel', label: this.i18n.t('provider.wizard.discovery.cancel') }],
+          prompt.hintKey === undefined ? '' : this.wizardText(prompt.hintKey),
+          () => controller.abort(),
+          () => controller.abort(),
+          { searchable: false, maxVisible: () => 1, maxRows: () => this.modalMaxRows() },
+        )
+        entry = this.openDockModal(cancelModal, () => controller.abort(), 'picker')
+        const result = await wizard.discover(host, controller.signal)
+        finish()
         if (!result.ok) this.pushNotice('warn', result.error.key, result.error.params)
         continue
       }
@@ -2084,7 +2128,7 @@ export class App {
           ...(prompt.initialId === undefined ? {} : { initialId: prompt.initialId }),
           ...(prompt.searchable === undefined ? {} : { searchable: prompt.searchable }),
         })
-        if (chosen === undefined) return 'cancelled'
+        if (chosen === undefined) return cancelled()
         const result = wizard.submit(chosen)
         if (!result.ok) this.pushNotice('warn', result.error.key, result.error.params)
         continue
@@ -2099,7 +2143,7 @@ export class App {
             : { placeholder: this.wizardText(prompt.placeholderKey) }),
           ...(prompt.allowEmpty === true ? { allowEmpty: true } : {}),
         })
-        if (value === undefined) return 'cancelled'
+        if (value === undefined) return cancelled()
         const result = wizard.submit(value)
         if (!result.ok) this.pushNotice('warn', result.error.key, result.error.params)
         continue
@@ -2112,7 +2156,7 @@ export class App {
             ? {}
             : { placeholder: this.wizardText(prompt.placeholderKey) }),
         })
-        if (value === undefined) return 'cancelled'
+        if (value === undefined) return cancelled()
         const result = wizard.submit(value)
         if (!result.ok) this.pushNotice('warn', result.error.key, result.error.params)
         continue
@@ -2130,7 +2174,7 @@ export class App {
           })),
           selected: prompt.selected,
         })
-        if (selected === undefined) return 'cancelled'
+        if (selected === undefined) return cancelled()
         const result = wizard.submit(selected)
         if (!result.ok) this.pushNotice('warn', result.error.key, result.error.params)
         continue
@@ -2155,7 +2199,9 @@ export class App {
         hint: this.i18n.t('provider.wizard.review.hint'),
         lines: prompt.lines.map((line) => ({
           label: this.wizardText(line.labelKey),
-          value: line.value,
+          value: line.valueKey !== undefined
+            ? this.wizardText(line.valueKey, line.valueParams)
+            : line.value ?? '',
           ...(line.muted === true ? { muted: true } : {}),
         })),
         warnings: prompt.warnings.map((warning) => this.wizardText(warning.key, warning.params)),
@@ -2252,9 +2298,9 @@ export class App {
       if (!flow.configured && !flow.inFlight) continue
       items.push({
         id: `flow:${flow.key}`,
-        label: sanitizeLine(flow.label),
+        label: this.safeExternalText(flow.label),
         description: [
-          ...(flow.route === undefined ? [] : [sanitizeLine(flow.route)]),
+          ...(flow.route === undefined ? [] : [this.safeExternalText(flow.route)]),
           this.i18n.t('provider.logout.description'),
         ].join(' · '),
       })
@@ -2290,9 +2336,9 @@ export class App {
   private async showLoginPicker(host: ProviderAdminHost, snapshot: ProviderSnapshot): Promise<void> {
     const items: CommandChoiceItem[] = snapshot.flows.map((flow) => ({
       id: `flow:${flow.key}`,
-      label: sanitizeLine(flow.label),
+      label: this.safeExternalText(flow.label),
       description: [
-        ...(flow.route === undefined ? [] : [sanitizeLine(flow.route)]),
+        ...(flow.route === undefined ? [] : [this.safeExternalText(flow.route)]),
         flow.inFlight
           ? this.i18n.t('provider.login.inFlight')
           : flow.configured
@@ -2341,7 +2387,7 @@ export class App {
   ): Promise<void> {
     if (flow.inFlight) {
       const selected = await this.choose({
-        title: sanitizeLine(flow.label),
+        title: this.safeExternalText(flow.label),
         hint: this.i18n.t('provider.login.cancelOnlyHint'),
         searchable: false,
         initialId: 'cancel',
@@ -2361,12 +2407,12 @@ export class App {
       return
     }
     const method = await this.choose({
-      title: this.i18n.t('provider.login.methodTitle', { label: sanitizeLine(flow.label) }),
+      title: this.i18n.t('provider.login.methodTitle', { label: this.safeExternalText(flow.label) }),
       hint: this.i18n.t('provider.login.methodHint'),
       searchable: false,
       items: flow.methods.map((candidate) => ({
         id: candidate.id,
-        label: sanitizeLine(candidate.label),
+        label: this.safeExternalText(candidate.label),
       })),
     })
     if (method === undefined) return
@@ -2384,7 +2430,7 @@ export class App {
     if (result.kind === 'ok') {
       this.modelCatalog?.invalidate()
       this.refreshStatus()
-      this.pushNotice('info', 'notice.provider.loggedOut', { label: sanitizeLine(flow.label) })
+      this.pushNotice('info', 'notice.provider.loggedOut', { label: this.safeExternalText(flow.label) })
       if (result.currentModelAffected) this.pushNotice('warn', 'notice.provider.loggedOutCurrent')
     } else {
       this.pushNotice(result.kind === 'unavailable' ? 'warn' : 'error', result.error.key, result.error.params)
@@ -2407,7 +2453,7 @@ export class App {
     const authModal = new AuthorizationModal({
       i18n: this.i18n,
       theme: this.theme,
-      label: sanitizeLine(flow.label),
+      label: this.safeExternalText(flow.label),
       maxRows: () => this.modalMaxRows(),
       onOpenUrl: (url) => this.openProviderUrl(url),
       onCancel: () => attempt?.cancel(),
@@ -2434,7 +2480,7 @@ export class App {
     result: Awaited<ReturnType<ProviderAuthorizationAttempt['run']>>,
     flow: ProviderSnapshot['flows'][number],
   ): void {
-    const label = sanitizeLine(flow.label)
+    const label = this.safeExternalText(flow.label)
     if (result.kind === 'authorized') {
       this.modelCatalog?.invalidate()
       this.refreshStatus()
@@ -2494,9 +2540,9 @@ export class App {
       }
       input.signal.addEventListener('abort', onAbort, { once: true })
       const modal = new TextPromptModal({
-        title: sanitizeLine(input.message),
+        title: this.safeExternalText(input.message),
         hint,
-        ...(input.placeholder === undefined ? {} : { placeholder: sanitizeLine(input.placeholder) }),
+        ...(input.placeholder === undefined ? {} : { placeholder: this.safeExternalText(input.placeholder) }),
         i18n: this.i18n,
         theme: this.theme,
         maxRows: () => this.modalMaxRows(),
@@ -2528,9 +2574,9 @@ export class App {
       }
       input.signal.addEventListener('abort', onAbort, { once: true })
       const modal = new SecretPromptModal({
-        title: sanitizeLine(input.message),
+        title: this.safeExternalText(input.message),
         hint,
-        ...(input.placeholder === undefined ? {} : { placeholder: sanitizeLine(input.placeholder) }),
+        ...(input.placeholder === undefined ? {} : { placeholder: this.safeExternalText(input.placeholder) }),
         i18n: this.i18n,
         theme: this.theme,
         maxRows: () => this.modalMaxRows(),
@@ -2564,11 +2610,11 @@ export class App {
       const modal = new ChoiceModal(
         this.i18n,
         this.theme,
-        sanitizeLine(input.message),
+        this.safeExternalText(input.message),
         input.options.map((option) => ({
           id: option.id,
-          label: sanitizeLine(option.label),
-          ...(option.description === undefined ? {} : { description: sanitizeLine(option.description) }),
+          label: this.safeExternalText(option.label),
+          ...(option.description === undefined ? {} : { description: this.safeExternalText(option.description) }),
         })),
         hint,
         (item) => finish(item.id),
@@ -2613,7 +2659,7 @@ export class App {
       return
     }
     const selected = await this.choose({
-      title: this.i18n.t('provider.edit.menuTitle', { route: sanitizeLine(current.route) }),
+      title: this.i18n.t('provider.edit.menuTitle', { route: this.safeExternalText(current.route) }),
       hint: this.i18n.t('provider.edit.menuHint'),
       searchable: false,
       items: menu.map((item) => ({
@@ -2651,8 +2697,8 @@ export class App {
         searchable: false,
         items: flows.map((candidate) => ({
           id: candidate.key,
-          label: sanitizeLine(candidate.label),
-          ...(candidate.methods.length === 0 ? {} : { description: candidate.methods.map((method) => sanitizeLine(method.label)).join(' · ') }),
+          label: this.safeExternalText(candidate.label),
+          ...(candidate.methods.length === 0 ? {} : { description: candidate.methods.map((method) => this.safeExternalText(method.label)).join(' · ') }),
         })),
       })
       if (chosen === undefined) return
@@ -2667,6 +2713,7 @@ export class App {
   }
 
   private async runDeepSeekLogout(host: ProviderAdminHost): Promise<void> {
+    const affected = this.currentProviderRoute() === 'deepseek-account'
     const metadata = deepSeekClientMetadata({
       version: ownPackageVersion() ?? '0.0.0',
       locale: 'en',
@@ -2677,6 +2724,7 @@ export class App {
       this.modelCatalog?.invalidate()
       this.refreshStatus()
       this.pushNotice('info', 'notice.provider.deepseekLoggedOut')
+      if (affected) this.pushNotice('warn', 'notice.provider.loggedOutCurrent')
     } else {
       this.pushNotice(result.kind === 'unavailable' ? 'warn' : 'error', result.error.key, result.error.params)
     }

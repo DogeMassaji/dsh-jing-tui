@@ -15,6 +15,10 @@ import type { Theme } from './theme.js'
 
 export const PROVIDER_ADD_ID = '__add_provider__'
 
+export function safeExternalText(value: string): string {
+  return sanitizeLine(redactSecretText(value))
+}
+
 function statusTags(view: ProviderRouteView): string[] {
   const tags: string[] = []
   if (view.current) tags.push('current')
@@ -40,11 +44,16 @@ function statusTags(view: ProviderRouteView): string[] {
   return tags
 }
 
-/** Human-readable list row for one route; callers still sanitize at render time. */
+/** Human-readable list row for one route; external text is sanitized and redacted. */
 export function providerRowLabel(view: ProviderRouteView, i18n: I18n): string {
-  const name = view.displayName === view.route ? view.route : `${view.route} — ${view.displayName}`
+  const route = safeExternalText(view.route)
+  const displayName = safeExternalText(view.displayName)
+  const name = displayName === route ? route : `${route} — ${displayName}`
   const tags = statusTags(view).map((tag) => i18n.t(`modal.provider.status.${tag}`)).join(' · ')
-  return `${name} · ${tags}`
+  const envNames = view.auth.source === 'env' && (view.auth.envNames?.length ?? 0) > 0
+    ? ` · ${view.auth.envNames?.map(safeExternalText).join(', ')}`
+    : ''
+  return `${name} · ${tags}${envNames}`
 }
 
 export interface ProviderModalOptions {
@@ -276,7 +285,7 @@ export class ProviderModal implements Component, Focusable {
       if (item === undefined) continue
       const active = index === this.cursor
       const pointer = active ? '❯ ' : '  '
-      const label = sanitizeLine(item.label)
+      const label = safeExternalText(item.label)
       const line = fit(`${pointer}${label}`, inner)
       if (active) body.push(theme.selected(line))
       else if (item.disabled) body.push(theme.muted(line))
@@ -333,6 +342,8 @@ function cleanNotice(notice: SanitizedNotice): SanitizedNotice {
 export class AuthorizationModal implements Component, Focusable {
   private _focused = false
   private notice: SanitizedNotice | undefined
+  /** Unredacted-but-control-stripped URL handed to the opener only. */
+  private openUrlValue: string | undefined
 
   constructor(private readonly options: AuthorizationModalOptions) {}
 
@@ -348,6 +359,7 @@ export class AuthorizationModal implements Component, Focusable {
 
   setNotice(notice: SanitizedNotice | undefined): void {
     this.notice = notice === undefined ? undefined : cleanNotice(notice)
+    this.openUrlValue = notice?.url === undefined ? undefined : sanitizeLine(notice.url)
   }
 
   handleInput(data: string): void {
@@ -355,9 +367,9 @@ export class AuthorizationModal implements Component, Focusable {
       this.options.onCancel()
       return
     }
-    if (matchesKey(data, 'o') && this.notice?.url !== undefined) {
+    if (matchesKey(data, 'o') && this.openUrlValue !== undefined) {
       try {
-        this.options.onOpenUrl?.(this.notice.url)
+        this.options.onOpenUrl?.(this.openUrlValue)
       } catch {
         // Opening a browser is best effort; the URL stays rendered.
       }
@@ -391,7 +403,7 @@ export class AuthorizationModal implements Component, Focusable {
     const fitted = Number.isFinite(maxRows) ? body.slice(0, Math.max(1, maxRows - 3)) : body
     const title = this.options.label === undefined
       ? i18n.t('modal.provider.auth.title', { label: '--' })
-      : i18n.t('modal.provider.auth.title', { label: sanitizeLine(this.options.label) })
+      : i18n.t('modal.provider.auth.title', { label: safeExternalText(this.options.label) })
     return modalRows(title, fitted.map((line) => fit(line, inner)), width, theme)
   }
 }

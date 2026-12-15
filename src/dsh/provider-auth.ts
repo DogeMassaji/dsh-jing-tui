@@ -137,6 +137,7 @@ export class ProviderAuthorizationAttempt {
   private readonly externalSignal: AbortSignal | undefined
   private readonly onExternalAbort: (() => void) | undefined
   private cancelled = false
+  private lastSecret: string | undefined
 
   constructor(
     private readonly host: ProviderAdminHost,
@@ -163,11 +164,12 @@ export class ProviderAuthorizationAttempt {
     if (this.cancelled) return
     this.cancelled = true
     this.cancelController.abort()
+    // Abort our own request signal too: a wrapper that exposes cancel() may
+    // still lack a working underlying cancel, and both paths are idempotent.
+    this.requestController.abort()
     try {
       if (typeof this.host.cancelAuthorization === 'function') {
         this.host.cancelAuthorization(this.flow.key)
-      } else {
-        this.requestController.abort()
       }
     } catch {
       // Cancellation stays idempotent even if the underlying seam throws.
@@ -222,6 +224,7 @@ export class ProviderAuthorizationAttempt {
       linked.dispose()
       throw abortError()
     }
+    if (prompt.kind === 'secret') this.lastSecret = answer
     linked.dispose()
     return answer
   }
@@ -253,7 +256,8 @@ export class ProviderAuthorizationAttempt {
     } catch (error) {
       if (this.cancelled) return { kind: 'cancelled' }
       const code = errorCode(error)
-      const message = cleanAuthText(errorMessage(error))
+      const extra = this.lastSecret === undefined ? [] : [this.lastSecret]
+      const message = cleanAuthText(errorMessage(error), extra)
       return {
         kind: 'failed',
         error: code === 'ALREADY_IN_FLIGHT'
@@ -276,7 +280,8 @@ export class ProviderAuthorizationAttempt {
       }
     }
     if (outcome.kind === 'failed') {
-      const message = cleanAuthText(outcome.message)
+      const extra = this.lastSecret === undefined ? [] : [this.lastSecret]
+      const message = cleanAuthText(outcome.message, extra)
       return {
         kind: 'failed',
         error: outcome.code === 'ALREADY_IN_FLIGHT'
@@ -486,10 +491,15 @@ export function defaultOpenUrl(url: string): void {
     return
   }
   const platform = process.platform
-  const command = platform === 'darwin' ? 'open' : platform === 'win32' ? 'cmd' : 'xdg-open'
-  const args = platform === 'win32' ? ['/c', 'start', '', url] : [url]
+  const command = platform === 'darwin'
+    ? 'open'
+    : platform === 'win32'
+      ? 'explorer.exe'
+      : 'xdg-open'
   try {
-    const child = spawn(command, args, { stdio: 'ignore', detached: true })
+    // Never go through a shell: explorer.exe opens the URL without cmd
+    // interpreting '&', '|', '^' or '%' in the query string.
+    const child = spawn(command, [url], { stdio: 'ignore', detached: true })
     child.on('error', () => {})
     child.unref()
   } catch {

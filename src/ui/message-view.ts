@@ -2,6 +2,7 @@ import { Markdown, truncateToWidth, visibleWidth, wrapTextWithAnsi } from '@eare
 import type { I18n } from '../i18n/index.js'
 import type { TranscriptEntry } from '../dsh/types.js'
 import { formatDuration } from '../dsh/messages.js'
+import { redactSecretText } from '../dsh/provider-admin.js'
 import { formatMessageTime } from './format.js'
 import { renderImageFallback, type ImageBlockRenderer } from './image-render.js'
 import { sanitizeLine } from './sanitize.js'
@@ -127,7 +128,7 @@ export function renderNoticeEntry(
   i18n: I18n,
   theme: Theme,
 ): string[] {
-  const text = entry.text ?? i18n.t(entry.messageKey ?? '', entry.params)
+  const text = sanitizeLine(redactSecretText(entry.text ?? i18n.t(entry.messageKey ?? '', entry.params)))
   const marker =
     entry.level === 'error' ? theme.error('!') : entry.level === 'warn' ? theme.warning('!') : theme.muted('·')
   const paint = entry.level === 'error' ? theme.error : entry.level === 'warn' ? theme.warning : theme.muted

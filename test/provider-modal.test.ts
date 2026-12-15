@@ -64,6 +64,16 @@ test('provider row labels cover active, catalog, custom, current/default, env, s
   assert.match(providerRowLabel(route({ auth: { source: 'api-key', configured: false } }), i18n), /needs key/u)
   assert.match(providerRowLabel(route({ auth: { source: 'account', configured: false } }), i18n), /not configured/u)
   assert.match(providerRowLabel(route({ error: 'broken config' }), i18n), /error/u)
+  const envLabel = providerRowLabel(route({
+    auth: { source: 'env', configured: false, envNames: ['DEEPSEEK_API_KEY'] },
+  }), i18n)
+  assert.match(envLabel, /DEEPSEEK_API_KEY/u)
+  const redacted = providerRowLabel(route({
+    route: 'safe',
+    displayName: 'leak api_key=sk-secret-9999',
+  }), i18n)
+  assert.doesNotMatch(redacted, /sk-secret/u)
+  assert.match(redacted, /\[redacted\]/u)
 })
 
 test('provider modal shows add entry first, navigates routes and reports selection', () => {
@@ -264,7 +274,7 @@ test('authorization modal renders notice, URL and code, opens URL and cancels', 
   assert.match(text, /o open URL/u)
   assert.doesNotMatch(text, /sk-secret/u)
   modal.handleInput('o')
-  assert.deepEqual(opened, ['https://auth.example/start?state=1&api_key=[redacted]'])
+  assert.deepEqual(opened, ['https://auth.example/start?state=1&api_key=sk-secret-9999'])
   modal.handleInput('\u001b')
   assert.equal(cancelled(), 1)
 })

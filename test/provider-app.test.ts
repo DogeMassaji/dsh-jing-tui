@@ -185,11 +185,11 @@ function fakeLlm(calls: string[] = []): LlmLike {
 
 async function createHarness(
   view: ProviderSnapshot,
-  options: { columns?: number; llmCalls?: string[] } = {},
+  options: { columns?: number; rows?: number; llmCalls?: string[]; theme?: ReturnType<typeof createTheme> } = {},
 ) {
   const terminal = new FakeTerminal()
   terminal.columns = options.columns ?? 100
-  terminal.rows = 30
+  terminal.rows = options.rows ?? 30
   const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
   const registry = new Registry()
   const host = new FakeProviderHost(view)
@@ -205,7 +205,7 @@ async function createHarness(
     terminal,
     runtime,
     i18n: new I18n(en),
-    theme: createTheme('256color'),
+    theme: options.theme ?? createTheme('256color'),
     onExit: () => {},
   })
   const screen = (): string => stripTerminalSequences(tui.getScreenLines().join('\n'))
@@ -303,6 +303,7 @@ test('read-only snapshots disable management, list account actions and cancel in
       settingsPath: [],
       apiKeyEnv: undefined,
       auth: { source: 'account', configured: true },
+      account: true,
     }),
     route({
       route: 'openai',
@@ -319,7 +320,7 @@ test('read-only snapshots disable management, list account actions and cancel in
       configured: true,
       route: 'openai',
     }],
-    account: { status: 'credential-stored', callbackAvailable: false },
+    account: { status: 'credential-stored' },
   })
   const harness = await createHarness(readOnly)
   harness.terminal.input('/provider')
@@ -354,9 +355,10 @@ test('read-only snapshots disable management, list account actions and cancel in
       settingsPath: [],
       apiKeyEnv: undefined,
       auth: { source: 'account', configured: true },
+      account: true,
       current: true,
     }),
-  ], { account: { status: 'credential-stored', callbackAvailable: false } }))
+  ], { account: { status: 'credential-stored' } }))
   account.terminal.input('/provider')
   account.terminal.input('\r')
   await settle()
@@ -390,8 +392,12 @@ test('provider host events refresh the open list and invalidate the model catalo
   harness.host.snapshot = snapshot([
     route({ current: true, displayName: 'OpenAI Updated', auth: { source: 'env', configured: true, envNames: ['OPENAI_API_KEY'] } }),
   ])
+  const describesBeforeBurst = harness.host.describedContexts.length
   harness.host.emit('credentials')
+  harness.host.emit('settings')
+  harness.host.emit('llm')
   await settle()
+  assert.equal(harness.host.describedContexts.length, describesBeforeBurst + 1)
   harness.tui.renderNow(true)
   assert.match(harness.screen(), /OpenAI Updated/u)
   assert.match(harness.screen(), /key: env/u)
@@ -405,6 +411,50 @@ test('provider host events refresh the open list and invalidate the model catalo
   harness.tui.renderNow(true)
   const after = calls.filter((call) => call.startsWith('models:')).length
   assert.ok(after > before)
+  await harness.app.quit(0)
+})
+
+test('provider management and action menus stay within 80x24 and 120x40 terminals', async () => {
+  for (const [columns, rows] of [[80, 24], [120, 40]] as const) {
+    const harness = await createHarness(snapshot([
+      route({ current: true }),
+      route({ route: 'anthropic', displayName: 'Anthropic with a very long display name', active: false, configured: false, auth: { source: 'unknown', configured: false } }),
+    ], {
+      flows: [{ key: 'llm-pi-ai/openai', label: 'OpenAI', methods: [{ id: 'oauth', label: 'Sign in' }], inFlight: false, configured: false, route: 'openai' }],
+    }), { columns, rows })
+    harness.terminal.input('/provider')
+    harness.terminal.input('\r')
+    await settle()
+    harness.tui.renderNow(true)
+    for (const line of harness.tui.getScreenLines()) assert.ok(visibleWidth(line) <= columns)
+    assert.ok(harness.tui.getScreenLines().length <= rows)
+    harness.terminal.input('\r')
+    await settle()
+    harness.tui.renderNow(true)
+    for (const line of harness.tui.getScreenLines()) assert.ok(visibleWidth(line) <= columns)
+    assert.ok(harness.tui.getScreenLines().length <= rows)
+    await harness.app.quit(0)
+  }
+})
+
+test('provider modal renders without ANSI when colors are disabled', async () => {
+  const harness = await createHarness(snapshot([route({ current: true })]), {
+    columns: 80,
+    rows: 24,
+    theme: createTheme('256color', false),
+  })
+  harness.terminal.input('/provider')
+  harness.terminal.input('\r')
+  await settle()
+  harness.tui.renderNow(true)
+  const lines = harness.tui.getScreenLines()
+  const rule = lines.findIndex((line) => line.includes('─'.repeat(20)))
+  assert.ok(rule >= 0)
+  for (const line of lines.slice(rule)) {
+    // pi-tui's alt-screen bookkeeping appends reset + OSC8 end to refreshed rows.
+    const cleaned = line.replace(/\u001b\[0m\u001b\]8;;\u0007$/u, '')
+    assert.equal(cleaned.includes('\u001b'), false, 'provider modal emits no ANSI without colors')
+  }
   await harness.app.quit(0)
 })
 

@@ -117,7 +117,7 @@ test('merges directory, active routes, profiles, credentials and flows without d
       { key: 'llm-pi-ai/openai-codex', label: 'ChatGPT', methods: [{ id: 'oauth', label: 'Sign in' }], inFlight: false },
     ],
     recordInfo: { 'llm-pi-ai/openai-codex': { configured: true, kind: 'grant' } },
-    account: { status: 'signed-out', callbackAvailable: false },
+    account: { status: 'signed-out' },
     currentRoute: 'openai',
     defaultRoute: 'custom',
   })
@@ -135,7 +135,6 @@ test('merges directory, active routes, profiles, credentials and flows without d
   assert.equal(openai.default, false)
   assert.equal(openai.baseConfigured, true)
   assert.equal(openai.userConfigured, true)
-  assert.equal(openai.removable, false)
 
   const anthropic = snapshot.routes[1]
   assert.ok(anthropic)
@@ -160,7 +159,77 @@ test('merges directory, active routes, profiles, credentials and flows without d
   assert.equal(snapshot.namespaces[0]?.revision, 4)
   assert.equal(snapshot.flows[0]?.route, 'openai-codex')
   assert.equal(snapshot.flows[0]?.configured, true)
-  assert.deepEqual(snapshot.account, { status: 'signed-out', callbackAvailable: false })
+  assert.deepEqual(snapshot.account, { status: 'signed-out' })
+})
+
+test('treats .env sources as environment credentials, falls back to native env for unconfigured flows and projects DeepSeek account state', () => {
+  const snapshot = mergeProviderSnapshot({
+    registered: [],
+    directory: [
+      {
+        provider: 'openai',
+        displayName: 'OpenAI',
+        settingsNs: 'llm-pi-ai',
+        settingsPath: ['providers', 'openai'],
+        nativeAuth: { env: [], oauth: true },
+      },
+      {
+        provider: 'codex',
+        displayName: 'Codex',
+        settingsNs: 'llm-pi-ai',
+        settingsPath: ['providers', 'codex'],
+        nativeAuth: { env: ['AWS_PROFILE'], oauth: true },
+      },
+      {
+        provider: 'deepseek-account',
+        displayName: 'DeepSeek account',
+        settingsNs: 'llm-deepseek-account',
+        settingsPath: [],
+      },
+    ],
+    namespaces: [
+      namespace({
+        ns: 'llm-pi-ai',
+        value: {
+          providers: {
+            openai: { apiKeyEnv: 'OPENAI_API_KEY' },
+            codex: {},
+          },
+        },
+      }),
+    ],
+    writable: true,
+    capabilities: {
+      llm: true,
+      settings: true,
+      credentials: true,
+      authorization: true,
+      deepseekAccount: true,
+      discovery: true,
+    },
+    credentialInfo: {
+      OPENAI_API_KEY: { configured: true, source: 'project-env' },
+      AWS_PROFILE: { configured: true, source: 'env' },
+    },
+    flows: [
+      { key: 'llm-pi-ai/codex', label: 'Codex', methods: [{ id: 'oauth', label: 'Sign in' }], inFlight: false },
+    ],
+    recordInfo: { 'llm-pi-ai/codex': { configured: false } },
+    account: { status: 'credential-stored' },
+  })
+
+  const openai = snapshot.routes.find((route) => route.route === 'openai')
+  assert.equal(openai?.auth.source, 'env')
+  assert.equal(openai?.auth.configured, true)
+  assert.equal(openai?.auth.origin, 'project-env')
+  const codex = snapshot.routes.find((route) => route.route === 'codex')
+  assert.equal(codex?.auth.source, 'env')
+  assert.equal(codex?.auth.configured, true)
+  assert.deepEqual(codex?.auth.envNames, ['AWS_PROFILE'])
+  const account = snapshot.routes.find((route) => route.route === 'deepseek-account')
+  assert.equal(account?.account, true)
+  assert.equal(account?.auth.source, 'account')
+  assert.equal(account?.auth.configured, true)
 })
 
 test('projects signed-in accounts, missing keys, native env and custom no-auth routes', () => {
@@ -415,7 +484,7 @@ test('real host classifies writes, redacts errors and forwards authorization/acc
   const admin: ProviderAdminHost = createDshProviderAdminHost(fakeContext(host))
   const before = await admin.describe()
   assert.equal(before.flows[0]?.configured, true)
-  assert.deepEqual(before.account, { status: 'credential-stored', callbackAvailable: false })
+  assert.deepEqual(before.account, { status: 'credential-stored' })
 
   assert.deepEqual(await admin.mutate('llm-pi-ai', [{ op: 'set', path: ['providers', 'p'], value: {} }], 1), { kind: 'written' })
   mutateError = Object.assign(new Error('conflict api_key=sk-secret-9999'), { code: 'SETTINGS_CONFLICT' })
@@ -468,13 +537,14 @@ test('real host subscription forwards credential, authorization, settings and ll
     'settings/document-updated',
     'llm/adapters-updated',
     'llm/models-updated',
+    'deepseek-account/signed-out',
   ]) {
     for (const listener of listeners.get(name) ?? []) listener()
   }
-  assert.deepEqual(seen, ['credentials', 'credentials', 'authorization', 'settings', 'llm', 'llm'])
+  assert.deepEqual(seen, ['credentials', 'credentials', 'authorization', 'settings', 'llm', 'llm', 'credentials'])
   dispose()
-  for (const listener of listeners.get('llm/models-updated') ?? []) listener()
-  assert.equal(seen.length, 6)
+  for (const listener of listeners.get('deepseek-account/signed-out') ?? []) listener()
+  assert.equal(seen.length, 7)
 })
 
 test('provider capabilities reflect present seams and discovery support', () => {

@@ -179,7 +179,10 @@ class FakeProviderHost implements ProviderAdminHost {
   }
 }
 
-async function createHarness(view: ProviderSnapshot, hostOptions: ConstructorParameters<typeof FakeProviderHost>[1] = {}) {
+async function createHarness(
+  view: ProviderSnapshot,
+  hostOptions: ConstructorParameters<typeof FakeProviderHost>[1] & { providerDiscoveryTimeoutMs?: number } = {},
+) {
   const terminal = new FakeTerminal()
   terminal.columns = 100
   terminal.rows = 36
@@ -199,6 +202,9 @@ async function createHarness(view: ProviderSnapshot, hostOptions: ConstructorPar
     i18n: new I18n(en),
     theme: createTheme('256color'),
     onExit: () => {},
+    ...(hostOptions.providerDiscoveryTimeoutMs === undefined
+      ? {}
+      : { providerDiscoveryTimeoutMs: hostOptions.providerDiscoveryTimeoutMs }),
   })
   const screen = (): string => stripTerminalSequences(tui.getScreenLines().join('\n'))
   await app.start()
@@ -359,6 +365,53 @@ test('discovery failure shows a redacted reason and allows manual model entry', 
     value: { apiKeyEnv: 'OPENAI_API_KEY', models: [{ id: 'm9' }] },
   }])
   await harness.app.quit(0)
+})
+
+test('discovery shows a cancellable busy modal and falls back to manual entry on cancel or timeout', async () => {
+  const makeHarness = async (timeout?: number) => {
+    const harness = await createHarness(
+      snapshot([route()]),
+      {
+        credentialInfo: { OPENAI_API_KEY: { configured: true, source: 'env' } },
+        ...(timeout === undefined ? {} : { providerDiscoveryTimeoutMs: timeout }),
+      },
+    )
+    harness.host.discoverModels = async (_ns, _request, signal) => new Promise((resolve) => {
+      const abort = (): void => resolve({ kind: 'refused', message: 'aborted' })
+      if (signal?.aborted === true) abort()
+      else signal?.addEventListener('abort', abort, { once: true })
+    })
+    await openAdd(harness)
+    await harness.key('\r') // catalog
+    await harness.key('\r') // route
+    await harness.key('\r') // display name
+    await harness.key('\r') // key: use env
+    await harness.key('\r') // endpoint empty
+    await harness.key('\r') // discover
+    await settle()
+    return harness
+  }
+
+  const cancelled = await makeHarness()
+  const busy = cancelled.render()
+  assert.match(busy, /Discovering models/u)
+  assert.match(busy, /Cancel discovery and enter models manually/u)
+  await cancelled.key('\u001b')
+  await settle()
+  const manual = cancelled.render()
+  assert.match(manual, /Model discovery was cancelled/u)
+  assert.match(manual, /Model ids/u)
+  assert.equal(cancelled.host.mutations.length, 0)
+  await cancelled.app.quit(0)
+
+  const timedOut = await makeHarness(100)
+  assert.match(timedOut.render(), /Discovering models/u)
+  await new Promise((resolve) => setTimeout(resolve, 150))
+  await settle()
+  const afterTimeout = timedOut.render()
+  assert.match(afterTimeout, /Model discovery was cancelled/u)
+  assert.match(afterTimeout, /Model ids/u)
+  await timedOut.app.quit(0)
 })
 
 test('cancelling any wizard step or the review writes nothing and keeps the session alive', async () => {

@@ -419,7 +419,7 @@ test('/logout cancels in-flight attempts, removes records without deleting profi
     [route({ configured: true, auth: { source: 'account', configured: true, recordKey: 'llm-pi-ai/codex' } })],
     {
       flows: [flow({ inFlight: true, configured: true })],
-      account: { status: 'credential-stored', callbackAvailable: false },
+      account: { status: 'credential-stored' },
     },
   )
   const harness = await createHarness(view)
@@ -440,6 +440,7 @@ test('/logout cancels in-flight attempts, removes records without deleting profi
   assert.match(loggedOut, /Signed out of ChatGPT \(Codex\)\./u)
   assert.match(loggedOut, /The current model uses this provider/u)
 
+  harness.agent.currentModel = { provider: 'deepseek-account', model: 'm1' }
   await harness.command('/logout')
   await harness.key('\u001b[B')
   await harness.key('\r')
@@ -452,7 +453,7 @@ test('/logout cancels in-flight attempts, removes records without deleting profi
   assert.match(harness.render(), /Signed out of the DeepSeek account\./u)
   await harness.app.quit(0)
 
-  const empty = await createHarness(snapshot([route()], { flows: [], account: { status: 'signed-out', callbackAvailable: false } }))
+  const empty = await createHarness(snapshot([route()], { flows: [], account: { status: 'signed-out' } }))
   await empty.command('/logout')
   assert.match(empty.render(), /No signed-in accounts to sign out\./u)
   await empty.app.quit(0)
@@ -483,9 +484,10 @@ test('provider action menu starts login and DeepSeek guidance without faking bro
       settingsPath: [],
       apiKeyEnv: undefined,
       auth: { source: 'account', configured: false },
+      account: true,
       current: true,
     }),
-  ], { flows: [], account: { status: 'signed-out', callbackAvailable: false } }))
+  ], { flows: [], account: { status: 'signed-out' } }))
   await deepseek.command('/provider')
   await deepseek.key('\r')
   // Items: Choose model, Sign in to DeepSeek account.
@@ -493,6 +495,29 @@ test('provider action menu starts login and DeepSeek guidance without faking bro
   await deepseek.key('\r')
   assert.match(deepseek.render(), /Sign in to the DeepSeek account in the web UI or DSH/u)
   await deepseek.app.quit(0)
+
+  const signedIn = await createHarness(snapshot([
+    route({
+      route: 'deepseek-account',
+      displayName: 'DeepSeek account',
+      settingsNs: 'llm-deepseek-account',
+      settingsPath: [],
+      apiKeyEnv: undefined,
+      auth: { source: 'account', configured: true },
+      account: true,
+      current: true,
+    }),
+  ], { flows: [], account: { status: 'credential-stored' } }))
+  signedIn.agent.currentModel = { provider: 'deepseek-account', model: 'm1' }
+  await signedIn.command('/provider')
+  await signedIn.key('\r')
+  await signedIn.key('\u001b[B')
+  await signedIn.key('\r')
+  assert.equal(signedIn.host.deepSeekCalls.length, 1)
+  const after = signedIn.render()
+  assert.match(after, /Signed out of the DeepSeek account\./u)
+  assert.match(after, /The current model uses this provider/u)
+  await signedIn.app.quit(0)
 })
 
 test('account mode in add provider enters the login picker', async () => {

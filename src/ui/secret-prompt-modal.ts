@@ -58,6 +58,12 @@ export class SecretPromptModal implements Component, Focusable {
     return this.chars.join('')
   }
 
+  private clear(): void {
+    this.chars = []
+    this.cursor = 0
+    this.pasteBuffer = undefined
+  }
+
   handleInput(data: string): void {
     if (this.pasteBuffer !== undefined) {
       this.pasteBuffer += data
@@ -84,12 +90,16 @@ export class SecretPromptModal implements Component, Focusable {
 
   private handleKey(data: string): void {
     if (matchesKey(data, 'escape')) {
+      this.clear()
       this.options.onCancel()
       return
     }
     if (matchesKey(data, 'enter')) {
       const value = this.value().trim()
-      if (value !== '') this.options.onSubmit(value)
+      if (value !== '') {
+        this.clear()
+        this.options.onSubmit(value)
+      }
       return
     }
     if (matchesKey(data, 'backspace')) {
@@ -135,9 +145,10 @@ export class SecretPromptModal implements Component, Focusable {
   }
 
   private insertPaste(content: string): void {
-    const cleaned = content.replace(/\r\n/g, '').replace(/[\r\n]/g, '').replace(/\t/g, '    ')
-    if (cleaned === '') return
-    const inserted = [...cleaned]
+    if (content === '') return
+    // Keep the raw pasted text so validation can reject control characters
+    // instead of silently rewriting a malformed secret.
+    const inserted = [...content]
     this.chars.splice(this.cursor, 0, ...inserted)
     this.cursor += inserted.length
   }

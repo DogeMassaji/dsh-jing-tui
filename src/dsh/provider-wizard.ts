@@ -7,6 +7,7 @@
  */
 import {
   deriveKeyRef,
+  isEnvironmentCredentialSource,
   redactSecretText,
   sharedKeyRefRoutes,
   PROVIDER_PROTOCOLS,
@@ -42,7 +43,11 @@ export interface WizardChoiceItem {
 
 export interface WizardLine {
   readonly labelKey: string
-  readonly value: string
+  /** Localized enum value key; preferred over {@link value} when present. */
+  readonly valueKey?: string
+  readonly valueParams?: Readonly<Record<string, string | number>>
+  /** Raw external value (route, endpoint, display name); rendered sanitized. */
+  readonly value?: string
   readonly muted?: boolean
 }
 
@@ -150,7 +155,19 @@ export function validateDisplayName(value: string): WizardSubmitResult {
 
 export function isLoopbackHost(hostname: string): boolean {
   const host = hostname.toLocaleLowerCase()
-  return host === 'localhost' || host === '::1' || host === '[::1]' || /^127\./u.test(host)
+  if (host === 'localhost' || host === '::1' || host === '[::1]') return true
+  const match = /^127\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/u.exec(host)
+  return match !== null && match.slice(1).every((part) => Number(part) <= 255)
+}
+
+/** Display form of an endpoint URL: query and fragment never enter visible text. */
+export function displayEndpoint(value: string): string {
+  try {
+    const url = new URL(value)
+    return `${url.origin}${url.pathname}`
+  } catch {
+    return redactSecretText(value)
+  }
 }
 
 export type BaseUrlValidation =
@@ -176,7 +193,7 @@ export function validateBaseURL(raw: string, required: boolean): BaseUrlValidati
   }
   const warning =
     url.protocol === 'http:' && !isLoopbackHost(url.hostname)
-      ? { key: 'provider.warning.insecureHttp', params: { url: value } }
+      ? { key: 'provider.warning.insecureHttp', params: { url: displayEndpoint(value) } }
       : undefined
   return { ok: true, value, ...(warning === undefined ? {} : { warning }) }
 }
@@ -271,10 +288,80 @@ export function buildAddProfile(input: AddProfileInput): Record<string, unknown>
   return profile
 }
 
+/**
+ * The namespace that owns a catalogue of single-route profiles. Only routes
+ * with a non-empty profile path belong to such an adapter; native whole-section
+ * routes never lend their namespace to a custom pi-ai-shaped route.
+ */
 function customSettingsNs(snapshot: ProviderSnapshot): string | undefined {
-  const routes = snapshot.routes.filter((route) => route.settingsNs !== '')
-  const piAi = routes.find((route) => route.settingsNs === 'llm-pi-ai')
-  return piAi?.settingsNs ?? routes[0]?.settingsNs
+  const profileRoute = snapshot.routes.find(
+    (route) => route.configurable && route.settingsNs !== '' && route.settingsPath.length > 0,
+  )
+  return profileRoute?.settingsNs
+}
+
+export function protocolLabelKey(protocol: string): string {
+  return protocol === 'openai-completions'
+    ? 'provider.protocol.openaiCompletions'
+    : protocol === 'openai-responses'
+      ? 'provider.protocol.openaiResponses'
+      : 'provider.protocol.anthropicMessages'
+}
+
+const MAX_DISCOVERED_MODELS = 1000
+const MAX_MODEL_ID_LENGTH = 256
+
+function normalizeDiscoveredModels(raw: readonly LlmDiscoveredModelLike[]): {
+  readonly models: readonly LlmDiscoveredModelLike[]
+  readonly rejected: number
+} {
+  const seen = new Set<string>()
+  const models: LlmDiscoveredModelLike[] = []
+  let rejected = 0
+  for (const model of raw) {
+    const id = typeof model.id === 'string' ? model.id.trim() : ''
+    if (
+      id === ''
+      || id.length > MAX_MODEL_ID_LENGTH
+      || CONTROL_CHARACTERS.test(id)
+      || seen.has(id)
+    ) {
+      if (id === '' || id.length > MAX_MODEL_ID_LENGTH || CONTROL_CHARACTERS.test(id)) rejected += 1
+      continue
+    }
+    if (models.length >= MAX_DISCOVERED_MODELS) {
+      rejected += 1
+      continue
+    }
+    seen.add(id)
+    models.push(id === model.id ? model : { ...model, id })
+  }
+  return { models, rejected }
+}
+
+function unknownOrNewKeyWrite(
+  knownConfigured: boolean,
+  knownUnconfigured: boolean,
+  shared: boolean,
+): { readonly kind: 'new'; readonly shared: boolean } | { readonly kind: 'unknown-existing' } {
+  if (knownUnconfigured && !knownConfigured) return { kind: 'new', shared }
+  return { kind: 'unknown-existing' }
+}
+
+function discoveryError(
+  outcome: ProviderDiscoveryOutcome,
+  signal: AbortSignal | undefined,
+  rejected = 0,
+): WizardError {
+  if (signal?.aborted === true || (outcome.kind === 'refused' && outcome.message === 'aborted')) {
+    return { key: 'provider.error.discoveryAborted' }
+  }
+  if (outcome.kind === 'unavailable') return { key: 'provider.error.discoveryUnavailable' }
+  if (outcome.kind === 'found') {
+    if (rejected > 0) return { key: 'provider.error.discoveryInvalid' }
+    return { key: 'provider.error.discoveryEmpty' }
+  }
+  return { key: 'provider.error.discoveryFailed', params: { reason: redactSecretText(outcome.message) } }
 }
 
 type AddStep =
@@ -323,7 +410,6 @@ export class ProviderWizard {
   private readonly snapshot: ProviderSnapshot
   private draft: AddDraft = {}
   private step: AddStep = 'mode'
-  private applied = false
 
   constructor(snapshot: ProviderSnapshot) {
     this.snapshot = snapshot
@@ -347,7 +433,12 @@ export class ProviderWizard {
 
   private catalogCandidates(): readonly ProviderRouteView[] {
     return this.snapshot.routes.filter(
-      (route) => route.configurable && !route.active && !route.configured && !route.declared,
+      (route) => route.configurable
+        && route.settingsNs !== ''
+        && route.settingsPath.length > 0
+        && !route.active
+        && !route.configured
+        && !route.declared,
     )
   }
 
@@ -421,7 +512,7 @@ export class ProviderWizard {
         if (ref === undefined) return undefined
         const info = this.draft.keyInfo
         const configured = info?.configured === true
-        const isEnv = configured && info?.source === 'env'
+        const isEnv = configured && isEnvironmentCredentialSource(info?.source)
         const items: WizardChoiceItem[] = []
         if (isEnv) {
           items.push({
@@ -496,7 +587,7 @@ export class ProviderWizard {
           hintKey: 'provider.wizard.protocol.hint',
           items: PROVIDER_PROTOCOLS.map((protocol) => ({
             id: protocol,
-            labelKey: `provider.protocol.${protocol === 'openai-completions' ? 'openaiCompletions' : protocol === 'openai-responses' ? 'openaiResponses' : 'anthropicMessages'}`,
+            labelKey: protocolLabelKey(protocol),
           })),
         }
       case 'discovery':
@@ -566,28 +657,36 @@ export class ProviderWizard {
     const draft = this.draft
     const route = draft.route ?? ''
     const source = draft.sourceRoute
-    const endpoint = draft.baseURL ?? source?.baseURL ?? source?.defaultBaseURL ?? '—'
+    const endpointRaw = draft.baseURL ?? source?.baseURL ?? source?.defaultBaseURL
+    const endpoint = endpointRaw === undefined ? '' : displayEndpoint(endpointRaw)
     const protocol = draft.api ?? (draft.mode === 'catalog' ? 'catalog' : '—')
     const modelCount = draft.modelIds?.length ?? 0
-    const modelsLabel = draft.mode === 'catalog' && draft.modelsMode === 'all'
-      ? 'all'
-      : String(modelCount)
-    const credential = draft.keyMode === 'store'
-      ? 'stored'
+    const modelsKey = draft.mode === 'catalog' && draft.modelsMode === 'all'
+      ? 'provider.review.value.all'
+      : undefined
+    const credentialKey = draft.keyMode === 'store' || draft.keyMode === 'existing'
+      ? 'provider.review.value.stored'
       : draft.keyMode === 'env'
-        ? 'env'
-        : draft.keyMode === 'existing'
-          ? 'existing'
-          : draft.keyMode === 'skip'
-            ? 'ambient'
-            : 'none'
+        ? 'provider.review.value.env'
+        : draft.keyMode === 'skip'
+          ? 'provider.review.value.ambient'
+          : 'provider.review.value.none'
+    const protocolKey = draft.api !== undefined
+      ? protocolLabelKey(draft.api)
+      : draft.mode === 'catalog'
+        ? 'provider.review.value.catalog'
+        : 'provider.review.value.unset'
     const lines: WizardLine[] = [
       { labelKey: 'provider.review.route', value: route },
       { labelKey: 'provider.review.displayName', value: draft.displayName ?? route },
-      { labelKey: 'provider.review.endpoint', value: endpoint, muted: true },
-      { labelKey: 'provider.review.protocol', value: protocol },
-      { labelKey: 'provider.review.models', value: modelsLabel },
-      { labelKey: 'provider.review.credential', value: credential },
+      endpoint === ''
+        ? { labelKey: 'provider.review.endpoint', valueKey: 'provider.review.value.unset', muted: true }
+        : { labelKey: 'provider.review.endpoint', value: endpoint, muted: true },
+      { labelKey: 'provider.review.protocol', valueKey: protocolKey, ...(protocol === '—' ? { value: protocol } : {}) },
+      modelsKey === undefined
+        ? { labelKey: 'provider.review.models', value: String(modelCount) }
+        : { labelKey: 'provider.review.models', valueKey: modelsKey },
+      { labelKey: 'provider.review.credential', valueKey: credentialKey },
     ]
     const warnings = this.collectWarnings()
     return {
@@ -604,7 +703,7 @@ export class ProviderWizard {
     if (this.draft.baseWarning !== undefined) warnings.push(this.draft.baseWarning)
     if (
       this.draft.keyMode === 'store'
-      && this.draft.keyInfo?.source === 'env'
+      && isEnvironmentCredentialSource(this.draft.keyInfo?.source)
       && this.draft.keyRef !== undefined
     ) {
       warnings.push({ key: 'provider.warning.envOverridden', params: { ref: this.draft.keyRef } })
@@ -815,29 +914,19 @@ export class ProviderWizard {
     } else {
       outcome = await host.discoverModels(this.draft.settingsNs, request, signal)
     }
-    if (outcome.kind === 'found' && outcome.models.length > 0) {
-      const seen = new Set<string>()
-      const models: LlmDiscoveredModelLike[] = []
-      for (const model of outcome.models) {
-        if (!seen.has(model.id)) {
-          seen.add(model.id)
-          models.push(model)
-        }
+    if (outcome.kind === 'found') {
+      const normalized = normalizeDiscoveredModels(outcome.models)
+      if (normalized.models.length > 0) {
+        this.draft.discovered = normalized.models
+        this.step = 'models'
+        return { ok: true }
       }
-      this.draft.discovered = models
-      this.step = 'models'
-      return { ok: true }
+      const error = discoveryError(outcome, signal, normalized.rejected)
+      this.draft.manualReason = error
+      this.step = 'manualModels'
+      return { ok: false, error }
     }
-    let error: WizardError
-    if (signal?.aborted === true || (outcome.kind === 'refused' && outcome.message === 'aborted')) {
-      error = { key: 'provider.error.discoveryAborted' }
-    } else if (outcome.kind === 'unavailable') {
-      error = { key: 'provider.error.discoveryUnavailable' }
-    } else if (outcome.kind === 'found') {
-      error = { key: 'provider.error.discoveryEmpty' }
-    } else {
-      error = { key: 'provider.error.discoveryFailed', params: { reason: redactSecretText(outcome.message) } }
-    }
+    const error = discoveryError(outcome, signal)
     this.draft.manualReason = error
     this.step = 'manualModels'
     return { ok: false, error }
@@ -845,6 +934,11 @@ export class ProviderWizard {
 
   private clearSecret(): void {
     this.draft.keyValue = undefined
+  }
+
+  /** Drop any draft secret while leaving the current step cancelled by the caller. */
+  cancel(): void {
+    this.clearSecret()
   }
 
   /** Apply the reviewed draft in the documented key → profile → rollback order. */
@@ -924,6 +1018,7 @@ export class ProviderWizard {
       | { readonly kind: 'new'; readonly shared: boolean }
       | { readonly kind: 'replaced'; readonly oldValue: string }
       | { readonly kind: 'env-replaced' }
+      | { readonly kind: 'unknown-existing' }
       | undefined
     if (draft.keyMode === 'store') {
       const ref = draft.keyRef ?? deriveKeyRef(route)
@@ -933,6 +1028,10 @@ export class ProviderWizard {
       }
       keyRef = ref
       const shared = sharedKeyRefRoutes(this.snapshot, ref, route).length > 0
+      const described = await host.describeCredential?.(ref)
+      const knownConfigured = draft.keyInfo?.configured === true || described?.configured === true
+      const knownUnconfigured = described?.configured === false
+        || (described === undefined && draft.keyInfo?.configured === false)
       const before = await host.resolveCredential(ref)
       const stored = await host.setCredential(ref, value)
       if (stored.kind !== 'ok') {
@@ -948,9 +1047,13 @@ export class ProviderWizard {
           warnings,
         }
       }
-      if (before === undefined) keyWrite = { kind: 'new', shared }
-      else if (before.source === 'env') keyWrite = { kind: 'env-replaced' }
-      else keyWrite = { kind: 'replaced', oldValue: before.value }
+      if (before === undefined) {
+        keyWrite = unknownOrNewKeyWrite(knownConfigured, knownUnconfigured, shared)
+      } else if (isEnvironmentCredentialSource(before.source)) {
+        keyWrite = { kind: 'env-replaced' }
+      } else {
+        keyWrite = { kind: 'replaced', oldValue: before.value }
+      }
     }
 
     const written: ProviderWriteOutcome = await host.mutate(
@@ -967,7 +1070,7 @@ export class ProviderWizard {
         } else if (keyWrite.kind === 'replaced') {
           const restore = await host.setCredential(keyRef, keyWrite.oldValue)
           if (restore.kind !== 'ok') rollbackWarnings.push({ key: 'provider.warning.keyMayHaveChanged' })
-        } else if (keyWrite.kind === 'env-replaced') {
+        } else if (keyWrite.kind === 'env-replaced' || keyWrite.kind === 'unknown-existing') {
           rollbackWarnings.push({ key: 'provider.warning.keyMayHaveChanged' })
         } else if (keyWrite.kind === 'new' && keyWrite.shared) {
           rollbackWarnings.push({ key: 'provider.warning.keyMayHaveChanged' })
@@ -997,13 +1100,7 @@ export class ProviderWizard {
 
     this.clearSecret()
     this.step = 'done'
-    this.applied = true
     return { kind: 'applied', route, warnings }
-  }
-
-  /** Whether apply completed; kept for callers that do not read the result. */
-  get hasApplied(): boolean {
-    return this.applied
   }
 
   private profileFor(route: ProviderRouteView | undefined, section: unknown): unknown {
@@ -1184,6 +1281,10 @@ export class ProviderEditWizard {
     return this.step === 'done'
   }
 
+  cancel(): void {
+    this.keyValue = undefined
+  }
+
   private sharedRoutes(ref: string): readonly string[] {
     return sharedKeyRefRoutes(this.snapshot, ref, this.route.route).map((route) => route.route)
   }
@@ -1237,6 +1338,7 @@ export class ProviderEditWizard {
     switch (this.step) {
       case 'keyAction': {
         const env = this.route.auth.source === 'env'
+        const shared = this.sharedRoutes(this.keyRef)
         return {
           kind: 'choice',
           id: 'keyAction',
@@ -1248,7 +1350,15 @@ export class ProviderEditWizard {
               ? { id: 'keepEnvironment', labelKey: 'provider.edit.key.keepEnvironment', descriptionKey: 'provider.edit.key.keepEnvironmentDescription' }
               : { id: 'keep', labelKey: 'provider.edit.key.keep', descriptionKey: 'provider.edit.key.keepDescription' },
             { id: 'replace', labelKey: 'provider.edit.key.replace', descriptionKey: 'provider.edit.key.replaceDescription' },
-            { id: 'remove', labelKey: 'provider.edit.key.remove', descriptionKey: 'provider.edit.key.removeDescription' },
+            shared.length > 0
+              ? {
+                  id: 'remove',
+                  labelKey: 'provider.edit.key.remove',
+                  descriptionKey: 'provider.edit.key.removeSharedDescription',
+                  descriptionParams: { routes: shared.join(', ') },
+                  disabled: true,
+                }
+              : { id: 'remove', labelKey: 'provider.edit.key.remove', descriptionKey: 'provider.edit.key.removeDescription' },
           ],
         }
       }
@@ -1286,7 +1396,7 @@ export class ProviderEditWizard {
           titleKey: 'provider.edit.baseURL.title',
           hintKey: 'provider.edit.baseURL.hint',
           allowEmpty: false,
-          initialValue: this.route.baseURL ?? '',
+          initialValue: this.route.baseURL === undefined ? '' : displayEndpoint(this.route.baseURL),
           placeholderKey: 'provider.wizard.endpoint.customPlaceholder',
         }
       case 'protocol':
@@ -1298,7 +1408,7 @@ export class ProviderEditWizard {
           ...(this.route.api === undefined ? {} : { initialId: this.route.api }),
           items: PROVIDER_PROTOCOLS.map((protocol) => ({
             id: protocol,
-            labelKey: `provider.protocol.${protocol === 'openai-completions' ? 'openaiCompletions' : protocol === 'openai-responses' ? 'openaiResponses' : 'anthropicMessages'}`,
+            labelKey: protocolLabelKey(protocol),
           })),
         }
       case 'displayName':
@@ -1410,12 +1520,10 @@ export class ProviderEditWizard {
           return { ok: true }
         }
         if (answer === 'remove') {
+          const shared = this.sharedRoutes(this.keyRef)
+          if (shared.length > 0) return fail('provider.error.sharedKeyRemoveBlocked', { routes: shared.join(', ') })
           this.keyAction = 'remove'
-          if (this.sharedRoutes(this.keyRef).length > 0) {
-            this.step = 'sharedConfirm'
-          } else {
-            this.step = 'ready'
-          }
+          this.step = 'ready'
           return { ok: true }
         }
         return fail('provider.error.invalidChoice')
@@ -1424,7 +1532,7 @@ export class ProviderEditWizard {
         if (!validation.ok) return validation
         this.keyAction = 'replace'
         this.keyValue = answer.trim()
-        if (this.route.auth.source === 'env') {
+        if (this.route.auth.source === 'env' || isEnvironmentCredentialSource(this.route.auth.origin)) {
           this.warnings.push({ key: 'provider.warning.envOverridden', params: { ref: this.keyRef } })
         }
         if (this.sharedRoutes(this.keyRef).length > 0) {
@@ -1441,6 +1549,7 @@ export class ProviderEditWizard {
           return { ok: true }
         }
         if (answer === 'cancel') {
+          this.keyValue = undefined
           this.step = 'cancelled'
           return { ok: true }
         }
@@ -1554,29 +1663,19 @@ export class ProviderEditWizard {
     const outcome: ProviderDiscoveryOutcome = this.route.settingsNs === ''
       ? { kind: 'unavailable', message: 'settings namespace unavailable' }
       : await host.discoverModels(this.route.settingsNs, request, signal)
-    if (outcome.kind === 'found' && outcome.models.length > 0) {
-      const seen = new Set<string>()
-      const models: LlmDiscoveredModelLike[] = []
-      for (const model of outcome.models) {
-        if (!seen.has(model.id)) {
-          seen.add(model.id)
-          models.push(model)
-        }
+    if (outcome.kind === 'found') {
+      const normalized = normalizeDiscoveredModels(outcome.models)
+      if (normalized.models.length > 0) {
+        this.discovered = normalized.models
+        this.step = 'models'
+        return { ok: true }
       }
-      this.discovered = models
-      this.step = 'models'
-      return { ok: true }
+      const error = discoveryError(outcome, signal, normalized.rejected)
+      this.manualReason = error
+      this.step = 'manualModels'
+      return { ok: false, error }
     }
-    let error: WizardError
-    if (signal?.aborted === true || (outcome.kind === 'refused' && outcome.message === 'aborted')) {
-      error = { key: 'provider.error.discoveryAborted' }
-    } else if (outcome.kind === 'unavailable') {
-      error = { key: 'provider.error.discoveryUnavailable' }
-    } else if (outcome.kind === 'found') {
-      error = { key: 'provider.error.discoveryEmpty' }
-    } else {
-      error = { key: 'provider.error.discoveryFailed', params: { reason: redactSecretText(outcome.message) } }
-    }
+    const error = discoveryError(outcome, signal)
     this.manualReason = error
     this.step = 'manualModels'
     return { ok: false, error }
@@ -1737,8 +1836,13 @@ export class ProviderEditWizard {
     }
     if (this.keyAction === 'remove') {
       const shared = this.sharedRoutes(this.keyRef)
-      if (shared.length > 0 && !this.sharedConfirmed) {
-        return { kind: 'refused', error: { key: 'provider.error.confirmRequired' }, warnings }
+      if (shared.length > 0) {
+        this.keyValue = undefined
+        return {
+          kind: 'refused',
+          error: { key: 'provider.error.sharedKeyRemoveBlocked', params: { routes: shared.join(', ') } },
+          warnings,
+        }
       }
       const outcome = await host.removeCredential(this.keyRef)
       const mapped = this.mapCredentialOutcome(outcome, warnings)
@@ -1765,12 +1869,21 @@ export class ProviderEditWizard {
         if (checked.kind !== 'ok') return checked
         guard = checked
       }
+      const described = await host.describeCredential?.(ref)
+      const knownConfigured = this.route.auth.configured || described?.configured === true
+      const knownUnconfigured = described?.configured === false
       const before = await host.resolveCredential(ref)
       const stored = await host.setCredential(ref, this.keyValue)
       if (stored.kind !== 'ok') {
+        this.keyValue = undefined
         const mapped = this.mapCredentialOutcome(stored, warnings)
         if (mapped !== undefined) return mapped
       }
+      const keyWrite = before === undefined
+        ? unknownOrNewKeyWrite(knownConfigured, knownUnconfigured, shared.length > 0)
+        : isEnvironmentCredentialSource(before.source)
+          ? { kind: 'env-replaced' as const }
+          : { kind: 'replaced' as const, oldValue: before.value }
       if (needsProfileWrite && guard !== undefined) {
         const written = await host.mutate(
           guard.ns,
@@ -1779,18 +1892,14 @@ export class ProviderEditWizard {
         )
         if (written.kind !== 'written') {
           const rollbackWarnings: WizardError[] = []
-          if (before === undefined) {
-            if (shared.length === 0) {
-              const rollback = await host.removeCredential(ref)
-              if (rollback.kind !== 'ok') rollbackWarnings.push({ key: 'provider.warning.rollbackFailed' })
-            } else {
-              rollbackWarnings.push({ key: 'provider.warning.keyMayHaveChanged' })
-            }
-          } else if (before.source === 'env') {
-            rollbackWarnings.push({ key: 'provider.warning.keyMayHaveChanged' })
-          } else {
-            const restore = await host.setCredential(ref, before.value)
+          if (keyWrite.kind === 'new' && !keyWrite.shared) {
+            const rollback = await host.removeCredential(ref)
+            if (rollback.kind !== 'ok') rollbackWarnings.push({ key: 'provider.warning.rollbackFailed' })
+          } else if (keyWrite.kind === 'replaced') {
+            const restore = await host.setCredential(ref, keyWrite.oldValue)
             if (restore.kind !== 'ok') rollbackWarnings.push({ key: 'provider.warning.keyMayHaveChanged' })
+          } else {
+            rollbackWarnings.push({ key: 'provider.warning.keyMayHaveChanged' })
           }
           const allWarnings = [...warnings, ...rollbackWarnings]
           const mapped = this.mapWriteOutcome(written, allWarnings)
@@ -1802,6 +1911,7 @@ export class ProviderEditWizard {
       this.step = 'done'
       return { kind: 'applied', warnings }
     }
+    this.keyValue = undefined
     return { kind: 'refused', error: { key: 'provider.error.invalidStep' }, warnings }
   }
 

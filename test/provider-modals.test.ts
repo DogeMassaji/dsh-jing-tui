@@ -65,7 +65,8 @@ test('secret prompt edits locally and supports bracketed paste and cancellation'
   const third = secretModal()
   third.modal.handleInput('\u001b[200~alpha\tbeta\u001b[201~')
   third.modal.handleInput('\r')
-  assert.deepEqual(third.submitted, ['alpha    beta'])
+  // The modal preserves pasted control characters; validation rejects them.
+  assert.deepEqual(third.submitted, ['alpha\tbeta'])
   third.modal.handleInput('\u001b')
   assert.equal(third.cancelled(), 1)
 })
