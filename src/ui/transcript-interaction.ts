@@ -1,6 +1,7 @@
 import type { StepPlan } from './step-view.js'
 import type { StreamDraft } from '../dsh/stream-draft.js'
 import type { TranscriptState } from '../dsh/types.js'
+import { CONTROL_CHARACTERS, ESCAPE_SEQUENCE } from './sanitize.js'
 
 /** One copyable label: You or the assistant label that introduces one or more text blocks. */
 export interface LabelCopyPayload {
@@ -36,9 +37,6 @@ export interface TranscriptMouseLike {
   y: number
 }
 
-const COPY_ESCAPE_SEQUENCE = /\u001b(?:\[[0-?]*[ -/]*[@-~]|\][\s\S]*?(?:\u0007|\u001b\\|$)|_[\s\S]*?(?:\u001b\\|$)|[@-_])/g
-const COPY_CONTROL_CHARACTERS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g
-
 /**
  * Plain text for the clipboard: strip every terminal escape (including SGR),
  * normalize line endings, keep real newlines, and fold other C0/C1 controls
@@ -46,10 +44,11 @@ const COPY_CONTROL_CHARACTERS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\
  */
 export function sanitizeCopyText(value: string): string {
   return value
-    .replace(COPY_ESCAPE_SEQUENCE, '')
+    .replace(ESCAPE_SEQUENCE, '')
+    .replace(/\u001b/gu, '')
     .replace(/\r\n?/g, '\n')
     .replace(/\t/g, '   ')
-    .replace(COPY_CONTROL_CHARACTERS, ' ')
+    .replace(CONTROL_CHARACTERS, ' ')
 }
 
 /**
@@ -113,17 +112,56 @@ export function collectLabelCopyCandidates(
   return candidates
 }
 
-/** Resolve one label id to its current pure-text payload. */
+/** Resolve one label id to its current pure-text payload without scanning the whole transcript text. */
 export function resolveLabelCopyPayload(
   state: TranscriptState | undefined,
   plan: StepPlan | undefined,
   labelId: string,
   kind?: 'user' | 'assistant',
 ): LabelCopyPayload | undefined {
-  const candidate = collectLabelCopyCandidates(state, plan).find(
-    (item) => item.labelId === labelId && (kind === undefined || item.kind === kind),
-  )
-  return candidate === undefined ? undefined : { ...candidate }
+  if (state === undefined) return undefined
+  const index = state.entries.findIndex((entry) => entry.key === labelId)
+  if (index < 0) return undefined
+  const entry = state.entries[index]
+  if (entry === undefined) return undefined
+  const turn = state.turnIndexByKey.get(entry.key) ?? 0
+  if (entry.kind === 'user') {
+    if (kind === 'assistant') return undefined
+    return { labelId: entry.key, turn, kind: 'user', text: sanitizeCopyText(entry.text) }
+  }
+  if (entry.kind !== 'assistant') return undefined
+  if (kind === 'user') return undefined
+  const first = sanitizeCopyText(entry.text)
+  if (first.trim() === '') return undefined
+  const parts = [first]
+  if (!entry.interrupted) {
+    const hiddenTools = plan?.hiddenTools
+    const hiddenThinking = plan?.hiddenThinking
+    const continuations = plan?.assistantContinuations
+    for (let cursor = index + 1; cursor < state.entries.length; cursor += 1) {
+      const next = state.entries[cursor]
+      if (next === undefined) break
+      if (next.kind === 'assistant') {
+        const visibleThinking =
+          (hiddenThinking === undefined || !hiddenThinking.has(next.key))
+          && next.thinking.trim() !== ''
+        if (visibleThinking) break
+        const text = sanitizeCopyText(next.text)
+        if (text.trim() !== '') {
+          const nextTurn = state.turnIndexByKey.get(next.key) ?? 0
+          if (continuations?.has(next.key) !== true || nextTurn !== turn) break
+          parts.push(text)
+          if (next.interrupted) break
+        } else if (next.interrupted) {
+          break
+        }
+        continue
+      }
+      if (next.kind === 'tool' && hiddenTools?.has(next.key) === true) continue
+      break
+    }
+  }
+  return { labelId: entry.key, turn, kind: 'assistant', text: parts.join('\n\n') }
 }
 
 /** Resolve the current streaming assistant draft snapshot, if it has text. */

@@ -79,6 +79,13 @@ test('collapsed Assistant continuation blocks share one label and join with a bl
   assert.ok(first !== undefined)
   assert.equal(first.text, 'first part\n\nsecond part')
   assert.equal(closed.length, 1)
+  const resolved = resolveLabelCopyPayload(
+    state,
+    buildStepPlan(state, 'afterTurn', new Set()),
+    first.labelId,
+    'assistant',
+  )
+  assert.equal(resolved?.text, 'first part\n\nsecond part')
 
   const opened = collectLabelCopyCandidates(state, buildStepPlan(state, 'afterTurn', new Set([1]))).filter(
     (item) => item.kind === 'assistant',

@@ -15,10 +15,10 @@ import { randomUUID } from 'node:crypto'
  * Plain-text renderers pass every row through this first. SGR styling survives
  * so ANSI-coloured tool output and the theme keep working.
  */
-const CONTROL_CHARACTERS = /[\u0000-\u0008\u000b\u000c\u000e-\u001a\u001c-\u001f\u007f-\u009f]/g
+export const CONTROL_CHARACTERS = /[\u0000-\u0008\u000b\u000c\u000e-\u001a\u001c-\u001f\u007f-\u009f]/g
 
 /** CSI and OSC/APC sequences; only the SGR final byte (`m`) is safe to keep. */
-const ESCAPE_SEQUENCE = /\u001b(?:\[[0-?]*[ -/]*[@-~]|\][\s\S]*?(?:\u0007|\u001b\\|$)|_[\s\S]*?(?:\u001b\\|$)|[@-_])/g
+export const ESCAPE_SEQUENCE = /\u001b(?:\[[0-?]*[ -/]*[@-~]|\][\s\S]*?(?:\u0007|\u001b\\|$)|_[\s\S]*?(?:\u001b\\|$)|[@-_])/g
 
 export function stripUnsafeEscapes(value: string): string {
   return value
