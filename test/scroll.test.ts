@@ -26,11 +26,11 @@ test('jump hint is readable with colours disabled and stays width-bounded', () =
   }
 })
 
-test('the coloured jump hint uses the YOU badge style with a muted key hint and no inverse SGR', () => {
+test('the coloured jump hint uses the You badge style with a muted key hint and no inverse SGR', () => {
   const colored = createTheme('truecolor')
   const hint = renderJumpToLatestHint(i18n, colored)
   assert.equal(stripTerminalSequences(plainHint(hint)), ' ↓ Jump to latest · Ctrl+End')
-  assert.ok(hint.badge.includes(colored.userLabel(' ↓ Jump to latest ')), 'badge matches the YOU label style')
+  assert.ok(hint.badge.includes(colored.userLabel(' ↓ Jump to latest ')), 'badge matches the You label style')
   assert.ok(hint.key.includes(colored.muted('· Ctrl+End')), 'key hint is muted')
   assert.doesNotMatch(plainHint(hint), /\u001b\[7m/u)
   assert.match(hint.badge, /\u001b\[48;/u, 'badge carries the user blue background')

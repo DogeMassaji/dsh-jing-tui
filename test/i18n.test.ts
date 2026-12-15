@@ -86,5 +86,6 @@ test('english catalog contains the full v0.1.0-dev.1 UI surface', () => {
     'error.startup',
   ]
   for (const key of required) assert.ok(key in en, `missing ${key}`)
-  assert.equal(en['transcript.userLabel'], 'YOU')
+  assert.equal(en['transcript.userLabel'], 'You')
+  assert.equal(en['transcript.assistantLabel'], 'Assistant')
 })

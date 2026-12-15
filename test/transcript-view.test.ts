@@ -60,25 +60,25 @@ test('renders a YOU header for user messages and a yellow assistant badge for mo
   view.setState(stateWithMessages(), undefined)
   const lines = view.render(80)
   const text = plain(lines).join('\n')
-  assert.match(text, /YOU/)
-  const badge = lines.find((line) => plainText(line).trim() === 'assistant')
+  assert.match(text, /You/)
+  const badge = lines.find((line) => plainText(line).trim() === 'Assistant')
   assert.ok(badge !== undefined, 'model output carries an assistant badge')
   assert.match(badge, /\u001b\[48;/, 'the assistant badge has a yellow background')
   assert.match(badge, /\u001b\[1m/, 'the assistant badge text is bold')
 })
 
-test('renders a YOU header and a one-column-indented user body without a bar', () => {
+test('renders a You header and a one-column-indented user body without a bar', () => {
   let state = emptyTranscriptState()
   state = applySessionEvent(state, { ...userMessage('Read the project structure'), time: MESSAGE_AT })
   const view = new TranscriptView(i18n, theme, () => NOW)
   view.setState(state, undefined)
   const lines = view.render(40)
-  assert.equal(lines.length, 3, 'divider + YOU header + one body row')
+  assert.equal(lines.length, 3, 'divider + You header + one body row')
   assert.match(stripTerminalSequences(lines[0] ?? ''), /turn 1/u)
-  assert.equal(plainText(lines[1]), '  YOU  20:26:01', 'YOU aligns with the body text column')
+  assert.equal(plainText(lines[1]), '  You  20:26:01', 'You aligns with the body text column')
   assert.equal(plainText(lines[2]), ' Read the project structure')
   assert.doesNotMatch(lines.join('\n'), /▌/)
-  assert.ok(hasBand(lines[1] ?? ''), 'the YOU badge keeps the theme blue')
+  assert.ok(hasBand(lines[1] ?? ''), 'the You badge keeps the theme blue')
   assert.doesNotMatch(lines[2] ?? '', /48;/, 'the body no longer paints a background band')
 })
 
@@ -92,7 +92,7 @@ test('keeps one-column left padding on every wrapped user body row at 80 and 120
     const lines = view.render(width)
     assert.ok(lines.length > 4)
     assert.match(stripTerminalSequences(lines[0] ?? ''), /turn 1/u)
-    assert.match(plainText(lines[1]).trim(), /^YOU  20:26:01$/)
+    assert.match(plainText(lines[1]).trim(), /^You  20:26:01$/)
     const body = lines.slice(2)
     assert.ok(body.length > 2)
     for (const line of body) {
@@ -118,7 +118,7 @@ test('empty lines in a user message carry no prefix or bar', () => {
   assert.doesNotMatch(lines.join('\n'), /▌/)
 })
 
-test('renders pending metadata on the YOU header', () => {
+test('renders pending metadata on the You header', () => {
   const entry = {
     kind: 'user' as const,
     key: 'pending:msg-1',
@@ -131,15 +131,15 @@ test('renders pending metadata on the YOU header', () => {
     const lines = renderUserEntry(entry, width, theme, new Map(), NOW, undefined, i18n)
     assert.equal(
       plain(lines)[0]?.trim(),
-      'YOU  20:26:01 · Interjection · pending · Ctrl+Z undo',
+      'You  20:26:01 · Interjection · pending · Ctrl+Z undo',
     )
     assert.ok(visibleWidth(lines[0] ?? '') <= width)
-    assert.match(lines[0] ?? '', /\u001b\[48;/, 'the YOU badge has a background')
+    assert.match(lines[0] ?? '', /\u001b\[48;/, 'the You badge has a background')
     assert.equal(plain(lines)[1], ' hold on a moment')
   }
 })
 
-test('renders queued pending images below the YOU header and keeps colourless output plain', () => {
+test('renders queued pending images below the You header and keeps colourless output plain', () => {
   const entry = {
     kind: 'user' as const,
     key: 'pending:msg-2',
@@ -159,12 +159,12 @@ test('renders queued pending images below the YOU header and keeps colourless ou
     () => ['[image]'],
     i18n,
   )
-  assert.equal(plain(lines)[0]?.trim(), 'YOU  20:26:01 · Queued · pending · Ctrl+Z undo')
+  assert.equal(plain(lines)[0]?.trim(), 'You  20:26:01 · Queued · pending · Ctrl+Z undo')
   assert.deepEqual(plain(lines).slice(1), ['[image]'])
   for (const line of lines) assert.doesNotMatch(line, /\u001b/u)
 })
 
-test('separates a pending YOU header from the block above with one blank row', () => {
+test('separates a pending You header from the block above with one blank row', () => {
   let state = emptyTranscriptState()
   state = applySessionEvent(state, assistantMessage('answer above'))
   const pending = {
@@ -191,7 +191,7 @@ test('the assistant body has no background band; only its badge does', () => {
   const view = new TranscriptView(i18n, theme)
   view.setState(state, undefined)
   const lines = view.render(40)
-  const badge = lines.find((line) => plainText(line).trim() === 'assistant')
+  const badge = lines.find((line) => plainText(line).trim() === 'Assistant')
   assert.ok(badge !== undefined)
   for (const line of lines) {
     if (line === badge) continue
@@ -216,7 +216,7 @@ function multiStepTurn() {
 }
 
 const assistantBadgeCount = (lines: readonly string[]): number =>
-  lines.filter((line) => plainText(line).trim() === 'assistant').length
+  lines.filter((line) => plainText(line).trim() === 'Assistant').length
 
 test('collapsed steps show one assistant badge for adjacent outputs without moving the outputs', () => {
   const state = multiStepTurn()
@@ -248,9 +248,9 @@ test('expanded steps give every assistant output its own badge', () => {
   const lines = view.render(100)
   assert.equal(assistantBadgeCount(lines), 3)
   const text = plain(lines).join('\n')
-  assert.match(text, /assistant[^\n]*\n step one/)
-  assert.match(text, /assistant[^\n]*\n step two/)
-  assert.match(text, /assistant[^\n]*\n step three/)
+  assert.match(text, /Assistant[^\n]*\n step one/)
+  assert.match(text, /Assistant[^\n]*\n step two/)
+  assert.match(text, /Assistant[^\n]*\n step three/)
 })
 
 test('a visible notice splits the collapsed assistant badge group', () => {
@@ -369,14 +369,14 @@ test('reuses the assistant text and thinking components across renders', () => {
   assert.equal(cache.size, 2)
 })
 
-test('renders the YOU header and user body without ANSI when colours are disabled', () => {
+test('renders the You header and user body without ANSI when colours are disabled', () => {
   let state = emptyTranscriptState()
   state = applySessionEvent(state, { ...userMessage('Read the project structure'), time: MESSAGE_AT })
   const view = new TranscriptView(i18n, createTheme('256color', false), () => NOW)
   view.setState(state, undefined)
   const lines = view.render(40)
   const text = lines.join('\n')
-  assert.match(stripTerminalSequences(text), /YOU/)
+  assert.match(stripTerminalSequences(text), /You/)
   assert.match(stripTerminalSequences(text), /20:26:01/)
   assert.ok(lines.map((line) => plainText(line)).includes(' Read the project structure'))
   assert.doesNotMatch(text, /▌/)
@@ -525,7 +525,7 @@ test('separates a user header from the previous block with one blank row', () =>
   const textIndex = lines.findIndex((line) => plainText(line).includes('next question'))
   assert.ok(textIndex >= 3, 'user block is present')
   assert.equal(plainText(lines[textIndex] ?? ''), ' next question')
-  assert.match(plainText(lines[textIndex - 1] ?? ''), /YOU  20:26:01/)
+  assert.match(plainText(lines[textIndex - 1] ?? ''), /You  20:26:01/)
   assert.equal(plainText(lines[textIndex - 2] ?? ''), '', 'one blank row separates the header')
   assert.match(plainText(lines[textIndex - 3] ?? ''), /answer/)
   assert.doesNotMatch(lines[textIndex] ?? '', /48;/, 'the body has no background band')

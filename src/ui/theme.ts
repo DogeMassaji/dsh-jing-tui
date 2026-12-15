@@ -32,11 +32,11 @@ export interface Theme {
   inverse: (value: string) => string
   /** Selected list row: accent foreground plus bold, never reverse video. */
   selected: (value: string) => string
-  /** User-message blue; backs the `YOU` badge. */
+  /** User-message blue; backs the `You` badge. */
   userBg: (value: string) => string
-  /** The `YOU` badge: white bold text on the user-message blue. */
+  /** The `You` badge: white bold text on the user-message blue. */
   userLabel: (value: string) => string
-  /** The `assistant` badge: dark bold text on the warning yellow. */
+  /** The `Assistant` badge: black bold text on the warning yellow. */
   assistantLabel: (value: string) => string
   overlayBg: (value: string) => string
   customBg: (value: string) => string
@@ -65,11 +65,11 @@ const palette = {
   fn: parseColor('#7aa2f7'),
   constant: parseColor('#ff9e64'),
   white: parseColor('#ffffff'),
-  ink: parseColor('#1a1b26'),
+  ink: parseColor('#000000'),
 }
 
 /**
- * Background colors. `user` reuses the accent blue so the `YOU` badge and the
+ * Background colors. `user` reuses the accent blue so the `You` badge and the
  * jump-to-latest badge share the same user highlight; `overlay` and `custom`
  * are the reserved pi `*Bg` tokens, expressed as OKHSL to stay consistent with
  * pi's palette.

@@ -37,7 +37,7 @@ function markdown(
 }
 
 /**
- * A user message is a `YOU` header line followed by a one-column-indented body.
+ * A user message is a `You` header line followed by a one-column-indented body.
  * The badge keeps the theme's user blue with white text; the body shares the
  * assistant's one-column left padding, so Markdown wrapping gets the full
  * usable width without painting a left bar.
@@ -71,7 +71,7 @@ export function renderUserEntry(
 }
 
 /**
- * ` YOU  HH:MM:SS` plus the pending-state hint. The clock is omitted when the
+ * ` You  HH:MM:SS` plus the pending-state hint. The clock is omitted when the
  * entry has no usable time; a pending row keeps the undo affordance that used
  * to live on its own grey strip.
  */
@@ -82,7 +82,7 @@ function renderUserHeader(
   i18n: I18n | undefined,
   now: number,
 ): string {
-  const label = i18n?.t('transcript.userLabel') ?? 'YOU'
+  const label = i18n?.t('transcript.userLabel') ?? 'You'
   const time = entry.time === undefined ? '' : formatMessageTime(entry.time, now)
   let line = ` ${theme.userLabel(` ${label} `)}`
   if (time !== '') line += ` ${theme.muted(time)}`
