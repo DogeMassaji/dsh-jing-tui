@@ -14,7 +14,7 @@ import { ApprovalBroker } from '../dsh/approval-broker.js'
 import type { QuestionHost, QuestionPrompt } from '../dsh/question-broker.js'
 import { QuestionBroker } from '../dsh/question-broker.js'
 import { CommandController } from '../dsh/commands.js'
-import type { CommandChoice } from '../dsh/commands.js'
+import type { CommandChoice, CommandChoiceItem } from '../dsh/commands.js'
 import {
   ImageAttachmentsUnavailableError,
   ImageRejectedError,
@@ -44,6 +44,13 @@ import {
 import { buildDockGroups, type DockGroups } from '../dsh/dock-status.js'
 import { ModelCatalog, applyModelSelection, currentSelection } from '../dsh/model-catalog.js'
 import type { ModelChoice, ModelSelectionChoice } from '../dsh/model-catalog.js'
+import { redactSecretText } from '../dsh/provider-admin.js'
+import type {
+  ProviderAdminHost,
+  ProviderRouteView,
+  ProviderSnapshot,
+} from '../dsh/provider-admin.js'
+import { editMenuItems } from '../dsh/provider-wizard.js'
 import type { JobLike, LlmReasoningEffortLike } from '../dsh/services.js'
 import { validateSessionTitle } from '../dsh/session-title.js'
 import type { I18n } from '../i18n/index.js'
@@ -73,6 +80,7 @@ import {
 import { createLayout } from './layout.js'
 import { ApprovalModal, QuestionModal } from './modal.js'
 import { ModelModal } from './model-modal.js'
+import { PROVIDER_ADD_ID, ProviderModal } from './provider-modal.js'
 import { ResumeModal } from './resume-modal.js'
 import { SettingsModal } from './settings-modal.js'
 import { SessionTreeModal } from './session-tree-modal.js'
@@ -191,6 +199,9 @@ export class App {
   /** Invalidates an in-flight subagent read when the session or refresh changes. */
   private dockGroupsGeneration = 0
   private readonly removeSessionStatusListener: (() => void) | undefined
+  private removeProviderListener: (() => void) | undefined
+  /** Refreshes the open provider list after a host event. */
+  private providerListReload: (() => void) | undefined
   private dockGroupsStopped = false
   private localSeq = 0
   private quitting = false
@@ -248,6 +259,9 @@ export class App {
     // one on screen, so the subscription lives in the App next to the status bar.
     this.removeSessionStatusListener = this.options.runtime.sessionStatus?.subscribe(() => {
       this.onSessionStatusChange()
+    })
+    this.removeProviderListener = this.options.runtime.providerAdmin?.subscribe?.((event) => {
+      this.onProviderHostEvent(event)
     })
     this.workingLabel = new WorkingLabel(this.i18n, this.theme, this.clock)
     this.attachmentStrip = new AttachmentStrip(this.i18n, this.theme, {
@@ -1444,6 +1458,18 @@ export class App {
     this.dockGroupsAbort?.abort()
     this.dockGroupsAbort = undefined
     this.removeSessionStatusListener?.()
+    this.removeProviderListener?.()
+    this.removeProviderListener = undefined
+    this.providerListReload = undefined
+  }
+
+  private onProviderHostEvent(_event: 'credentials' | 'authorization' | 'settings' | 'llm'): void {
+    this.modelCatalog?.invalidate()
+    this.providerListReload?.()
+    if (this.mounted && !this.quitting) {
+      this.refreshStatus()
+      this.tui.requestRender()
+    }
   }
 
   /**
@@ -1722,8 +1748,246 @@ export class App {
     })
   }
 
-  /** `/provider`: provider → models of that provider → effort. */
+  /** `/provider`: provider management list when a host is wired, else legacy picker. */
   private async showProvider(): Promise<void> {
+    const host = this.options.runtime.providerAdmin
+    if (host === undefined) {
+      await this.showProviderLegacy()
+      return
+    }
+    while (!this.quitting && !this.switching) {
+      const snapshot = await this.describeProviderHost(host)
+      if (snapshot === undefined) return
+      const selected = await this.pickProviderRoute(host, snapshot)
+      if (selected === undefined) return
+      if (selected === PROVIDER_ADD_ID) {
+        await this.runAddProvider(host)
+        continue
+      }
+      const route = snapshot.routes.find((candidate) => candidate.route === selected)
+      if (route === undefined) {
+        this.pushNotice('warn', 'provider.routeGone')
+        continue
+      }
+      const action = await this.chooseProviderAction(host, snapshot, route)
+      if (action === undefined) continue
+      if (action === 'chooseModel') {
+        const outcome = await this.openModelPicker({ provider: route.route, backOnCancel: true })
+        if (outcome === 'applied') return
+        continue
+      }
+      await this.runProviderAction(host, snapshot, route, action)
+    }
+  }
+
+  private providerDescribeContext(): {
+    currentRoute?: string
+    defaultRoute?: string
+  } {
+    const agent = this.adapter?.agent
+    const current = agent === undefined ? undefined : currentSelection(agent)
+    const fallback = this.defaultModelSelection()
+    return {
+      ...(current?.provider === undefined ? {} : { currentRoute: current.provider }),
+      ...(fallback?.provider === undefined ? {} : { defaultRoute: fallback.provider }),
+    }
+  }
+
+  private async describeProviderHost(host: ProviderAdminHost): Promise<ProviderSnapshot | undefined> {
+    try {
+      return await host.describe(this.providerDescribeContext())
+    } catch (error) {
+      this.pushNotice('warn', 'error.providerSnapshot', {
+        reason: redactSecretText(errorMessage(error)),
+      })
+      return undefined
+    }
+  }
+
+  private pickProviderRoute(
+    host: ProviderAdminHost,
+    snapshot: ProviderSnapshot,
+  ): Promise<string | undefined> {
+    return new Promise<string | undefined>((resolve) => {
+      let done = false
+      let entry: ActiveDockModal | undefined
+      let generation = 0
+      const reload = (): void => {
+        const current = ++generation
+        void host.describe(this.providerDescribeContext()).then((next) => {
+          if (done || this.quitting || current !== generation) return
+          modal.setSnapshot(next)
+          this.tui.requestRender()
+        }).catch(() => {})
+      }
+      const finish = (id: string | undefined): void => {
+        if (done) return
+        done = true
+        generation += 1
+        if (this.providerListReload === reload) this.providerListReload = undefined
+        if (entry !== undefined) this.finishDockModal(entry)
+        resolve(id)
+      }
+      const modal = new ProviderModal({
+        i18n: this.i18n,
+        theme: this.theme,
+        snapshot,
+        maxVisible: () => this.dockWindowSize(),
+        maxRows: () => this.modalMaxRows(),
+        onSelect: (id) => finish(id),
+        onCancel: () => finish(undefined),
+      })
+      this.providerListReload = reload
+      entry = this.openDockModal(modal, () => modal.handleInput('\u001b'), 'picker')
+    })
+  }
+
+  private async chooseProviderAction(
+    _host: ProviderAdminHost,
+    snapshot: ProviderSnapshot,
+    route: ProviderRouteView,
+  ): Promise<string | undefined> {
+    const items: CommandChoiceItem[] = []
+    if (route.active && snapshot.capabilities.llm) {
+      items.push({
+        id: 'chooseModel',
+        label: this.i18n.t('provider.action.chooseModel'),
+        description: this.i18n.t('provider.action.chooseModelDescription'),
+      })
+    }
+    const canManage = snapshot.writable
+      && snapshot.capabilities.settings
+      && snapshot.capabilities.credentials
+    const edits = editMenuItems(route)
+    if (edits.length > 0) {
+      items.push({
+        id: 'edit',
+        label: this.i18n.t('provider.action.edit'),
+        description: canManage
+          ? this.i18n.t('provider.action.editDescription')
+          : this.i18n.t('provider.action.readOnly'),
+        ...(canManage ? {} : { disabled: true }),
+      })
+    }
+    const flow = snapshot.flows.find((candidate) => candidate.route === route.route)
+    if (flow !== undefined) {
+      if (flow.inFlight) {
+        items.push({
+          id: 'cancelAuth',
+          label: this.i18n.t('provider.action.cancelAuth'),
+          description: this.i18n.t('provider.action.cancelAuthDescription'),
+        })
+      } else {
+        items.push({
+          id: 'login',
+          label: this.i18n.t(flow.configured ? 'provider.action.loginAgain' : 'provider.action.login'),
+          description: snapshot.capabilities.authorization
+            ? this.i18n.t('provider.action.loginDescription')
+            : this.i18n.t('provider.action.authorizationUnavailable'),
+          ...(snapshot.capabilities.authorization ? {} : { disabled: true }),
+        })
+      }
+      if (flow.configured) {
+        items.push({
+          id: 'logout',
+          label: this.i18n.t('provider.action.logout'),
+          description: snapshot.capabilities.credentials
+            ? this.i18n.t('provider.action.logoutDescription')
+            : this.i18n.t('provider.action.credentialsUnavailable'),
+          ...(snapshot.capabilities.credentials ? {} : { disabled: true }),
+        })
+      }
+    }
+    if (
+      snapshot.account !== undefined
+      && (route.route === 'deepseek-account' || route.settingsNs === 'llm-deepseek-account')
+    ) {
+      if (snapshot.account.status === 'credential-stored') {
+        items.push({
+          id: 'deepseekLogout',
+          label: this.i18n.t('provider.action.deepseekLogout'),
+          description: this.i18n.t('provider.action.deepseekLogoutDescription'),
+        })
+      } else {
+        items.push({
+          id: 'deepseekLogin',
+          label: this.i18n.t('provider.action.deepseekLogin'),
+          description: this.i18n.t('provider.action.deepseekLoginDescription'),
+        })
+      }
+    }
+    if (items.length === 0) {
+      this.pushNotice('warn', 'provider.action.empty')
+      return undefined
+    }
+    const initial = items.find((item) => item.disabled !== true)?.id
+    return this.choose({
+      title: this.i18n.t('provider.action.title', { route: sanitizeLine(route.route) }),
+      hint: this.i18n.t('provider.action.hint'),
+      items,
+      ...(initial === undefined ? {} : { initialId: initial }),
+      searchable: false,
+    })
+  }
+
+  private async runProviderAction(
+    host: ProviderAdminHost,
+    snapshot: ProviderSnapshot,
+    route: ProviderRouteView,
+    action: string,
+  ): Promise<void> {
+    switch (action) {
+      case 'edit':
+        await this.runEditProvider(host, route)
+        return
+      case 'cancelAuth': {
+        const flow = snapshot.flows.find((candidate) => candidate.route === route.route)
+        if (flow === undefined) return
+        host.cancelAuthorization?.(flow.key)
+        this.modelCatalog?.invalidate()
+        return
+      }
+      case 'login':
+        await this.runProviderLogin(host, route)
+        return
+      case 'logout': {
+        const flow = snapshot.flows.find((candidate) => candidate.route === route.route)
+        if (flow === undefined) return
+        await this.runProviderLogout(host, flow)
+        return
+      }
+      case 'deepseekLogin':
+        this.pushNotice('info', 'provider.action.deepseekLoginDescription')
+        return
+      case 'deepseekLogout':
+        await this.runDeepSeekLogout(host)
+        return
+    }
+  }
+
+  /** Placeholder hooks filled by the add / edit / auth UI slices. */
+  private async runAddProvider(_host: ProviderAdminHost): Promise<void> {
+    this.pushNotice('warn', 'command.provider.unavailable')
+  }
+
+  private async runEditProvider(_host: ProviderAdminHost, _route: ProviderRouteView): Promise<void> {
+    this.pushNotice('warn', 'command.provider.unavailable')
+  }
+
+  private async runProviderLogin(_host: ProviderAdminHost, _route: ProviderRouteView): Promise<void> {
+    this.pushNotice('warn', 'command.provider.unavailable')
+  }
+
+  private async runProviderLogout(_host: ProviderAdminHost, _flow: ProviderSnapshot['flows'][number]): Promise<void> {
+    this.pushNotice('warn', 'command.provider.unavailable')
+  }
+
+  private async runDeepSeekLogout(_host: ProviderAdminHost): Promise<void> {
+    this.pushNotice('warn', 'command.provider.unavailable')
+  }
+
+  /** Legacy `/provider`: provider → models of the active provider → effort. */
+  private async showProviderLegacy(): Promise<void> {
     const llm = this.options.runtime.llm
     if (llm === undefined) {
       this.pushNotice('warn', 'error.modelCatalog')
