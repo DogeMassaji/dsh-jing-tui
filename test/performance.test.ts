@@ -145,9 +145,9 @@ test('a tool result update only re-renders from the changed card', () => {
   } as unknown as SessionEvent)
   view.setState(updated, undefined)
   view.render(100)
-  // The changed card is mid-transcript; the tail is cheap because blocks are cached.
-  assert.ok(view.renderStats.renderedBlocks >= 1)
-  assert.equal(view.renderStats.reusedBlocks, 300)
+  // The changed card is mid-transcript; only it renders fresh and both sides reuse cache.
+  assert.equal(view.renderStats.renderedBlocks, 1)
+  assert.equal(view.renderStats.reusedBlocks, 600)
 })
 
 test('streaming draft appends only the tail block', () => {

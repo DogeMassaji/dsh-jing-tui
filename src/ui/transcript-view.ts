@@ -22,8 +22,12 @@ import type { Theme } from './theme.js'
 
 interface CachedBlock {
   width: number
+  /** Effective expansion state for this block (override > global, or forced fold). */
   thinking: boolean
   tools: boolean
+  showThinking: boolean
+  /** Plan-dependent inputs such as the step summary or label grouping. */
+  planKey: string
   /** Coarse time bucket for running tool cards / streaming thinking. */
   bucket: number
   lines: readonly string[]
@@ -38,6 +42,8 @@ interface RenderedBlock {
   start: number
   thinkingOffset?: number
   textOffset?: number
+  /** True when this block reused cached lines instead of rendering fresh. */
+  reused?: boolean
 }
 
 /** A tree jump target: one entry, optionally the thinking/text part of it. */
@@ -100,8 +106,8 @@ export class TranscriptView implements Component {
   private toolsExpanded = false
   private stepsView: StepsViewSetting = 'afterTurn'
   private readonly revealedTurns = new Set<number>()
-  private readonly revealedTools = new Set<string>()
-  private readonly revealedThinking = new Set<string>()
+  private readonly thinkingOverrides = new Map<string, boolean>()
+  private readonly toolOverrides = new Map<string, boolean>()
   private planCache:
     | { state: TranscriptState | undefined; stepsView: StepsViewSetting; revealKey: string; plan: StepPlan }
     | undefined
@@ -156,7 +162,7 @@ export class TranscriptView implements Component {
   setThinkingExpanded(expanded: boolean): void {
     if (this.thinkingExpanded === expanded) return
     this.thinkingExpanded = expanded
-    this.revealedThinking.clear()
+    this.thinkingOverrides.clear()
     this.invalidate()
   }
 
@@ -167,7 +173,7 @@ export class TranscriptView implements Component {
   setToolsExpanded(expanded: boolean): void {
     if (this.toolsExpanded === expanded) return
     this.toolsExpanded = expanded
-    this.revealedTools.clear()
+    this.toolOverrides.clear()
     this.invalidate()
   }
 
@@ -193,10 +199,31 @@ export class TranscriptView implements Component {
     const plan = this.stepPlan()
     const latest = [...plan.summaries.values()].find((summary) => summary.latest)
     if (latest === undefined) return false
-    if (this.revealedTurns.has(latest.turn)) this.revealedTurns.delete(latest.turn)
-    else this.revealedTurns.add(latest.turn)
+    return this.toggleTurnSteps(latest.turn)
+  }
+
+  /** Toggle a settled turn's step group (any turn, not only the latest). */
+  toggleTurnSteps(turn: number): boolean {
+    if (!this.stepPlan().summaries.has(turn)) return false
+    if (this.revealedTurns.has(turn)) this.revealedTurns.delete(turn)
+    else this.revealedTurns.add(turn)
     this.planCache = undefined
-    this.invalidate()
+    return true
+  }
+
+  /** Toggle one thinking block's temporary override. Returns false when fold mode forces it collapsed. */
+  toggleThinkingEntry(entryKey: string): boolean {
+    if (this.isForcedCollapsed(entryKey)) return false
+    this.thinkingOverrides.set(entryKey, !this.effectiveThinkingExpanded(entryKey))
+    this.invalidateFromEntry(entryKey)
+    return true
+  }
+
+  /** Toggle one tool card's temporary override. Returns false when fold mode forces it collapsed. */
+  toggleToolEntry(entryKey: string): boolean {
+    if (this.isForcedCollapsed(entryKey)) return false
+    this.toolOverrides.set(entryKey, !this.effectiveToolsExpanded(entryKey))
+    this.invalidateFromEntry(entryKey)
     return true
   }
 
@@ -210,11 +237,11 @@ export class TranscriptView implements Component {
     if (entry === undefined) return false
     let changed = false
     if (target.part === 'thinking') {
-      this.revealedThinking.add(entry.key)
+      this.thinkingOverrides.set(entry.key, true)
       changed = true
     }
     if (entry.kind === 'tool') {
-      this.revealedTools.add(entry.key)
+      this.toolOverrides.set(entry.key, true)
       changed = true
     }
     // Only a tool card or a thinking block is a step; user/assistant text and
@@ -259,14 +286,16 @@ export class TranscriptView implements Component {
     this.flat = []
     this.blockEnds = []
     this.blockCache = new WeakMap()
+    this.draftBlock = undefined
+    this.draftCacheKey = ''
     this.layoutWidth = -1
   }
 
   reset(): void {
     this.markdownCache.clear()
     this.revealedTurns.clear()
-    this.revealedTools.clear()
-    this.revealedThinking.clear()
+    this.thinkingOverrides.clear()
+    this.toolOverrides.clear()
     this.planCache = undefined
     this.planSignature = ''
     this.previousPlan = undefined
@@ -366,13 +395,15 @@ export class TranscriptView implements Component {
     if (first === 0 && banner.length > 0) this.flat.push(...banner)
 
     let renderedBlocks = 0
+    let reusedBlocks = first
     for (let index = first; index < sources.length; index += 1) {
       const source = sources[index]
       const block =
         source === DRAFT_SOURCE
           ? this.renderDraft(width, bucket, frame)
           : this.renderEntry(source, width, now, bucket, frame, plan)
-      renderedBlocks += 1
+      if (block.reused === true) reusedBlocks += 1
+      else renderedBlocks += 1
       const separator = block.lines.length > 0 && this.flat.length > 0
       if (separator) this.flat.push('')
       const start = this.flat.length
@@ -390,7 +421,7 @@ export class TranscriptView implements Component {
     this.stats = {
       blocks: sources.length,
       renderedBlocks,
-      reusedBlocks: first,
+      reusedBlocks,
     }
     return this.flat
   }
@@ -476,7 +507,7 @@ export class TranscriptView implements Component {
     return Math.min(...turns)
   }
 
-  /** Drop rendered blocks from `turn` onward while keeping the earlier prefix. */
+  /** Drop rendered blocks from `turn` onward while keeping the earlier prefix and cache. */
   private invalidateFromTurn(turn: number): void {
     const state = this.state
     let first = this.blocks.length
@@ -493,16 +524,45 @@ export class TranscriptView implements Component {
         break
       }
     }
-    if (first <= 0) {
-      this.invalidate()
-      return
-    }
-    const prefixEnd = this.blockEnds[first - 1] ?? 0
+    const prefixEnd = first <= 0 ? 0 : (this.blockEnds[first - 1] ?? 0)
     this.blocks.length = first
     this.blockEnds.length = first
     this.flat.length = prefixEnd
-    // Prefix lines stay; a fresh cache forces only the rebuilt suffix to render.
-    this.blockCache = new WeakMap()
+  }
+
+  /** Drop rendered blocks from one entry onward; other blocks stay cached for reuse. */
+  private invalidateFromEntry(entryKey: string): void {
+    if (entryKey === DRAFT_SOURCE) {
+      this.draftBlock = undefined
+      this.draftCacheKey = ''
+      return
+    }
+    const index = this.blocks.findIndex(
+      (block) => block.source !== DRAFT_SOURCE && block.source.key === entryKey,
+    )
+    if (index < 0) {
+      this.invalidate()
+      return
+    }
+    const prefixEnd = index === 0 ? 0 : (this.blockEnds[index - 1] ?? 0)
+    this.blocks.length = index
+    this.blockEnds.length = index
+    this.flat.length = prefixEnd
+  }
+
+  private effectiveThinkingExpanded(entryKey: string): boolean {
+    return this.thinkingOverrides.get(entryKey) ?? this.thinkingExpanded
+  }
+
+  private effectiveToolsExpanded(entryKey: string): boolean {
+    return this.toolOverrides.get(entryKey) ?? this.toolsExpanded
+  }
+
+  /** In `fold`, the running turn's visible current step stays title-only regardless of view settings. */
+  private isForcedCollapsed(entryKey: string): boolean {
+    if (this.stepsView !== 'fold' || this.state?.turnOpen !== true) return false
+    const turn = this.state.turnIndexByKey.get(entryKey)
+    return turn !== undefined && turn === this.state.turnCount
   }
 
   private bannerLines(width: number): readonly string[] {
@@ -528,22 +588,39 @@ export class TranscriptView implements Component {
       : []
 
     if (entry.kind === 'tool' && plan.hiddenTools.has(entry.key)) {
-      return { source: entry, lines: sanitizeLines(divider) }
+      return { source: entry, lines: sanitizeLines(divider), reused: false }
     }
+    const forcedCollapsed = this.isForcedCollapsed(entry.key)
+    const thinkingExpanded = forcedCollapsed ? false : this.effectiveThinkingExpanded(entry.key)
+    const toolsExpanded = forcedCollapsed ? false : this.effectiveToolsExpanded(entry.key)
     const showThinking = entry.kind !== 'assistant' || !plan.hiddenThinking.has(entry.key)
+    const summary = entry.kind === 'user' && turn !== undefined && this.firstUserTurn.get(entry.key) === turn
+      ? plan.summaries.get(turn)
+      : undefined
+    const planKey =
+      entry.kind === 'user'
+        ? summary === undefined
+          ? 'user'
+          : `summary:${summary.count}:${summary.expanded ? 1 : 0}:${summary.latest ? 1 : 0}`
+        : entry.kind === 'assistant'
+          ? `assistant:${showThinking ? 1 : 0}:${plan.assistantContinuations.has(entry.key) ? 0 : 1}`
+          : entry.kind
 
     const cacheable = entry.kind !== 'tool' || entry.tool.status !== 'running'
     const cached = this.blockCache.get(entry)
     if (
       cached !== undefined &&
       cached.width === width &&
-      cached.thinking === this.thinkingExpanded &&
-      cached.tools === this.toolsExpanded
+      cached.thinking === thinkingExpanded &&
+      cached.tools === toolsExpanded &&
+      cached.showThinking === showThinking &&
+      cached.planKey === planKey
     ) {
       if (cacheable || cached.bucket === bucket) {
         return {
           source: entry,
           lines: cached.lines,
+          reused: true,
           ...(cached.thinkingOffset === undefined ? {} : { thinkingOffset: cached.thinkingOffset }),
           ...(cached.textOffset === undefined ? {} : { textOffset: cached.textOffset }),
         }
@@ -554,9 +631,6 @@ export class TranscriptView implements Component {
     let thinkingOffset: number | undefined
     let textOffset: number | undefined
     if (entry.kind === 'user') {
-      const summary = turn !== undefined && this.firstUserTurn.get(entry.key) === turn
-        ? plan.summaries.get(turn)
-        : undefined
       const summaryLines = summary === undefined
         ? []
         : renderStepSummary({
@@ -581,7 +655,7 @@ export class TranscriptView implements Component {
         width,
         i18n: this.i18n,
         theme: this.theme,
-        thinkingExpanded: this.thinkingExpanded || this.revealedThinking.has(entry.key),
+        thinkingExpanded,
         cache: this.markdownCache,
         showThinking,
       })
@@ -609,7 +683,7 @@ export class TranscriptView implements Component {
         this.i18n,
         this.theme,
         now,
-        this.toolsExpanded || this.revealedTools.has(entry.key),
+        toolsExpanded,
         0,
         this.images,
         frame,
@@ -625,8 +699,10 @@ export class TranscriptView implements Component {
     const safe = sanitizeLines(lines)
     this.blockCache.set(entry, {
       width,
-      thinking: this.thinkingExpanded,
-      tools: this.toolsExpanded,
+      thinking: thinkingExpanded,
+      tools: toolsExpanded,
+      showThinking,
+      planKey,
       bucket,
       lines: safe,
       ...(thinkingOffset === undefined ? {} : { thinkingOffset }),
@@ -635,6 +711,7 @@ export class TranscriptView implements Component {
     return {
       source: entry,
       lines: safe,
+      reused: false,
       ...(thinkingOffset === undefined ? {} : { thinkingOffset }),
       ...(textOffset === undefined ? {} : { textOffset }),
     }
@@ -648,15 +725,18 @@ export class TranscriptView implements Component {
   private renderDraft(width: number, bucket: number, frame: string): Omit<RenderedBlock, 'start'> {
     const draft = this.draft
     if (draft === undefined) return { source: DRAFT_SOURCE, lines: [] }
+    const thinkingExpanded = this.effectiveThinkingExpanded(DRAFT_SOURCE)
     const cached = this.draftBlock
     if (
       cached !== undefined &&
       cached.width === width &&
-      cached.thinking === this.thinkingExpanded &&
+      cached.thinking === thinkingExpanded &&
+      cached.showThinking &&
+      cached.planKey === 'draft' &&
       cached.bucket === bucket &&
       this.draftCacheKey === `${draft.text}\u0000${draft.thinking}`
     ) {
-      return { source: DRAFT_SOURCE, lines: cached.lines }
+      return { source: DRAFT_SOURCE, lines: cached.lines, reused: true }
     }
     const detailed = renderAssistantBlockDetailed({
       key: '__draft__',
@@ -666,7 +746,7 @@ export class TranscriptView implements Component {
       width,
       i18n: this.i18n,
       theme: this.theme,
-      thinkingExpanded: this.thinkingExpanded,
+      thinkingExpanded,
       cache: this.markdownCache,
       thinkingRunning: this.draftThinkingRunning(),
       thinkingFrame: frame,
@@ -685,15 +765,21 @@ export class TranscriptView implements Component {
     )
     this.draftBlock = {
       width,
-      thinking: this.thinkingExpanded,
+      thinking: thinkingExpanded,
       tools: this.toolsExpanded,
+      showThinking: true,
+      planKey: 'draft',
       bucket,
       lines: safe,
     }
-    return { source: DRAFT_SOURCE, lines: safe }
+    return { source: DRAFT_SOURCE, lines: safe, reused: false }
   }
 
   private draftMatches(): boolean {
-    return this.draftBlock !== undefined && this.draftCacheKey === `${this.draft?.text ?? ''}\u0000${this.draft?.thinking ?? ''}`
+    return (
+      this.draftBlock !== undefined
+      && this.draftBlock.thinking === this.effectiveThinkingExpanded(DRAFT_SOURCE)
+      && this.draftCacheKey === `${this.draft?.text ?? ''}\u0000${this.draft?.thinking ?? ''}`
+    )
   }
 }
