@@ -1,5 +1,6 @@
 import {
   truncateToWidth,
+  visibleWidth,
   type Component,
   type TuiMouseEvent,
   type TuiMouseEventResult,
@@ -11,12 +12,14 @@ import { hasVisibleDraft } from '../dsh/stream-draft.js'
 import type { TranscriptEntry, TranscriptState } from '../dsh/types.js'
 import {
   renderAssistantBlockDetailed,
+  renderCopyButton,
   renderNoticeEntry,
   renderStepSummary,
   renderTurnDivider,
   renderTurnEntry,
-  renderUserEntry,
+  renderUserEntryDetailed,
   type CachedMarkdown,
+  type CopyButtonSpan,
 } from './message-view.js'
 import type { ImageBlockRenderer } from './image-render.js'
 import { SPINNER_FRAME_MS, renderToolCard, spinnerFrame } from './tool-card-view.js'
@@ -34,11 +37,9 @@ import {
 } from './transcript-interaction.js'
 
 /** Column span of a copy button within its row. */
-interface CopyButtonBox {
+interface CopyButtonBox extends CopyButtonSpan {
   /** Row offset relative to the block's lines. */
   offset: number
-  start: number
-  end: number
 }
 
 interface CachedBlock {
@@ -96,9 +97,20 @@ const EMPTY_PLAN: StepPlan = {
   signature: 'empty',
 }
 
-function renderAssistantLabel(i18n: I18n, theme: Theme, width: number): string {
-  const line = ` ${theme.assistantLabel(` ${i18n.t('transcript.assistantLabel')} `)}`
-  return truncateToWidth(line, Math.max(1, width), '…')
+function renderAssistantLabel(
+  i18n: I18n,
+  theme: Theme,
+  width: number,
+): { line: string; copyButton?: CopyButtonSpan } {
+  const badge = ` ${theme.assistantLabel(` ${i18n.t('transcript.assistantLabel')} `)}`
+  const button = renderCopyButton(i18n, theme)
+  const start = visibleWidth(badge)
+  const end = start + button.width
+  const text = `${badge}${button.text}`
+  if (width < end) {
+    return { line: truncateToWidth(text, Math.max(1, width), '…') }
+  }
+  return { line: text, copyButton: { start, end } }
 }
 
 /** Numeric local calendar day, used to expire same-day-only clocks at midnight. */
@@ -753,6 +765,7 @@ export class TranscriptView implements Component {
     let textOffset: number | undefined
     let stepSummaryOffset: number | undefined
     let toolTitleOffset: number | undefined
+    let copyButton: CopyButtonBox | undefined
     if (entry.kind === 'user') {
       const summaryLines = summary === undefined
         ? []
@@ -764,7 +777,7 @@ export class TranscriptView implements Component {
             i18n: this.i18n,
             theme: this.theme,
           })
-      const userLines = renderUserEntry(
+      const user = renderUserEntryDetailed(
         entry,
         width,
         this.theme,
@@ -773,6 +786,10 @@ export class TranscriptView implements Component {
         this.images,
         this.i18n,
       )
+      const userLines = user.lines
+      if (user.copyButton !== undefined) {
+        copyButton = { offset: divider.length, ...user.copyButton }
+      }
       stepSummaryOffset =
         summaryLines.length === 0 ? undefined : divider.length + userLines.length + 1
       lines = [
@@ -795,12 +812,19 @@ export class TranscriptView implements Component {
       })
       const labelText = !plan.assistantContinuations.has(entry.key)
       const insertLabel = detailed.textOffset !== undefined && labelText
-      const labelLines = insertLabel ? [renderAssistantLabel(this.i18n, this.theme, width)] : []
+      const label = insertLabel ? renderAssistantLabel(this.i18n, this.theme, width) : undefined
+      const labelLines = label === undefined ? [] : [label.line]
       const thinkingHeight = divider.length
       const textShift = divider.length + (insertLabel ? 1 : 0)
       thinkingOffset = detailed.thinkingOffset === undefined ? undefined : detailed.thinkingOffset + thinkingHeight
       textOffset = detailed.textOffset === undefined ? undefined : detailed.textOffset + textShift
       if (insertLabel && detailed.textOffset !== undefined) {
+        if (label?.copyButton !== undefined) {
+          copyButton = {
+            offset: divider.length + detailed.textOffset,
+            ...label.copyButton,
+          }
+        }
         lines = [
           ...divider,
           ...detailed.lines.slice(0, detailed.textOffset),
@@ -844,6 +868,7 @@ export class TranscriptView implements Component {
       ...(textOffset === undefined ? {} : { textOffset }),
       ...(stepSummaryOffset === undefined ? {} : { stepSummaryOffset }),
       ...(toolTitleOffset === undefined ? {} : { toolTitleOffset }),
+      ...(copyButton === undefined ? {} : { copyButton }),
     })
     return {
       source: entry,
@@ -853,6 +878,7 @@ export class TranscriptView implements Component {
       ...(textOffset === undefined ? {} : { textOffset }),
       ...(stepSummaryOffset === undefined ? {} : { stepSummaryOffset }),
       ...(toolTitleOffset === undefined ? {} : { toolTitleOffset }),
+      ...(copyButton === undefined ? {} : { copyButton }),
     }
   }
 
@@ -898,8 +924,11 @@ export class TranscriptView implements Component {
       thinkingFrame: frame,
     })
     this.draftCacheKey = `${draft.text}\u0000${draft.thinking}`
-    const labelLines =
-      detailed.textOffset !== undefined ? [renderAssistantLabel(this.i18n, this.theme, width)] : []
+    const label =
+      detailed.textOffset !== undefined
+        ? renderAssistantLabel(this.i18n, this.theme, width)
+        : undefined
+    const labelLines = label === undefined ? [] : [label.line]
     const safe = sanitizeLines(
       detailed.textOffset === undefined
         ? detailed.lines
@@ -914,6 +943,10 @@ export class TranscriptView implements Component {
       detailed.textOffset === undefined
         ? undefined
         : detailed.textOffset + (labelLines.length > 0 ? 1 : 0)
+    const copyButton: CopyButtonBox | undefined =
+      label?.copyButton !== undefined && detailed.textOffset !== undefined
+        ? { offset: detailed.textOffset, ...label.copyButton }
+        : undefined
     this.draftBlock = {
       width,
       thinking: thinkingExpanded,
@@ -924,6 +957,7 @@ export class TranscriptView implements Component {
       lines: safe,
       ...(thinkingOffset === undefined ? {} : { thinkingOffset }),
       ...(textOffset === undefined ? {} : { textOffset }),
+      ...(copyButton === undefined ? {} : { copyButton }),
     }
     return {
       source: DRAFT_SOURCE,
@@ -931,6 +965,7 @@ export class TranscriptView implements Component {
       reused: false,
       ...(thinkingOffset === undefined ? {} : { thinkingOffset }),
       ...(textOffset === undefined ? {} : { textOffset }),
+      ...(copyButton === undefined ? {} : { copyButton }),
     }
   }
 

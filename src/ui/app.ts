@@ -93,7 +93,7 @@ import {
   writeClipboardImage,
   type ClipboardPasteSource,
 } from './clipboard-image.js'
-import type { ClipboardTextWriter } from './clipboard-text.js'
+import { createSystemClipboardTextWriter, type ClipboardTextWriter } from './clipboard-text.js'
 import { EditorPane } from './editor-pane.js'
 import {
   AttachmentImageCache,
@@ -120,6 +120,7 @@ import type { Theme } from './theme.js'
 import { SPINNER_FRAME_MS } from './tool-card-view.js'
 import { TranscriptView } from './transcript-view.js'
 import { renderJumpToLatestHint } from './transcript-scroll.js'
+import type { LabelCopyPayload } from './transcript-interaction.js'
 import { WorkingLabel } from './working-label.js'
 
 export interface AppOptions {
@@ -182,6 +183,7 @@ export class App {
   private readonly editor: EditorPane
   private readonly attachmentStrip: AttachmentStrip
   private readonly clipboard: ClipboardPasteSource
+  private readonly clipboardText: ClipboardTextWriter
   private readonly pasteDirectory: string
   private readonly imageCache: AttachmentImageCache
   private readonly imageRenderer: ImageBlockRenderer
@@ -262,6 +264,7 @@ export class App {
     this.clock = options.clock ?? Date.now
     this.currentCwd = options.runtime.cwd
     this.clipboard = options.clipboard ?? createSystemClipboardPaste()
+    this.clipboardText = options.clipboardText ?? createSystemClipboardTextWriter(options.terminal)
     this.pasteDirectory = options.pasteDirectory ?? tmpdir()
 
     this.imageCache = new AttachmentImageCache(
@@ -272,7 +275,15 @@ export class App {
       },
     )
     this.imageRenderer = createImageBlockRenderer(this.imageCache, this.theme)
-    this.transcriptView = new TranscriptView(this.i18n, this.theme, this.clock, this.imageRenderer)
+    this.transcriptView = new TranscriptView(
+      this.i18n,
+      this.theme,
+      this.clock,
+      this.imageRenderer,
+      (payload) => {
+        void this.copyLabelPayload(payload)
+      },
+    )
     const persistedSettings = this.options.runtime.defaults?.settings()
     this.stepsView = persistedSettings?.stepsView ?? DEFAULT_SETTINGS.stepsView
     this.sendWhileRunning = persistedSettings?.sendWhileRunning ?? DEFAULT_SETTINGS.sendWhileRunning
@@ -965,6 +976,19 @@ export class App {
     } finally {
       if (this.pasteAbort === controller) this.pasteAbort = undefined
     }
+  }
+
+  /** Label copy: write pure text through the injectable seam and flash the result. */
+  private async copyLabelPayload(payload: LabelCopyPayload): Promise<void> {
+    if (payload.text.trim() === '') return
+    let result: boolean | string
+    try {
+      result = await this.clipboardText.write(payload.text)
+    } catch {
+      result = false
+    }
+    if (!this.mounted || this.quitting) return
+    this.tui.flash(this.i18n.t(result === true ? 'transcript.copy.copied' : 'transcript.copy.failed'))
   }
 
   private handleGlobalInput(data: string): TuiInputListenerResult | undefined {

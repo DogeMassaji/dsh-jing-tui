@@ -90,7 +90,7 @@ test('afterTurn keeps running steps and collapses them at turn end', () => {
     'the turn summary sits under the prompt, before the assistant answer',
   )
   assert.match(after, /\n\n ▸ Show steps/u, 'one blank row separates the prompt from the summary')
-  assert.match(after, /▸ Show steps[^\n]*\n\n  Assistant \n done/u, 'one blank row separates the summary from the assistant badge')
+  assert.match(after, /▸ Show steps[^\n]*\n\n  Assistant \[Copy\]\n done/u, 'one blank row separates the summary from the assistant badge')
 })
 
 test('puts a turn summary under the first user prompt of that turn', () => {

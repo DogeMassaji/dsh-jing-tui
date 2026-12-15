@@ -1,0 +1,195 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { stripTerminalSequences, TuiAltScreen } from '@earendil-works/pi-tui'
+import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
+import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
+import { DshRuntime, type AgentRegistryLike } from '../src/dsh/runtime.js'
+import { I18n } from '../src/i18n/index.js'
+import { en } from '../src/i18n/en.js'
+import { App } from '../src/ui/app.js'
+import type { ClipboardTextWriter } from '../src/ui/clipboard-text.js'
+import { createTheme } from '../src/ui/theme.js'
+import { FakeAgent } from './fake-dsh.js'
+import { FakeTerminal } from './fake-terminal.js'
+import {
+  assistantMessage,
+  resetFixtureSeq,
+  toolCall,
+  toolResult,
+  turnEnd,
+  turnStart,
+  userMessage,
+} from './fixtures/events.js'
+
+const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
+
+class Registry implements AgentRegistryLike {
+  agent: FakeAgent | undefined
+
+  async create(_options?: { meta?: { cwd?: string } }, id = 'session-test'): Promise<AgentHandle> {
+    const agent = new FakeAgent(id)
+    this.agent = agent
+    return { agent: agent.asAgent(), dispose: async () => {} }
+  }
+
+  async resume(options?: { resumeSessionId?: string }): Promise<AgentHandle> {
+    return this.create(undefined, options?.resumeSessionId)
+  }
+
+  get(id?: unknown): Agent | undefined {
+    if (this.agent === undefined) return undefined
+    if (id !== undefined && String(this.agent.id) !== String(id)) return undefined
+    return this.agent.asAgent()
+  }
+}
+
+function fakeQuery(): SessionQueryEngine {
+  return {
+    observeSession: async (id: string) => ({
+      source: 'live',
+      header: { id },
+      inheritedEventCount: 0,
+      events: [],
+      cursor: -1,
+      retain() {
+        return this
+      },
+      [Symbol.dispose]: () => {},
+    }),
+    readSession: async () => {
+      throw new Error('the adapter must not read the log')
+    },
+    listSessions: async () => [],
+    readTitleSnapshots: async () => [],
+  } as unknown as SessionQueryEngine
+}
+
+function screen(tui: TuiAltScreen): string[] {
+  return tui.getScreenLines().map(stripTerminalSequences)
+}
+
+function clickCell(terminal: FakeTerminal, column: number, row: number): void {
+  terminal.input(`\u001b[<0;${column + 1};${row + 1}M`)
+  terminal.input(`\u001b[<0;${column + 1};${row + 1}m`)
+}
+
+function findCell(lines: readonly string[], needle: string, offset = 0): { row: number; column: number } {
+  const row = lines.findIndex((line) => line.includes(needle))
+  assert.ok(row >= 0, `missing ${needle}`)
+  const column = (lines[row] ?? '').indexOf(needle)
+  assert.ok(column >= 0, `missing ${needle}`)
+  return { row, column: column + offset }
+}
+
+test('clicking You and Assistant copy buttons writes pure text and flashes feedback without session writes', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: true })
+  const registry = new Registry()
+  const runtime = new DshRuntime({ agents: registry, sessionQuery: fakeQuery(), cwd: '/tmp' })
+  const writes: string[] = []
+  let result: boolean | string = true
+  const clipboardText: ClipboardTextWriter = {
+    write: async (text) => {
+      writes.push(text)
+      return result
+    },
+  }
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+    clipboardText,
+  })
+  try {
+    await app.start()
+    const agent = registry.agent
+    assert.ok(agent !== undefined)
+    agent.emitSession(userMessage('copy me'))
+    agent.emitSession(turnStart(1_000))
+    agent.emitSession(assistantMessage('answer text'))
+    agent.emitSession(turnEnd('completed', 2_000))
+    tui.renderNow(true)
+    const logBefore = agent.log.length
+    const followupsBefore = agent.followups.length
+
+    let lines = screen(tui)
+    const userButton = findCell(lines, '[Copy]')
+    clickCell(terminal, userButton.column + 2, userButton.row)
+    for (let step = 0; step < 4; step += 1) await tick()
+    tui.renderNow(true)
+    assert.deepEqual(writes, ['copy me'])
+    assert.match(screen(tui).join('\n'), /Copied/u)
+
+    lines = screen(tui)
+    const assistantRow = lines.findIndex((line) => line.includes('Assistant [Copy]'))
+    assert.ok(assistantRow >= 0)
+    const assistantColumn = (lines[assistantRow] ?? '').indexOf('[Copy]')
+    clickCell(terminal, assistantColumn + 2, assistantRow)
+    for (let step = 0; step < 4; step += 1) await tick()
+    tui.renderNow(true)
+    assert.deepEqual(writes, ['copy me', 'answer text'])
+
+    result = 'clipboard unavailable'
+    lines = screen(tui)
+    const again = findCell(lines, '[Copy]')
+    clickCell(terminal, again.column + 2, again.row)
+    for (let step = 0; step < 4; step += 1) await tick()
+    tui.renderNow(true)
+    assert.equal(writes.length, 3)
+    assert.match(screen(tui).join('\n'), /Copy failed/u)
+    assert.equal(agent.log.length, logBefore, 'copying never writes transcript events')
+    assert.equal(agent.followups.length, followupsBefore, 'clicking copy never submits the editor')
+  } finally {
+    await app.quit(0)
+  }
+})
+
+test('real mouse clicks toggle step summaries and tool titles in the alt-screen layout', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: true })
+  const registry = new Registry()
+  const runtime = new DshRuntime({ agents: registry, sessionQuery: fakeQuery(), cwd: '/tmp' })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+  })
+  try {
+    await app.start()
+    const agent = registry.agent
+    assert.ok(agent !== undefined)
+    agent.emitSession(userMessage('run a tool'))
+    agent.emitSession(turnStart(1_000))
+    agent.emitSession(toolCall('call-mouse', 'bash', '{"command":"echo click"}'))
+    agent.emitSession(toolResult('call-mouse', 'tool output'))
+    agent.emitSession(assistantMessage('done'))
+    agent.emitSession(turnEnd('completed', 2_000))
+    tui.renderNow(true)
+    assert.match(screen(tui).join('\n'), /Show steps \(1\)/u)
+    assert.doesNotMatch(screen(tui).join('\n'), /tool output/u)
+
+    const summary = findCell(screen(tui), 'Show steps (1)', 2)
+    clickCell(terminal, summary.column, summary.row)
+    for (let step = 0; step < 4; step += 1) await tick()
+    tui.renderNow(true)
+    assert.match(screen(tui).join('\n'), /Hide steps \(1\)/u)
+    assert.match(screen(tui).join('\n'), /bash command="echo click"/u)
+    assert.doesNotMatch(screen(tui).join('\n'), /tool output/u)
+
+    const toolTitle = findCell(screen(tui), 'bash command="echo click"', 2)
+    clickCell(terminal, toolTitle.column, toolTitle.row)
+    for (let step = 0; step < 4; step += 1) await tick()
+    tui.renderNow(true)
+    assert.match(screen(tui).join('\n'), /tool output/u)
+  } finally {
+    await app.quit(0)
+  }
+})

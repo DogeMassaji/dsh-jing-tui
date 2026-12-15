@@ -1,0 +1,175 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { stripTerminalSequences, type TuiMouseEvent } from '@earendil-works/pi-tui'
+import { applySessionEvent, emptyTranscriptState } from '../src/dsh/transcript-fold.js'
+import { createStreamDraft } from '../src/dsh/stream-draft.js'
+import { I18n } from '../src/i18n/index.js'
+import { en } from '../src/i18n/en.js'
+import type { LabelCopyPayload } from '../src/ui/transcript-interaction.js'
+import { TranscriptView } from '../src/ui/transcript-view.js'
+import { createTheme } from '../src/ui/theme.js'
+import {
+  assistantMessage,
+  resetFixtureSeq,
+  toolCall,
+  toolResult,
+  turnEnd,
+  turnStart,
+  userMessage,
+} from './fixtures/events.js'
+import { renderUserEntryDetailed } from '../src/ui/message-view.js'
+
+const i18n = new I18n(en)
+const theme = createTheme('256color')
+const plain = (line: string): string => stripTerminalSequences(line)
+const textOf = (lines: readonly string[]): string => lines.map(plain).join('\n')
+
+function click(x: number, y: number): TuiMouseEvent {
+  return {
+    type: 'click',
+    button: 'left',
+    x,
+    y,
+    screenX: x,
+    screenY: y,
+    width: 100,
+    height: 40,
+    shift: false,
+    alt: false,
+    ctrl: false,
+  }
+}
+
+function continuationState() {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, userMessage('run tests'))
+  state = applySessionEvent(state, turnStart(1_000))
+  state = applySessionEvent(state, assistantMessage('first part'))
+  state = applySessionEvent(state, toolCall('call-1', 'bash', '{"command":"npm test"}'))
+  state = applySessionEvent(state, toolResult('call-1', 'output'))
+  state = applySessionEvent(state, assistantMessage('second part'))
+  state = applySessionEvent(state, turnEnd('completed', 3_000))
+  return state
+}
+
+function copyColumn(line: string): number {
+  const column = plain(line).indexOf('[Copy]')
+  assert.ok(column >= 0, `missing copy button in ${plain(line)}`)
+  return column
+}
+
+test('You and Assistant label rows render [Copy] and keep 80/120 columns bounded', () => {
+  for (const width of [80, 120]) {
+    const view = new TranscriptView(i18n, theme)
+    view.setState(continuationState(), undefined)
+    const lines = view.render(width)
+    const text = textOf(lines)
+    assert.match(text, /You \[Copy\]/u)
+    assert.match(text, /Assistant \[Copy\]/u)
+    for (const line of lines) {
+      assert.ok(stripTerminalSequences(line).length <= width)
+    }
+  }
+})
+
+test('colours disabled keeps copy buttons plain and width-bounded', () => {
+  const noColor = createTheme('256color', false)
+  const view = new TranscriptView(i18n, noColor)
+  view.setState(continuationState(), undefined)
+  const lines = view.render(80)
+  assert.match(textOf(lines), /You \[Copy\]/u)
+  assert.match(textOf(lines), /Assistant \[Copy\]/u)
+  for (const line of lines) assert.doesNotMatch(line, /\u001b/u)
+})
+
+test('clicking copy buttons emits pure payloads; clicking the label itself does not', () => {
+  const payloads: LabelCopyPayload[] = []
+  const view = new TranscriptView(i18n, theme, Date.now, undefined, (payload) => payloads.push(payload))
+  view.setState(continuationState(), undefined)
+  let lines = view.render(100)
+  const userRow = lines.findIndex((line) => plain(line).includes('You [Copy]'))
+  const assistantRow = lines.findIndex((line) => plain(line).trim() === 'Assistant [Copy]')
+  assert.ok(userRow >= 0 && assistantRow >= 0)
+
+  assert.equal(view.handleMouse(click(0, userRow)), undefined)
+  assert.equal(view.handleMouse(click(0, assistantRow)), undefined)
+  assert.deepEqual(view.handleMouse(click(copyColumn(lines[userRow] ?? ''), userRow)), { handled: true })
+  assert.deepEqual(view.handleMouse(click(copyColumn(lines[assistantRow] ?? ''), assistantRow)), { handled: true })
+  assert.deepEqual(payloads.map((payload) => [payload.kind, payload.text]), [
+    ['user', 'run tests'],
+    ['assistant', 'first part\n\nsecond part'],
+  ])
+
+  // Clicking the label row must not toggle anything or alter existing payloads.
+  assert.equal(payloads.length, 2)
+  lines = view.render(100)
+  assert.match(textOf(lines), /Show steps \(1\)/u)
+})
+
+test('clicking a streaming draft Assistant copy button copies the current text snapshot', () => {
+  const payloads: LabelCopyPayload[] = []
+  const view = new TranscriptView(i18n, theme, Date.now, undefined, (payload) => payloads.push(payload))
+  const draft = {
+    ...createStreamDraft(),
+    attemptId: 'a',
+    revision: 1,
+    turn: 2,
+    step: 1,
+    text: 'streaming \u001b[31manswer',
+    active: true,
+    indexes: new Set([0]),
+  }
+  view.setState(emptyTranscriptState(), draft)
+  const lines = view.render(80)
+  const row = lines.findIndex((line) => plain(line).trim() === 'Assistant [Copy]')
+  assert.ok(row >= 0)
+  assert.deepEqual(view.handleMouse(click(copyColumn(lines[row] ?? ''), row)), { handled: true })
+  assert.equal(payloads[0]?.text, 'streaming answer')
+  assert.equal(payloads[0]?.turn, 2)
+})
+
+test('image-only user entries omit the copy button and keep the empty payload', () => {
+  const entry = {
+    kind: 'user' as const,
+    key: 'user-image',
+    seq: 1,
+    text: '',
+    time: undefined,
+    images: [{ id: 'img-1' }],
+  }
+  const rendered = renderUserEntryDetailed(entry, 80, theme, new Map(), 0, () => ['[image]'], i18n)
+  assert.equal(rendered.copyButton, undefined)
+  assert.doesNotMatch(textOf(rendered.lines), /\[Copy\]/u)
+})
+
+test('copy buttons keep priority over the clock at narrow widths', () => {
+  const entry = {
+    kind: 'user' as const,
+    key: 'user-narrow',
+    seq: 1,
+    text: 'hello',
+    time: Date.UTC(2026, 11, 15, 12, 20, 1),
+  }
+  const rendered = renderUserEntryDetailed(entry, 18, theme, new Map(), Date.UTC(2026, 11, 15, 12, 20, 1), undefined, i18n)
+  assert.match(plain(rendered.lines[0] ?? ''), /You \[Copy\]/u)
+  assert.equal(rendered.copyButton?.start, 6)
+  assert.equal(rendered.copyButton?.end, 12)
+})
+
+test('assistant copy button stays clickable on its label row with expanded thinking', () => {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, assistantMessage('answer only', 'private reasoning'))
+  const payloads: LabelCopyPayload[] = []
+  const view = new TranscriptView(i18n, theme, Date.now, undefined, (payload) => payloads.push(payload))
+  view.setStepsView('expand')
+  view.setThinkingExpanded(true)
+  view.setState(state, undefined)
+  const lines = view.render(80)
+  const row = lines.findIndex((line) => plain(line).trim() === 'Assistant [Copy]')
+  assert.ok(row >= 0)
+  assert.deepEqual(view.handleMouse(click(copyColumn(lines[row] ?? ''), row)), { handled: true })
+  assert.equal(payloads[0]?.text, 'answer only')
+  assert.doesNotMatch(payloads[0]?.text ?? '', /private reasoning/)
+})

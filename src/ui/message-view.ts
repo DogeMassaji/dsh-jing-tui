@@ -14,6 +14,24 @@ export interface CachedMarkdown {
   component: Markdown
 }
 
+export interface CopyButtonSpan {
+  /** Inclusive column of the button text. */
+  start: number
+  /** Exclusive column of the button text. */
+  end: number
+}
+
+export interface UserEntryRender {
+  lines: string[]
+  copyButton?: CopyButtonSpan
+}
+
+/** Visible label-row copy button shared by You and Assistant rows. */
+export function renderCopyButton(i18n: I18n, theme: Theme): { text: string; width: number } {
+  const text = `[${i18n.t('transcript.copy')}]`
+  return { text: theme.accent(text), width: visibleWidth(text) }
+}
+
 function wrap(value: string, width: number): string[] {
   return wrapTextWithAnsi(sanitizeLine(value), Math.max(1, width)).map((line) => line.replace(/\s+$/u, ''))
 }
@@ -43,7 +61,7 @@ function markdown(
  * assistant's one-column left padding, so Markdown wrapping gets the full
  * usable width without painting a left bar.
  */
-export function renderUserEntry(
+export function renderUserEntryDetailed(
   entry: Extract<TranscriptEntry, { kind: 'user' }>,
   width: number,
   theme: Theme,
@@ -51,7 +69,7 @@ export function renderUserEntry(
   now: number,
   images?: ImageBlockRenderer,
   i18n?: I18n,
-): string[] {
+): UserEntryRender {
   const attached = entry.images ?? []
   const textLines =
     entry.text.trim() === '' && attached.length > 0
@@ -66,15 +84,34 @@ export function renderUserEntry(
       : [...images(attached, width)]
   }
   const header = renderUserHeader(entry, width, theme, i18n, now)
-  if (imageLines.length === 0) return [header, ...textLines]
-  if (textLines.length === 0) return [header, ...imageLines]
-  return [header, ...textLines, '', ...imageLines]
+  const lines =
+    imageLines.length === 0
+      ? [header.line, ...textLines]
+      : textLines.length === 0
+        ? [header.line, ...imageLines]
+        : [header.line, ...textLines, '', ...imageLines]
+  return {
+    lines,
+    ...(header.copyButton === undefined ? {} : { copyButton: header.copyButton }),
+  }
+}
+
+export function renderUserEntry(
+  entry: Extract<TranscriptEntry, { kind: 'user' }>,
+  width: number,
+  theme: Theme,
+  cache: Map<string, CachedMarkdown>,
+  now: number,
+  images?: ImageBlockRenderer,
+  i18n?: I18n,
+): string[] {
+  return renderUserEntryDetailed(entry, width, theme, cache, now, images, i18n).lines
 }
 
 /**
- * ` You  HH:MM:SS` plus the pending-state hint. The clock is omitted when the
- * entry has no usable time; a pending row keeps the undo affordance that used
- * to live on its own grey strip.
+ * ` You [Copy] HH:MM:SS` plus the pending-state hint. The clock is omitted
+ * when the entry has no usable time; the copy button stays before the clock so
+ * narrow rows keep it first. Empty (image-only / textless) entries omit it.
  */
 function renderUserHeader(
   entry: Extract<TranscriptEntry, { kind: 'user' }>,
@@ -82,16 +119,29 @@ function renderUserHeader(
   theme: Theme,
   i18n: I18n | undefined,
   now: number,
-): string {
+): { line: string; copyButton?: CopyButtonSpan } {
   const label = i18n?.t('transcript.userLabel') ?? 'You'
   const time = entry.time === undefined ? '' : formatMessageTime(entry.time, now)
-  let line = ` ${theme.userLabel(` ${label} `)}`
-  if (time !== '') line += ` ${theme.muted(time)}`
+  let rest = ''
+  if (time !== '') rest += ` ${theme.muted(time)}`
   if (entry.pending !== undefined && i18n !== undefined) {
     const state = `${i18n.t(`transcript.pending.${entry.pending.mode}`)} · ${i18n.t('transcript.pending.status')} · ${i18n.t('transcript.pending.undo', { key: 'Ctrl+Z' })}`
-    line += ` ${theme.muted(`· ${state}`)}`
+    rest += ` ${theme.muted(`· ${state}`)}`
   }
-  return truncateToWidth(line, Math.max(1, width), '…')
+  const prefix = ` ${theme.userLabel(` ${label} `)}`
+  const showCopy = i18n !== undefined && entry.text.trim() !== ''
+  if (!showCopy) {
+    return { line: truncateToWidth(`${prefix}${rest}`, Math.max(1, width), '…') }
+  }
+  const button = renderCopyButton(i18n, theme)
+  const start = visibleWidth(prefix)
+  const end = start + button.width
+  const withButton = `${prefix}${button.text}`
+  if (width < end) {
+    return { line: truncateToWidth(`${withButton}${rest}`, Math.max(1, width), '…') }
+  }
+  const line = rest === '' ? withButton : `${withButton}${truncateToWidth(rest, width - end, '…')}`
+  return { line, copyButton: { start, end } }
 }
 
 /**
