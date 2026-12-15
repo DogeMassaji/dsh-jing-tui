@@ -520,6 +520,50 @@ test('provider action menu starts login and DeepSeek guidance without faking bro
   await signedIn.app.quit(0)
 })
 
+test('/login and /logout show one DeepSeek account entry instead of duplicating the platform flow', async () => {
+  const platformFlow: ProviderFlowView = {
+    key: 'deepseek-account-platform/default',
+    label: 'DeepSeek',
+    methods: [{ id: 'browser', label: 'DeepSeek' }],
+    inFlight: false,
+    configured: false,
+    route: undefined,
+    account: true,
+  }
+  const harness = await createHarness(snapshot([route()], {
+    flows: [flow(), platformFlow],
+    account: { status: 'signed-out' },
+  }))
+  await harness.command('/login')
+  const picker = harness.render()
+  assert.match(picker, /ChatGPT \(Codex\)/u)
+  assert.match(picker, /DeepSeek account/u)
+  assert.equal((picker.match(/DeepSeek account/gu) ?? []).length, 1)
+  assert.doesNotMatch(picker, /^\s+DeepSeek\s*$/mu)
+  // Selecting the DeepSeek account entry only shows guidance, never starts the platform flow.
+  await harness.key('\u001b[B') // flow -> DeepSeek account
+  await harness.key('\r')
+  assert.equal(harness.host.requests.length, 0)
+  assert.match(harness.render(), /Sign in to the DeepSeek account in the web UI or DSH/u)
+  await harness.app.quit(0)
+
+  const signedIn = await createHarness(snapshot([route()], {
+    flows: [{ ...platformFlow, configured: true }],
+    account: { status: 'credential-stored' },
+  }))
+  await signedIn.command('/logout')
+  const logoutPicker = signedIn.render()
+  assert.match(logoutPicker, /DeepSeek account/u)
+  assert.equal((logoutPicker.match(/DeepSeek account/gu) ?? []).length, 1)
+  assert.doesNotMatch(logoutPicker, /^\s+DeepSeek\s*$/mu)
+  const before = signedIn.host.calls.length
+  await signedIn.key('\r')
+  assert.equal(signedIn.host.deepSeekCalls.length, 1)
+  assert.equal(signedIn.host.deletedRecords.length, 0)
+  assert.ok(signedIn.host.calls.length > before)
+  await signedIn.app.quit(0)
+})
+
 test('account mode in add provider enters the login picker', async () => {
   const harness = await createHarness(snapshot([route()]))
   await harness.command('/provider')

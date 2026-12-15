@@ -2295,6 +2295,7 @@ export class App {
     if (snapshot === undefined) return
     const items: CommandChoiceItem[] = []
     for (const flow of snapshot.flows) {
+      if (flow.account === true) continue
       if (!flow.configured && !flow.inFlight) continue
       items.push({
         id: `flow:${flow.key}`,
@@ -2305,7 +2306,8 @@ export class App {
         ].join(' · '),
       })
     }
-    if (snapshot.account?.status === 'credential-stored') {
+    const accountFlow = snapshot.flows.find((flow) => flow.account === true)
+    if (snapshot.account?.status === 'credential-stored' || accountFlow?.configured === true) {
       items.push({
         id: '__deepseek_account__',
         label: this.i18n.t('provider.login.deepseekItem'),
@@ -2334,23 +2336,27 @@ export class App {
   }
 
   private async showLoginPicker(host: ProviderAdminHost, snapshot: ProviderSnapshot): Promise<void> {
-    const items: CommandChoiceItem[] = snapshot.flows.map((flow) => ({
-      id: `flow:${flow.key}`,
-      label: this.safeExternalText(flow.label),
-      description: [
-        ...(flow.route === undefined ? [] : [this.safeExternalText(flow.route)]),
-        flow.inFlight
-          ? this.i18n.t('provider.login.inFlight')
-          : flow.configured
-            ? this.i18n.t('provider.login.configured')
-            : this.i18n.t('provider.login.notConfigured'),
-      ].join(' · '),
-    }))
-    if (snapshot.account !== undefined) {
+    const accountFlow = snapshot.flows.find((flow) => flow.account === true)
+    const items: CommandChoiceItem[] = snapshot.flows
+      .filter((flow) => flow.account !== true)
+      .map((flow) => ({
+        id: `flow:${flow.key}`,
+        label: this.safeExternalText(flow.label),
+        description: [
+          ...(flow.route === undefined ? [] : [this.safeExternalText(flow.route)]),
+          flow.inFlight
+            ? this.i18n.t('provider.login.inFlight')
+            : flow.configured
+              ? this.i18n.t('provider.login.configured')
+              : this.i18n.t('provider.login.notConfigured'),
+        ].join(' · '),
+      }))
+    const deepseekSignedIn = snapshot.account?.status === 'credential-stored' || accountFlow?.configured === true
+    if (snapshot.account !== undefined || accountFlow !== undefined) {
       items.push({
         id: '__deepseek_account__',
         label: this.i18n.t('provider.login.deepseekItem'),
-        description: snapshot.account.status === 'credential-stored'
+        description: deepseekSignedIn
           ? this.i18n.t('provider.login.deepseekSignedIn')
           : this.i18n.t('provider.login.deepseekSignedOut'),
       })
@@ -2367,7 +2373,7 @@ export class App {
     })
     if (selected === undefined) return
     if (selected === '__deepseek_account__') {
-      if (snapshot.account?.status === 'credential-stored') {
+      if (deepseekSignedIn) {
         this.pushNotice('info', 'provider.login.deepseekSignedInNotice')
       } else {
         this.pushNotice('info', 'provider.login.deepseekGuide')

@@ -213,8 +213,12 @@ test('treats .env sources as environment credentials, falls back to native env f
     },
     flows: [
       { key: 'llm-pi-ai/codex', label: 'Codex', methods: [{ id: 'oauth', label: 'Sign in' }], inFlight: false },
+      { key: 'deepseek-account-platform/default', label: 'DeepSeek', methods: [{ id: 'browser', label: 'DeepSeek' }], inFlight: false },
     ],
-    recordInfo: { 'llm-pi-ai/codex': { configured: false } },
+    recordInfo: {
+      'llm-pi-ai/codex': { configured: false },
+      'deepseek-account-platform/default': { configured: true },
+    },
     account: { status: 'credential-stored' },
   })
 
@@ -230,6 +234,9 @@ test('treats .env sources as environment credentials, falls back to native env f
   assert.equal(account?.account, true)
   assert.equal(account?.auth.source, 'account')
   assert.equal(account?.auth.configured, true)
+  const accountFlow = snapshot.flows.find((flow) => flow.key === 'deepseek-account-platform/default')
+  assert.equal(accountFlow?.account, true)
+  assert.equal(snapshot.flows.find((flow) => flow.key === 'llm-pi-ai/codex')?.account, undefined)
 })
 
 test('projects signed-in accounts, missing keys, native env and custom no-auth routes', () => {

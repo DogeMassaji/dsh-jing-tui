@@ -89,6 +89,8 @@ export interface ProviderFlowView {
   readonly configured: boolean
   readonly kind?: string
   readonly route?: string
+  /** Backed by `ctx.deepseekAccount`; represented once by the DeepSeek account entry. */
+  readonly account?: boolean
 }
 
 export interface ProviderDeepSeekAccountView {
@@ -496,6 +498,7 @@ export function mergeProviderSnapshot(input: ProviderMergeInput): ProviderSnapsh
       configured: record?.configured === true,
       ...(record?.kind === undefined ? {} : { kind: record.kind }),
       ...(route === undefined ? {} : { route }),
+      ...(flow.key.startsWith('deepseek-account-platform/') ? { account: true } : {}),
     }
   })
 
