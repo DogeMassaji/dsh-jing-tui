@@ -1,11 +1,11 @@
 import { Container, VStack, type Component } from '@earendil-works/pi-tui'
-import { JumpToLatestHintRow, TranscriptScrollView } from './transcript-scroll.js'
+import { JumpToLatestHintRow, TranscriptScrollView, type JumpToLatestHint } from './transcript-scroll.js'
 import type { Theme } from './theme.js'
 
 export interface LayoutParts {
   transcript: Component
   /** Painted one-line hint shown when the transcript leaves the end. */
-  jumpToLatestHint?: string
+  jumpToLatestHint?: JumpToLatestHint
   /**
    * Called when the transcript starts or stops following the end. The hint row
    * changes the transcript viewport height, so the host must request a content
@@ -67,10 +67,11 @@ export class AppLayout extends VStack {
       },
       parts.onFollowChange,
     )
+    const hint = parts.jumpToLatestHint
     const jumpToLatestHint =
-      parts.jumpToLatestHint === undefined || parts.jumpToLatestHint === ''
+      hint === undefined || (hint.badge === '' && hint.key === '')
         ? undefined
-        : new JumpToLatestHintRow(parts.jumpToLatestHint)
+        : new JumpToLatestHintRow(hint)
     const composer = new VStack([
       {
         component: host,
