@@ -93,6 +93,7 @@ import {
   writeClipboardImage,
   type ClipboardPasteSource,
 } from './clipboard-image.js'
+import type { ClipboardTextWriter } from './clipboard-text.js'
 import { EditorPane } from './editor-pane.js'
 import {
   AttachmentImageCache,
@@ -139,6 +140,8 @@ export interface AppOptions {
   startupHintMs?: number
   /** Test seam: clipboard backend; defaults to the system clipboard. */
   clipboard?: ClipboardPasteSource
+  /** Test seam: plain-text clipboard writer; defaults to OSC 52 on the terminal. */
+  clipboardText?: ClipboardTextWriter
   /** Where Ctrl+V writes an image before inserting its path; defaults to `os.tmpdir()`. */
   pasteDirectory?: string
   /** Best-effort browser opener for authorization URLs; defaults to the system opener. */

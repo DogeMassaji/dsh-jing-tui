@@ -23,6 +23,7 @@ import {
 import { I18n } from './i18n/index.js'
 import { en } from './i18n/en.js'
 import { App } from './ui/app.js'
+import { createSystemClipboardTextWriter } from './ui/clipboard-text.js'
 import type { StartupBannerData } from './ui/startup-banner.js'
 import { createTheme } from './ui/theme.js'
 import { defaultDshHome } from './presets/definitions.js'
@@ -282,7 +283,10 @@ class Lifecycle {
 
     this.redirectStderr()
     const terminal = new ProcessTerminal()
-    const tui = new TuiAltScreen(terminal)
+    const clipboardText = createSystemClipboardTextWriter(terminal)
+    const tui = new TuiAltScreen(terminal, false, undefined, {
+      copySelection: (text) => clipboardText.write(text),
+    })
     this.tui = tui
 
     const status = new SessionStatusStore()
@@ -302,6 +306,7 @@ class Lifecycle {
       runtime,
       i18n: new I18n(en),
       theme: createTheme(),
+      clipboardText,
       banner: startupBanner(this.ctx),
       onExit: (code) => {
         this.exited = true
