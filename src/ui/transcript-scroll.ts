@@ -9,17 +9,19 @@ import {
 import type { I18n } from '../i18n/index.js'
 import type { Theme } from './theme.js'
 
-/** Separate badge and key-hint segments so narrow rows can drop the key hint first. */
+/** One-line jump-to-latest label; the whole text shares one badge background. */
 export interface JumpToLatestHint {
-  readonly badge: string
-  readonly key: string
+  /** Plain label text; truncation happens before painting so the ellipsis keeps the badge. */
+  readonly text: string
+  readonly paint: (value: string) => string
 }
 
-/** One-line jump-to-latest badge plus muted key hint, painted for the hint row. */
+/** One-line jump-to-latest badge, painted for the hint row. */
 export function renderJumpToLatestHint(i18n: I18n, theme: Theme): JumpToLatestHint {
-  const label = ` ↓ ${i18n.t('transcript.jumpToLatest')} `
-  const key = `· ${i18n.t('transcript.jumpToLatestKey')}`
-  return { badge: theme.userLabel(label), key: theme.muted(key) }
+  return {
+    text: ` ↓ ${i18n.t('transcript.jumpToLatest')} · ${i18n.t('transcript.jumpToLatestKey')} `,
+    paint: (value) => theme.userLabel(value),
+  }
 }
 
 /**
@@ -38,15 +40,12 @@ export class JumpToLatestHintRow implements Component {
   constructor(private readonly hint: JumpToLatestHint) {}
 
   render(width: number): readonly string[] {
-    if (width <= 0) return []
-    const badgeWidth = visibleWidth(this.hint.badge)
-    const keyWidth = visibleWidth(this.hint.key)
-    if (badgeWidth === 0 && keyWidth === 0) return []
-    if (width < badgeWidth) return [truncateToWidth(this.hint.badge, width, '…')]
-    const keyBudget = width - badgeWidth
-    if (this.hint.key === '' || keyBudget <= 0) return [this.hint.badge]
-    const key = keyWidth <= keyBudget ? this.hint.key : truncateToWidth(this.hint.key, keyBudget, '…')
-    return [`${this.hint.badge}${key}`]
+    if (width <= 0 || this.hint.text === '') return []
+    const text =
+      visibleWidth(this.hint.text) <= width
+        ? this.hint.text
+        : truncateToWidth(this.hint.text, width, '…')
+    return [this.hint.paint(text)]
   }
 
   invalidate(): void {}

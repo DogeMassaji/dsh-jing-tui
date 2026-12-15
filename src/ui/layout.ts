@@ -69,7 +69,7 @@ export class AppLayout extends VStack {
     )
     const hint = parts.jumpToLatestHint
     const jumpToLatestHint =
-      hint === undefined || (hint.badge === '' && hint.key === '')
+      hint === undefined || hint.text === ''
         ? undefined
         : new JumpToLatestHintRow(hint)
     const composer = new VStack([
