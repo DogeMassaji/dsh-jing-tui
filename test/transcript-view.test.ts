@@ -62,7 +62,7 @@ test('renders a YOU header for user messages without an assistant role label', (
   assert.doesNotMatch(text, /Assistant/)
 })
 
-test('renders a YOU header and a bar-prefixed user body', () => {
+test('renders a YOU header and a one-column-indented user body without a bar', () => {
   let state = emptyTranscriptState()
   state = applySessionEvent(state, { ...userMessage('Read the project structure'), time: MESSAGE_AT })
   const view = new TranscriptView(i18n, theme, () => NOW)
@@ -71,12 +71,13 @@ test('renders a YOU header and a bar-prefixed user body', () => {
   assert.equal(lines.length, 3, 'divider + YOU header + one body row')
   assert.match(stripTerminalSequences(lines[0] ?? ''), /turn 1/u)
   assert.equal(plainText(lines[1]), '  YOU  20:26:01', 'YOU aligns with the body text column')
-  assert.equal(plainText(lines[2]).trim(), '▌ Read the project structure')
+  assert.equal(plainText(lines[2]), ' Read the project structure')
+  assert.doesNotMatch(lines.join('\n'), /▌/)
   assert.ok(hasBand(lines[1] ?? ''), 'the YOU badge keeps the theme blue')
   assert.doesNotMatch(lines[2] ?? '', /48;/, 'the body no longer paints a background band')
 })
 
-test('keeps the bar on every wrapped user body row at 80 and 120 columns', () => {
+test('keeps one-column left padding on every wrapped user body row at 80 and 120 columns', () => {
   resetFixtureSeq()
   let state = emptyTranscriptState()
   state = applySessionEvent(state, { ...userMessage('中文 emoji 🚀 '.repeat(20)), time: MESSAGE_AT })
@@ -91,10 +92,25 @@ test('keeps the bar on every wrapped user body row at 80 and 120 columns', () =>
     assert.ok(body.length > 2)
     for (const line of body) {
       assert.ok(visibleWidth(line) <= width, `${visibleWidth(line)} > ${width}`)
-      assert.match(plainText(line), /^▌ /u, 'wrap rows keep the left bar')
+      assert.match(plainText(line), /^ /u, 'wrap rows keep one column of left padding')
+      assert.doesNotMatch(line, /▌/u)
       assert.doesNotMatch(line, /48;/, 'wrap rows have no background band')
     }
   }
+})
+
+test('empty lines in a user message carry no prefix or bar', () => {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, { ...userMessage('first paragraph\n\nsecond paragraph'), time: MESSAGE_AT })
+  const view = new TranscriptView(i18n, createTheme('256color', false), () => NOW)
+  view.setState(state, undefined)
+  const lines = view.render(80)
+  const body = lines.slice(2).map((line) => plainText(line))
+  assert.ok(body.some((line) => line === ''), 'the paragraph gap is a truly empty line')
+  assert.ok(body.some((line) => line === ' first paragraph'))
+  assert.ok(body.some((line) => line === ' second paragraph'))
+  assert.doesNotMatch(lines.join('\n'), /▌/)
 })
 
 test('renders pending metadata on the YOU header', () => {
@@ -114,7 +130,7 @@ test('renders pending metadata on the YOU header', () => {
     )
     assert.ok(visibleWidth(lines[0] ?? '') <= width)
     assert.match(lines[0] ?? '', /\u001b\[48;/, 'the YOU badge has a background')
-    assert.equal(plain(lines)[1]?.trim(), '▌ hold on a moment')
+    assert.equal(plain(lines)[1], ' hold on a moment')
   }
 })
 
@@ -161,7 +177,7 @@ test('separates a pending YOU header from the block above with one blank row', (
   const header = lines.findIndex((line) => line.includes('Interjection'))
   assert.ok(header > 0)
   assert.equal(lines[header - 1], '')
-  assert.equal(lines[header + 1]?.trim(), '▌ hold on')
+  assert.equal(lines[header + 1], ' hold on')
 })
 
 test('the assistant text has no background band', () => {
@@ -265,15 +281,17 @@ test('reuses the assistant text and thinking components across renders', () => {
   assert.equal(cache.size, 2)
 })
 
-test('renders the YOU header and bar without ANSI when colours are disabled', () => {
+test('renders the YOU header and user body without ANSI when colours are disabled', () => {
   let state = emptyTranscriptState()
   state = applySessionEvent(state, { ...userMessage('Read the project structure'), time: MESSAGE_AT })
   const view = new TranscriptView(i18n, createTheme('256color', false), () => NOW)
   view.setState(state, undefined)
-  const text = view.render(40).join('\n')
+  const lines = view.render(40)
+  const text = lines.join('\n')
   assert.match(stripTerminalSequences(text), /YOU/)
   assert.match(stripTerminalSequences(text), /20:26:01/)
-  assert.match(stripTerminalSequences(text), /▌ Read the project structure/)
+  assert.ok(lines.map((line) => plainText(line)).includes(' Read the project structure'))
+  assert.doesNotMatch(text, /▌/)
   assert.doesNotMatch(text, /\u001b\[[0-9;]*m/)
 })
 
@@ -416,7 +434,7 @@ test('separates a user header from the previous block with one blank row', () =>
   const lines = view.render(80)
   const textIndex = lines.findIndex((line) => plainText(line).includes('next question'))
   assert.ok(textIndex >= 3, 'user block is present')
-  assert.equal(plainText(lines[textIndex] ?? '').trim(), '▌ next question')
+  assert.equal(plainText(lines[textIndex] ?? ''), ' next question')
   assert.match(plainText(lines[textIndex - 1] ?? ''), /YOU  20:26:01/)
   assert.equal(plainText(lines[textIndex - 2] ?? ''), '', 'one blank row separates the header')
   assert.match(plainText(lines[textIndex - 3] ?? ''), /answer/)

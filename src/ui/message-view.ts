@@ -37,10 +37,10 @@ function markdown(
 }
 
 /**
- * A user message is a `YOU` header line followed by a left-bar body. The badge
- * keeps the theme's user blue with white text; every body row (including
- * Markdown wrapping) starts with the accent bar, so a long prompt still reads
- * as one quoted block without painting a full-width background.
+ * A user message is a `YOU` header line followed by a one-column-indented body.
+ * The badge keeps the theme's user blue with white text; the body shares the
+ * assistant's one-column left padding, so Markdown wrapping gets the full
+ * usable width without painting a left bar.
  */
 export function renderUserEntry(
   entry: Extract<TranscriptEntry, { kind: 'user' }>,
@@ -52,13 +52,12 @@ export function renderUserEntry(
   i18n?: I18n,
 ): string[] {
   const attached = entry.images ?? []
-  const bodyWidth = Math.max(1, width - 2)
   const textLines =
     entry.text.trim() === '' && attached.length > 0
       ? []
-      : [...markdown(cache, `u:${entry.key}`, entry.text, bodyWidth, (text) =>
-          new Markdown(text, 0, 0, theme.markdown, { color: theme.text }, { renderLatex: false }),
-        ).render(bodyWidth)]
+      : [...markdown(cache, `u:${entry.key}`, entry.text, width, (text) =>
+          new Markdown(text, 1, 0, theme.markdown, { color: theme.text }, { renderLatex: false }),
+        ).render(width)]
   let imageLines: string[] = []
   if (attached.length > 0) {
     imageLines = images === undefined
@@ -66,10 +65,9 @@ export function renderUserEntry(
       : [...images(attached, width)]
   }
   const header = renderUserHeader(entry, width, theme, i18n, now)
-  const body = textLines.map((line) => prefixUserBar(line, width, theme))
-  if (imageLines.length === 0) return [header, ...body]
-  if (body.length === 0) return [header, ...imageLines]
-  return [header, ...body, '', ...imageLines]
+  if (imageLines.length === 0) return [header, ...textLines]
+  if (textLines.length === 0) return [header, ...imageLines]
+  return [header, ...textLines, '', ...imageLines]
 }
 
 /**
@@ -93,13 +91,6 @@ function renderUserHeader(
     line += ` ${theme.muted(`· ${state}`)}`
   }
   return truncateToWidth(line, Math.max(1, width), '…')
-}
-
-/** One quoted body row: accent bar, one space, then the Markdown line. */
-function prefixUserBar(line: string, width: number, theme: Theme): string {
-  const bar = theme.accent('▌')
-  const prefixed = line === '' ? bar : `${bar} ${line}`
-  return truncateToWidth(prefixed, Math.max(1, width), '…')
 }
 
 /**
