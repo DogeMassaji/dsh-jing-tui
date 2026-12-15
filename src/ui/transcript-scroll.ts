@@ -8,11 +8,11 @@ import {
 import type { I18n } from '../i18n/index.js'
 import type { Theme } from './theme.js'
 
-/** One-line jump-to-latest label, painted for the hint row. */
+/** One-line jump-to-latest badge plus muted key hint, painted for the hint row. */
 export function renderJumpToLatestHint(i18n: I18n, theme: Theme): string {
-  const label = `↓ ${i18n.t('transcript.jumpToLatest')}`
-  const key = ` · ${i18n.t('transcript.jumpToLatestKey')}`
-  return theme.inverse(` ${label}${key} `)
+  const label = ` ↓ ${i18n.t('transcript.jumpToLatest')} `
+  const key = `· ${i18n.t('transcript.jumpToLatestKey')}`
+  return `${theme.userLabel(label)}${theme.muted(key)}`
 }
 
 /**

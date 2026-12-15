@@ -28,7 +28,7 @@ export interface Theme {
   bold: (value: string) => string
   dim: (value: string) => string
   italic: (value: string) => string
-  /** Reverse-video emphasis, used by the jump-to-latest hint. */
+  /** Reverse-video emphasis, available for callers that explicitly ask for it. */
   inverse: (value: string) => string
   /** Selected list row: accent foreground plus bold, never reverse video. */
   selected: (value: string) => string
