@@ -65,7 +65,7 @@ test('You and Assistant label rows render [copy] and keep 80/120 columns bounded
     view.setState(continuationState(), undefined)
     const lines = view.render(width)
     const text = textOf(lines)
-    assert.match(text, /You \[copy\]/u)
+    assert.match(text, /You\s+.*?\[copy\]/u)
     assert.match(text, /Assistant \[copy\]/u)
     for (const line of lines) {
       assert.ok(stripTerminalSequences(line).length <= width)
@@ -78,7 +78,7 @@ test('colours disabled keeps copy buttons plain and width-bounded', () => {
   const view = new TranscriptView(i18n, noColor)
   view.setState(continuationState(), undefined)
   const lines = view.render(80)
-  assert.match(textOf(lines), /You \[copy\]/u)
+  assert.match(textOf(lines), /You\s+.*?\[copy\]/u)
   assert.match(textOf(lines), /Assistant \[copy\]/u)
   for (const line of lines) assert.doesNotMatch(line, /\u001b/u)
 })
@@ -88,7 +88,7 @@ test('clicking copy buttons emits pure payloads; clicking the label itself does 
   const view = new TranscriptView(i18n, theme, Date.now, undefined, (payload) => payloads.push(payload))
   view.setState(continuationState(), undefined)
   let lines = view.render(100)
-  const userRow = lines.findIndex((line) => plain(line).includes('You [copy]'))
+  const userRow = lines.findIndex((line) => plain(line).includes('You') && plain(line).includes('[copy]'))
   const assistantRow = lines.findIndex((line) => plain(line).trim() === 'Assistant [copy]')
   assert.ok(userRow >= 0 && assistantRow >= 0)
 
@@ -143,7 +143,7 @@ test('image-only user entries omit the copy button and keep the empty payload', 
   assert.doesNotMatch(textOf(rendered.lines), /\[copy\]/u)
 })
 
-test('copy buttons keep priority over the clock at narrow widths', () => {
+test('narrow user header truncates the clock to keep [copy] visible', () => {
   const entry = {
     kind: 'user' as const,
     key: 'user-narrow',
@@ -152,9 +152,9 @@ test('copy buttons keep priority over the clock at narrow widths', () => {
     time: Date.UTC(2026, 11, 15, 12, 20, 1),
   }
   const rendered = renderUserEntryDetailed(entry, 18, theme, new Map(), Date.UTC(2026, 11, 15, 12, 20, 1), undefined, i18n)
-  assert.match(plain(rendered.lines[0] ?? ''), /You \[copy\]/u)
-  assert.equal(rendered.copyButton?.start, 6)
-  assert.equal(rendered.copyButton?.end, 12)
+  assert.match(plain(rendered.lines[0] ?? ''), /You\s+.*?\[copy\]/u)
+  assert.equal(rendered.copyButton?.start, 12)
+  assert.equal(rendered.copyButton?.end, 18)
 })
 
 test('assistant copy button stays clickable on its label row with expanded thinking', () => {
@@ -182,7 +182,7 @@ test('hover mode shows [copy] only over the matching text and forgets labels whe
     Date.now,
     undefined,
     (payload) => payloads.push(payload),
-    { copyButtonMode: 'hover' },
+    { copyButtonMode: 'hover', copyHoverKeepMs: 0 },
   )
   const hover = (x: number, y: number): TuiMouseEvent => ({
     type: 'move',
@@ -209,22 +209,22 @@ test('hover mode shows [copy] only over the matching text and forgets labels whe
   const userBodyRow = rowOf(lines, 'run tests')
   assert.deepEqual(view.handleMouse(hover(2, userBodyRow)), { handled: true, render: true })
   lines = view.render(100)
-  assert.match(textOf(lines), /You \[copy\]/u)
+  assert.match(textOf(lines), /You\s+.*?\[copy\]/u)
   assert.doesNotMatch(textOf(lines), /Assistant \[copy\]/u)
   assert.ok(view.renderStats.renderedBlocks < view.renderStats.blocks, 'hovering only repaints affected blocks')
   assert.ok(view.renderStats.reusedBlocks > 0, 'later blocks hit the cache')
-  assert.equal(view.handleMouse(hover(2, userBodyRow)), undefined, 'same label is not repainted again')
+  assert.deepEqual(view.handleMouse(hover(2, userBodyRow)), { handled: true, render: false }, 'same label is not repainted or cleared')
 
   const assistantRow = rowOf(lines, 'first part')
   assert.deepEqual(view.handleMouse(hover(2, assistantRow)), { handled: true, render: true })
   lines = view.render(100)
   assert.match(textOf(lines), /Assistant \[copy\]/u)
-  assert.doesNotMatch(textOf(lines), /You \[copy\]/u)
+  assert.doesNotMatch(textOf(lines), /You\s+.*?\[copy\]/u)
   assert.ok(view.renderStats.renderedBlocks < view.renderStats.blocks)
   assert.ok(view.renderStats.reusedBlocks > 0)
 
   const continuationRow = rowOf(lines, 'second part')
-  assert.equal(view.handleMouse(hover(2, continuationRow)), undefined)
+  assert.deepEqual(view.handleMouse(hover(2, continuationRow)), { handled: true, render: false })
   assert.match(textOf(view.render(100)), /Assistant \[copy\]/u)
 
   // The turn divider is not message content: leaving the block clears the icon.
@@ -234,8 +234,64 @@ test('hover mode shows [copy] only over the matching text and forgets labels whe
 
   assert.deepEqual(view.handleMouse(hover(2, userBodyRow)), { handled: true, render: true })
   lines = view.render(100)
-  const copyRow = rowOf(lines, 'You [copy]')
+  const copyRow = lines.findIndex((line) => plain(line).includes('You') && plain(line).includes('[copy]'))
+  assert.ok(copyRow >= 0)
   assert.deepEqual(view.handleMouse(click(copyColumn(lines[copyRow] ?? ''), copyRow)), { handled: true })
   assert.deepEqual(payloads.map((payload) => payload.text), ['run tests'])
   payloads = []
+})
+
+test('hover keeps [copy] for the linger window and cancels the timer when re-entered', async () => {
+  let repaints = 0
+  const view = new TranscriptView(
+    i18n,
+    theme,
+    Date.now,
+    undefined,
+    undefined,
+    {
+      copyButtonMode: 'hover',
+      copyHoverKeepMs: 25,
+      onHoverChange: () => {
+        repaints += 1
+      },
+    },
+  )
+  const hover = (x: number, y: number): TuiMouseEvent => ({
+    type: 'move',
+    button: 'none',
+    x,
+    y,
+    screenX: x,
+    screenY: y,
+    width: 100,
+    height: 40,
+    shift: false,
+    alt: false,
+    ctrl: false,
+  })
+  view.setState(continuationState(), undefined)
+  let lines = view.render(100)
+  const userBodyRow = lines.findIndex((line) => plain(line).includes('run tests'))
+  assert.ok(userBodyRow >= 0)
+  assert.deepEqual(view.handleMouse(hover(2, userBodyRow)), { handled: true, render: true })
+  lines = view.render(100)
+  assert.match(textOf(lines), /You\s+.*?\[copy\]/u)
+
+  // Moving off the text keeps the button during the linger window.
+  assert.deepEqual(view.handleMouse(hover(2, 0)), { handled: true, render: false })
+  assert.match(textOf(view.render(100)), /You\s+.*?\[copy\]/u)
+  await new Promise((resolve) => setTimeout(resolve, 40))
+  assert.equal(repaints, 1)
+  assert.doesNotMatch(textOf(view.render(100)), /\[copy\]/u)
+
+  // Re-entering within the window cancels the pending hide.
+  assert.deepEqual(view.handleMouse(hover(2, userBodyRow)), { handled: true, render: true })
+  view.render(100)
+  view.handleMouse(hover(2, 0))
+  await new Promise((resolve) => setTimeout(resolve, 5))
+  view.handleMouse(hover(2, userBodyRow))
+  await new Promise((resolve) => setTimeout(resolve, 40))
+  assert.equal(repaints, 1, 're-entering cancels the delayed clear')
+  assert.match(textOf(view.render(100)), /You\s+.*?\[copy\]/u)
 })

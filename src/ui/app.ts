@@ -146,6 +146,8 @@ export interface AppOptions {
   clipboardText?: ClipboardTextWriter
   /** Test seam: `[copy]` visibility; defaults to hover except in tmux/zellij/screen. */
   copyButtonMode?: CopyButtonMode
+  /** Test seam: hover-clear delay; defaults to 2000 ms. */
+  copyHoverKeepMs?: number
   /** Where Ctrl+V writes an image before inserting its path; defaults to `os.tmpdir()`. */
   pasteDirectory?: string
   /** Best-effort browser opener for authorization URLs; defaults to the system opener. */
@@ -286,7 +288,13 @@ export class App {
       (payload) => {
         void this.copyLabelPayload(payload)
       },
-      { copyButtonMode: options.copyButtonMode ?? defaultCopyButtonMode() },
+      {
+        copyButtonMode: options.copyButtonMode ?? defaultCopyButtonMode(),
+        ...(options.copyHoverKeepMs === undefined ? {} : { copyHoverKeepMs: options.copyHoverKeepMs }),
+        onHoverChange: () => {
+          if (this.mounted && !this.quitting) this.tui.requestRender()
+        },
+      },
     )
     const persistedSettings = this.options.runtime.defaults?.settings()
     this.stepsView = persistedSettings?.stepsView ?? DEFAULT_SETTINGS.stepsView

@@ -1109,7 +1109,7 @@ test('running sends show pending rows and ctrl+z follows the interjection settin
     await settle()
     tui.renderNow(true)
     assert.equal(agent.steers.length, 1)
-    assert.match(screen(), /You \[copy\] 20:26:01 · Interjection · pending · Ctrl\+Z undo/u)
+    assert.match(screen(), /You  20:26:01 \[copy\] · Interjection · pending · Ctrl\+Z undo/u)
     assert.match(screen(), /Interjection · pending · Ctrl\+Z undo/u)
     assert.match(screen(), /interject one/u)
 
@@ -1160,7 +1160,7 @@ test('running sends show pending rows and ctrl+z follows the interjection settin
     await settle()
     tui.renderNow(true)
     assert.equal(agent.followups.length, 1)
-    assert.match(screen(), /You \[copy\] 20:26:01 · Queued · pending · Ctrl\+Z undo/u)
+    assert.match(screen(), /You  20:26:01 \[copy\] · Queued · pending · Ctrl\+Z undo/u)
     assert.match(screen(), /Queued · pending · Ctrl\+Z undo/u)
     assert.match(screen(), /queued next/u)
 

@@ -257,8 +257,8 @@ interface GlobalSettings {
   - 思考块标题行 / 根工具卡标题行 → 切换该条正文的临时 override（不写 `thinking view` / `tools view`）；`fold` 进行中当前步骤强制标题一行，点击不绕过；步骤组收起时隐藏行不可点击；
   - `You` / `Assistant` 标签旁的 `[copy]` 按钮 → 复制该标签对应纯文本正文；按钮区域优先于同位置其它命中。
 - 逐条 override 的优先级为单条点击 > 全局 `thinking view` / `tools view`；全局 `Ctrl+T` / `Ctrl+O`、`/settings` 修改对应设置时清空，切换会话 / `reset()` 清空；resize 只重排，不清状态。
-- 复制按钮：`YOU` 标签行在标签与时间之间显示 `[copy]`，时间因宽度不足先截断；`Assistant` 标签行在标签后显示 `[copy]`，流式草稿同样显示，空正文不显示标签 / 按钮。按钮文案走 `transcript.copy`（默认 `copy`，方括号为装饰符号），沿用 `accent`，不新增主题 token。
-- 悬停显示：普通终端中鼠标 `move` 进入对应用户 / Assistant 文本块（含 continuation）时才显示该标签的 `[copy]`，离开文本或移到 dock / modal 时隐藏；只重渲染受影响的标签块，命中区域随帧更新。`tmux` / `zellij` / `screen` 仅启用按钮拖动追踪、没有悬停 `move` 事件，`[copy]` 回退为常显以保证仍可点击复制。
+- 复制按钮：`YOU` 标签行在时间之后显示 `[copy]`（窄屏时先截断时间保持按钮可见）；`Assistant` 标签行在标签后显示 `[copy]`，流式草稿同样显示，空正文不显示标签 / 按钮。按钮文案走 `transcript.copy`（默认 `copy`，方括号为装饰符号），沿用 `accent`，不新增主题 token。
+- 悬停显示：普通终端中鼠标 `move` 进入对应用户 / Assistant 的整块文本区域（含 continuation）时显示该标签的 `[copy]`，在同一块内移动不闪烁；离开文本或移到 dock / modal 后保留 2 秒再隐藏，重新进入则取消隐藏。只重渲染受影响的标签块，命中区域随帧更新。`tmux` / `zellij` / `screen` 仅启用按钮拖动追踪、没有悬停 `move` 事件，`[copy]` 回退为常显以保证仍可点击复制。
 - 复制载荷：只取源正文文本，不复制 ANSI、标签、时间、thinking、工具输出、notice 或 interrupted 标记；Assistant 连续正文（步骤收起导致共用同一标签）按出现顺序以空行连接；You 不复制图片二进制；空载荷保持剪贴板不变。控制字符按 `sanitizeCopyText` 清理并保留正常换行。
 - 剪贴板写入通过可注入 `ClipboardTextWriter`（默认 OSC 52，与 pi-tui 选区复制共用 writer）；成功 / 失败用 `TuiAltScreen.flash` 显示 `Copied` / `Copy failed`，不写 session / defaults / 日志。
 

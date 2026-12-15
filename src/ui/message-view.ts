@@ -110,9 +110,9 @@ export function renderUserEntry(
 }
 
 /**
- * ` You [copy] HH:MM:SS` plus the pending-state hint. The clock is omitted
- * when the entry has no usable time; the copy button stays before the clock so
- * narrow rows keep it first. Empty (image-only / textless) entries omit it.
+ * ` You  HH:MM:SS [copy]` plus the pending-state hint. The clock is omitted
+ * when the entry has no usable time; the copy button follows the clock and
+ * stays before the pending hint. Empty (image-only / textless) entries omit it.
  */
 function renderUserHeader(
   entry: Extract<TranscriptEntry, { kind: 'user' }>,
@@ -124,25 +124,45 @@ function renderUserHeader(
 ): { line: string; copyButton?: CopyButtonSpan } {
   const label = i18n?.t('transcript.userLabel') ?? 'You'
   const time = entry.time === undefined ? '' : formatMessageTime(entry.time, now)
-  let rest = ''
-  if (time !== '') rest += ` ${theme.muted(time)}`
+  let pending = ''
   if (entry.pending !== undefined && i18n !== undefined) {
     const state = `${i18n.t(`transcript.pending.${entry.pending.mode}`)} · ${i18n.t('transcript.pending.status')} · ${i18n.t('transcript.pending.undo', { key: 'Ctrl+Z' })}`
-    rest += ` ${theme.muted(`· ${state}`)}`
+    pending = ` ${theme.muted(`· ${state}`)}`
   }
   const prefix = ` ${theme.userLabel(` ${label} `)}`
+  const timePart = time === '' ? '' : ` ${theme.muted(time)}`
   const withCopy = showCopy && i18n !== undefined && entry.text.trim() !== ''
   if (!withCopy) {
-    return { line: truncateToWidth(`${prefix}${rest}`, Math.max(1, width), '…') }
+    return {
+      line: truncateToWidth(`${prefix}${timePart}${pending}`, Math.max(1, width), '…'),
+    }
   }
   const button = renderCopyButton(i18n, theme)
-  const start = visibleWidth(prefix)
-  const end = start + button.width
-  const withButton = `${prefix}${button.text}`
-  if (width < end) {
-    return { line: truncateToWidth(`${withButton}${rest}`, Math.max(1, width), '…') }
+  const prefixWidth = visibleWidth(prefix)
+  const buttonGap = time === '' ? 0 : 1
+  if (width < prefixWidth + buttonGap + button.width) {
+    return {
+      line: truncateToWidth(`${prefix}${timePart}${pending}`, Math.max(1, width), '…'),
+    }
   }
-  const line = rest === '' ? withButton : `${withButton}${truncateToWidth(rest, width - end, '…')}`
+  let shownTime = timePart
+  if (time !== '') {
+    const timeBudget = width - prefixWidth - buttonGap - button.width
+    if (visibleWidth(timePart) > timeBudget) {
+      shownTime = timeBudget > 0 ? truncateToWidth(timePart, timeBudget, '…') : ''
+    }
+  }
+  const beforeButton =
+    time === ''
+      ? prefix
+      : `${prefix}${shownTime}${shownTime === '' ? '' : ' '}`
+  const start = visibleWidth(beforeButton)
+  const end = start + button.width
+  let line = `${beforeButton}${button.text}`
+  const remaining = width - end
+  if (pending !== '' && remaining > 0) {
+    line += truncateToWidth(pending, remaining, '…')
+  }
   return { line, copyButton: { start, end } }
 }
 

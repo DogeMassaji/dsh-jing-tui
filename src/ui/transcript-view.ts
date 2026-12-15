@@ -38,9 +38,15 @@ import {
 
 export type CopyButtonMode = 'always' | 'hover'
 
+export const COPY_HOVER_KEEP_MS = 2_000
+
 export interface TranscriptViewOptions {
   /** `always` keeps `[copy]` visible; `hover` reveals it only over the matching text. */
   copyButtonMode?: CopyButtonMode
+  /** How long `[copy]` stays after the pointer leaves the text; defaults to 2000 ms. */
+  copyHoverKeepMs?: number
+  /** Repaint hook used when the delayed hover clear fires. */
+  onHoverChange?: () => void
 }
 
 /** Column span of a copy button within its row. */
@@ -200,7 +206,10 @@ export class TranscriptView implements Component {
   /** Hit regions from the last rendered frame; consecutive clicks before a repaint still resolve. */
   private renderedHitRegions: TranscriptHitRegion[] = []
   private readonly copyButtonMode: CopyButtonMode
+  private readonly copyHoverKeepMs: number
+  private readonly onHoverChange: (() => void) | undefined
   private hoveredLabelId: string | undefined
+  private hoverClearTimer: NodeJS.Timeout | undefined
   private readonly pendingHoverEntries = new Set<string>()
   private renderedHoverRegions: TranscriptHoverRegion[] = []
   private assistantLabelCache:
@@ -216,6 +225,8 @@ export class TranscriptView implements Component {
     options: TranscriptViewOptions = {},
   ) {
     this.copyButtonMode = options.copyButtonMode ?? 'always'
+    this.copyHoverKeepMs = Math.max(0, options.copyHoverKeepMs ?? COPY_HOVER_KEEP_MS)
+    this.onHoverChange = options.onHoverChange
   }
 
   setState(state: TranscriptState, draft: StreamDraft | undefined): void {
@@ -375,8 +386,8 @@ export class TranscriptView implements Component {
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
     if (event.type === 'move') {
       if (this.copyButtonMode !== 'hover' || event.button !== 'none') return undefined
-      const labelId = this.hoveredLabelAt(event.y)
-      return this.setHoveredLabel(labelId) ? { handled: true, render: true } : undefined
+      const changed = this.setHoveredLabel(this.hoveredLabelAt(event.y))
+      return { handled: true, render: changed }
     }
     if (event.type !== 'click' || event.button !== 'left') return undefined
     const target = hitTestTranscriptMouse(this.renderedHitRegions, event)
@@ -465,14 +476,46 @@ export class TranscriptView implements Component {
     return this.copyButtonMode === 'always' || this.hoveredLabelId === labelId
   }
 
+  private cancelHoverClear(): void {
+    if (this.hoverClearTimer === undefined) return
+    clearTimeout(this.hoverClearTimer)
+    this.hoverClearTimer = undefined
+  }
+
   private setHoveredLabel(labelId: string | undefined): boolean {
     if (this.copyButtonMode !== 'hover') return false
-    if (this.hoveredLabelId === labelId) return false
-    const previous = this.hoveredLabelId
-    this.hoveredLabelId = labelId
-    if (previous !== undefined) this.pendingHoverEntries.add(previous)
-    if (labelId !== undefined) this.pendingHoverEntries.add(labelId)
-    return true
+    if (labelId !== undefined) {
+      this.cancelHoverClear()
+      if (this.hoveredLabelId === labelId) return false
+      const previous = this.hoveredLabelId
+      this.hoveredLabelId = labelId
+      if (previous !== undefined) this.pendingHoverEntries.add(previous)
+      this.pendingHoverEntries.add(labelId)
+      return true
+    }
+    if (this.hoveredLabelId === undefined) {
+      this.cancelHoverClear()
+      return false
+    }
+    if (this.copyHoverKeepMs <= 0) {
+      const previous = this.hoveredLabelId
+      this.hoveredLabelId = undefined
+      this.pendingHoverEntries.add(previous)
+      return true
+    }
+    if (this.hoverClearTimer === undefined) {
+      const timer = setTimeout(() => {
+        this.hoverClearTimer = undefined
+        const previous = this.hoveredLabelId
+        if (previous === undefined) return
+        this.hoveredLabelId = undefined
+        this.pendingHoverEntries.add(previous)
+        this.onHoverChange?.()
+      }, this.copyHoverKeepMs)
+      timer.unref?.()
+      this.hoverClearTimer = timer
+    }
+    return false
   }
 
   private hoveredLabelAt(y: number): string | undefined {
@@ -640,6 +683,7 @@ export class TranscriptView implements Component {
     this.previousPlan = undefined
     this.firstEntryTurn.clear()
     this.firstUserTurn.clear()
+    this.cancelHoverClear()
     this.hoveredLabelId = undefined
     this.assistantLabelCache = undefined
     this.invalidate()

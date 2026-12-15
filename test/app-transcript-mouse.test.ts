@@ -107,6 +107,7 @@ test('clicking You and Assistant copy buttons writes pure text and flashes feedb
     theme: createTheme('256color'),
     onExit: () => {},
     clipboardText,
+    copyHoverKeepMs: 20,
   })
   try {
     await app.start()
@@ -128,8 +129,14 @@ test('clicking You and Assistant copy buttons writes pure text and flashes feedb
     for (let step = 0; step < 4; step += 1) await tick()
     tui.renderNow(true)
     let withHover = screen(tui)
-    assert.match(withHover.join('\n'), /You \[copy\]/u)
+    assert.match(withHover.join('\n'), /You\s+.*?\[copy\]/u)
     assert.doesNotMatch(withHover.join('\n'), /Assistant \[copy\]/u)
+    // Moving within the same text area must not hide the icon.
+    const sameBody = findCell(withHover, 'copy me', 3)
+    moveCell(terminal, sameBody.column, sameBody.row)
+    for (let step = 0; step < 4; step += 1) await tick()
+    tui.renderNow(true)
+    assert.match(screen(tui).join('\n'), /You\s+.*?\[copy\]/u, 'moving inside the same block keeps the icon')
     const userButton = findCell(withHover, '[copy]')
     clickCell(terminal, userButton.column, userButton.row)
     for (let step = 0; step < 4; step += 1) await tick()
@@ -144,7 +151,7 @@ test('clicking You and Assistant copy buttons writes pure text and flashes feedb
     tui.renderNow(true)
     withHover = screen(tui)
     assert.match(withHover.join('\n'), /Assistant \[copy\]/u)
-    assert.doesNotMatch(withHover.join('\n'), /You \[copy\]/u)
+    assert.doesNotMatch(withHover.join('\n'), /You\s+.*?\[copy\]/u)
     const assistantRow = withHover.findIndex((line) => line.includes('Assistant [copy]'))
     assert.ok(assistantRow >= 0)
     const assistantColumn = (withHover[assistantRow] ?? '').indexOf('[copy]')
@@ -169,6 +176,9 @@ test('clicking You and Assistant copy buttons writes pure text and flashes feedb
 
     moveCell(terminal, 1, screen(tui).length - 1)
     for (let step = 0; step < 4; step += 1) await tick()
+    tui.renderNow(true)
+    assert.match(screen(tui).join('\n'), /\[copy\]/u, 'leaving keeps the icon during the linger window')
+    await new Promise((resolve) => setTimeout(resolve, 40))
     tui.renderNow(true)
     assert.doesNotMatch(screen(tui).join('\n'), /\[copy\]/u, 'leaving the transcript clears the hovered icon')
     assert.equal(agent.log.length, logBefore, 'copying never writes transcript events')

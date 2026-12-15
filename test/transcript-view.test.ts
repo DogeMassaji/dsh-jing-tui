@@ -75,7 +75,7 @@ test('renders a You header and a one-column-indented user body without a bar', (
   const lines = view.render(40)
   assert.equal(lines.length, 3, 'divider + You header + one body row')
   assert.match(stripTerminalSequences(lines[0] ?? ''), /turn 1/u)
-  assert.equal(plainText(lines[1]), '  You [copy] 20:26:01', 'You aligns with the body text column')
+  assert.equal(plainText(lines[1]), '  You  20:26:01 [copy]', 'You aligns with the body text column')
   assert.equal(plainText(lines[2]), ' Read the project structure')
   assert.doesNotMatch(lines.join('\n'), /▌/)
   assert.ok(hasBand(lines[1] ?? ''), 'the You badge keeps the theme blue')
@@ -92,7 +92,7 @@ test('keeps one-column left padding on every wrapped user body row at 80 and 120
     const lines = view.render(width)
     assert.ok(lines.length > 4)
     assert.match(stripTerminalSequences(lines[0] ?? ''), /turn 1/u)
-    assert.match(plainText(lines[1]).trim(), /^You \[copy\] 20:26:01$/)
+    assert.match(plainText(lines[1]).trim(), /^You  20:26:01 \[copy\]$/)
     const body = lines.slice(2)
     assert.ok(body.length > 2)
     for (const line of body) {
@@ -131,7 +131,7 @@ test('renders pending metadata on the You header', () => {
     const lines = renderUserEntry(entry, width, theme, new Map(), NOW, undefined, i18n)
     assert.equal(
       plain(lines)[0]?.trim(),
-      'You [copy] 20:26:01 · Interjection · pending · Ctrl+Z undo',
+      'You  20:26:01 [copy] · Interjection · pending · Ctrl+Z undo',
     )
     assert.ok(visibleWidth(lines[0] ?? '') <= width)
     assert.match(lines[0] ?? '', /\u001b\[48;/, 'the You badge has a background')
@@ -564,7 +564,7 @@ test('separates a user header from the previous block with one blank row', () =>
   const textIndex = lines.findIndex((line) => plainText(line).includes('next question'))
   assert.ok(textIndex >= 3, 'user block is present')
   assert.equal(plainText(lines[textIndex] ?? ''), ' next question')
-  assert.match(plainText(lines[textIndex - 1] ?? ''), /You \[copy\] 20:26:01/)
+  assert.match(plainText(lines[textIndex - 1] ?? ''), /You  20:26:01 \[copy\]/)
   assert.equal(plainText(lines[textIndex - 2] ?? ''), '', 'one blank row separates the header')
   assert.match(plainText(lines[textIndex - 3] ?? ''), /answer/)
   assert.doesNotMatch(lines[textIndex] ?? '', /48;/, 'the body has no background band')
