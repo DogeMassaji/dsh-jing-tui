@@ -3,6 +3,7 @@ import test from 'node:test'
 import type { SessionHeader } from '@deepseek-ai/dsh-session'
 import type { SessionQueryEngine, SessionRecord } from '@deepseek-ai/dsh-session-query'
 import {
+  dockWorkspaceName,
   loadWorkspaceBoard,
   workspaceKey,
   workspaceName,
@@ -90,6 +91,17 @@ test('workspace names and keys stay stable across the registry and the fallback'
   assert.equal(workspaceName('/'), '/')
   assert.equal(workspaceKey({ id: 'w1', path: '/a' }), 'id:w1')
   assert.equal(workspaceKey({ path: '/a' }), 'cwd:/a')
+})
+
+test('dock workspace names prefer the registry title, then the path tail, then --', () => {
+  assert.equal(dockWorkspaceName('/home/me/project', 'Project A'), 'Project A')
+  assert.equal(dockWorkspaceName('/home/me/project', '  Project A  '), 'Project A')
+  assert.equal(dockWorkspaceName('/home/me/project', '   '), 'project')
+  assert.equal(dockWorkspaceName('/home/me/project'), 'project')
+  assert.equal(dockWorkspaceName('/'), '/')
+  assert.equal(dockWorkspaceName(''), '--')
+  assert.equal(dockWorkspaceName('   '), '--')
+  assert.doesNotMatch(dockWorkspaceName('/home/me/project'), /^~/)
 })
 
 test('the board orders pinned, then recorded, then cwd-matched sessions', async () => {

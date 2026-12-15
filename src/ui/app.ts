@@ -32,7 +32,7 @@ import type { StreamDraft } from '../dsh/stream-draft.js'
 import { DEFAULT_SETTINGS, RESUME_HISTORY_LIMIT, type SendWhileRunning, type StepsViewSetting } from '../dsh/defaults.js'
 import type { StatusSnapshot } from '../dsh/status-projector.js'
 import type { TranscriptEntry, TranscriptState } from '../dsh/types.js'
-import { orderByVisit, workspaceLabel, SessionBrowser, type SessionRow } from '../dsh/session-browser.js'
+import { orderByVisit, SessionBrowser, type SessionRow } from '../dsh/session-browser.js'
 import { FileCompletionProvider } from '../dsh/file-completion.js'
 import { LastActivityIndex } from '../dsh/last-activity.js'
 import {
@@ -81,7 +81,7 @@ import { forkSessionTitle } from '../dsh/session-title.js'
 import { sanitizeLine } from './sanitize.js'
 import { StatusBar, type StatusBarData } from './status-bar.js'
 import { TextPromptModal } from './text-prompt-modal.js'
-import { workspaceKey, type WorkspaceRow, type WorkspaceSessionRow } from '../dsh/workspaces.js'
+import { dockWorkspaceName, workspaceKey, type WorkspaceRow, type WorkspaceSessionRow } from '../dsh/workspaces.js'
 import type { StartupBannerData } from './startup-banner.js'
 import type { Theme } from './theme.js'
 import { SPINNER_FRAME_MS } from './tool-card-view.js'
@@ -242,7 +242,7 @@ export class App {
     this.visitedSessionIds.push(...(this.options.runtime.defaults?.resumeHistory() ?? []))
     if (options.banner !== undefined) this.transcriptView.setBanner(options.banner)
     this.statusBar = new StatusBar(this.i18n, this.theme, {
-      workspace: workspaceLabel(this.currentCwd),
+      workspace: this.dockWorkspace(),
     })
     // The dock groups follow every session this process observes, not only the
     // one on screen, so the subscription lives in the App next to the status bar.
@@ -452,6 +452,11 @@ export class App {
     } catch {
       return undefined
     }
+  }
+
+  /** Dock workspace field: registry title, else the path tail, else `--`. */
+  private dockWorkspace(): string {
+    return dockWorkspaceName(this.currentCwd, this.workspaceNameOf(this.currentCwd))
   }
 
   /** Swap the starting hint for the two-second started notice. */
@@ -1465,7 +1470,7 @@ export class App {
         ? undefined
         : attempt(() => this.options.runtime.agentPresets?.composedPreset?.(agent.ctx))
     return {
-      workspace: workspaceLabel(this.currentCwd),
+      workspace: this.dockWorkspace(),
       ...(effort === undefined ? {} : { effort }),
       ...(sessionName === undefined ? {} : { sessionName }),
       ...(this.gitBranch === undefined ? {} : { gitBranch: this.gitBranch }),

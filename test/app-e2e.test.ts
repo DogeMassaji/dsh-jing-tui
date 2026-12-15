@@ -371,6 +371,37 @@ test('turn end appends the footer line', async () => {
 })
 
 
+test('dock shows the registered workspace title in the status bar', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  terminal.columns = 120
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const workspaces = fakeWorkspaceRegistry({
+    workspaces: [{ id: 'w1', path: '/tmp/project', title: 'Project A', sessionIds: [] }],
+  })
+  const runtime = new DshRuntime({
+    agents: new Registry(),
+    sessionQuery: fakeQuery(),
+    workspaceRegistry: workspaces.registry,
+    cwd: '/tmp/project',
+  })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+  })
+
+  await app.start()
+  tui.renderNow(true)
+  const screen = stripTerminalSequences(tui.getScreenLines().join('\n'))
+  assert.match(screen, /Project A · -- · --/)
+  assert.doesNotMatch(screen, /\/tmp\/project/)
+  await app.quit(0)
+})
+
 test('status bar reports permission, branch and composed preset, and follows /permission', async () => {
   resetFixtureSeq()
   const root = mkdtempSync(join(tmpdir(), 'jing-status-'))

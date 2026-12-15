@@ -76,6 +76,17 @@ export function workspaceName(path: string): string {
 }
 
 /**
+ * Dock workspace label: the registered title wins, then the path tail, then
+ * `--` when the cwd is empty. The dock never shows a `~` path prefix.
+ */
+export function dockWorkspaceName(cwd: string, title?: string): string {
+  const trimmed = title?.trim()
+  if (trimmed !== undefined && trimmed !== '') return trimmed
+  const name = workspaceName(cwd).trim()
+  return name === '' ? '--' : name
+}
+
+/**
  * Load the workspace tab.
  *
  * Service failures propagate; a missing registry is not a failure and yields
