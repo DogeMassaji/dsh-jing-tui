@@ -1,0 +1,495 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import type { Context } from '@deepseek-ai/cordis'
+import {
+  createDshProviderAdminHost,
+  deriveKeyRef,
+  flowRouteId,
+  mergeProviderSnapshot,
+  providerCapabilities,
+  redactSecretText,
+  sharedKeyRefRoutes,
+  type ProviderAdminHost,
+  type ProviderSnapshot,
+} from '../src/dsh/provider-admin.js'
+import type {
+  AuthorizationFlowLike,
+  AuthorizationLike,
+  CredentialsLike,
+  DeepSeekAccountLike,
+  LlmLike,
+  SettingsLike,
+  SettingsNamespaceLike,
+} from '../src/dsh/services.js'
+
+function namespace(view: {
+  ns: string
+  value?: unknown
+  base?: unknown
+  user?: unknown
+  revision?: number
+}): SettingsNamespaceLike {
+  return {
+    ns: view.ns,
+    value: view.value ?? {},
+    ...(view.base === undefined ? {} : { base: view.base }),
+    ...(view.user === undefined ? {} : { user: view.user }),
+    revision: view.revision ?? 1,
+  }
+}
+
+test('derives conventional credential references and flow route ids', () => {
+  assert.equal(deriveKeyRef('minimax-cn'), 'MINIMAX_CN_API_KEY')
+  assert.equal(deriveKeyRef('my_gateway'), 'MY_GATEWAY_API_KEY')
+  assert.equal(flowRouteId('llm-pi-ai/openai-codex'), 'openai-codex')
+  assert.equal(flowRouteId('broken'), undefined)
+  assert.equal(flowRouteId('/x'), undefined)
+  assert.equal(flowRouteId('a/b/c'), undefined)
+})
+
+test('redacts credential assignments, bearer tokens, sk keys and explicit copies', () => {
+  assert.equal(redactSecretText('api_key: sk-secret'), 'api_key: [redacted]')
+  assert.equal(redactSecretText('Authorization=Bearer abc.def'), 'Authorization=[redacted]')
+  assert.equal(redactSecretText('failed with sk-live-1234567890'), 'failed with [redacted]')
+  assert.equal(redactSecretText('Bearer abc.def failed'), 'Bearer [redacted] failed')
+  assert.equal(redactSecretText('token is my-secret-value', ['my-secret-value']), 'token is [redacted]')
+  assert.equal(redactSecretText('ordinary line'), 'ordinary line')
+})
+
+test('merges directory, active routes, profiles, credentials and flows without duplicates', () => {
+  const snapshot = mergeProviderSnapshot({
+    registered: [
+      { id: 'openai', name: 'OpenAI' },
+      { id: 'active-only', name: 'Active only' },
+    ],
+    directory: [
+      {
+        provider: 'openai',
+        displayName: 'OpenAI',
+        settingsNs: 'llm-pi-ai',
+        settingsPath: ['providers', 'openai'],
+        nativeAuth: { env: ['OPENAI_API_KEY'], oauth: true },
+      },
+      {
+        provider: 'anthropic',
+        displayName: 'Anthropic',
+        settingsNs: 'llm-pi-ai',
+        settingsPath: ['providers', 'anthropic'],
+      },
+      {
+        provider: 'custom',
+        displayName: 'Custom',
+        settingsNs: 'llm-pi-ai',
+        settingsPath: ['providers', 'custom'],
+        declared: true,
+        error: 'bad key api_key=sk-secret-1234',
+      },
+    ],
+    namespaces: [
+      namespace({
+        ns: 'llm-pi-ai',
+        value: {
+          providers: {
+            openai: { apiKeyEnv: 'OPENAI_API_KEY' },
+            custom: { displayName: 'Custom', apiKeyEnv: 'CUSTOM_API_KEY', baseURL: 'https://gateway.example/v1', api: 'openai-completions' },
+          },
+        },
+        base: { providers: { openai: { apiKeyEnv: 'OPENAI_API_KEY' } } },
+        user: { providers: { openai: { apiKeyEnv: 'OPENAI_API_KEY' }, custom: { baseURL: 'https://gateway.example/v1' } } },
+        revision: 4,
+      }),
+    ],
+    writable: true,
+    capabilities: {
+      llm: true,
+      settings: true,
+      credentials: true,
+      authorization: true,
+      deepseekAccount: false,
+      discovery: true,
+    },
+    credentialInfo: {
+      OPENAI_API_KEY: { configured: true, source: 'env', masked: 'sk-...abcd' },
+      CUSTOM_API_KEY: { configured: true, source: 'stored' },
+      ACTIVE_ONLY_API_KEY: { configured: false },
+    },
+    flows: [
+      { key: 'llm-pi-ai/openai-codex', label: 'ChatGPT', methods: [{ id: 'oauth', label: 'Sign in' }], inFlight: false },
+    ],
+    recordInfo: { 'llm-pi-ai/openai-codex': { configured: true, kind: 'grant' } },
+    account: { status: 'signed-out', callbackAvailable: false },
+    currentRoute: 'openai',
+    defaultRoute: 'custom',
+  })
+
+  assert.deepEqual(snapshot.routes.map((route) => route.route), ['openai', 'anthropic', 'custom', 'active-only'])
+  const openai = snapshot.routes[0]
+  assert.ok(openai)
+  assert.equal(openai.active, true)
+  assert.equal(openai.configurable, true)
+  assert.equal(openai.auth.source, 'env')
+  assert.equal(openai.auth.configured, true)
+  assert.equal(openai.auth.origin, 'env')
+  assert.deepEqual(openai.auth.envNames, ['OPENAI_API_KEY'])
+  assert.equal(openai.current, true)
+  assert.equal(openai.default, false)
+  assert.equal(openai.baseConfigured, true)
+  assert.equal(openai.userConfigured, true)
+  assert.equal(openai.removable, false)
+
+  const anthropic = snapshot.routes[1]
+  assert.ok(anthropic)
+  assert.equal(anthropic.active, false)
+  assert.equal(anthropic.configured, false)
+  assert.equal(anthropic.auth.configured, false)
+
+  const custom = snapshot.routes[2]
+  assert.ok(custom)
+  assert.equal(custom.declared, true)
+  assert.equal(custom.default, true)
+  assert.equal(custom.auth.source, 'api-key')
+  assert.equal(custom.auth.configured, true)
+  assert.equal(custom.error?.includes('sk-secret'), false)
+  assert.match(custom.error ?? '', /\[redacted\]/u)
+
+  const activeOnly = snapshot.routes[3]
+  assert.ok(activeOnly)
+  assert.equal(activeOnly.configurable, false)
+  assert.equal(activeOnly.active, true)
+
+  assert.equal(snapshot.namespaces[0]?.revision, 4)
+  assert.equal(snapshot.flows[0]?.route, 'openai-codex')
+  assert.equal(snapshot.flows[0]?.configured, true)
+  assert.deepEqual(snapshot.account, { status: 'signed-out', callbackAvailable: false })
+})
+
+test('projects signed-in accounts, missing keys, native env and custom no-auth routes', () => {
+  const snapshot = mergeProviderSnapshot({
+    registered: [],
+    directory: [
+      {
+        provider: 'codex',
+        displayName: 'Codex',
+        settingsNs: 'llm-pi-ai',
+        settingsPath: ['providers', 'codex'],
+        declared: false,
+        nativeAuth: { env: [], oauth: true },
+      },
+      {
+        provider: 'native',
+        displayName: 'Native',
+        settingsNs: 'llm-deepseek',
+        settingsPath: [],
+        nativeAuth: { env: ['DEEPSEEK_API_KEY'], oauth: false },
+      },
+      {
+        provider: 'local',
+        displayName: 'Local',
+        settingsNs: 'llm-pi-ai',
+        settingsPath: ['providers', 'local'],
+        declared: true,
+      },
+    ],
+    namespaces: [
+      namespace({ ns: 'llm-pi-ai', value: { providers: { local: { api: 'openai-completions', baseURL: 'http://localhost:1234/v1' } } } }),
+      namespace({ ns: 'llm-deepseek', value: {} }),
+    ],
+    writable: true,
+    capabilities: {
+      llm: true,
+      settings: true,
+      credentials: true,
+      authorization: true,
+      deepseekAccount: false,
+      discovery: true,
+    },
+    credentialInfo: {
+      CODEX_API_KEY: { configured: false },
+      DEEPSEEK_API_KEY: { configured: false },
+    },
+    flows: [{ key: 'llm-pi-ai/codex', label: 'Codex', methods: [{ id: 'oauth', label: 'Sign in' }], inFlight: false }],
+    recordInfo: { 'llm-pi-ai/codex': { configured: true, kind: 'grant' } },
+  })
+
+  const codex = snapshot.routes.find((route) => route.route === 'codex')
+  assert.equal(codex?.auth.source, 'account')
+  assert.equal(codex?.auth.configured, true)
+  assert.equal(codex?.auth.recordKey, 'llm-pi-ai/codex')
+
+  const native = snapshot.routes.find((route) => route.route === 'native')
+  assert.equal(native?.auth.source, 'env')
+  assert.equal(native?.auth.configured, false)
+  assert.deepEqual(native?.auth.envNames, ['DEEPSEEK_API_KEY'])
+
+  const local = snapshot.routes.find((route) => route.route === 'local')
+  assert.equal(local?.auth.source, 'none')
+  assert.equal(local?.auth.configured, true)
+})
+
+test('shares credential references across routes without guessing secrets', () => {
+  const snapshot: ProviderSnapshot = {
+    routes: [
+      {
+        route: 'a',
+        displayName: 'A',
+        active: true,
+        configurable: true,
+        declared: false,
+        settingsNs: 'llm-pi-ai',
+        settingsPath: ['providers', 'a'],
+        configured: true,
+        removable: true,
+        userConfigured: true,
+        baseConfigured: false,
+        apiKeyEnv: 'SHARED_API_KEY',
+        auth: { source: 'api-key', configured: true },
+        current: false,
+        default: false,
+      },
+      {
+        route: 'b',
+        displayName: 'B',
+        active: true,
+        configurable: true,
+        declared: false,
+        settingsNs: 'llm-pi-ai',
+        settingsPath: ['providers', 'b'],
+        configured: true,
+        removable: true,
+        userConfigured: true,
+        baseConfigured: false,
+        apiKeyEnv: 'SHARED_API_KEY',
+        auth: { source: 'api-key', configured: true },
+        current: false,
+        default: false,
+      },
+    ],
+    namespaces: [],
+    flows: [],
+    writable: true,
+    capabilities: {
+      llm: true,
+      settings: true,
+      credentials: true,
+      authorization: false,
+      deepseekAccount: false,
+      discovery: false,
+    },
+  }
+  assert.deepEqual(sharedKeyRefRoutes(snapshot, 'SHARED_API_KEY', 'a').map((route) => route.route), ['b'])
+  assert.deepEqual(sharedKeyRefRoutes(snapshot, 'SHARED_API_KEY', 'b').map((route) => route.route), ['a'])
+  assert.deepEqual(sharedKeyRefRoutes(snapshot, 'OTHER', 'a'), [])
+})
+
+function fakeContext(host: Record<string, unknown>): Context {
+  return {
+    get: (name: string) => host[name],
+    on: (name: string, listener: (...args: unknown[]) => void) => {
+      const list = listeners.get(name) ?? new Set()
+      const wrapped = (...args: unknown[]) => listener(...args)
+      list.add(wrapped)
+      listeners.set(name, list)
+      return () => {
+        list.delete(wrapped)
+      }
+    },
+  } as unknown as Context
+}
+
+const listeners = new Map<string, Set<(...args: unknown[]) => void>>()
+
+test('real host reports capabilities, absent services and late-initialized data', async () => {
+  listeners.clear()
+  const host: Record<string, unknown> = {}
+  const admin = createDshProviderAdminHost(fakeContext(host))
+  const absent = await admin.describe()
+  assert.equal(absent.writable, false)
+  assert.deepEqual(absent.capabilities, {
+    llm: false,
+    settings: false,
+    credentials: false,
+    authorization: false,
+    deepseekAccount: false,
+    discovery: false,
+  })
+  assert.deepEqual(absent.routes, [])
+  assert.equal((await admin.mutate('llm-pi-ai', [], 1)).kind, 'unavailable')
+  assert.equal((await admin.setCredential('X_API_KEY', 'x')).kind, 'unavailable')
+  assert.equal((await admin.discoverModels('llm-pi-ai', { baseURL: 'https://x' })).kind, 'unavailable')
+  assert.equal((await admin.beginAuthorization({
+    key: 'llm-pi-ai/x',
+    interaction: { notify: () => {}, prompt: async () => '' },
+  })).kind, 'unavailable')
+
+  host.llm = {
+    listProviders: () => [{ id: 'p1', name: 'P1' }],
+    listConfigurableProviders: () => [
+      { provider: 'p1', displayName: 'P1', settingsNs: 'llm-pi-ai', settingsPath: ['providers', 'p1'] },
+    ],
+    listModels: async () => [],
+    resolveModelInfo: async (provider: string, model: string) => ({ provider, id: model, name: model }),
+    discoverModels: async () => [{ id: 'm1', name: 'Model one' }],
+  } satisfies LlmLike
+  host.settings = {
+    writable: true,
+    describe: () => [namespace({ ns: 'llm-pi-ai', value: { providers: { p1: {} } }, revision: 2 })],
+    mutate: async () => {},
+  } satisfies SettingsLike
+  host.credentials = {
+    describe: async (ref: string) => ({ configured: ref === 'P1_API_KEY', source: 'stored' }),
+    set: async () => {},
+    unset: async () => {},
+    resolve: async () => ({ value: 'old', source: 'stored' }),
+    describeRecord: async () => ({ configured: false }),
+    deleteRecord: async () => {},
+  } satisfies CredentialsLike
+
+  const live = await admin.describe({ currentRoute: 'p1' })
+  assert.equal(live.writable, true)
+  assert.equal(live.capabilities.discovery, true)
+  assert.equal(live.routes.length, 1)
+  assert.equal(live.routes[0]?.auth.source, 'api-key')
+  assert.equal(live.routes[0]?.auth.configured, true)
+  assert.equal(live.routes[0]?.current, true)
+  const discovery = await admin.discoverModels('llm-pi-ai', { baseURL: 'https://x' })
+  assert.equal(discovery.kind, 'found')
+  const resolved = await admin.resolveCredential('P1_API_KEY')
+  assert.deepEqual(resolved, { value: 'old', source: 'stored' })
+})
+
+test('real host classifies writes, redacts errors and forwards authorization/account seams', async () => {
+  listeners.clear()
+  const host: Record<string, unknown> = {}
+  const guard = new Error('api_key=sk-secret-9999')
+  let writable = true
+  let mutateError: unknown = undefined
+  host.settings = {
+    get writable() {
+      return writable
+    },
+    describe: () => [namespace({ ns: 'llm-pi-ai', value: { providers: {} }, revision: 1 })],
+    mutate: async () => {
+      if (mutateError !== undefined) throw mutateError
+    },
+  } satisfies SettingsLike
+  const values: Array<{ ref: string; value: string }> = []
+  const removed: string[] = []
+  const recordsDeleted: string[] = []
+  let credentialError: unknown = undefined
+  host.credentials = {
+    describe: async () => ({ configured: false }),
+    set: async (ref: string, value: string) => {
+      if (credentialError !== undefined) throw credentialError
+      values.push({ ref, value })
+    },
+    unset: async (ref: string) => {
+      removed.push(ref)
+    },
+    resolve: async () => undefined,
+    describeRecord: async () => ({ configured: true, kind: 'grant' }),
+    deleteRecord: async (key: string) => {
+      recordsDeleted.push(key)
+    },
+  } satisfies CredentialsLike
+  let authorizationCancel: string | undefined
+  let beginResult: 'authorized' | 'cancelled' = 'authorized'
+  host.authorization = {
+    list: () => [
+      {
+        key: 'llm-pi-ai/codex',
+        label: 'Codex',
+        methods: [{ id: 'oauth', label: 'Sign in' }],
+        inFlight: false,
+      } satisfies AuthorizationFlowLike,
+    ],
+    begin: async () => ({ status: beginResult }),
+    cancel: (key: string) => {
+      authorizationCancel = key
+    },
+  } satisfies AuthorizationLike
+  host.deepseekAccount = {
+    getState: async () => ({ status: 'credential-stored' }),
+    signOut: async () => {},
+  } satisfies DeepSeekAccountLike
+
+  const admin: ProviderAdminHost = createDshProviderAdminHost(fakeContext(host))
+  const before = await admin.describe()
+  assert.equal(before.flows[0]?.configured, true)
+  assert.deepEqual(before.account, { status: 'credential-stored', callbackAvailable: false })
+
+  assert.deepEqual(await admin.mutate('llm-pi-ai', [{ op: 'set', path: ['providers', 'p'], value: {} }], 1), { kind: 'written' })
+  mutateError = Object.assign(new Error('conflict api_key=sk-secret-9999'), { code: 'SETTINGS_CONFLICT' })
+  const conflict = await admin.mutate('llm-pi-ai', [], 1)
+  assert.equal(conflict.kind, 'conflict')
+  if (conflict.kind === 'conflict') {
+    assert.equal(conflict.message.includes('sk-secret'), false)
+    assert.match(conflict.message, /\[redacted\]/u)
+  }
+  mutateError = guard
+  assert.equal((await admin.mutate('llm-pi-ai', [], 1)).kind, 'refused')
+  writable = false
+  assert.equal((await admin.mutate('llm-pi-ai', [], 1)).kind, 'refused')
+
+  credentialError = new Error('rejected sk-secret-9999 and secret-value')
+  const setFailed = await admin.setCredential('P_API_KEY', 'secret-value')
+  assert.equal(setFailed.kind, 'refused')
+  if (setFailed.kind === 'refused') {
+    assert.equal(setFailed.message.includes('secret-value'), false)
+    assert.equal(setFailed.message.includes('sk-secret'), false)
+  }
+  credentialError = undefined
+  assert.deepEqual(await admin.setCredential('P_API_KEY', 'secret-value'), { kind: 'ok' })
+  assert.deepEqual(values, [{ ref: 'P_API_KEY', value: 'secret-value' }])
+  assert.deepEqual(await admin.removeCredential('P_API_KEY'), { kind: 'ok' })
+  assert.deepEqual(removed, ['P_API_KEY'])
+  assert.deepEqual(await admin.deleteRecord('llm-pi-ai/codex'), { kind: 'ok' })
+  assert.deepEqual(recordsDeleted, ['llm-pi-ai/codex'])
+
+  const interaction = { notify: () => {}, prompt: async () => '' }
+  assert.deepEqual(await admin.beginAuthorization({ key: 'llm-pi-ai/codex', method: 'oauth', interaction }), { kind: 'authorized' })
+  beginResult = 'cancelled'
+  assert.deepEqual(await admin.beginAuthorization({ key: 'llm-pi-ai/codex', interaction }), { kind: 'cancelled' })
+  admin.cancelAuthorization?.('llm-pi-ai/codex')
+  assert.equal(authorizationCancel, 'llm-pi-ai/codex')
+  assert.deepEqual(await admin.deepSeekSignOut?.({ version: '1', locale: 'en', timezoneOffsetSeconds: 0 }), { kind: 'ok' })
+})
+
+test('real host subscription forwards credential, authorization, settings and llm events', async () => {
+  listeners.clear()
+  const host: Record<string, unknown> = {}
+  const admin = createDshProviderAdminHost(fakeContext(host))
+  const seen: string[] = []
+  const dispose = admin.subscribe?.((event) => seen.push(event))
+  assert.ok(dispose)
+  for (const name of [
+    'credentials/reference-updated',
+    'credentials/record-updated',
+    'authorization/settled',
+    'settings/document-updated',
+    'llm/adapters-updated',
+    'llm/models-updated',
+  ]) {
+    for (const listener of listeners.get(name) ?? []) listener()
+  }
+  assert.deepEqual(seen, ['credentials', 'credentials', 'authorization', 'settings', 'llm', 'llm'])
+  dispose()
+  for (const listener of listeners.get('llm/models-updated') ?? []) listener()
+  assert.equal(seen.length, 6)
+})
+
+test('provider capabilities reflect present seams and discovery support', () => {
+  const llm: LlmLike = {
+    listProviders: () => [],
+    listModels: async () => [],
+    resolveModelInfo: async (provider, model) => ({ provider, id: model, name: model }),
+    discoverModels: async () => [],
+  }
+  assert.deepEqual(providerCapabilities({ llm }), {
+    llm: true,
+    settings: false,
+    credentials: false,
+    authorization: false,
+    deepseekAccount: false,
+    discovery: true,
+  })
+})

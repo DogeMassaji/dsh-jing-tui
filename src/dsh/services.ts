@@ -377,11 +377,196 @@ export interface AttachmentsLike {
   ): Promise<readonly AdmittedPromptContentPart[]>
 }
 
+/** Authentication a route performs without a credential reference in its profile. */
+export interface LlmNativeAuthLike {
+  /** Environment variables the route's authentication reads, in lookup order. */
+  readonly env: readonly string[]
+  /** Whether a stored OAuth sign-in can authenticate the route. */
+  readonly oauth: boolean
+}
+
+/** One route an adapter plugin can activate through configuration. */
+export interface LlmConfigurableProviderLike {
+  readonly provider: string
+  readonly displayName: string
+  /** User-settings namespace whose section configures this provider. */
+  readonly settingsNs: string
+  /** Path from that section root to this provider's profile; empty for a whole-section profile. */
+  readonly settingsPath: readonly string[]
+  /** True when the adapter knows this route only because configuration declared it. */
+  readonly declared?: boolean
+  readonly defaultBaseURL?: string
+  readonly baseURLEnv?: readonly string[]
+  readonly nativeAuth?: LlmNativeAuthLike
+  /** Configuration diagnostic reported by the adapter. */
+  readonly error?: string
+}
+
+/** Draft endpoint facts for one model discovery interrogation. */
+export interface LlmModelDiscoveryRequestLike {
+  readonly provider?: string
+  readonly baseURL?: string
+  readonly api?: string
+  readonly apiKey?: string
+}
+
+/** One model an endpoint reports about itself. */
+export interface LlmDiscoveredModelLike {
+  readonly id: string
+  readonly name?: string
+  readonly contextWindow?: number
+  readonly maxTokens?: number
+  readonly inputModalities?: readonly string[]
+}
+
 /** LLM adapter registry: the only source of the model catalog. */
 export interface LlmLike {
   listProviders(): readonly LlmProviderLike[]
   listModels(provider: string): Promise<readonly LlmModelLike[]>
   resolveModelInfo(provider: string, model: string, signal?: AbortSignal): Promise<LlmResolvedModelLike>
+  /** Configurable provider directory; absent on older or read-only compositions. */
+  listConfigurableProviders?(): readonly LlmConfigurableProviderLike[]
+  /** Draft endpoint model interrogation; absent disables discovery in the UI. */
+  discoverModels?(
+    settingsNs: string,
+    request: LlmModelDiscoveryRequestLike,
+    signal?: AbortSignal,
+  ): Promise<readonly LlmDiscoveredModelLike[]>
+}
+
+/** One path-addressed edit to a settings namespace's user section. */
+export type SettingsPathOpLike =
+  | { readonly op: 'set'; readonly path: readonly string[]; readonly value: unknown }
+  | { readonly op: 'unset'; readonly path: readonly string[] }
+
+/** One settings namespace view, redacted when requested. */
+export interface SettingsNamespaceLike {
+  readonly ns: string
+  readonly value: unknown
+  readonly base?: unknown
+  readonly user?: unknown
+  readonly revision: number
+}
+
+/** Structural face of the DSH settings form service. */
+export interface SettingsLike {
+  readonly writable: boolean
+  describe(options?: { readonly redactSecrets?: boolean }): readonly SettingsNamespaceLike[]
+  mutate(ns: string, ops: readonly SettingsPathOpLike[], expectedRevision?: number): Promise<void>
+}
+
+/** Presence and source facts for one credential reference; never the value. */
+export interface CredentialInfoLike {
+  readonly configured: boolean
+  readonly source?: string
+  readonly writable?: boolean
+  readonly masked?: string
+}
+
+/** Presence and kind facts for one stored credential record; never the value. */
+export interface CredentialRecordInfoLike {
+  readonly configured: boolean
+  readonly kind?: string
+  readonly writable?: boolean
+}
+
+/** Resolved credential value, used only for short-lived rollback copies. */
+export interface ResolvedCredentialLike {
+  readonly value: string
+  readonly source?: string
+}
+
+/** Structural face of the DSH credential seam. */
+export interface CredentialsLike {
+  describe(ref: string): Promise<CredentialInfoLike>
+  set(ref: string, value: string): Promise<void>
+  unset(ref: string): Promise<void>
+  resolve(ref: string): Promise<ResolvedCredentialLike | undefined>
+  describeRecord(key: string): Promise<CredentialRecordInfoLike>
+  deleteRecord(key: string): Promise<void>
+}
+
+export interface AuthorizationMethodLike {
+  readonly id: string
+  readonly label: string
+}
+
+export interface AuthorizationFlowLike {
+  readonly key: string
+  readonly label: string
+  readonly methods: readonly AuthorizationMethodLike[]
+  readonly inFlight: boolean
+}
+
+export interface AuthorizationNoticeLike {
+  readonly message: string
+  readonly url?: string
+  readonly code?: string
+}
+
+export type AuthorizationPromptLike =
+  | {
+      readonly kind: 'text'
+      readonly message: string
+      readonly placeholder?: string
+      readonly signal?: AbortSignal
+    }
+  | {
+      readonly kind: 'secret'
+      readonly message: string
+      readonly placeholder?: string
+      readonly signal?: AbortSignal
+    }
+  | {
+      readonly kind: 'select'
+      readonly message: string
+      readonly options: readonly {
+        readonly id: string
+        readonly label: string
+        readonly description?: string
+      }[]
+      readonly signal?: AbortSignal
+    }
+
+export interface AuthorizationInteractionLike {
+  notify(notice: AuthorizationNoticeLike): void
+  prompt(prompt: AuthorizationPromptLike): Promise<string>
+}
+
+export interface AuthorizationRequestLike {
+  readonly key: string
+  readonly method?: string
+  readonly interaction: AuthorizationInteractionLike
+  readonly signal?: AbortSignal
+}
+
+export interface AuthorizationOutcomeLike {
+  readonly status: 'authorized' | 'cancelled'
+}
+
+/** Structural face of the DSH authorization flow registry. */
+export interface AuthorizationLike {
+  list(): readonly AuthorizationFlowLike[]
+  begin(request: AuthorizationRequestLike): Promise<AuthorizationOutcomeLike>
+  cancel?(key: string): void
+}
+
+/** Safe account state from `ctx.deepseekAccount`. */
+export interface DeepSeekAccountStateLike {
+  readonly status: 'signed-out' | 'credential-stored'
+}
+
+/** Client metadata sent with account operations; no user identity. */
+export interface DeepSeekClientMetadataLike {
+  readonly version: string
+  readonly locale: string
+  readonly timezoneOffsetSeconds: number
+}
+
+/** Structural face of the optional DSH DeepSeek account service. */
+export interface DeepSeekAccountLike {
+  getState(): Promise<DeepSeekAccountStateLike>
+  signOut(clientMetadata: DeepSeekClientMetadataLike): Promise<unknown>
 }
 
 /**
