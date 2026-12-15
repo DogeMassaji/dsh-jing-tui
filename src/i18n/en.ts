@@ -25,7 +25,7 @@ export const en = {
   'transcript.thinkingCollapsed': 'Thinking...',
   'transcript.userLabel': 'You',
   'transcript.assistantLabel': 'Assistant',
-  'transcript.copy': 'Copy',
+  'transcript.copy': 'copy',
   'transcript.copy.copied': 'Copied',
   'transcript.copy.failed': 'Copy failed',
   'transcript.pending.interject': 'Interjection',

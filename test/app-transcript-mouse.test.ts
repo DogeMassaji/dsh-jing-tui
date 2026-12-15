@@ -117,7 +117,7 @@ test('clicking You and Assistant copy buttons writes pure text and flashes feedb
     const followupsBefore = agent.followups.length
 
     let lines = screen(tui)
-    const userButton = findCell(lines, '[⧉]')
+    const userButton = findCell(lines, '[copy]')
     clickCell(terminal, userButton.column, userButton.row)
     for (let step = 0; step < 4; step += 1) await tick()
     tui.renderNow(true)
@@ -125,9 +125,9 @@ test('clicking You and Assistant copy buttons writes pure text and flashes feedb
     assert.match(screen(tui).join('\n'), /Copied/u)
 
     lines = screen(tui)
-    const assistantRow = lines.findIndex((line) => line.includes('Assistant [⧉]'))
+    const assistantRow = lines.findIndex((line) => line.includes('Assistant [copy]'))
     assert.ok(assistantRow >= 0)
-    const assistantColumn = (lines[assistantRow] ?? '').indexOf('[⧉]')
+    const assistantColumn = (lines[assistantRow] ?? '').indexOf('[copy]')
     clickCell(terminal, assistantColumn, assistantRow)
     for (let step = 0; step < 4; step += 1) await tick()
     tui.renderNow(true)
@@ -135,7 +135,7 @@ test('clicking You and Assistant copy buttons writes pure text and flashes feedb
 
     result = 'clipboard unavailable'
     lines = screen(tui)
-    const again = findCell(lines, '[⧉]')
+    const again = findCell(lines, '[copy]')
     clickCell(terminal, again.column, again.row)
     for (let step = 0; step < 4; step += 1) await tick()
     tui.renderNow(true)

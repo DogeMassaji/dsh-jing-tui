@@ -105,7 +105,7 @@ function renderAssistantLabel(
   width: number,
 ): { line: string; copyButton?: CopyButtonSpan } {
   const badge = ` ${theme.assistantLabel(` ${i18n.t('transcript.assistantLabel')} `)}`
-  const button = renderCopyButton(theme)
+  const button = renderCopyButton(i18n, theme)
   const start = visibleWidth(badge)
   const end = start + button.width
   const text = `${badge}${button.text}`
