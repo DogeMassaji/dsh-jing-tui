@@ -52,8 +52,11 @@ import type {
 } from '../dsh/provider-admin.js'
 import {
   editMenuItems,
+  ProviderEditWizard,
   ProviderWizard,
   type ProviderApplyResult,
+  type ProviderEditAction,
+  type ProviderEditApplyResult,
   type WizardPrompt,
   type WizardSubmitResult,
 } from '../dsh/provider-wizard.js'
@@ -1988,12 +1991,19 @@ export class App {
     this.reportWizardApply(result)
   }
 
-  private reportWizardApply(result: ProviderApplyResult | { readonly kind: 'noop'; readonly warnings: readonly { readonly key: string; readonly params?: Readonly<Record<string, string | number>> }[] }): void {
+  private reportWizardApply(
+    result:
+      | ProviderApplyResult
+      | ProviderEditApplyResult
+      | { readonly kind: 'noop'; readonly warnings: readonly { readonly key: string; readonly params?: Readonly<Record<string, string | number>> }[] },
+    successKey = 'notice.provider.added',
+    routeFallback?: string,
+  ): void {
     if (result.kind === 'applied') {
       this.modelCatalog?.invalidate()
       this.refreshStatus()
-      const route = 'route' in result ? result.route : undefined
-      this.pushNotice('info', 'notice.provider.added', { route: route ?? '--' })
+      const route = ('route' in result ? result.route : undefined) ?? routeFallback
+      this.pushNotice('info', successKey, { route: route ?? '--' })
       for (const warning of result.warnings) this.pushNotice('warn', warning.key, warning.params)
     } else if (result.kind === 'conflict') {
       this.pushNotice('warn', 'provider.error.conflict')
@@ -2205,8 +2215,44 @@ export class App {
     this.pushNotice('warn', 'command.provider.unavailable')
   }
 
-  private async runEditProvider(_host: ProviderAdminHost, _route: ProviderRouteView): Promise<void> {
-    this.pushNotice('warn', 'command.provider.unavailable')
+  private async runEditProvider(host: ProviderAdminHost, route: ProviderRouteView): Promise<void> {
+    const snapshot = await this.describeProviderHost(host)
+    if (snapshot === undefined) return
+    const current = snapshot.routes.find((candidate) => candidate.route === route.route)
+    if (current === undefined) {
+      this.pushNotice('warn', 'provider.routeGone')
+      return
+    }
+    if (!snapshot.writable || !snapshot.capabilities.settings || !snapshot.capabilities.credentials) {
+      this.pushNotice('warn', 'provider.action.readOnly')
+      return
+    }
+    const menu = editMenuItems(current)
+    if (menu.length === 0) {
+      this.pushNotice('warn', 'provider.action.empty')
+      return
+    }
+    const selected = await this.choose({
+      title: this.i18n.t('provider.edit.menuTitle', { route: sanitizeLine(current.route) }),
+      hint: this.i18n.t('provider.edit.menuHint'),
+      searchable: false,
+      items: menu.map((item) => ({
+        id: item.id,
+        label: this.wizardText(item.labelKey),
+        ...(item.descriptionKey === undefined ? {} : { description: this.wizardText(item.descriptionKey) }),
+        ...(item.disabled === true ? { disabled: true } : {}),
+      })),
+    })
+    if (selected === undefined) return
+    const action = selected as ProviderEditAction
+    const wizard = new ProviderEditWizard(current, snapshot, action)
+    const state = await this.promptWizardSteps(wizard, host)
+    if (state !== 'ready') return
+    const result = await wizard.apply(host)
+    const successKey = action === 'delete'
+      ? current.baseConfigured ? 'notice.provider.reset' : 'notice.provider.removed'
+      : 'notice.provider.updated'
+    this.reportWizardApply(result, successKey, current.route)
   }
 
   private async runProviderLogin(_host: ProviderAdminHost, _route: ProviderRouteView): Promise<void> {
