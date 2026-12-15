@@ -1,4 +1,9 @@
-import { truncateToWidth, type Component } from '@earendil-works/pi-tui'
+import {
+  truncateToWidth,
+  type Component,
+  type TuiMouseEvent,
+  type TuiMouseEventResult,
+} from '@earendil-works/pi-tui'
 import type { StepsViewSetting } from '../dsh/defaults.js'
 import type { I18n } from '../i18n/index.js'
 import type { StreamDraft } from '../dsh/stream-draft.js'
@@ -19,6 +24,22 @@ import { sanitizeLines } from './sanitize.js'
 import { renderStartupBanner, type StartupBannerData } from './startup-banner.js'
 import { buildStepPlan, type StepPlan } from './step-view.js'
 import type { Theme } from './theme.js'
+import {
+  DRAFT_LABEL_ID,
+  hitTestTranscriptMouse,
+  resolveDraftLabelCopyPayload,
+  resolveLabelCopyPayload,
+  type LabelCopyPayload,
+  type TranscriptHitRegion,
+} from './transcript-interaction.js'
+
+/** Column span of a copy button within its row. */
+interface CopyButtonBox {
+  /** Row offset relative to the block's lines. */
+  offset: number
+  start: number
+  end: number
+}
 
 interface CachedBlock {
   width: number
@@ -33,15 +54,21 @@ interface CachedBlock {
   lines: readonly string[]
   thinkingOffset?: number
   textOffset?: number
+  stepSummaryOffset?: number
+  toolTitleOffset?: number
+  copyButton?: CopyButtonBox
 }
 
 interface RenderedBlock {
-  source: TranscriptEntry | 'draft'
+  source: TranscriptEntry | typeof DRAFT_LABEL_ID
   lines: readonly string[]
   /** Line index in `flat` where this block starts (includes its turn divider). */
   start: number
   thinkingOffset?: number
   textOffset?: number
+  stepSummaryOffset?: number
+  toolTitleOffset?: number
+  copyButton?: CopyButtonBox
   /** True when this block reused cached lines instead of rendering fresh. */
   reused?: boolean
 }
@@ -59,7 +86,7 @@ export interface TranscriptRenderStats {
   reusedBlocks: number
 }
 
-const DRAFT_SOURCE = 'draft' as const
+const DRAFT_SOURCE = DRAFT_LABEL_ID
 const MAX_MARKDOWN_CACHE = 512
 const EMPTY_PLAN: StepPlan = {
   hiddenTools: new Set(),
@@ -128,17 +155,19 @@ export class TranscriptView implements Component {
   private layoutTools = false
   private lastBucket = -1
   private lastDay: number | undefined
-  private sources: ReadonlyArray<TranscriptEntry | typeof DRAFT_SOURCE> = []
+  private sources: ReadonlyArray<TranscriptEntry | typeof DRAFT_LABEL_ID> = []
   private sourcesEntries: readonly TranscriptEntry[] | undefined
   private sourcesHasDraft = false
   private stats: TranscriptRenderStats = { blocks: 0, renderedBlocks: 0, reusedBlocks: 0 }
   private draftCacheKey = ''
+  private hitWidth = 0
 
   constructor(
     private readonly i18n: I18n,
     private readonly theme: Theme,
     private readonly now: () => number = Date.now,
     private readonly images?: ImageBlockRenderer,
+    private readonly onCopyLabel?: (payload: LabelCopyPayload) => void,
   ) {}
 
   setState(state: TranscriptState, draft: StreamDraft | undefined): void {
@@ -273,6 +302,94 @@ export class TranscriptView implements Component {
     return this.stats
   }
 
+  /**
+   * Handle an unmodified left click on a transcript hit target. Press, drag,
+   * wheel and clicks outside the title / button regions stay unhandled so
+   * pi-tui's selection, auto-scroll and wheel paths keep working.
+   */
+  handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+    const target = hitTestTranscriptMouse(this.hitRegions(), event)
+    if (target === undefined) return undefined
+    switch (target.kind) {
+      case 'steps':
+        this.toggleTurnSteps(target.turn)
+        break
+      case 'thinking':
+        this.toggleThinkingEntry(target.entryKey)
+        break
+      case 'tool':
+        this.toggleToolEntry(target.entryKey)
+        break
+      case 'copy': {
+        const payload =
+          target.labelKind === 'assistant' && target.labelId === DRAFT_LABEL_ID
+            ? resolveDraftLabelCopyPayload(this.draft)
+            : resolveLabelCopyPayload(this.state, this.stepPlan(), target.labelId, target.labelKind)
+        if (payload !== undefined && payload.text.trim() !== '') this.onCopyLabel?.(payload)
+        break
+      }
+    }
+    return { handled: true }
+  }
+
+  private hitRegions(): TranscriptHitRegion[] {
+    const regions: TranscriptHitRegion[] = []
+    const width = Math.max(1, this.hitWidth)
+    for (const block of this.blocks) {
+      const addCopy = (labelId: string, labelKind: 'user' | 'assistant', turn: number): void => {
+        const copy = block.copyButton
+        if (copy === undefined) return
+        regions.push({
+          y: block.start + copy.offset,
+          xStart: copy.start,
+          xEnd: copy.end,
+          target: { kind: 'copy', labelId, labelKind, turn },
+        })
+      }
+      if (block.source === DRAFT_SOURCE) {
+        if (block.thinkingOffset !== undefined) {
+          regions.push({
+            y: block.start + block.thinkingOffset,
+            xStart: 0,
+            xEnd: width,
+            target: { kind: 'thinking', entryKey: DRAFT_SOURCE },
+          })
+        }
+        addCopy(DRAFT_LABEL_ID, 'assistant', this.draft?.turn ?? 0)
+        continue
+      }
+      const entry = block.source
+      const turn = this.state?.turnIndexByKey.get(entry.key) ?? 0
+      if (entry.kind === 'user' && block.stepSummaryOffset !== undefined && turn !== 0) {
+        regions.push({
+          y: block.start + block.stepSummaryOffset,
+          xStart: 0,
+          xEnd: width,
+          target: { kind: 'steps', turn },
+        })
+      }
+      if (entry.kind === 'assistant' && block.thinkingOffset !== undefined) {
+        regions.push({
+          y: block.start + block.thinkingOffset,
+          xStart: 0,
+          xEnd: width,
+          target: { kind: 'thinking', entryKey: entry.key },
+        })
+      }
+      if (entry.kind === 'tool' && block.toolTitleOffset !== undefined) {
+        regions.push({
+          y: block.start + block.toolTitleOffset,
+          xStart: 0,
+          xEnd: width,
+          target: { kind: 'tool', entryKey: entry.key },
+        })
+      }
+      if (entry.kind === 'user') addCopy(entry.key, 'user', turn)
+      else if (entry.kind === 'assistant') addCopy(entry.key, 'assistant', turn)
+    }
+    return regions
+  }
+
   /** True while a spinner or streaming-thinking frame still needs repainting. */
   get needsAnimationTick(): boolean {
     if (this.draftThinkingRunning()) return true
@@ -306,6 +423,7 @@ export class TranscriptView implements Component {
 
   render(width: number): readonly string[] {
     if (width <= 0) return ['']
+    this.hitWidth = width
     const now = this.now()
     const day = localDayKey(now)
     // User headers show only the clock on the current day; a date rollover
@@ -623,6 +741,9 @@ export class TranscriptView implements Component {
           reused: true,
           ...(cached.thinkingOffset === undefined ? {} : { thinkingOffset: cached.thinkingOffset }),
           ...(cached.textOffset === undefined ? {} : { textOffset: cached.textOffset }),
+          ...(cached.stepSummaryOffset === undefined ? {} : { stepSummaryOffset: cached.stepSummaryOffset }),
+          ...(cached.toolTitleOffset === undefined ? {} : { toolTitleOffset: cached.toolTitleOffset }),
+          ...(cached.copyButton === undefined ? {} : { copyButton: cached.copyButton }),
         }
       }
     }
@@ -630,6 +751,8 @@ export class TranscriptView implements Component {
     let lines: readonly string[] = []
     let thinkingOffset: number | undefined
     let textOffset: number | undefined
+    let stepSummaryOffset: number | undefined
+    let toolTitleOffset: number | undefined
     if (entry.kind === 'user') {
       const summaryLines = summary === undefined
         ? []
@@ -641,9 +764,20 @@ export class TranscriptView implements Component {
             i18n: this.i18n,
             theme: this.theme,
           })
+      const userLines = renderUserEntry(
+        entry,
+        width,
+        this.theme,
+        this.markdownCache,
+        now,
+        this.images,
+        this.i18n,
+      )
+      stepSummaryOffset =
+        summaryLines.length === 0 ? undefined : divider.length + userLines.length + 1
       lines = [
         ...divider,
-        ...renderUserEntry(entry, width, this.theme, this.markdownCache, now, this.images, this.i18n),
+        ...userLines,
         ...(summaryLines.length === 0 ? [] : ['', ...summaryLines]),
       ]
     } else if (entry.kind === 'assistant') {
@@ -688,6 +822,7 @@ export class TranscriptView implements Component {
         this.images,
         frame,
       )
+      toolTitleOffset = toolLines.length > 0 ? divider.length : undefined
       lines = [...divider, ...toolLines]
     } else if (entry.kind === 'turn') {
       lines = [...divider, ...renderTurnEntry(entry, width, this.i18n, this.theme, now)]
@@ -707,6 +842,8 @@ export class TranscriptView implements Component {
       lines: safe,
       ...(thinkingOffset === undefined ? {} : { thinkingOffset }),
       ...(textOffset === undefined ? {} : { textOffset }),
+      ...(stepSummaryOffset === undefined ? {} : { stepSummaryOffset }),
+      ...(toolTitleOffset === undefined ? {} : { toolTitleOffset }),
     })
     return {
       source: entry,
@@ -714,6 +851,8 @@ export class TranscriptView implements Component {
       reused: false,
       ...(thinkingOffset === undefined ? {} : { thinkingOffset }),
       ...(textOffset === undefined ? {} : { textOffset }),
+      ...(stepSummaryOffset === undefined ? {} : { stepSummaryOffset }),
+      ...(toolTitleOffset === undefined ? {} : { toolTitleOffset }),
     }
   }
 
@@ -736,7 +875,14 @@ export class TranscriptView implements Component {
       cached.bucket === bucket &&
       this.draftCacheKey === `${draft.text}\u0000${draft.thinking}`
     ) {
-      return { source: DRAFT_SOURCE, lines: cached.lines, reused: true }
+      return {
+        source: DRAFT_SOURCE,
+        lines: cached.lines,
+        reused: true,
+        ...(cached.thinkingOffset === undefined ? {} : { thinkingOffset: cached.thinkingOffset }),
+        ...(cached.textOffset === undefined ? {} : { textOffset: cached.textOffset }),
+        ...(cached.copyButton === undefined ? {} : { copyButton: cached.copyButton }),
+      }
     }
     const detailed = renderAssistantBlockDetailed({
       key: '__draft__',
@@ -763,6 +909,11 @@ export class TranscriptView implements Component {
             ...detailed.lines.slice(detailed.textOffset),
           ],
     )
+    const thinkingOffset = detailed.thinkingOffset
+    const textOffset =
+      detailed.textOffset === undefined
+        ? undefined
+        : detailed.textOffset + (labelLines.length > 0 ? 1 : 0)
     this.draftBlock = {
       width,
       thinking: thinkingExpanded,
@@ -771,8 +922,16 @@ export class TranscriptView implements Component {
       planKey: 'draft',
       bucket,
       lines: safe,
+      ...(thinkingOffset === undefined ? {} : { thinkingOffset }),
+      ...(textOffset === undefined ? {} : { textOffset }),
     }
-    return { source: DRAFT_SOURCE, lines: safe, reused: false }
+    return {
+      source: DRAFT_SOURCE,
+      lines: safe,
+      reused: false,
+      ...(thinkingOffset === undefined ? {} : { thinkingOffset }),
+      ...(textOffset === undefined ? {} : { textOffset }),
+    }
   }
 
   private draftMatches(): boolean {
