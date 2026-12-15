@@ -12,8 +12,10 @@ import {
   PROVIDER_PROTOCOLS,
   type ProviderAdminHost,
   type ProviderDiscoveryOutcome,
+  type ProviderFlowView,
   type ProviderProtocol,
   type ProviderRouteView,
+  type ProviderSettingsOp,
   type ProviderSnapshot,
   type ProviderWriteOutcome,
 } from './provider-admin.js'
@@ -935,13 +937,14 @@ export class ProviderWizard {
       const stored = await host.setCredential(ref, value)
       if (stored.kind !== 'ok') {
         this.clearSecret()
+        const reason = redactSecretText(stored.message)
         const error: WizardError = stored.kind === 'unavailable'
           ? { key: 'provider.error.credentialsUnavailable' }
-          : { key: 'provider.error.credentialFailed', params: { reason: stored.message } }
+          : { key: 'provider.error.credentialFailed', params: { reason } }
         return {
           kind: stored.kind === 'unavailable' ? 'unavailable' : 'refused',
           error,
-          ...(stored.kind === 'unavailable' ? {} : { message: stored.message }),
+          message: reason,
           warnings,
         }
       }
@@ -972,21 +975,22 @@ export class ProviderWizard {
       }
       this.clearSecret()
       const allWarnings = [...warnings, ...rollbackWarnings]
+      const reason = redactSecretText(written.message)
       if (written.kind === 'conflict') {
-        return { kind: 'conflict', message: written.message, warnings: allWarnings }
+        return { kind: 'conflict', message: reason, warnings: allWarnings }
       }
       if (written.kind === 'unavailable') {
         return {
           kind: 'unavailable',
           error: { key: 'provider.error.settingsUnavailable' },
-          message: written.message,
+          message: reason,
           warnings: allWarnings,
         }
       }
       return {
         kind: 'refused',
-        error: { key: 'provider.error.writeFailed', params: { reason: written.message } },
-        message: written.message,
+        error: { key: 'provider.error.writeFailed', params: { reason } },
+        message: reason,
         warnings: allWarnings,
       }
     }
@@ -1013,3 +1017,831 @@ export class ProviderWizard {
     return current
   }
 }
+
+export type ProviderEditAction =
+  | 'apiKey'
+  | 'baseURL'
+  | 'protocol'
+  | 'models'
+  | 'displayName'
+  | 'delete'
+
+export interface ProviderEditMenuItem {
+  readonly id: ProviderEditAction
+  readonly labelKey: string
+  readonly descriptionKey?: string
+  readonly disabled?: boolean
+}
+
+/** A profile route addresses one route object inside a settings namespace. */
+export function isProfileRoute(route: ProviderRouteView): boolean {
+  return route.settingsPath.length > 0
+}
+
+/** Menu entries for one provider route; native routes only get credential actions. */
+export function editMenuItems(route: ProviderRouteView): readonly ProviderEditMenuItem[] {
+  if (!isProfileRoute(route)) {
+    return route.apiKeyEnv === undefined
+      ? []
+      : [{ id: 'apiKey', labelKey: 'provider.edit.apiKey', descriptionKey: 'provider.edit.apiKeyDescription' }]
+  }
+  const items: ProviderEditMenuItem[] = [
+    { id: 'apiKey', labelKey: 'provider.edit.apiKey', descriptionKey: 'provider.edit.apiKeyDescription' },
+  ]
+  if (route.declared) {
+    items.push(
+      { id: 'baseURL', labelKey: 'provider.edit.baseURL', descriptionKey: 'provider.edit.baseURLDescription' },
+      { id: 'protocol', labelKey: 'provider.edit.protocol', descriptionKey: 'provider.edit.protocolDescription' },
+    )
+  }
+  items.push(
+    { id: 'models', labelKey: 'provider.edit.models', descriptionKey: 'provider.edit.modelsDescription' },
+    { id: 'displayName', labelKey: 'provider.edit.displayName', descriptionKey: 'provider.edit.displayNameDescription' },
+    {
+      id: 'delete',
+      labelKey: route.baseConfigured ? 'provider.edit.resetInherited' : 'provider.edit.delete',
+      descriptionKey: route.baseConfigured
+        ? 'provider.edit.resetInheritedDescription'
+        : 'provider.edit.deleteDescription',
+    },
+  )
+  return items
+}
+
+export type ProviderEditApplyResult =
+  | { readonly kind: 'applied'; readonly warnings: readonly WizardError[] }
+  | { readonly kind: 'noop'; readonly warnings: readonly WizardError[] }
+  | { readonly kind: 'conflict'; readonly message?: string; readonly warnings: readonly WizardError[] }
+  | {
+      readonly kind: 'refused'
+      readonly error: WizardError
+      readonly message?: string
+      readonly warnings: readonly WizardError[]
+    }
+  | {
+      readonly kind: 'unavailable'
+      readonly error: WizardError
+      readonly message?: string
+      readonly warnings: readonly WizardError[]
+    }
+
+type EditStep =
+  | 'keyAction'
+  | 'secret'
+  | 'sharedConfirm'
+  | 'baseURL'
+  | 'protocol'
+  | 'displayName'
+  | 'discovery'
+  | 'discovering'
+  | 'models'
+  | 'manualModels'
+  | 'deleteConfirm'
+  | 'credentialCleanup'
+  | 'ready'
+  | 'cancelled'
+  | 'done'
+
+type DeleteCleanup = 'keep' | 'removeKey' | 'removeRecord' | 'removeKeyAndRecord'
+
+function modelIdsFrom(value: unknown): string[] {
+  if (!Array.isArray(value)) return []
+  const ids: string[] = []
+  const seen = new Set<string>()
+  for (const entry of value) {
+    const id = typeof entry === 'string'
+      ? entry
+      : isRecord(entry) && typeof entry.id === 'string'
+        ? entry.id
+        : undefined
+    if (id !== undefined && id !== '' && !seen.has(id)) {
+      seen.add(id)
+      ids.push(id)
+    }
+  }
+  return ids
+}
+
+/** Edit or delete one provider route with path-addressed operations only. */
+export class ProviderEditWizard {
+  private step: EditStep
+  private keyAction: 'keep' | 'keepEnvironment' | 'replace' | 'remove' | undefined
+  private keyValue: string | undefined
+  private warnings: WizardError[] = []
+  private baseURLValue: string | undefined
+  private baseURLWarning: WizardError | undefined
+  private apiValue: ProviderProtocol | undefined
+  private displayNameValue: string | undefined
+  private deleteCleanup: DeleteCleanup = 'keep'
+  private sharedConfirmed = false
+  private discovered: readonly LlmDiscoveredModelLike[] | undefined
+  private modelIds: readonly string[] | undefined
+  private modelsAll = false
+  private manualReason: WizardError | undefined
+  private readonly flow: ProviderFlowView | undefined
+  private readonly resetOnly: boolean
+  private readonly keyRef: string
+
+  constructor(
+    private readonly route: ProviderRouteView,
+    private readonly snapshot: ProviderSnapshot,
+    private readonly action: ProviderEditAction,
+  ) {
+    this.flow = snapshot.flows.find((flow) => flow.route === route.route)
+    this.resetOnly = action === 'delete' && route.baseConfigured
+    this.keyRef = route.apiKeyEnv ?? deriveKeyRef(route.route)
+    switch (action) {
+      case 'apiKey':
+        this.step = 'keyAction'
+        break
+      case 'baseURL':
+        this.step = 'baseURL'
+        break
+      case 'protocol':
+        this.step = 'protocol'
+        break
+      case 'displayName':
+        this.step = 'displayName'
+        break
+      case 'models':
+        this.step = 'discovery'
+        break
+      case 'delete':
+        this.step = 'deleteConfirm'
+        break
+    }
+  }
+
+  get canApply(): boolean {
+    return this.step === 'ready'
+  }
+
+  get isCancelled(): boolean {
+    return this.step === 'cancelled'
+  }
+
+  get isFinished(): boolean {
+    return this.step === 'done'
+  }
+
+  private sharedRoutes(ref: string): readonly string[] {
+    return sharedKeyRefRoutes(this.snapshot, ref, this.route.route).map((route) => route.route)
+  }
+
+  private existingProfile(): unknown {
+    const namespace = this.snapshot.namespaces.find((view) => view.ns === this.route.settingsNs)
+    if (namespace === undefined) return undefined
+    if (this.route.settingsPath.length === 0) return namespace.value
+    let current: unknown = namespace.value
+    for (const segment of this.route.settingsPath) {
+      if (!isRecord(current)) return undefined
+      current = current[segment]
+    }
+    return current
+  }
+
+  private existingModelIds(): readonly string[] {
+    const profile = this.existingProfile()
+    return isRecord(profile) ? modelIdsFrom(profile.models) : []
+  }
+
+  private existingModels(): unknown {
+    const profile = this.existingProfile()
+    return isRecord(profile) ? profile.models : undefined
+  }
+
+  private modelPromptItems(): readonly WizardModelItem[] {
+    const discovered = this.discovered ?? []
+    const seen = new Set(discovered.map((model) => model.id))
+    const items: WizardModelItem[] = discovered.map((model) => ({
+      id: model.id,
+      labelKey: 'provider.wizard.models.item',
+      labelParams: {
+        id: model.id,
+        name: model.name ?? model.id,
+        ...(model.contextWindow === undefined ? {} : { context: model.contextWindow }),
+      },
+      ...(model.name === undefined || model.name === model.id
+        ? {}
+        : { descriptionKey: 'provider.wizard.models.itemDescription', descriptionParams: { name: model.name } }),
+    }))
+    for (const id of this.existingModelIds()) {
+      if (seen.has(id)) continue
+      seen.add(id)
+      items.push({ id, labelKey: 'provider.wizard.models.item', labelParams: { id, name: id } })
+    }
+    return items
+  }
+
+  async prompt(_host: ProviderAdminHost): Promise<WizardPrompt | undefined> {
+    switch (this.step) {
+      case 'keyAction': {
+        const env = this.route.auth.source === 'env'
+        return {
+          kind: 'choice',
+          id: 'keyAction',
+          titleKey: 'provider.edit.key.title',
+          hintKey: 'provider.edit.key.hint',
+          initialId: env ? 'keepEnvironment' : 'keep',
+          items: [
+            env
+              ? { id: 'keepEnvironment', labelKey: 'provider.edit.key.keepEnvironment', descriptionKey: 'provider.edit.key.keepEnvironmentDescription' }
+              : { id: 'keep', labelKey: 'provider.edit.key.keep', descriptionKey: 'provider.edit.key.keepDescription' },
+            { id: 'replace', labelKey: 'provider.edit.key.replace', descriptionKey: 'provider.edit.key.replaceDescription' },
+            { id: 'remove', labelKey: 'provider.edit.key.remove', descriptionKey: 'provider.edit.key.removeDescription' },
+          ],
+        }
+      }
+      case 'secret':
+        return {
+          kind: 'secret',
+          id: 'apiKey',
+          titleKey: 'provider.edit.apiKey.title',
+          hintKey: 'provider.edit.apiKey.hint',
+          placeholderKey: 'provider.wizard.apiKey.placeholder',
+        }
+      case 'sharedConfirm': {
+        const routes = this.sharedRoutes(this.keyRef).join(', ')
+        return {
+          kind: 'choice',
+          id: 'sharedConfirm',
+          titleKey: 'provider.edit.sharedTitle',
+          hintKey: 'provider.edit.sharedHint',
+          searchable: false,
+          items: [
+            {
+              id: 'confirm',
+              labelKey: 'provider.edit.sharedConfirm',
+              descriptionKey: 'provider.edit.sharedConfirmDescription',
+              descriptionParams: { routes },
+            },
+            { id: 'cancel', labelKey: 'provider.edit.sharedCancel' },
+          ],
+        }
+      }
+      case 'baseURL':
+        return {
+          kind: 'text',
+          id: 'baseURL',
+          titleKey: 'provider.edit.baseURL.title',
+          hintKey: 'provider.edit.baseURL.hint',
+          allowEmpty: false,
+          initialValue: this.route.baseURL ?? '',
+          placeholderKey: 'provider.wizard.endpoint.customPlaceholder',
+        }
+      case 'protocol':
+        return {
+          kind: 'choice',
+          id: 'protocol',
+          titleKey: 'provider.edit.protocol.title',
+          hintKey: 'provider.edit.protocol.hint',
+          ...(this.route.api === undefined ? {} : { initialId: this.route.api }),
+          items: PROVIDER_PROTOCOLS.map((protocol) => ({
+            id: protocol,
+            labelKey: `provider.protocol.${protocol === 'openai-completions' ? 'openaiCompletions' : protocol === 'openai-responses' ? 'openaiResponses' : 'anthropicMessages'}`,
+          })),
+        }
+      case 'displayName':
+        return {
+          kind: 'text',
+          id: 'displayName',
+          titleKey: 'provider.edit.displayName.title',
+          hintKey: 'provider.edit.displayName.hint',
+          allowEmpty: true,
+          initialValue: this.route.displayName === this.route.route ? '' : this.route.displayName,
+        }
+      case 'discovery':
+        return {
+          kind: 'choice',
+          id: 'discovery',
+          titleKey: 'provider.edit.models.discoveryTitle',
+          hintKey: 'provider.edit.models.discoveryHint',
+          searchable: false,
+          items: [
+            { id: 'discover', labelKey: 'provider.wizard.discovery.discover', descriptionKey: 'provider.wizard.discovery.discoverDescription' },
+            { id: 'manual', labelKey: 'provider.wizard.discovery.manual', descriptionKey: 'provider.wizard.discovery.manualDescription' },
+          ],
+        }
+      case 'discovering':
+        return {
+          kind: 'discover',
+          id: 'discover',
+          titleKey: 'provider.wizard.discovery.running',
+          hintKey: 'provider.wizard.discovery.runningHint',
+        }
+      case 'models': {
+        const existing = this.existingModelIds()
+        const items = this.modelPromptItems()
+        const selected = existing.length > 0
+          ? existing.filter((id) => items.some((item) => item.id === id))
+          : items.map((item) => item.id)
+        return {
+          kind: 'multiSelect',
+          id: 'models',
+          titleKey: 'provider.edit.models.title',
+          hintKey: 'provider.edit.models.hint',
+          items,
+          selected,
+        }
+      }
+      case 'manualModels':
+        return {
+          kind: 'text',
+          id: 'models',
+          titleKey: 'provider.wizard.models.manualTitle',
+          hintKey: 'provider.wizard.models.manualHint',
+          placeholderKey: 'provider.wizard.models.manualPlaceholder',
+          ...(this.manualReason === undefined ? {} : { notice: this.manualReason }),
+        }
+      case 'deleteConfirm':
+        return {
+          kind: 'choice',
+          id: 'deleteConfirm',
+          titleKey: this.resetOnly ? 'provider.edit.resetTitle' : 'provider.edit.deleteTitle',
+          hintKey: this.resetOnly ? 'provider.edit.resetHint' : 'provider.edit.deleteHint',
+          searchable: false,
+          items: [
+            { id: 'confirm', labelKey: this.resetOnly ? 'provider.edit.resetConfirm' : 'provider.edit.deleteConfirm' },
+            { id: 'cancel', labelKey: 'provider.edit.deleteCancel' },
+          ],
+        }
+      case 'credentialCleanup': {
+        const hasKey = this.route.apiKeyEnv !== undefined
+        const hasRecord = this.flow !== undefined
+        const items: WizardChoiceItem[] = [
+          { id: 'keep', labelKey: 'provider.edit.cleanup.keep', descriptionKey: 'provider.edit.cleanup.keepDescription' },
+        ]
+        if (hasKey) items.push({ id: 'removeKey', labelKey: 'provider.edit.cleanup.removeKey' })
+        if (hasRecord) items.push({ id: 'removeRecord', labelKey: 'provider.edit.cleanup.removeRecord' })
+        if (hasKey && hasRecord) {
+          items.push({ id: 'removeKeyAndRecord', labelKey: 'provider.edit.cleanup.removeBoth' })
+        }
+        return {
+          kind: 'choice',
+          id: 'credentialCleanup',
+          titleKey: 'provider.edit.cleanupTitle',
+          hintKey: 'provider.edit.cleanupHint',
+          initialId: 'keep',
+          items,
+        }
+      }
+      case 'ready':
+      case 'cancelled':
+      case 'done':
+        return undefined
+    }
+  }
+
+  submit(answer: string | readonly string[]): WizardSubmitResult {
+    if (typeof answer !== 'string') {
+      if (this.step !== 'models') return fail('provider.error.invalidStep')
+      return this.submitModels(answer)
+    }
+    switch (this.step) {
+      case 'keyAction':
+        if (answer === 'keep' || answer === 'keepEnvironment') {
+          this.keyAction = answer
+          this.step = 'ready'
+          return { ok: true }
+        }
+        if (answer === 'replace') {
+          this.keyAction = 'replace'
+          this.step = 'secret'
+          return { ok: true }
+        }
+        if (answer === 'remove') {
+          this.keyAction = 'remove'
+          if (this.sharedRoutes(this.keyRef).length > 0) {
+            this.step = 'sharedConfirm'
+          } else {
+            this.step = 'ready'
+          }
+          return { ok: true }
+        }
+        return fail('provider.error.invalidChoice')
+      case 'secret': {
+        const validation = validateApiKey(answer)
+        if (!validation.ok) return validation
+        this.keyAction = 'replace'
+        this.keyValue = answer.trim()
+        if (this.route.auth.source === 'env') {
+          this.warnings.push({ key: 'provider.warning.envOverridden', params: { ref: this.keyRef } })
+        }
+        if (this.sharedRoutes(this.keyRef).length > 0) {
+          this.step = 'sharedConfirm'
+        } else {
+          this.step = 'ready'
+        }
+        return { ok: true }
+      }
+      case 'sharedConfirm':
+        if (answer === 'confirm') {
+          this.sharedConfirmed = true
+          this.step = 'ready'
+          return { ok: true }
+        }
+        if (answer === 'cancel') {
+          this.step = 'cancelled'
+          return { ok: true }
+        }
+        return fail('provider.error.invalidChoice')
+      case 'baseURL': {
+        const validation = validateBaseURL(answer, true)
+        if (!validation.ok) return validation
+        this.baseURLValue = validation.value
+        this.baseURLWarning = validation.warning
+        this.step = 'ready'
+        return { ok: true }
+      }
+      case 'protocol': {
+        const validation = validateProtocol(answer)
+        if (!validation.ok) return validation
+        this.apiValue = answer as ProviderProtocol
+        this.step = 'ready'
+        return { ok: true }
+      }
+      case 'displayName': {
+        const validation = validateDisplayName(answer)
+        if (!validation.ok) return validation
+        this.displayNameValue = answer.trim() === '' ? undefined : answer.trim()
+        this.step = 'ready'
+        return { ok: true }
+      }
+      case 'discovery':
+        if (answer === 'manual') {
+          this.step = 'manualModels'
+          return { ok: true }
+        }
+        if (answer === 'discover') {
+          this.step = 'discovering'
+          return { ok: true }
+        }
+        return fail('provider.error.invalidChoice')
+      case 'manualModels': {
+        const parsed = parseManualModelIds(answer)
+        if (!parsed.ok) return parsed
+        if (parsed.ids === undefined || parsed.ids.length === 0) return fail('provider.error.modelsRequired')
+        this.modelIds = parsed.ids
+        this.modelsAll = false
+        this.step = 'ready'
+        return { ok: true }
+      }
+      case 'deleteConfirm':
+        if (answer === 'confirm') {
+          this.step = this.resetOnly ? 'ready' : 'credentialCleanup'
+          return { ok: true }
+        }
+        if (answer === 'cancel') {
+          this.step = 'cancelled'
+          return { ok: true }
+        }
+        return fail('provider.error.invalidChoice')
+      case 'credentialCleanup': {
+        if (answer !== 'keep' && answer !== 'removeKey' && answer !== 'removeRecord' && answer !== 'removeKeyAndRecord') {
+          return fail('provider.error.invalidChoice')
+        }
+        if (answer === 'removeKey' && this.route.apiKeyEnv === undefined) return fail('provider.error.invalidChoice')
+        if ((answer === 'removeRecord' || answer === 'removeKeyAndRecord') && this.flow === undefined) {
+          return fail('provider.error.invalidChoice')
+        }
+        this.deleteCleanup = answer
+        if (
+          (answer === 'removeKey' || answer === 'removeKeyAndRecord')
+          && this.route.apiKeyEnv !== undefined
+          && this.sharedRoutes(this.route.apiKeyEnv).length > 0
+        ) {
+          this.step = 'sharedConfirm'
+        } else {
+          this.step = 'ready'
+        }
+        return { ok: true }
+      }
+      case 'models':
+      case 'discovering':
+      case 'ready':
+      case 'cancelled':
+      case 'done':
+        return fail('provider.error.invalidStep')
+    }
+  }
+
+  private submitModels(selected: readonly string[]): WizardSubmitResult {
+    if (this.step !== 'models') return fail('provider.error.invalidStep')
+    const items = this.modelPromptItems()
+    const known = new Set(items.map((item) => item.id))
+    const ids = [...new Set(selected)]
+    if (ids.length === 0) return fail('provider.error.modelsRequired')
+    if (ids.some((id) => !known.has(id))) return fail('provider.error.invalidChoice')
+    const discoveredIds = (this.discovered ?? []).map((model) => model.id)
+    this.modelIds = ids
+    this.modelsAll = this.route.declared !== true
+      && discoveredIds.length > 0
+      && ids.length === discoveredIds.length
+      && ids.every((id) => discoveredIds.includes(id))
+    this.step = 'ready'
+    return { ok: true }
+  }
+
+  async discover(host: ProviderAdminHost, signal?: AbortSignal): Promise<WizardSubmitResult> {
+    if (this.step !== 'discovering') return fail('provider.error.invalidStep')
+    const apiKey = (await host.resolveCredential(this.keyRef))?.value
+    const request = {
+      provider: this.route.route,
+      ...(this.route.baseURL === undefined ? {} : { baseURL: this.route.baseURL }),
+      ...(this.route.api === undefined ? {} : { api: this.route.api }),
+      ...(apiKey === undefined || apiKey === '' ? {} : { apiKey }),
+    }
+    const outcome: ProviderDiscoveryOutcome = this.route.settingsNs === ''
+      ? { kind: 'unavailable', message: 'settings namespace unavailable' }
+      : await host.discoverModels(this.route.settingsNs, request, signal)
+    if (outcome.kind === 'found' && outcome.models.length > 0) {
+      const seen = new Set<string>()
+      const models: LlmDiscoveredModelLike[] = []
+      for (const model of outcome.models) {
+        if (!seen.has(model.id)) {
+          seen.add(model.id)
+          models.push(model)
+        }
+      }
+      this.discovered = models
+      this.step = 'models'
+      return { ok: true }
+    }
+    let error: WizardError
+    if (signal?.aborted === true || (outcome.kind === 'refused' && outcome.message === 'aborted')) {
+      error = { key: 'provider.error.discoveryAborted' }
+    } else if (outcome.kind === 'unavailable') {
+      error = { key: 'provider.error.discoveryUnavailable' }
+    } else if (outcome.kind === 'found') {
+      error = { key: 'provider.error.discoveryEmpty' }
+    } else {
+      error = { key: 'provider.error.discoveryFailed', params: { reason: redactSecretText(outcome.message) } }
+    }
+    this.manualReason = error
+    this.step = 'manualModels'
+    return { ok: false, error }
+  }
+
+  private settingsGuard(): { kind: 'ok'; ns: string; revision: number; writable: boolean } | ProviderEditApplyResult {
+    if (this.snapshot.capabilities.settings !== true) {
+      return { kind: 'unavailable', error: { key: 'provider.error.settingsUnavailable' }, warnings: [...this.warnings] }
+    }
+    if (this.snapshot.writable !== true) {
+      return { kind: 'refused', error: { key: 'provider.error.readOnly' }, warnings: [...this.warnings] }
+    }
+    const ns = this.snapshot.namespaces.find((view) => view.ns === this.route.settingsNs)
+    if (ns === undefined) {
+      return { kind: 'unavailable', error: { key: 'provider.error.settingsUnavailable' }, warnings: [...this.warnings] }
+    }
+    return { kind: 'ok', ns: ns.ns, revision: ns.revision, writable: true }
+  }
+
+  private mapWriteOutcome(
+    written: ProviderWriteOutcome,
+    warnings: readonly WizardError[],
+  ): ProviderEditApplyResult | undefined {
+    if (written.kind === 'written') return undefined
+    if (written.kind === 'conflict') {
+      return { kind: 'conflict', message: redactSecretText(written.message), warnings }
+    }
+    if (written.kind === 'unavailable') {
+      return {
+        kind: 'unavailable',
+        error: { key: 'provider.error.settingsUnavailable' },
+        message: redactSecretText(written.message),
+        warnings,
+      }
+    }
+    const reason = redactSecretText(written.message)
+    return {
+      kind: 'refused',
+      error: { key: 'provider.error.writeFailed', params: { reason } },
+      message: reason,
+      warnings,
+    }
+  }
+
+  private mapCredentialOutcome(
+    outcome: Awaited<ReturnType<ProviderAdminHost['removeCredential']>>,
+    warnings: readonly WizardError[],
+  ): ProviderEditApplyResult | undefined {
+    if (outcome.kind === 'ok') return undefined
+    if (outcome.kind === 'unavailable') {
+      return {
+        kind: 'unavailable',
+        error: { key: 'provider.error.credentialsUnavailable' },
+        message: redactSecretText(outcome.message),
+        warnings,
+      }
+    }
+    const reason = redactSecretText(outcome.message)
+    return {
+      kind: 'refused',
+      error: { key: 'provider.error.credentialFailed', params: { reason } },
+      message: reason,
+      warnings,
+    }
+  }
+
+  async apply(host: ProviderAdminHost): Promise<ProviderEditApplyResult> {
+    if (this.step === 'cancelled') return { kind: 'noop', warnings: [] }
+    if (this.step !== 'ready') {
+      return { kind: 'refused', error: { key: 'provider.error.invalidStep' }, warnings: [] }
+    }
+    switch (this.action) {
+      case 'apiKey':
+        return this.applyApiKey(host)
+      case 'displayName':
+        return this.applyProfileField(host, this.displayNameValue === undefined ? { op: 'unset', path: ['displayName'] } : { op: 'set', path: ['displayName'], value: this.displayNameValue })
+      case 'baseURL': {
+        if (this.route.declared !== true) {
+          return { kind: 'refused', error: { key: 'provider.error.invalidStep' }, warnings: [] }
+        }
+        const warnings = [...this.warnings, ...(this.baseURLWarning === undefined ? [] : [this.baseURLWarning])]
+        if (this.baseURLValue === undefined) {
+          return { kind: 'refused', error: { key: 'provider.error.baseUrlRequired' }, warnings }
+        }
+        return this.applyProfileField(host, { op: 'set', path: ['baseURL'], value: this.baseURLValue }, warnings)
+      }
+      case 'protocol': {
+        if (this.route.declared !== true) {
+          return { kind: 'refused', error: { key: 'provider.error.invalidStep' }, warnings: [] }
+        }
+        if (this.apiValue === undefined) {
+          return { kind: 'refused', error: { key: 'provider.error.protocolInvalid' }, warnings: [] }
+        }
+        return this.applyProfileField(host, { op: 'set', path: ['api'], value: this.apiValue })
+      }
+      case 'models':
+        return this.applyModels(host)
+      case 'delete':
+        return this.applyDelete(host)
+    }
+  }
+
+  private async applyProfileField(
+    host: ProviderAdminHost,
+    op: { op: 'set'; path: string[]; value: unknown } | { op: 'unset'; path: string[] },
+    warnings: readonly WizardError[] = this.warnings,
+  ): Promise<ProviderEditApplyResult> {
+    if (this.route.settingsPath.length === 0) {
+      return { kind: 'refused', error: { key: 'provider.error.invalidStep' }, warnings }
+    }
+    const guard = this.settingsGuard()
+    if (guard.kind !== 'ok') return guard
+    const written = await host.mutate(
+      guard.ns,
+      [{ ...op, path: [...this.route.settingsPath, ...op.path] }],
+      guard.revision,
+    )
+    const mapped = this.mapWriteOutcome(written, warnings)
+    if (mapped !== undefined) return mapped
+    this.step = 'done'
+    return { kind: 'applied', warnings }
+  }
+
+  private async applyModels(host: ProviderAdminHost): Promise<ProviderEditApplyResult> {
+    if (this.route.settingsPath.length === 0) {
+      return { kind: 'refused', error: { key: 'provider.error.invalidStep' }, warnings: [...this.warnings] }
+    }
+    if (this.modelIds === undefined || this.modelIds.length === 0) {
+      return { kind: 'refused', error: { key: 'provider.error.modelsRequired' }, warnings: [...this.warnings] }
+    }
+    const guard = this.settingsGuard()
+    if (guard.kind !== 'ok') return guard
+    const existing = this.existingModels()
+    let op: ProviderSettingsOp
+    if (this.route.declared !== true && this.modelsAll) {
+      op = { op: 'unset', path: [...this.route.settingsPath, 'models'] }
+    } else {
+      const models = this.route.declared !== true
+        ? buildModelsValue(existing, this.modelIds, {
+            allCatalogIds: (this.discovered ?? []).map((model) => model.id),
+          })
+        : buildModelsValue(existing, this.modelIds)
+      op = models === undefined
+        ? { op: 'unset', path: [...this.route.settingsPath, 'models'] }
+        : { op: 'set', path: [...this.route.settingsPath, 'models'], value: models }
+    }
+    const written = await host.mutate(guard.ns, [op], guard.revision)
+    const mapped = this.mapWriteOutcome(written, [...this.warnings])
+    if (mapped !== undefined) return mapped
+    this.step = 'done'
+    return { kind: 'applied', warnings: [...this.warnings] }
+  }
+
+  private async applyApiKey(host: ProviderAdminHost): Promise<ProviderEditApplyResult> {
+    const warnings = [...this.warnings]
+    if (this.keyAction === 'keep' || this.keyAction === 'keepEnvironment') {
+      return { kind: 'noop', warnings }
+    }
+    if (this.keyAction === 'remove') {
+      const shared = this.sharedRoutes(this.keyRef)
+      if (shared.length > 0 && !this.sharedConfirmed) {
+        return { kind: 'refused', error: { key: 'provider.error.confirmRequired' }, warnings }
+      }
+      const outcome = await host.removeCredential(this.keyRef)
+      const mapped = this.mapCredentialOutcome(outcome, warnings)
+      if (mapped !== undefined) return mapped
+      this.step = 'done'
+      return { kind: 'applied', warnings }
+    }
+    if (this.keyAction === 'replace') {
+      if (this.keyValue === undefined) {
+        return { kind: 'refused', error: { key: 'provider.error.keyBlank' }, warnings }
+      }
+      const ref = this.keyRef
+      const shared = this.sharedRoutes(ref)
+      if (shared.length > 0 && !this.sharedConfirmed) {
+        return { kind: 'refused', error: { key: 'provider.error.confirmRequired' }, warnings }
+      }
+      const needsProfileWrite = this.route.apiKeyEnv === undefined
+      let guard: { kind: 'ok'; ns: string; revision: number; writable: boolean } | undefined
+      if (needsProfileWrite) {
+        if (this.route.settingsPath.length === 0) {
+          return { kind: 'refused', error: { key: 'provider.error.invalidStep' }, warnings }
+        }
+        const checked = this.settingsGuard()
+        if (checked.kind !== 'ok') return checked
+        guard = checked
+      }
+      const before = await host.resolveCredential(ref)
+      const stored = await host.setCredential(ref, this.keyValue)
+      if (stored.kind !== 'ok') {
+        const mapped = this.mapCredentialOutcome(stored, warnings)
+        if (mapped !== undefined) return mapped
+      }
+      if (needsProfileWrite && guard !== undefined) {
+        const written = await host.mutate(
+          guard.ns,
+          [{ op: 'set', path: [...this.route.settingsPath, 'apiKeyEnv'], value: ref }],
+          guard.revision,
+        )
+        if (written.kind !== 'written') {
+          const rollbackWarnings: WizardError[] = []
+          if (before === undefined) {
+            if (shared.length === 0) {
+              const rollback = await host.removeCredential(ref)
+              if (rollback.kind !== 'ok') rollbackWarnings.push({ key: 'provider.warning.rollbackFailed' })
+            } else {
+              rollbackWarnings.push({ key: 'provider.warning.keyMayHaveChanged' })
+            }
+          } else if (before.source === 'env') {
+            rollbackWarnings.push({ key: 'provider.warning.keyMayHaveChanged' })
+          } else {
+            const restore = await host.setCredential(ref, before.value)
+            if (restore.kind !== 'ok') rollbackWarnings.push({ key: 'provider.warning.keyMayHaveChanged' })
+          }
+          const allWarnings = [...warnings, ...rollbackWarnings]
+          const mapped = this.mapWriteOutcome(written, allWarnings)
+          this.keyValue = undefined
+          if (mapped !== undefined) return mapped
+        }
+      }
+      this.keyValue = undefined
+      this.step = 'done'
+      return { kind: 'applied', warnings }
+    }
+    return { kind: 'refused', error: { key: 'provider.error.invalidStep' }, warnings }
+  }
+
+  private async applyDelete(host: ProviderAdminHost): Promise<ProviderEditApplyResult> {
+    if (this.route.settingsPath.length === 0) {
+      return { kind: 'refused', error: { key: 'provider.error.invalidStep' }, warnings: [...this.warnings] }
+    }
+    const removeKey = !this.resetOnly
+      && this.route.apiKeyEnv !== undefined
+      && (this.deleteCleanup === 'removeKey' || this.deleteCleanup === 'removeKeyAndRecord')
+    const removeRecord = !this.resetOnly
+      && this.flow !== undefined
+      && (this.deleteCleanup === 'removeRecord' || this.deleteCleanup === 'removeKeyAndRecord')
+    if (removeKey && this.route.apiKeyEnv !== undefined && this.sharedRoutes(this.route.apiKeyEnv).length > 0 && !this.sharedConfirmed) {
+      return { kind: 'refused', error: { key: 'provider.error.confirmRequired' }, warnings: [...this.warnings] }
+    }
+    const guard = this.settingsGuard()
+    if (guard.kind !== 'ok') return guard
+    const written = await host.mutate(
+      guard.ns,
+      [{ op: 'unset', path: [...this.route.settingsPath] }],
+      guard.revision,
+    )
+    const mapped = this.mapWriteOutcome(written, [...this.warnings])
+    if (mapped !== undefined) return mapped
+    const warnings = [...this.warnings]
+    if (removeKey && this.route.apiKeyEnv !== undefined) {
+      const cleanup = await host.removeCredential(this.route.apiKeyEnv)
+      if (cleanup.kind !== 'ok') {
+        warnings.push({ key: 'provider.warning.credentialCleanupFailed', params: { reason: redactSecretText(cleanup.message) } })
+      }
+    }
+    if (removeRecord && this.flow !== undefined) {
+      const cleanup = await host.deleteRecord(this.flow.key)
+      if (cleanup.kind !== 'ok') {
+        warnings.push({ key: 'provider.warning.credentialCleanupFailed', params: { reason: redactSecretText(cleanup.message) } })
+      }
+    }
+    this.step = 'done'
+    return { kind: 'applied', warnings }
+  }
+}
+
