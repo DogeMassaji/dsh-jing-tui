@@ -50,7 +50,13 @@ import type {
   ProviderRouteView,
   ProviderSnapshot,
 } from '../dsh/provider-admin.js'
-import { editMenuItems } from '../dsh/provider-wizard.js'
+import {
+  editMenuItems,
+  ProviderWizard,
+  type ProviderApplyResult,
+  type WizardPrompt,
+  type WizardSubmitResult,
+} from '../dsh/provider-wizard.js'
 import type { JobLike, LlmReasoningEffortLike } from '../dsh/services.js'
 import { validateSessionTitle } from '../dsh/session-title.js'
 import type { I18n } from '../i18n/index.js'
@@ -80,8 +86,10 @@ import {
 import { createLayout } from './layout.js'
 import { ApprovalModal, QuestionModal } from './modal.js'
 import { ModelModal } from './model-modal.js'
-import { PROVIDER_ADD_ID, ProviderModal } from './provider-modal.js'
+import { MultiSelectModal } from './multi-select-modal.js'
+import { PROVIDER_ADD_ID, ProviderModal, ProviderReviewModal } from './provider-modal.js'
 import { ResumeModal } from './resume-modal.js'
+import { SecretPromptModal } from './secret-prompt-modal.js'
 import { SettingsModal } from './settings-modal.js'
 import { SessionTreeModal } from './session-tree-modal.js'
 import type { TreeRow, TreeTarget } from './session-tree.js'
@@ -1966,7 +1974,234 @@ export class App {
   }
 
   /** Placeholder hooks filled by the add / edit / auth UI slices. */
-  private async runAddProvider(_host: ProviderAdminHost): Promise<void> {
+  private async runAddProvider(host: ProviderAdminHost): Promise<void> {
+    const snapshot = await this.describeProviderHost(host)
+    if (snapshot === undefined) return
+    const wizard = new ProviderWizard(snapshot)
+    const state = await this.promptWizardSteps(wizard, host)
+    if (state === 'start-auth') {
+      await this.showLogin()
+      return
+    }
+    if (state !== 'ready') return
+    const result = await wizard.apply(host)
+    this.reportWizardApply(result)
+  }
+
+  private reportWizardApply(result: ProviderApplyResult | { readonly kind: 'noop'; readonly warnings: readonly { readonly key: string; readonly params?: Readonly<Record<string, string | number>> }[] }): void {
+    if (result.kind === 'applied') {
+      this.modelCatalog?.invalidate()
+      this.refreshStatus()
+      const route = 'route' in result ? result.route : undefined
+      this.pushNotice('info', 'notice.provider.added', { route: route ?? '--' })
+      for (const warning of result.warnings) this.pushNotice('warn', warning.key, warning.params)
+    } else if (result.kind === 'conflict') {
+      this.pushNotice('warn', 'provider.error.conflict')
+      for (const warning of result.warnings) this.pushNotice('warn', warning.key, warning.params)
+    } else if (result.kind === 'noop') {
+      for (const warning of result.warnings) this.pushNotice('warn', warning.key, warning.params)
+    } else {
+      this.pushNotice(result.kind === 'unavailable' ? 'warn' : 'error', result.error.key, result.error.params)
+      for (const warning of result.warnings) this.pushNotice('warn', warning.key, warning.params)
+    }
+    this.tui.requestRender()
+  }
+
+  private wizardText(key: string, params?: Readonly<Record<string, string | number>>): string {
+    return sanitizeLine(redactSecretText(this.i18n.t(key, params)))
+  }
+
+  private async promptWizardSteps(
+    wizard: {
+      prompt(host: ProviderAdminHost): Promise<WizardPrompt | undefined>
+      submit(answer: string | readonly string[]): WizardSubmitResult
+      discover(host: ProviderAdminHost, signal?: AbortSignal): Promise<WizardSubmitResult>
+      readonly canApply: boolean
+    },
+    host: ProviderAdminHost,
+  ): Promise<'ready' | 'cancelled' | 'start-auth'> {
+    while (true) {
+      if (this.quitting || this.switching) return 'cancelled'
+      const prompt = await wizard.prompt(host)
+      if (prompt === undefined) return wizard.canApply ? 'ready' : 'cancelled'
+      if (prompt.kind === 'start-auth') return 'start-auth'
+      if (prompt.kind === 'review') {
+        const confirmed = await this.confirmWizardReview(prompt)
+        if (!confirmed) return 'cancelled'
+        const result = wizard.submit('confirm')
+        if (!result.ok) {
+          this.pushNotice('warn', result.error.key, result.error.params)
+          continue
+        }
+        return wizard.canApply ? 'ready' : 'cancelled'
+      }
+      if (prompt.kind === 'discover') {
+        const result = await wizard.discover(host)
+        if (!result.ok) this.pushNotice('warn', result.error.key, result.error.params)
+        continue
+      }
+      if (prompt.kind === 'choice') {
+        const chosen = await this.choose({
+          title: this.wizardText(prompt.titleKey),
+          hint: prompt.hintKey === undefined ? '' : this.wizardText(prompt.hintKey),
+          items: prompt.items.map((item) => ({
+            id: item.id,
+            label: this.wizardText(item.labelKey, item.labelParams),
+            ...(item.descriptionKey === undefined
+              ? {}
+              : { description: this.wizardText(item.descriptionKey, item.descriptionParams) }),
+            ...(item.disabled === undefined ? {} : { disabled: item.disabled }),
+            ...(item.active === undefined ? {} : { active: item.active }),
+          })),
+          emptyText: this.i18n.t('provider.wizard.choice.empty'),
+          ...(prompt.initialId === undefined ? {} : { initialId: prompt.initialId }),
+          ...(prompt.searchable === undefined ? {} : { searchable: prompt.searchable }),
+        })
+        if (chosen === undefined) return 'cancelled'
+        const result = wizard.submit(chosen)
+        if (!result.ok) this.pushNotice('warn', result.error.key, result.error.params)
+        continue
+      }
+      if (prompt.kind === 'text') {
+        const value = await this.askTextValue({
+          title: this.wizardText(prompt.titleKey),
+          hint: prompt.hintKey === undefined ? '' : this.wizardText(prompt.hintKey),
+          ...(prompt.initialValue === undefined ? {} : { value: prompt.initialValue }),
+          ...(prompt.placeholderKey === undefined
+            ? {}
+            : { placeholder: this.wizardText(prompt.placeholderKey) }),
+          ...(prompt.allowEmpty === true ? { allowEmpty: true } : {}),
+        })
+        if (value === undefined) return 'cancelled'
+        const result = wizard.submit(value)
+        if (!result.ok) this.pushNotice('warn', result.error.key, result.error.params)
+        continue
+      }
+      if (prompt.kind === 'secret') {
+        const value = await this.askSecret({
+          title: this.wizardText(prompt.titleKey),
+          hint: prompt.hintKey === undefined ? '' : this.wizardText(prompt.hintKey),
+          ...(prompt.placeholderKey === undefined
+            ? {}
+            : { placeholder: this.wizardText(prompt.placeholderKey) }),
+        })
+        if (value === undefined) return 'cancelled'
+        const result = wizard.submit(value)
+        if (!result.ok) this.pushNotice('warn', result.error.key, result.error.params)
+        continue
+      }
+      if (prompt.kind === 'multiSelect') {
+        const selected = await this.askMultiSelect({
+          title: this.wizardText(prompt.titleKey),
+          hint: prompt.hintKey === undefined ? '' : this.wizardText(prompt.hintKey),
+          items: prompt.items.map((item) => ({
+            id: item.id,
+            label: this.wizardText(item.labelKey, item.labelParams),
+            ...(item.descriptionKey === undefined
+              ? {}
+              : { description: this.wizardText(item.descriptionKey, item.descriptionParams) }),
+          })),
+          selected: prompt.selected,
+        })
+        if (selected === undefined) return 'cancelled'
+        const result = wizard.submit(selected)
+        if (!result.ok) this.pushNotice('warn', result.error.key, result.error.params)
+        continue
+      }
+    }
+  }
+
+  private confirmWizardReview(
+    prompt: Extract<WizardPrompt, { kind: 'review' }>,
+  ): Promise<boolean> {
+    return new Promise<boolean>((resolve) => {
+      let done = false
+      let entry: ActiveDockModal | undefined
+      const finish = (confirmed: boolean): void => {
+        if (done) return
+        done = true
+        if (entry !== undefined) this.finishDockModal(entry)
+        resolve(confirmed)
+      }
+      const modal = new ProviderReviewModal({
+        title: this.wizardText(prompt.titleKey),
+        hint: this.i18n.t('provider.wizard.review.hint'),
+        lines: prompt.lines.map((line) => ({
+          label: this.wizardText(line.labelKey),
+          value: line.value,
+          ...(line.muted === true ? { muted: true } : {}),
+        })),
+        warnings: prompt.warnings.map((warning) => this.wizardText(warning.key, warning.params)),
+        i18n: this.i18n,
+        theme: this.theme,
+        maxRows: () => this.modalMaxRows(),
+        onConfirm: () => finish(true),
+        onCancel: () => finish(false),
+      })
+      entry = this.openDockModal(modal, () => modal.handleInput('\u001b'), 'picker')
+    })
+  }
+
+  private askSecret(options: {
+    title: string
+    hint: string
+    placeholder?: string
+  }): Promise<string | undefined> {
+    return new Promise<string | undefined>((resolve) => {
+      let entry: ActiveDockModal | undefined
+      let done = false
+      const finish = (value: string | undefined): void => {
+        if (done) return
+        done = true
+        if (entry !== undefined) this.finishDockModal(entry)
+        resolve(value)
+      }
+      const modal = new SecretPromptModal({
+        title: options.title,
+        hint: options.hint,
+        ...(options.placeholder === undefined ? {} : { placeholder: options.placeholder }),
+        i18n: this.i18n,
+        theme: this.theme,
+        maxRows: () => this.modalMaxRows(),
+        onSubmit: (value) => finish(value),
+        onCancel: () => finish(undefined),
+      })
+      entry = this.openDockModal(modal, () => modal.handleInput('\u001b'), 'picker')
+    })
+  }
+
+  private askMultiSelect(options: {
+    title: string
+    hint: string
+    items: readonly { id: string; label: string; description?: string }[]
+    selected?: readonly string[]
+  }): Promise<readonly string[] | undefined> {
+    return new Promise<readonly string[] | undefined>((resolve) => {
+      let entry: ActiveDockModal | undefined
+      let done = false
+      const finish = (value: readonly string[] | undefined): void => {
+        if (done) return
+        done = true
+        if (entry !== undefined) this.finishDockModal(entry)
+        resolve(value)
+      }
+      const modal = new MultiSelectModal({
+        title: options.title,
+        hint: options.hint,
+        items: options.items,
+        ...(options.selected === undefined ? {} : { selected: options.selected }),
+        i18n: this.i18n,
+        theme: this.theme,
+        maxVisible: () => this.dockWindowSize(),
+        maxRows: () => this.modalMaxRows(),
+        onConfirm: (ids) => finish(ids),
+        onCancel: () => finish(undefined),
+      })
+      entry = this.openDockModal(modal, () => modal.handleInput('\u001b'), 'picker')
+    })
+  }
+
+  private async showLogin(): Promise<void> {
     this.pushNotice('warn', 'command.provider.unavailable')
   }
 
@@ -2494,9 +2729,26 @@ export class App {
   /** One-line text prompt stacked above the dock; resolves undefined on Esc. */
   private askText(options: {
     titleKey: string
-    hintKey: string
+    hintKey?: string
     value?: string
     placeholder?: string
+    allowEmpty?: boolean
+  }): Promise<string | undefined> {
+    return this.askTextValue({
+      title: this.i18n.t(options.titleKey),
+      hint: options.hintKey === undefined ? '' : this.i18n.t(options.hintKey),
+      ...(options.value === undefined ? {} : { value: options.value }),
+      ...(options.placeholder === undefined ? {} : { placeholder: options.placeholder }),
+      ...(options.allowEmpty === true ? { allowEmpty: true } : {}),
+    })
+  }
+
+  private askTextValue(options: {
+    title: string
+    hint: string
+    value?: string
+    placeholder?: string
+    allowEmpty?: boolean
   }): Promise<string | undefined> {
     return new Promise<string | undefined>((resolve) => {
       let entry: ActiveDockModal | undefined
@@ -2508,10 +2760,11 @@ export class App {
         resolve(value)
       }
       const modal = new TextPromptModal({
-        title: this.i18n.t(options.titleKey),
-        hint: this.i18n.t(options.hintKey),
+        title: options.title,
+        hint: options.hint,
         ...(options.value === undefined ? {} : { value: options.value }),
         ...(options.placeholder === undefined ? {} : { placeholder: options.placeholder }),
+        ...(options.allowEmpty === true ? { allowEmpty: true } : {}),
         i18n: this.i18n,
         theme: this.theme,
         maxRows: () => this.modalMaxRows(),

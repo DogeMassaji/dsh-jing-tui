@@ -18,6 +18,8 @@ export interface TextPromptModalOptions {
   /** Prefilled value; the cursor starts after it. */
   value?: string
   placeholder?: string
+  /** Allow submitting an empty value (optional wizard fields). */
+  allowEmpty?: boolean
   i18n: I18n
   theme: Theme
   /** Total dock rows allowed; hints are the first thing cut. */
@@ -70,7 +72,7 @@ export class TextPromptModal implements Component, Focusable {
     }
     if (matchesKey(data, 'enter')) {
       const value = sanitizeLine(this.input.getValue()).trim()
-      if (value !== '') this.options.onSubmit(value)
+      if (value !== '' || this.options.allowEmpty === true) this.options.onSubmit(value)
       return
     }
     this.input.handleInput(data)

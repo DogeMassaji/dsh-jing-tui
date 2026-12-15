@@ -399,3 +399,75 @@ export class AuthorizationModal implements Component, Focusable {
 function fitLine(line: string): string {
   return line.replace(/\s+$/u, '')
 }
+
+export interface ProviderReviewLine {
+  readonly label: string
+  readonly value: string
+  readonly muted?: boolean
+}
+
+export interface ProviderReviewModalOptions {
+  title: string
+  hint: string
+  lines: readonly ProviderReviewLine[]
+  warnings: readonly string[]
+  i18n: I18n
+  theme: Theme
+  maxRows?: () => number
+  onConfirm: () => void
+  onCancel: () => void
+}
+
+/** Confirmation step showing the sanitized provider summary and warnings. */
+export class ProviderReviewModal implements Component, Focusable {
+  private _focused = false
+
+  constructor(private readonly options: ProviderReviewModalOptions) {}
+
+  get focused(): boolean {
+    return this._focused
+  }
+
+  set focused(value: boolean) {
+    this._focused = value
+  }
+
+  invalidate(): void {}
+
+  handleInput(data: string): void {
+    if (matchesKey(data, 'escape')) {
+      this.options.onCancel()
+      return
+    }
+    if (matchesKey(data, 'enter')) this.options.onConfirm()
+  }
+
+  render(width: number): readonly string[] {
+    const inner = Math.max(1, width - 2)
+    const { theme, i18n } = this.options
+    const body: string[] = []
+    for (const line of this.options.lines) {
+      const label = sanitizeLine(redactSecretText(line.label))
+      const value = sanitizeLine(redactSecretText(line.value))
+      const text = fit(`${label}: ${value}`, inner)
+      body.push(line.muted === true ? theme.muted(text) : text)
+    }
+    if (this.options.warnings.length > 0) {
+      body.push('')
+      for (const warning of this.options.warnings) {
+        const clean = sanitizeLine(redactSecretText(warning))
+        body.push(...wrapTextWithAnsi(theme.warning(clean), inner).map(fitLine))
+      }
+    }
+    body.push('')
+    body.push(theme.muted(fit(i18n.t('provider.wizard.review.hint'), inner)))
+    const maxRows = this.options.maxRows?.() ?? Number.POSITIVE_INFINITY
+    const fitted = Number.isFinite(maxRows) ? body.slice(0, Math.max(1, maxRows - 3)) : body
+    return modalRows(
+      sanitizeLine(redactSecretText(this.options.title)),
+      fitted.map((line) => fit(line, inner)),
+      width,
+      theme,
+    )
+  }
+}
