@@ -203,10 +203,27 @@ test('the context pressure probe prefers projected occupancy and falls back to t
   })
   assert.deepEqual(keys, [['contextPressure']])
 
+  // A throwing meter cannot discard a valid projection reading.
+  host.tokenMeter = {
+    contextPressure: () => {
+      throw new Error('meter offline')
+    },
+  }
+  assert.deepEqual(probe.contextPressure(session as never), {
+    pressureTokens: 543_466,
+    projectedTokens: 135_317,
+    contextWindow: 1_048_576,
+  })
+
   host.sessionProjections = {
     snapshot: () => {
       throw new Error('projection offline')
     },
+  }
+  assert.deepEqual(probe.contextPressure(session as never), {})
+
+  host.tokenMeter = {
+    contextPressure: () => ({ pressureTokens: 543_466, contextWindow: 1_048_576 }),
   }
   assert.deepEqual(probe.contextPressure(session as never), {
     pressureTokens: 543_466,

@@ -8,7 +8,7 @@ import {
   type SessionAdapterOptions,
 } from '../src/dsh/session-adapter.js'
 import { FakeAgent, FakeSessionQuery } from './fake-dsh.js'
-import { compactionEnd, compactionStart, compactionSummary, event, resetFixtureSeq, toolResult, userMessage } from './fixtures/events.js'
+import { compactionEnd, compactionStart, compactionSummary, event, resetFixtureSeq, toolCall, toolResult, userMessage } from './fixtures/events.js'
 
 function fakeMessage(id: string, text: string): UserMessage {
   return {
@@ -475,6 +475,47 @@ test('compaction events refresh occupancy from projected tokens before the next 
   agent.emitSession(compactionEnd('c1'))
   assert.equal(adapter.currentStatus.contextTokens, 130_000, 'compaction end also refreshes')
   assert.equal(adapter.currentStatus.contextPercent, 12)
+})
+
+test('a replaced tool result refreshes occupancy from projected tokens', async () => {
+  resetFixtureSeq()
+  const agent = new FakeAgent()
+  const query = new FakeSessionQuery()
+  let pressure: { pressureTokens?: number; projectedTokens?: number; contextWindow?: number } = {
+    pressureTokens: 200_000,
+    projectedTokens: 200_000,
+    contextWindow: 1_048_576,
+  }
+  const { adapter } = createAdapter(agent, query, undefined, {
+    tokenMeter: { contextPressure: () => pressure },
+  })
+  const loading = adapter.load()
+  query.pending.get('session-test')?.([])
+  await loading
+
+  agent.emitSession(event('request/context', { provider: 'p', model: 'm', contextWindow: 1_048_576 }))
+  assert.equal(adapter.currentStatus.contextTokens, 200_000)
+  assert.equal(adapter.currentStatus.contextPercent, 19)
+
+  agent.emitSession(toolCall('call-1', 'bash', '{"command":"big"}'))
+  const original = toolResult('call-1', 'large output')
+  agent.emitSession(original)
+
+  pressure = { pressureTokens: 200_000, projectedTokens: 120_000, contextWindow: 1_048_576 }
+  agent.emitSession(event('tool/result', {
+    turn: 1,
+    step: 1,
+    message: {
+      id: 'tool-pruned',
+      role: 'tool',
+      toolCallId: 'call-1',
+      content: [{ type: 'text', text: 'pruned output' }],
+      source: { kind: 'tool' },
+      isError: false,
+    },
+  }, { surfaceOp: { op: 'replace', startSeq: original.seq, endSeq: original.seq } }))
+  assert.equal(adapter.currentStatus.contextTokens, 120_000)
+  assert.equal(adapter.currentStatus.contextPercent, 11)
 })
 
 test('projects request context and usage without a token meter on the first turn', async () => {

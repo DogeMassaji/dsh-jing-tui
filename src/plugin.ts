@@ -164,7 +164,6 @@ export function contextPressureProbe(ctx: Context): ContextPressureService {
     ctx.get('sessionProjections') as SessionProjectionsLike | undefined
   return {
     contextPressure: (session) => {
-      const fallback = meter()?.contextPressure(session) ?? {}
       let projected: ContextPressure = {}
       try {
         const view = projections()?.snapshot(session, ['contextPressure']).values['contextPressure']
@@ -172,7 +171,12 @@ export function contextPressureProbe(ctx: Context): ContextPressureService {
       } catch {
         // A broken projection read falls back to the provider sample.
       }
-      return { ...fallback, ...projected }
+      if (Object.keys(projected).length > 0) return projected
+      try {
+        return meter()?.contextPressure(session) ?? {}
+      } catch {
+        return {}
+      }
     },
   }
 }
