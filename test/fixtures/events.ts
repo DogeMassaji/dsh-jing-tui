@@ -6,13 +6,18 @@ export function resetFixtureSeq(): void {
   nextSeq = 1
 }
 
-export function event(type: string, data: unknown, options: { seq?: number; time?: number } = {}): SessionEvent {
+export function event(
+  type: string,
+  data: unknown,
+  options: { seq?: number; time?: number; surfaceOp?: unknown } = {},
+): SessionEvent {
   const seq = options.seq ?? nextSeq++
   return {
     type,
     seq,
     time: options.time ?? 1_000 + seq,
     data,
+    ...(options.surfaceOp === undefined ? {} : { surfaceOp: options.surfaceOp }),
   } as unknown as SessionEvent
 }
 

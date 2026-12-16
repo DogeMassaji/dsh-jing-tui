@@ -35,6 +35,13 @@ export interface StatusSnapshot {
   interrupted?: boolean
 }
 
+/** Context occupancy reading supplied by the token-meter projection. */
+export interface ContextPressure {
+  pressureTokens?: number
+  projectedTokens?: number
+  contextWindow?: number
+}
+
 export function createStatusState(): StatusState {
   return { phase: 'idle' }
 }
@@ -118,12 +125,13 @@ export function usageTokens(usage: TokenUsage): number {
 
 export function setContext(
   state: StatusState,
-  pressure: { pressureTokens?: number; contextWindow?: number } | undefined,
+  pressure: ContextPressure | undefined,
 ): StatusState {
   if (pressure === undefined) return state
+  const tokens = pressure.projectedTokens ?? pressure.pressureTokens
   return {
     ...state,
-    ...(pressure.pressureTokens === undefined ? {} : { contextTokens: pressure.pressureTokens }),
+    ...(tokens === undefined ? {} : { contextTokens: tokens }),
     ...(pressure.contextWindow === undefined ? {} : { contextWindow: pressure.contextWindow }),
   }
 }

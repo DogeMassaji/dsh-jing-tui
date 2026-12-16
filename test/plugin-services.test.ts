@@ -132,7 +132,10 @@ test('runtimeServices forwards every optional capability from the live context',
     sessionQuery: { listSessions: async () => [] },
     commands: { list: () => [] },
     tools: { list: () => [] },
-    tokenMeter: { measure: () => undefined },
+    tokenMeter: {
+      measure: () => undefined,
+      contextPressure: () => ({ pressureTokens: 500, contextWindow: 1_000 }),
+    },
     agentDefaultModel: { currentSelection: () => ({}) },
     workspaceFiles: { search: async () => ({ matches: [], truncated: false, incomplete: true }) },
     jobs: { list: () => [] },
@@ -148,7 +151,7 @@ test('runtimeServices forwards every optional capability from the live context',
   assert.equal(services.sessionQuery, values.sessionQuery as never)
   assert.equal(services.commands, values.commands as never)
   assert.equal(services.tools, values.tools as never)
-  assert.equal(services.tokenMeter, values.tokenMeter as never)
+  assert.equal(typeof services.tokenMeter?.contextPressure, 'function')
   assert.equal(services.agentDefaultModel, values.agentDefaultModel as never)
   assert.equal(services.workspaceFiles, values.workspaceFiles as never)
   assert.equal(services.jobs, values.jobs as never)
@@ -162,6 +165,56 @@ test('runtimeServices forwards every optional capability from the live context',
   assert.equal(typeof services.sessionTitle?.rename, 'function')
   assert.equal(typeof services.sessionProjectionCache?.cachedSnapshot, 'function')
   assert.equal(typeof services.permissionPresets.current, 'function')
+})
+
+test('the context pressure probe prefers projected occupancy and falls back to the meter', () => {
+  const host: Host = {}
+  const session = { id: 'session-a' }
+  host.tokenMeter = {
+    contextPressure: () => ({ pressureTokens: 543_466, contextWindow: 1_048_576 }),
+  }
+  const probe = runtimeServices(fakeContext(host), '/w/a').tokenMeter
+  assert.ok(probe)
+  assert.deepEqual(probe.contextPressure(session as never), {
+    pressureTokens: 543_466,
+    contextWindow: 1_048_576,
+  })
+
+  const keys: Array<readonly string[] | undefined> = []
+  host.sessionProjections = {
+    snapshot: (_session: unknown, requested?: readonly string[]) => {
+      keys.push(requested)
+      return {
+        asOfSeq: 3,
+        values: {
+          contextPressure: {
+            pressureTokens: 543_466,
+            projectedTokens: 135_317,
+            contextWindow: 1_048_576,
+          },
+        },
+      }
+    },
+  }
+  assert.deepEqual(probe.contextPressure(session as never), {
+    pressureTokens: 543_466,
+    projectedTokens: 135_317,
+    contextWindow: 1_048_576,
+  })
+  assert.deepEqual(keys, [['contextPressure']])
+
+  host.sessionProjections = {
+    snapshot: () => {
+      throw new Error('projection offline')
+    },
+  }
+  assert.deepEqual(probe.contextPressure(session as never), {
+    pressureTokens: 543_466,
+    contextWindow: 1_048_576,
+  })
+
+  host.tokenMeter = undefined
+  assert.equal(runtimeServices(fakeContext(host), '/w/a').tokenMeter, undefined)
 })
 
 test('runtimeServices reads the documented injection names', () => {

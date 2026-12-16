@@ -6,12 +6,15 @@ import type { Context } from '@deepseek-ai/cordis'
 import { DefaultsStore } from './dsh/defaults.js'
 import { createDshProviderAdminHost, redactSecretText } from './dsh/provider-admin.js'
 import type { RuntimeServices } from './dsh/runtime.js'
+import type { ContextPressureService } from './dsh/session-adapter.js'
 import type {
   PermissionPresetsLike,
   SessionPersistenceLike,
   SessionProjectionCacheLike,
+  SessionProjectionsLike,
   SessionTitleLike,
 } from './dsh/services.js'
+import type { ContextPressure } from './dsh/status-projector.js'
 import { DshRuntime } from './dsh/runtime.js'
 import { reclaimUnusedSession } from './dsh/session-reclaim.js'
 import { SessionStatusStore } from './dsh/session-status.js'
@@ -129,6 +132,51 @@ export function sessionTitleProbe(ctx: Context): SessionTitleLike {
   }
 }
 
+function finiteProjectionNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined
+}
+
+function projectedPressure(value: unknown): ContextPressure {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return {}
+  const record = value as Record<string, unknown>
+  const pressureTokens = finiteProjectionNumber(record.pressureTokens)
+  const projectedTokens = finiteProjectionNumber(record.projectedTokens)
+  const contextWindow = finiteProjectionNumber(record.contextWindow)
+  return {
+    ...(pressureTokens === undefined ? {} : { pressureTokens }),
+    ...(projectedTokens === undefined ? {} : { projectedTokens }),
+    ...(contextWindow === undefined ? {} : { contextWindow }),
+  }
+}
+
+/**
+ * Read context occupancy from the token-meter projection, falling back to the
+ * host meter's provider sample when the projection registry is unavailable.
+ *
+ * `tokenMeter.contextPressure()` exposes only the provider sample, which stays
+ * stale after compaction; the projection's `projectedTokens` is the
+ * next-request occupancy that accounts for surface replacements.
+ */
+export function contextPressureProbe(ctx: Context): ContextPressureService {
+  const meter = (): ContextPressureService | undefined =>
+    ctx.get('tokenMeter') as ContextPressureService | undefined
+  const projections = (): SessionProjectionsLike | undefined =>
+    ctx.get('sessionProjections') as SessionProjectionsLike | undefined
+  return {
+    contextPressure: (session) => {
+      const fallback = meter()?.contextPressure(session) ?? {}
+      let projected: ContextPressure = {}
+      try {
+        const view = projections()?.snapshot(session, ['contextPressure']).values['contextPressure']
+        projected = projectedPressure(view)
+      } catch {
+        // A broken projection read falls back to the provider sample.
+      }
+      return { ...fallback, ...projected }
+    },
+  }
+}
+
 /**
  * Collect the host services the TUI consumes as a live view over the context.
  *
@@ -147,6 +195,7 @@ export function runtimeServices(
   const sessionTitle = sessionTitleProbe(ctx)
   const sessionProjectionCache = projectionCacheProbe(ctx)
   const permissionPresets = permissionPresetsProbe(ctx)
+  const contextPressure = contextPressureProbe(ctx)
   const defaults = new DefaultsStore()
   return {
     get agents() {
@@ -165,7 +214,7 @@ export function runtimeServices(
       return ctx.get('tools') as RuntimeServices['tools']
     },
     get tokenMeter(): RuntimeServices['tokenMeter'] {
-      return ctx.get('tokenMeter') as RuntimeServices['tokenMeter']
+      return ctx.get('tokenMeter') === undefined ? undefined : contextPressure
     },
     get agentDefaultModel(): RuntimeServices['agentDefaultModel'] {
       return ctx.get('agentDefaultModel') as RuntimeServices['agentDefaultModel']

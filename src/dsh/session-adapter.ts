@@ -36,13 +36,14 @@ import {
   setContext,
   setModel,
   snapshotStatus,
+  type ContextPressure,
   type StatusSnapshot,
   type StatusState,
 } from './status-projector.js'
 import type { TranscriptState } from './types.js'
 
 export interface ContextPressureService {
-  contextPressure(session: Agent['session']): { pressureTokens?: number; contextWindow?: number }
+  contextPressure(session: Agent['session']): ContextPressure
 }
 
 /**
@@ -632,10 +633,15 @@ export class SessionAdapter {
       if (event.type === 'assistant/message') {
         this.draft = draftSettled(this.draft, event.data.turn, event.data.step)
       }
+      const surfaceOp = event.surfaceOp
+      const replacesSurface =
+        typeof surfaceOp === 'object' && surfaceOp !== null && surfaceOp.op === 'replace'
       if (
         event.type === 'request/context'
         || event.type === 'assistant/message'
         || event.type === 'turn/end'
+        || (event.type as string) === 'compaction/end'
+        || replacesSurface
       ) {
         this.refreshContext()
       }

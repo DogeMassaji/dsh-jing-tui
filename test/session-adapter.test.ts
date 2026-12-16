@@ -8,7 +8,7 @@ import {
   type SessionAdapterOptions,
 } from '../src/dsh/session-adapter.js'
 import { FakeAgent, FakeSessionQuery } from './fake-dsh.js'
-import { event, resetFixtureSeq, toolResult, userMessage } from './fixtures/events.js'
+import { compactionEnd, compactionStart, compactionSummary, event, resetFixtureSeq, toolResult, userMessage } from './fixtures/events.js'
 
 function fakeMessage(id: string, text: string): UserMessage {
   return {
@@ -428,6 +428,53 @@ test('refreshes context pressure on request/context and assistant/message before
   assert.equal(reads, 3)
   assert.equal(adapter.currentStatus.contextTokens, 9_000, 'the live meter wins over usage fallback')
   assert.equal(adapter.currentStatus.contextPercent, 9)
+})
+
+test('compaction events refresh occupancy from projected tokens before the next turn', async () => {
+  resetFixtureSeq()
+  const agent = new FakeAgent()
+  const query = new FakeSessionQuery()
+  let pressure: { pressureTokens?: number; projectedTokens?: number; contextWindow?: number } = {}
+  const { adapter } = createAdapter(agent, query, undefined, {
+    tokenMeter: { contextPressure: () => pressure },
+  })
+  const loading = adapter.load()
+  query.pending.get('session-test')?.([])
+  await loading
+
+  pressure = { pressureTokens: 543_466, projectedTokens: 543_608, contextWindow: 1_048_576 }
+  agent.emitSession(event('request/context', { provider: 'p', model: 'm', contextWindow: 1_048_576 }))
+  agent.emitSession(event('assistant/message', {
+    turn: 1,
+    step: 1,
+    message: {
+      id: 'assistant-1',
+      role: 'assistant',
+      content: [{ type: 'text', text: 'hi' }],
+      source: { kind: 'model' },
+    },
+    stream: [],
+    usage: { inputTokens: 100_000, outputTokens: 100, cacheReadTokens: 443_466, cacheWriteTokens: 0, totalTokens: 543_566 },
+  }))
+  assert.equal(adapter.currentStatus.contextTokens, 543_608, 'the projection value wins before compaction')
+  assert.equal(adapter.currentStatus.contextPercent, 52)
+
+  pressure = { pressureTokens: 543_466, projectedTokens: 135_317, contextWindow: 1_048_576 }
+  agent.emitSession(compactionStart('c1'))
+  agent.emitSession(compactionSummary('c1', 410_411))
+  agent.emitSession(event('user/message', {
+    id: 'checkpoint-1',
+    role: 'user',
+    content: [{ type: 'text', text: 'condensed history' }],
+    source: { kind: 'compact-checkpoint', compactionId: 'c1' },
+  }, { surfaceOp: { op: 'replace', startSeq: 1, endSeq: 1 } }))
+  assert.equal(adapter.currentStatus.contextTokens, 135_317, 'the replacement refreshes before compaction ends')
+  assert.equal(adapter.currentStatus.contextPercent, 13)
+
+  pressure = { pressureTokens: 543_466, projectedTokens: 130_000, contextWindow: 1_048_576 }
+  agent.emitSession(compactionEnd('c1'))
+  assert.equal(adapter.currentStatus.contextTokens, 130_000, 'compaction end also refreshes')
+  assert.equal(adapter.currentStatus.contextPercent, 12)
 })
 
 test('projects request context and usage without a token meter on the first turn', async () => {

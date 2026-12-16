@@ -162,6 +162,14 @@ export interface ProjectionSnapshotLike {
   readonly values: Readonly<Record<string, unknown>>
 }
 
+/** Read face of the host `sessionProjections` registry used for occupancy. */
+export interface SessionProjectionsLike {
+  snapshot(
+    session: Agent['session'],
+    keys?: readonly string[],
+  ): ProjectionSnapshotLike
+}
+
 /**
  * Persisted projection cache capability (`ctx.sessionProjectionCache`).
  *

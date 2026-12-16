@@ -108,6 +108,36 @@ test('status tracks turn duration, cancellation and context pressure', () => {
   assert.equal(state.phase, 'cancelling')
 })
 
+test('setContext prefers projected tokens and falls back to the pressure sample', () => {
+  const projected = setContext(createStatusState(), {
+    pressureTokens: 543_466,
+    projectedTokens: 135_317,
+    contextWindow: 1_048_576,
+  })
+  const snapshot = snapshotStatus(projected, 1_000)
+  assert.equal(snapshot.contextTokens, 135_317)
+  assert.equal(snapshot.contextPercent, 13)
+
+  const fallback = snapshotStatus(
+    setContext(createStatusState(), { pressureTokens: 12_000, contextWindow: 64_000 }),
+    1_000,
+  )
+  assert.equal(fallback.contextTokens, 12_000)
+  assert.equal(fallback.contextPercent, 19)
+
+  // A projected zero is valid and must not fall back to the stale sample.
+  const zero = snapshotStatus(
+    setContext(createStatusState(), {
+      pressureTokens: 12_000,
+      projectedTokens: 0,
+      contextWindow: 64_000,
+    }),
+    1_000,
+  )
+  assert.equal(zero.contextTokens, 0)
+  assert.equal(zero.contextPercent, 0)
+})
+
 test('request/context supplies the context window before a turn ends', () => {
   let state = createStatusState()
   state = applyStatusEvent(state, event('request/context', {
