@@ -474,22 +474,29 @@ export class App {
     }
   }
 
-  /** Drop one cleared id from the durable order; the modal already hid the row. */
+  /** Drop one cleared id from the durable order and its observed status. */
   private removeResumeHistory(id: string): void {
     if (id === this.adapter?.sessionId) return
     const index = this.visitedSessionIds.indexOf(id)
-    if (index < 0) return
-    this.visitedSessionIds.splice(index, 1)
-    this.persistResumeHistory()
+    if (index >= 0) {
+      this.visitedSessionIds.splice(index, 1)
+      this.persistResumeHistory()
+    }
+    this.options.runtime.sessionStatus?.set(id, undefined)
   }
 
   /** Clear all but the live session; a missing current id clears everything. */
   private clearResumeHistory(): void {
     const current = this.adapter?.sessionId
+    const removed = this.visitedSessionIds.filter((id) => id !== current)
     const keepCurrent = current !== undefined && this.visitedSessionIds.includes(current)
     this.visitedSessionIds.length = 0
     if (keepCurrent && current !== undefined) this.visitedSessionIds.push(current)
     this.persistResumeHistory()
+    const status = this.options.runtime.sessionStatus
+    if (status !== undefined) {
+      for (const id of removed) status.set(id, undefined)
+    }
   }
 
   /** Build the picker once the query service is injectable; returns it. */

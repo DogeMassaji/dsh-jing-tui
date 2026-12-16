@@ -666,6 +666,71 @@ test('a session missing from the corpus is pruned from persisted history', async
   }
 })
 
+test('removing a resume entry clears its dock session status', async () => {
+  const { app, terminal, tui, status, screen } = await harness(120, 40, 0, {}, {
+    sessions: [
+      { id: 'session-test', createdAt: 1, cwd: '/tmp/project' },
+      { id: 'other-ws', createdAt: 2, cwd: '/tmp/other' },
+    ],
+  })
+  await switchTo(app, 'other-ws')
+  status.observe('other-ws', {})
+  status.set('other-ws', 'completed')
+  await switchTo(app, 'session-test')
+  await tick(20)
+  tui.renderNow(true)
+  assert.match(screen(), /sessions\(●:1\)/)
+
+  terminal.input('/resume')
+  terminal.input('\r')
+  await tick(50)
+  tui.renderNow(true)
+  terminal.input('\u001b[B') // the current row is first; move to other-ws
+  terminal.input('d')
+  await tick(10)
+  tui.renderNow(true)
+  assert.doesNotMatch(screen(), /title other-ws/)
+  assert.equal(status.get('other-ws'), undefined)
+  terminal.input('\u001b')
+  await tick(20)
+  tui.renderNow(true)
+  assert.doesNotMatch(screen(), /sessions\(/)
+  await app.quit(0)
+})
+
+test('clearing resume history clears every removed session status', async () => {
+  const { app, terminal, tui, status, screen } = await harness(120, 40, 0, {}, {
+    sessions: [
+      { id: 'session-test', createdAt: 1, cwd: '/tmp/project' },
+      { id: 'older', createdAt: 2, cwd: '/tmp/project' },
+      { id: 'other-ws', createdAt: 3, cwd: '/tmp/other' },
+    ],
+  })
+  await switchTo(app, 'older')
+  status.set('older', 'completed')
+  await switchTo(app, 'other-ws')
+  status.set('other-ws', 'running')
+  await switchTo(app, 'session-test')
+  await tick(20)
+  tui.renderNow(true)
+  assert.match(screen(), /sessions\(●:1\|●:1\)/)
+
+  terminal.input('/resume')
+  terminal.input('\r')
+  await tick(50)
+  tui.renderNow(true)
+  terminal.input('\u0018') // Ctrl+X
+  await tick(10)
+  tui.renderNow(true)
+  assert.equal(status.get('older'), undefined)
+  assert.equal(status.get('other-ws'), undefined)
+  terminal.input('\u001b')
+  await tick(20)
+  tui.renderNow(true)
+  assert.doesNotMatch(screen(), /sessions\(/)
+  await app.quit(0)
+})
+
 test('a failed corpus read neither prunes nor clears persisted history', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'jing-resume-'))
   try {
