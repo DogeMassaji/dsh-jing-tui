@@ -374,6 +374,53 @@ test('turn end appends the footer line', async () => {
 })
 
 
+test('a new session shows context occupancy before its first turn ends', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  terminal.columns = 120
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const registry = new Registry()
+  let pressure: { pressureTokens?: number; contextWindow?: number } = {}
+  const runtime = new DshRuntime({
+    agents: registry,
+    sessionQuery: fakeQuery(),
+    tokenMeter: { contextPressure: () => pressure },
+    cwd: '/tmp/project',
+  })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+  })
+  const screen = (): string => stripTerminalSequences(tui.getScreenLines().join('\n'))
+
+  await app.start()
+  const agent = await startLive(terminal, registry)
+  agent.emitSession(turnStart(1_000))
+  pressure = { contextWindow: 100_000 }
+  agent.emitSession(event('request/context', { provider: 'p', model: 'm', contextWindow: 100_000 }))
+  pressure = { pressureTokens: 9_000, contextWindow: 100_000 }
+  agent.emitSession(event('assistant/message', {
+    turn: 1,
+    step: 1,
+    message: {
+      id: 'assistant-1',
+      role: 'assistant',
+      content: [{ type: 'text', text: 'hi' }],
+      source: { kind: 'model' },
+    },
+    stream: [],
+    usage: { inputTokens: 2_000, outputTokens: 10, cacheReadTokens: 7_000, cacheWriteTokens: 0, totalTokens: 9_010 },
+  }))
+  tui.renderNow(true)
+  assert.match(screen(), /ctx 9% \(9k\/100k\)/)
+  assert.doesNotMatch(screen(), /ctx --/)
+  await app.quit(0)
+})
+
 test('dock shows the registered workspace title in the status bar', async () => {
   resetFixtureSeq()
   const terminal = new FakeTerminal()

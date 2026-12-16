@@ -108,6 +108,43 @@ test('status tracks turn duration, cancellation and context pressure', () => {
   assert.equal(state.phase, 'cancelling')
 })
 
+test('request/context supplies the context window before a turn ends', () => {
+  let state = createStatusState()
+  state = applyStatusEvent(state, event('request/context', {
+    provider: 'p',
+    model: 'm',
+    contextWindow: 64_000,
+  }))
+  state = applyStatusEvent(state, event('assistant/message', {
+    turn: 1,
+    step: 1,
+    message: {
+      id: 'assistant-1',
+      role: 'assistant',
+      content: [{ type: 'text', text: 'hi' }],
+      source: { kind: 'model' },
+    },
+    stream: [],
+    usage: { inputTokens: 1_000, outputTokens: 12, cacheReadTokens: 2_000, cacheWriteTokens: 500, totalTokens: 3_512 },
+  }))
+  const snapshot = snapshotStatus(state, 1_000)
+  assert.equal(snapshot.contextTokens, 3_500)
+  assert.equal(snapshot.contextWindow, 64_000)
+  assert.equal(snapshot.contextPercent, 5)
+
+  // A context record without a window clears the stale one.
+  state = applyStatusEvent(state, event('request/context', { provider: 'p', model: 'm' }))
+  assert.equal(snapshotStatus(state, 1_000).contextWindow, undefined)
+  assert.equal(snapshotStatus(state, 1_000).contextPercent, undefined)
+
+  // An unchanged window keeps the state reference.
+  state = applyStatusEvent(state, event('request/context', { provider: 'p', model: 'm', contextWindow: 32_000 }))
+  assert.equal(
+    applyStatusEvent(state, event('request/context', { provider: 'p', model: 'm', contextWindow: 32_000 })),
+    state,
+  )
+})
+
 test('a late old start frame cannot clear a newer draft', () => {
   let draft = createStreamDraft()
   draft = applyStreamFrame(draft, start(3))

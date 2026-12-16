@@ -72,6 +72,18 @@ export function applyStatusEvent(state: StatusState, event: SessionEvent): Statu
         : { ...state, contextTokens: tokens, contextWindow: state.contextWindow }
     }
 
+    case 'request/context': {
+      const contextWindow = event.data.contextWindow
+      if (contextWindow === undefined) {
+        if (state.contextWindow === undefined) return state
+        const { contextWindow: _removed, ...rest } = state
+        return rest
+      }
+      if (contextWindow === state.contextWindow) return state
+      if (!Number.isFinite(contextWindow) || contextWindow <= 0) return state
+      return { ...state, contextWindow }
+    }
+
     case 'request/header': {
       const model = event.data.header.config.model
       const pending = state.pendingModel !== undefined && state.pendingModel === model

@@ -632,7 +632,13 @@ export class SessionAdapter {
       if (event.type === 'assistant/message') {
         this.draft = draftSettled(this.draft, event.data.turn, event.data.step)
       }
-      if (event.type === 'turn/end') this.refreshContext()
+      if (
+        event.type === 'request/context'
+        || event.type === 'assistant/message'
+        || event.type === 'turn/end'
+      ) {
+        this.refreshContext()
+      }
       if (event.type === 'model/selection') {
         const selection = (event.data as { model?: string }).model
         if (selection !== undefined) this.status = setModel(this.status, selection)

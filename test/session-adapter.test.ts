@@ -386,6 +386,78 @@ test('a claimed-before-remove message drops the pending row without deleting ano
   assert.equal(agent.steers.length, 2)
 })
 
+test('refreshes context pressure on request/context and assistant/message before turn end', async () => {
+  resetFixtureSeq()
+  const agent = new FakeAgent()
+  const query = new FakeSessionQuery()
+  let pressure: { pressureTokens?: number; contextWindow?: number } = {}
+  let reads = 0
+  const { adapter } = createAdapter(agent, query, undefined, {
+    tokenMeter: {
+      contextPressure: () => {
+        reads += 1
+        return pressure
+      },
+    },
+  })
+  const loading = adapter.load()
+  query.pending.get('session-test')?.([])
+  await loading
+  assert.equal(reads, 1, 'hydration reads the initial pressure')
+  assert.equal(adapter.currentStatus.contextWindow, undefined)
+
+  pressure = { contextWindow: 100_000 }
+  agent.emitSession(event('request/context', { provider: 'p', model: 'm', contextWindow: 100_000 }))
+  assert.equal(reads, 2)
+  assert.equal(adapter.currentStatus.contextWindow, 100_000)
+  assert.equal(adapter.currentStatus.contextPercent, undefined)
+
+  pressure = { pressureTokens: 9_000, contextWindow: 100_000 }
+  agent.emitSession(event('assistant/message', {
+    turn: 1,
+    step: 1,
+    message: {
+      id: 'assistant-1',
+      role: 'assistant',
+      content: [{ type: 'text', text: 'hi' }],
+      source: { kind: 'model' },
+    },
+    stream: [],
+    usage: { inputTokens: 100, outputTokens: 5, cacheReadTokens: 0, cacheWriteTokens: 0, totalTokens: 105 },
+  }))
+  assert.equal(reads, 3)
+  assert.equal(adapter.currentStatus.contextTokens, 9_000, 'the live meter wins over usage fallback')
+  assert.equal(adapter.currentStatus.contextPercent, 9)
+})
+
+test('projects request context and usage without a token meter on the first turn', async () => {
+  resetFixtureSeq()
+  const agent = new FakeAgent()
+  const query = new FakeSessionQuery()
+  const { adapter } = createAdapter(agent, query)
+  const loading = adapter.load()
+  query.pending.get('session-test')?.([])
+  await loading
+
+  agent.emitSession(event('request/context', { provider: 'p', model: 'm', contextWindow: 64_000 }))
+  agent.emitSession(event('assistant/message', {
+    turn: 1,
+    step: 1,
+    message: {
+      id: 'assistant-1',
+      role: 'assistant',
+      content: [{ type: 'text', text: 'hi' }],
+      source: { kind: 'model' },
+    },
+    stream: [],
+    usage: { inputTokens: 1_000, outputTokens: 5, cacheReadTokens: 2_000, cacheWriteTokens: 0, totalTokens: 3_005 },
+  }))
+  const status = adapter.currentStatus
+  assert.equal(status.contextTokens, 3_000)
+  assert.equal(status.contextWindow, 64_000)
+  assert.equal(status.contextPercent, 5)
+})
+
 test('cancel keeps inbox and marks the status as cancelling', async () => {
   const agent = new FakeAgent()
   const query = new FakeSessionQuery()
