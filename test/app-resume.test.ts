@@ -68,7 +68,7 @@ interface SessionHeaderShape {
   origin?: 'subagent'
 }
 
-class FakeQuery implements SessionQueryEngine {
+class FakeQuery {
   readonly reads: string[] = []
   readonly titleReads: string[] = []
   readonly inspections: string[] = []
@@ -111,6 +111,10 @@ class FakeQuery implements SessionQueryEngine {
   async inspectSession(id: string): Promise<undefined> {
     this.inspections.push(id)
     return undefined
+  }
+
+  asQuery(): SessionQueryEngine {
+    return this as unknown as SessionQueryEngine
   }
 }
 
@@ -240,7 +244,7 @@ async function harness(
   const runtime = new DshRuntime({
     agents: registry,
     sessionStatus: status,
-    sessionQuery: query,
+    sessionQuery: query.asQuery(),
     sessionProjectionCache: new FakeCache(),
     workspaceFiles: new FakeFiles(),
     llm: {

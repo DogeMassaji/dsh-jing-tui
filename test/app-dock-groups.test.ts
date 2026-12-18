@@ -247,7 +247,7 @@ test('dock groups follow live status, subagent and job transitions', async () =>
 
 test('job lifecycle events drive the dock count without a turn transition', async () => {
   const jobs = fakeJobs()
-  const { app, tui, terminal, registry, runtime } = makeApp({ jobs })
+  const { app, tui, terminal, registry } = makeApp({ jobs })
   await app.start()
   await startLive(terminal, registry)
   const sessionId = registry.agent?.id
@@ -464,7 +464,7 @@ test('a running subagent parks its parent and is not drained', async () => {
 
 test('a settled subagent is drained before the idle parent is disposed', async () => {
   const subagents = fakeSubagents([{ kind: 'child', id: 'child', activity: 'inactive' }])
-  const { app, tui, terminal, registry } = makeApp({ subagents })
+  const { app, terminal, registry } = makeApp({ subagents })
   let disposedAtDrain: number | undefined
   subagents.drainDescendants = async (parents) => {
     subagents.drained.push(parents.map((parent) => String(parent.id)))

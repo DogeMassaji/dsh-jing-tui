@@ -243,7 +243,7 @@ test('a user row forks before the message and refills it without sending', async
   const childId = String(options.sessionId)
   assert.equal(h.registry.live.get(childId)?.followups.length, 0, 'the refill is not auto-sent')
   assert.equal(h.parent.log.length, 8, 'the parent log is untouched')
-  assert.ok(h.registry.get('parent') !== undefined, 'the parent stays live for /resume')
+  assert.ok(h.registry.get('parent' as never) !== undefined, 'the parent stays live for /resume')
   assert.doesNotMatch(h.screen(), /Branch session/u, 'the picker closes after success')
   await h.app.quit(0)
 })

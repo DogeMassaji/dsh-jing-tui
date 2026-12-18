@@ -1148,7 +1148,7 @@ test('App subagents k interrupts with user authority and leaves state to the hos
   assert.ok(subagents.listCalls.every((root) => root === sessionId), 'catalog walks use the live session id')
   const hostRow = subagents.rows.find((row) => row.id === 'c1')
   assert.equal(hostRow?.activity, 'running', 'the app never rewrites activity optimistically')
-  assert.equal(hostRow?.outcome, undefined, 'the app never rewrites outcome optimistically')
+  assert.equal((hostRow as { outcome?: unknown } | undefined)?.outcome, undefined, 'the app never rewrites outcome optimistically')
 
   terminal.input('\u001b')
   await settle()
@@ -1199,7 +1199,7 @@ test('App subagents Ctrl+X confirms, cancels, interrupts all running children an
   await startLive(terminal, registry)
   subagents.rows = [
     { kind: 'child', id: 'c1', path: 'alpha', mode: 'continuable', activity: 'running' },
-    { kind: 'child', id: 'c2', path: 'beta', mode: 'continuable', activity: 'inactive', outcome: 'completed' },
+    { kind: 'child', id: 'c2', path: 'beta', mode: 'continuable', activity: 'inactive', outcome: 'completed' } as never,
     { kind: 'diagnostic', id: 'd1', reason: 'corrupt' },
     { kind: 'child', id: 'c3', path: 'gamma', mode: 'continuable', activity: 'running' },
   ]

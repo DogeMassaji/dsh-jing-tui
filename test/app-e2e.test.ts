@@ -15,6 +15,8 @@ import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
 import type { CommandRuntime } from '@deepseek-ai/dsh-commands'
 import type { CommandChoice } from '../src/dsh/commands.js'
 import type { SessionQueryEngine, SessionRecord } from '@deepseek-ai/dsh-session-query'
+import type { LlmAttemptId, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
+import type { AdmittedPromptContentPart } from '@deepseek-ai/dsh-attachment'
 import type { ApprovalRequest } from '@deepseek-ai/dsh-user-approval'
 import type {
   AgentPresetsLike,
@@ -146,10 +148,10 @@ test('app boots, streams, shows cards, resolves approval, cancels and restores t
   assert.equal(agent.followups.length, 1)
 
   agent.emitSession(userMessage('hello'))
-  agent.emitStream({ type: 'start', attemptId: 'a1', revision: 1, turn: 1, step: 1 })
+  agent.emitStream({ type: 'start', attemptId: 'a1' as LlmAttemptId, revision: 1, turn: 1, step: 1 })
   agent.emitStream({
     type: 'chunk',
-    attemptId: 'a1',
+    attemptId: 'a1' as LlmAttemptId,
     revision: 2,
     index: 0,
     time: 1,
@@ -157,7 +159,7 @@ test('app boots, streams, shows cards, resolves approval, cancels and restores t
   })
   agent.emitStream({
     type: 'chunk',
-    attemptId: 'a1',
+    attemptId: 'a1' as LlmAttemptId,
     revision: 3,
     index: 1,
     time: 2,
@@ -572,7 +574,7 @@ test('status bar reads the global default effort when the session has none', asy
     sessionQuery: fakeQuery(),
     agentPresets: fakePresets(),
     agentDefaultModel: {
-      currentSelection: () => ({ provider: 'p1', model: 'm1', reasoningEffort: 'high' }),
+      currentSelection: () => ({ provider: 'p1', model: 'm1', reasoningEffort: 'high' as ReasoningEffortId }),
       saveSelection: async () => {},
     },
     cwd: '/tmp/project',
@@ -598,8 +600,8 @@ test('the model picker saves the chosen effort as the global default', async () 
   const terminal = new FakeTerminal()
   terminal.columns = 120
   const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
-  const saved: Array<{ provider: string; model: string; reasoningEffort?: string }> = []
-  let currentDefault: { provider: string; model: string; reasoningEffort?: string } = {
+  const saved: Array<{ provider: string; model: string; reasoningEffort?: ReasoningEffortId }> = []
+  let currentDefault: { provider: string; model: string; reasoningEffort?: ReasoningEffortId } = {
     provider: 'p1',
     model: 'm1',
   }
@@ -1649,7 +1651,7 @@ test('/effort lists the model efforts, applies the pick and persists it', async 
   const terminal = new FakeTerminal()
   terminal.columns = 120
   const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
-  const saved: Array<{ provider: string; model: string; reasoningEffort?: string }> = []
+  const saved: Array<{ provider: string; model: string; reasoningEffort?: ReasoningEffortId }> = []
   const registry = new Registry()
   const runtime = new DshRuntime({
     agents: registry,
@@ -1676,7 +1678,7 @@ test('/effort lists the model efforts, applies the pick and persists it', async 
 
   await app.start()
   const agent = await startLive(terminal, registry)
-  agent.currentModel = { provider: 'p1', model: 'm1', reasoningEffort: 'high' }
+  agent.currentModel = { provider: 'p1', model: 'm1', reasoningEffort: 'high' as ReasoningEffortId }
   await settle()
 
   terminal.input('/effort')
@@ -1791,7 +1793,7 @@ test('/provider narrows the catalog to one provider and saves the route', async 
   terminal.columns = 120
   terminal.rows = 40
   const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
-  const saved: Array<{ provider: string; model: string; reasoningEffort?: string }> = []
+  const saved: Array<{ provider: string; model: string; reasoningEffort?: ReasoningEffortId }> = []
   const registry = new Registry()
   const runtime = new DshRuntime({
     agents: registry,
@@ -1818,7 +1820,7 @@ test('/provider narrows the catalog to one provider and saves the route', async 
 
   await app.start()
   const agent = await startLive(terminal, registry)
-  agent.currentModel = { provider: 'p1', model: 'm1', reasoningEffort: 'high' }
+  agent.currentModel = { provider: 'p1', model: 'm1', reasoningEffort: 'high' as ReasoningEffortId }
   await settle()
 
   terminal.input('/provider')
@@ -1887,7 +1889,7 @@ test('/provider returns to the provider list when the model step is cancelled', 
 
   await app.start()
   const agent = await startLive(terminal, registry)
-  agent.currentModel = { provider: 'p1', model: 'm1', reasoningEffort: 'high' }
+  agent.currentModel = { provider: 'p1', model: 'm1', reasoningEffort: 'high' as ReasoningEffortId }
   await settle()
 
   terminal.input('/provider')
@@ -1958,7 +1960,7 @@ test('/effort applies the pick to the live session and persists it', async () =>
   const terminal = new FakeTerminal()
   terminal.columns = 120
   const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
-  const saved: Array<{ provider: string; model: string; reasoningEffort?: string }> = []
+  const saved: Array<{ provider: string; model: string; reasoningEffort?: ReasoningEffortId }> = []
   const registry = new Registry()
   const runtime = new DshRuntime({
     agents: registry,
@@ -2784,7 +2786,7 @@ function fakeWorkspaceRegistry(options: {
         id: `w${entities.length + 1}`,
         path,
         title: title ?? path.split('/').filter((part) => part !== '').at(-1) ?? path,
-        sessionIds: [],
+        sessionIds: [] as string[],
         async setTitle(next: string) {
           state.titles.push({ id: `w${entities.length + 1}`, title: next })
           created.title = next
@@ -3392,6 +3394,7 @@ test('a read_image tool result paints a Kitty image row in the transcript', asyn
     cwd: '/tmp',
     attachments: {
       readImage: async (ref) => ({ ref, data: imageBytes }),
+      admitPromptContent: async () => [],
     },
   })
   setCellDimensions({ widthPx: 9, heightPx: 18 })
@@ -3432,12 +3435,12 @@ test('Ctrl+V attaches an image to the next message instead of inserting a path',
     cwd: '/tmp',
     attachments: {
       readImage: async (ref) => ({ ref, data: imageBytes }),
-      admitPromptContent: async (parts) => parts.map((part, index) => {
-        if (part.type !== 'image') return part
+      admitPromptContent: async (parts) => parts.map((part, index): AdmittedPromptContentPart => {
+        if (part.type !== 'image' || 'attachment' in part) return part
         return {
-          type: 'image' as const,
+          type: 'image',
           attachment: {
-            attachmentId: `image-${index}`,
+            attachmentId: `image-${index}` as never,
             mediaType: part.mediaType,
             bytes: imageBytes.length,
             width: 16,
@@ -3497,7 +3500,7 @@ test('Shift+Tab focuses the attachment strip, selects and deletes images', async
     cwd: '/tmp',
     attachments: {
       readImage: async (ref) => ({ ref, data: imageBytes }),
-      admitPromptContent: async (parts) => parts,
+      admitPromptContent: async (parts) => parts as unknown as AdmittedPromptContentPart[],
     },
   })
   setCellDimensions({ widthPx: 9, heightPx: 18 })
