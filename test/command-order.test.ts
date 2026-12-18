@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import test from 'node:test'
 import { stripTerminalSequences, TuiAltScreen } from '@earendil-works/pi-tui'
 import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
@@ -104,7 +106,7 @@ async function harness(attempts: { error?: string }[]): Promise<Harness> {
     agents: registry,
     sessionQuery: fakeQuery(),
     commands: fakeCommands(registry, attempts),
-    cwd: '/home/gnimux/workspace/dsh-jing-tui',
+    cwd: join(tmpdir(), 'dsh-jing-tui'),
   })
   const app = new App({
     tui,

@@ -190,6 +190,7 @@ test('turn end rebuilds only the affected tail, not the whole transcript', () =>
   view.setState(state, undefined)
   view.render(120)
   const afterEnd = applySessionEvent(state, turnEnd('completed', 20_000))
+  view.setState(afterEnd, undefined)
   view.render(120)
   assert.ok(view.renderStats.reusedBlocks > 0, `reused ${view.renderStats.reusedBlocks}`)
   assert.ok(view.renderStats.renderedBlocks < 30, `rendered ${view.renderStats.renderedBlocks}`)

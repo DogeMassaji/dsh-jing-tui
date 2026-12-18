@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 import type { Context } from '@deepseek-ai/cordis'
 import type { AgentPresetSummary, AgentPresetsLike } from '../src/dsh/services.js'
@@ -258,5 +259,5 @@ test('hostBaseUrl and defaultPackageRoot are absolute anchors', () => {
     hostBaseUrl('/opt/dsh/node_modules/@deepseek-ai/dsh/package.json'),
     'file:///opt/dsh/node_modules/@deepseek-ai/dsh/',
   )
-  assert.match(defaultPackageRoot(), /dsh-jing-tui\/$/u)
+  assert.equal(fileURLToPath(new URL('../', import.meta.url)), defaultPackageRoot())
 })

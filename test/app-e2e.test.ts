@@ -32,6 +32,8 @@ import { App } from '../src/ui/app.js'
 import { createTheme } from '../src/ui/theme.js'
 import { FakeAgent } from './fake-dsh.js'
 import { FakeTerminal } from './fake-terminal.js'
+
+const LOGO_URL = new URL('../docs/assets/Jing-logo.png', import.meta.url)
 import {
   assistantMessage,
   event,
@@ -117,7 +119,7 @@ test('app boots, streams, shows cards, resolves approval, cancels and restores t
   const terminal = new FakeTerminal()
   const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
   const registry = new Registry()
-  const runtime = new DshRuntime({ agents: registry, sessionQuery: fakeQuery(), cwd: '/home/gnimux/workspace/dsh-jing-tui' })
+  const runtime = new DshRuntime({ agents: registry, sessionQuery: fakeQuery(), cwd: join(tmpdir(), 'dsh-jing-tui') })
   let exitCode: number | undefined
   const app = new App({
     tui,
@@ -3286,7 +3288,7 @@ test('Ctrl+V writes a clipboard image to a temp path and submits that path', asy
   const registry = new Registry()
   const runtime = new DshRuntime({ agents: registry, sessionQuery: fakeQuery(), cwd: '/tmp' })
   const directory = mkdtempSync(join(tmpdir(), 'jing-paste-'))
-  const imageBytes = new Uint8Array(readFileSync('docs/assets/Jing-logo.png'))
+  const imageBytes = new Uint8Array(readFileSync(LOGO_URL))
   const app = new App({
     tui,
     terminal,
@@ -3375,7 +3377,7 @@ test('a read_image tool result paints a Kitty image row in the transcript', asyn
   const terminal = new FakeTerminal()
   const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
   const registry = new Registry()
-  const imageBytes = new Uint8Array(readFileSync('docs/assets/Jing-logo.png'))
+  const imageBytes = new Uint8Array(readFileSync(LOGO_URL))
   const imageRef = {
     attachmentId: 'attachment-image',
     mediaType: 'image/png' as const,
@@ -3423,7 +3425,7 @@ test('Ctrl+V attaches an image to the next message instead of inserting a path',
   const terminal = new FakeTerminal()
   const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
   const registry = new Registry()
-  const imageBytes = new Uint8Array(readFileSync('docs/assets/Jing-logo.png'))
+  const imageBytes = new Uint8Array(readFileSync(LOGO_URL))
   const runtime = new DshRuntime({
     agents: registry,
     sessionQuery: fakeQuery(),
@@ -3488,7 +3490,7 @@ test('Shift+Tab focuses the attachment strip, selects and deletes images', async
   const terminal = new FakeTerminal()
   const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
   const registry = new Registry()
-  const imageBytes = new Uint8Array(readFileSync('docs/assets/Jing-logo.png'))
+  const imageBytes = new Uint8Array(readFileSync(LOGO_URL))
   const runtime = new DshRuntime({
     agents: registry,
     sessionQuery: fakeQuery(),
