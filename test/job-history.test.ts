@@ -271,7 +271,7 @@ test('keeps every row without a count cap', () => {
 test('bash jobs with a tool call stay hidden until a background result names them', () => {
   const fold = new JobHistory('s1')
   fold.apply([registered('bash-1', 's1', { callId: 'call-1' })])
-  assert.deepEqual(fold.rows, [])
+  assert.equal(fold.rows.length, 0)
   assert.equal(fold.isVisible('bash-1'), false, 'unconfirmed bash jobs are hidden')
 
   fold.apply([toolResult('call-1', 'started background job bash-1')])
@@ -286,7 +286,7 @@ test('a foreground bash result keeps the job hidden even after settlement', () =
     settled('bash-fg', 's1', { callId: 'call-fg' }),
     toolResult('call-fg', 'command output without a job id'),
   ])
-  assert.deepEqual(fold.rows, [])
+  assert.equal(fold.rows.length, 0)
   assert.equal(fold.isVisible('bash-fg'), false)
 })
 

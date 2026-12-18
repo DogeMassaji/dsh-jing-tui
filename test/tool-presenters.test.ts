@@ -436,7 +436,7 @@ test('shows result summary rows only when expanded', () => {
         name: 'grep',
         resultView: {
           card: 'search',
-          shape: 'files',
+          shape: 'matches',
           files: [{ path: 'src/a.ts', matches }],
           truncated: false,
           total: 42,
@@ -457,7 +457,7 @@ test('shows result summary rows only when expanded', () => {
         name: 'grep',
         resultView: {
           card: 'search',
-          shape: 'files',
+          shape: 'matches',
           files: [{ path: 'src/a.ts', matches }],
           truncated: false,
           total: 42,
@@ -623,7 +623,7 @@ test('keeps result rows free of bold so only the call line stands out', () => {
     },
     {
       label: 'diff path',
-      card: tool({ name: 'edit', callView: { card: 'diff', diffs: [] }, resultView: { card: 'diff', diffs: [{ path: 'src/c.ts', oldText: 'a', newText: 'b' }] } }),
+      card: tool({ name: 'edit', callView: { card: 'diff', title: 'Edit src/other.ts', diffs: [{ path: 'src/other.ts', oldText: 'a', newText: 'b' }] }, resultView: { card: 'diff', diffs: [{ path: 'src/c.ts', oldText: 'a', newText: 'b' }] } }),
       needle: 'src/c.ts',
     },
   ]

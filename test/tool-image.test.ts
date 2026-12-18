@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { stripTerminalSequences } from '@earendil-works/pi-tui'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type { ToolCardData } from '../src/dsh/types.js'
 import { I18n } from '../src/i18n/index.js'
