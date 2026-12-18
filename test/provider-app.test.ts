@@ -72,7 +72,6 @@ function route(overrides: Partial<ProviderRouteView> = {}): ProviderRouteView {
     settingsNs: 'llm-pi-ai',
     settingsPath: ['providers', 'openai'],
     configured: true,
-    removable: true,
     userConfigured: true,
     baseConfigured: false,
     auth: { source: 'api-key', configured: true, origin: 'stored' },

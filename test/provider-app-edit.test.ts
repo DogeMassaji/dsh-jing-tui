@@ -79,7 +79,6 @@ function route(overrides: Partial<ProviderRouteView> = {}): ProviderRouteView {
     settingsNs: 'llm-pi-ai',
     settingsPath: ['providers', 'openai'],
     configured: true,
-    removable: true,
     userConfigured: true,
     baseConfigured: false,
     baseURL: 'https://api.openai.com/v1',
@@ -404,7 +403,7 @@ test('delete flow confirms shared refs and removes the profile before credential
 })
 
 test('base-only profiles show Reset to inherited and keep credentials untouched', async () => {
-  const base = route({ baseConfigured: true, userConfigured: false, removable: false, current: true })
+  const base = route({ baseConfigured: true, userConfigured: false, current: true })
   const harness = await createHarness(snapshot([base]))
   await openEditMenu(harness)
   const menu = harness.render()

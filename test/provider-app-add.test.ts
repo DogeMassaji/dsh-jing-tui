@@ -14,7 +14,6 @@ import type {
 } from '../src/dsh/provider-admin.js'
 import type {
   CredentialInfoLike,
-  LlmDiscoveredModelLike,
   LlmModelDiscoveryRequestLike,
   ResolvedCredentialLike,
 } from '../src/dsh/services.js'
@@ -79,7 +78,6 @@ function route(overrides: Partial<ProviderRouteView> = {}): ProviderRouteView {
     settingsNs: 'llm-pi-ai',
     settingsPath: ['providers', 'openai'],
     configured: false,
-    removable: false,
     userConfigured: false,
     baseConfigured: false,
     auth: { source: 'unknown', configured: false },
@@ -376,7 +374,7 @@ test('discovery shows a cancellable busy modal and falls back to manual entry on
         ...(timeout === undefined ? {} : { providerDiscoveryTimeoutMs: timeout }),
       },
     )
-    harness.host.discoverModels = async (_ns, _request, signal) => new Promise((resolve) => {
+    harness.host.discoverModels = async (_ns: string, _request: LlmModelDiscoveryRequestLike, signal?: AbortSignal): Promise<ProviderDiscoveryOutcome> => new Promise((resolve) => {
       const abort = (): void => resolve({ kind: 'refused', message: 'aborted' })
       if (signal?.aborted === true) abort()
       else signal?.addEventListener('abort', abort, { once: true })

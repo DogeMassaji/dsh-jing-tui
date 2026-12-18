@@ -150,7 +150,10 @@ test('creates a session with cwd and the default model', async () => {
   const runtime = new DshRuntime({
     agents,
     cwd: '/tmp/project',
-    agentDefaultModel: { currentSelection: () => ({ provider: 'fake', model: 'fake-model' }) },
+    agentDefaultModel: {
+      currentSelection: () => ({ provider: 'fake', model: 'fake-model' }),
+      saveSelection: async () => {},
+    },
   })
   const session = await runtime.open()
   assert.equal(session.owned, true)
@@ -1083,7 +1086,7 @@ test('invalid fork boundaries are rejected before creating an agent', async () =
   }
   assert.equal(registry.created.length, 0)
 
-  registry.live.get('parent')!.session = {
+  ;(registry.live.get('parent') as unknown as { session: Agent['session'] }).session = {
     id: 'parent',
     seq: 2,
     header: { cwd: '/tmp/project' },

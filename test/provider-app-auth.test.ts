@@ -80,7 +80,6 @@ function route(overrides: Partial<ProviderRouteView> = {}): ProviderRouteView {
     settingsNs: 'llm-pi-ai',
     settingsPath: ['providers', 'codex'],
     configured: false,
-    removable: false,
     userConfigured: false,
     baseConfigured: false,
     auth: { source: 'account', configured: false, recordKey: 'llm-pi-ai/codex' },
