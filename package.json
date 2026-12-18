@@ -25,11 +25,13 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit",
     "test": "npm run build && tsx scripts/test-gate.ts",
-    "prune": "tsx scripts/prune-empty-sessions.ts"
+    "prune": "tsx scripts/prune-empty-sessions.ts",
+    "clean": "tsx scripts/clean.ts",
+    "prepack": "npm run clean && npm run build",
+    "pack:check": "npm run clean && npm run build && tsx scripts/pack-check.ts"
   },
   "dependencies": {
     "@deepseek-ai/dsh-api-workspace-files": "0.2.2-rc.5",
-    "@deepseek-ai/dsh-attachment": "0.2.2-rc.5",
     "@deepseek-ai/dsh-workspace": "0.2.2-rc.5",
     "@earendil-works/pi-tui": "1.6.1",
     "@silvia-odwyer/photon-node": "0.3.4"
@@ -38,6 +40,7 @@
     "@deepseek-ai/cordis": "4.1.0",
     "@deepseek-ai/dsh-agent": "0.2.2-rc.5",
     "@deepseek-ai/dsh-agent-default-model": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-attachment": "0.2.2-rc.5",
     "@deepseek-ai/dsh-commands": "0.2.2-rc.5",
     "@deepseek-ai/dsh-llm": "0.2.2-rc.5",
     "@deepseek-ai/dsh-session": "0.2.2-rc.5",
