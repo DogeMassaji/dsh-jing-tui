@@ -2,14 +2,9 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import yaml from 'yaml'
+import { jsYaml } from './fixtures/yaml.js'
 
 const { parse } = yaml
-
-/** Match the host Loader dialect: `!!js` stays a scalar expression object. */
-const jsExpression = {
-  tag: 'tag:yaml.org,2002:js',
-  resolve: (value: string): { __jsExpr: string } => ({ __jsExpr: value }),
-}
 
 interface Entry {
   id?: string
@@ -25,7 +20,7 @@ async function readPreset(id: string): Promise<{ metadata: Record<string, unknow
   const base = new URL(`../presets/${id}/`, import.meta.url)
   const metadata = parse(await readFile(new URL('preset.yml', base), 'utf8')) as Record<string, unknown>
   const text = await readFile(new URL('agent.cordis.yml', base), 'utf8')
-  const rows = parse(text, { customTags: [jsExpression] }) as Entry[]
+  const rows = parse(text, jsYaml) as Entry[]
   return { metadata, rows, text }
 }
 

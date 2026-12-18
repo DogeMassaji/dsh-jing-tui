@@ -267,7 +267,10 @@ async function harness(options: HarnessOptions = {}): Promise<Harness> {
     reclaimed,
     renamed,
     screen: () => stripTerminalSequences(tui.getScreenLines().join('\n')),
-    dispose: () => rmSync(dir, { recursive: true, force: true }),
+    dispose: async () => {
+      await app.dispose()
+      rmSync(dir, { recursive: true, force: true })
+    },
   }
 }
 
@@ -297,7 +300,7 @@ test('startup opens a real session with the configured defaults', async () => {
     // Nothing was sent: the session exists, but it has no user message.
     assert.equal(h.registry.latest?.followups.length ?? 0, 0)
   } finally {
-    h.dispose()
+    await h.dispose()
   }
 })
 
@@ -309,7 +312,7 @@ test('the first message goes to the session opened at startup', async () => {
     assert.equal(h.registry.latest?.followups.length, 1)
     assert.equal(textOf(h.registry.latest?.followups[0]), 'hello')
   } finally {
-    h.dispose()
+    await h.dispose()
   }
 })
 
@@ -320,7 +323,7 @@ test('a skill slash line reaches the live agent as a prompt', async () => {
     assert.equal(h.registry.created.length, 1)
     assert.equal(textOf(h.registry.latest?.followups[0]), '/dev fix the bug')
   } finally {
-    h.dispose()
+    await h.dispose()
   }
 })
 
@@ -352,7 +355,7 @@ test('preset, permission and model commands apply to the live session immediatel
     ])
     assert.deepEqual(h.reclaimed, [])
   } finally {
-    h.dispose()
+    await h.dispose()
   }
 })
 
@@ -369,7 +372,7 @@ test('/rename names the live session without creating another one', async () => 
     assert.equal(h.registry.created.length, 1)
     assert.equal(textOf(h.registry.latest?.followups[0]), 'into the titled session')
   } finally {
-    h.dispose()
+    await h.dispose()
   }
 })
 
@@ -382,7 +385,7 @@ test('/new opens a replacement immediately and reclaims the unused one', async (
     assert.notEqual(h.registry.latest, first)
     assert.deepEqual(h.reclaimed, [first?.id])
   } finally {
-    h.dispose()
+    await h.dispose()
   }
 })
 
@@ -402,7 +405,7 @@ test('three /new calls reclaim every previous unused session', async () => {
     await sendLine(h, 'after resets')
     assert.equal(h.registry.latest?.followups.length, 1)
   } finally {
-    h.dispose()
+    await h.dispose()
   }
 })
 
@@ -425,7 +428,7 @@ test('a quit during session creation releases the handle without sending', async
     assert.deepEqual(h.registry.disposed, [h.registry.agents[0]?.id])
     assert.equal(h.registry.agents[0]?.followups.length ?? 0, 0)
   } finally {
-    h.dispose()
+    await h.dispose()
   }
 })
 
@@ -436,7 +439,7 @@ test('a permission that cannot be pinned is surfaced on the live session', async
     assert.equal(h.registry.created.length, 1)
     assert.match(h.screen(), /Could not switch permission preset: preset unavailable/)
   } finally {
-    h.dispose()
+    await h.dispose()
   }
 })
 
@@ -452,7 +455,7 @@ test('a failed /new keeps the current session and can be retried', async () => {
     assert.equal(h.registry.created.length, 1)
     assert.equal(textOf(h.registry.latest?.followups[0]), 'retry me')
   } finally {
-    h.dispose()
+    await h.dispose()
   }
 })
 
@@ -470,7 +473,7 @@ test('a failing release reports the error and keeps the old session bound', asyn
     assert.equal(bound?.followups.length, 1)
     assert.equal(textOf(bound?.followups[0]), 'go')
   } finally {
-    h.dispose()
+    await h.dispose()
   }
 })
 
@@ -494,6 +497,6 @@ test('the slash menu offers user-invocable skills once the session exists', asyn
     assert.match(screen, /\/dev/u)
     assert.doesNotMatch(screen, /\/internal/u)
   } finally {
-    h.dispose()
+    await h.dispose()
   }
 })
