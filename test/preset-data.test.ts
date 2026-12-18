@@ -49,10 +49,7 @@ test('every built-in preset ships metadata and an entry-list composition', async
     assert.equal(typeof rows[0]?.name, 'string', `${id} first row names a plugin`)
     assert.match(text, /dsh-web-app\/presets/u, `${id} records its upstream source`)
   }
-  assert.deepEqual(
-    (await Promise.all(ids.map(async (id) => (await readPreset(id)).metadata.order))),
-    [1, 2, 3, 4],
-  )
+  assert.deepEqual(await Promise.all(ids.map(async (id) => (await readPreset(id)).metadata.order)), [1, 2, 3, 4])
 })
 
 test('standard exposes the full coding surface with js conditions', async () => {

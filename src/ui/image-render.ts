@@ -1,9 +1,4 @@
-import {
-  Image,
-  getCapabilities,
-  imageFallback,
-  truncateToWidth,
-} from '@earendil-works/pi-tui'
+import { Image, getCapabilities, imageFallback, truncateToWidth } from '@earendil-works/pi-tui'
 import type { ImageAttachmentRef, StoredImageAttachment } from '@deepseek-ai/dsh-attachment'
 import { ensurePngTranscoder } from './image-convert.js'
 import { isImageLine } from './image-line.js'
@@ -171,22 +166,11 @@ export function createImageBlockRenderer(
 }
 
 function fallbackLines(ref: ImageAttachmentRef, width: number, theme: Theme): string[] {
-  const text = imageFallback(
-    ref.mediaType,
-    { widthPx: ref.width, heightPx: ref.height },
-    ref.name,
-  )
+  const text = imageFallback(ref.mediaType, { widthPx: ref.width, heightPx: ref.height }, ref.name)
   return [theme.muted(truncateToWidth(text, Math.max(1, width), '…'))]
 }
 
 /** Text rows used when no image renderer is wired or the terminal cannot draw. */
-export function renderImageFallback(
-  images: readonly ImageAttachmentRef[],
-  width: number,
-  theme: Theme,
-): string[] {
-  return images.flatMap((ref, index) => [
-    ...(index === 0 ? [] : ['']),
-    ...fallbackLines(ref, width, theme),
-  ])
+export function renderImageFallback(images: readonly ImageAttachmentRef[], width: number, theme: Theme): string[] {
+  return images.flatMap((ref, index) => [...(index === 0 ? [] : ['']), ...fallbackLines(ref, width, theme)])
 }

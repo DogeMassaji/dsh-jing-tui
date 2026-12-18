@@ -88,11 +88,7 @@ class ForkToolCallRecovery {
         const message = data['message'] as { source?: { callId?: unknown } } | undefined
         const callId = message?.source?.callId
         const entry = typeof callId === 'string' ? this.pendingCalls.get(callId) : undefined
-        if (
-          entry !== undefined
-          && entry.turn === data['turn']
-          && entry.step === data['step']
-        ) {
+        if (entry !== undefined && entry.turn === data['turn'] && entry.step === data['step']) {
           this.pendingCalls.delete(String(callId))
         }
         break

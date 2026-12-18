@@ -2,16 +2,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { CommandRuntime } from '@deepseek-ai/dsh-commands'
-import {
-  CommandController,
-  type CommandChoice,
-  type CommandHost,
-} from '../src/dsh/commands.js'
-import type {
-  PermissionCatalogLike,
-  PermissionOption,
-  PermissionPresetsLike,
-} from '../src/dsh/services.js'
+import { CommandController, type CommandChoice, type CommandHost } from '../src/dsh/commands.js'
+import type { PermissionCatalogLike, PermissionOption, PermissionPresetsLike } from '../src/dsh/services.js'
 import { I18n } from '../src/i18n/index.js'
 import { en } from '../src/i18n/en.js'
 import { FakeAgent } from './fake-dsh.js'
@@ -128,10 +120,10 @@ test('/permission opens a picker that lists the catalog and marks the current pr
   const choice = testHost.choices[0]
   assert.ok(choice !== undefined)
   assert.equal(choice.title, 'Permission preset')
-  assert.deepEqual(choice.items.map((item) => item.label), [
-    'workspace-write — Workspace Write',
-    'danger-full-access — Full access',
-  ])
+  assert.deepEqual(
+    choice.items.map((item) => item.label),
+    ['workspace-write — Workspace Write', 'danger-full-access — Full access'],
+  )
   assert.equal(choice.items[0]?.active, true)
   assert.equal(choice.items[1]?.active, undefined)
   assert.equal(choice.items[0]?.description, 'Write inside the workspace')

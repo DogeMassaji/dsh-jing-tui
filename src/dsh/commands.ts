@@ -357,10 +357,7 @@ export class CommandController {
   }
 
   /** Bare `/preset`: list every preset in the dock picker, then apply the choice. */
-  private async choosePreset(
-    presets: AgentPresetsLike,
-    rows: readonly AgentPresetSummary[],
-  ): Promise<void> {
+  private async choosePreset(presets: AgentPresetsLike, rows: readonly AgentPresetSummary[]): Promise<void> {
     let defaultId: string | undefined
     try {
       defaultId = await presets.defaultId()
@@ -392,9 +389,7 @@ export class CommandController {
     const items: CommandChoiceItem[] = rows.map((row) => ({
       id: row.id,
       label: `${row.id} — ${row.name ?? this.i18n.t('command.preset.unknownName')}`,
-      ...(row.broken === undefined
-        ? {}
-        : { description: this.i18n.t('modal.preset.broken', { reason: row.broken }) }),
+      ...(row.broken === undefined ? {} : { description: this.i18n.t('modal.preset.broken', { reason: row.broken }) }),
       ...(row.broken !== undefined ? { disabled: true } : {}),
       ...(row.id === current ? { active: true } : {}),
       ...(row.id === configuredDefault ? { default: true } : {}),
@@ -479,8 +474,7 @@ export class CommandController {
       if (!catalog.options.some((option) => option.value === requested)) {
         this.host.notice('warn', 'command.permission.unknown', {
           id: requested,
-          available: catalog.options.map((option) => option.value).join(', ') ||
-            this.i18n.t('command.preset.none'),
+          available: catalog.options.map((option) => option.value).join(', ') || this.i18n.t('command.preset.none'),
         })
         return
       }
@@ -506,8 +500,7 @@ export class CommandController {
       hint: this.i18n.t('modal.permission.hint'),
       items: catalog.options.map((option) => ({
         id: option.value,
-        label:
-          option.name === option.value ? option.value : `${option.value} — ${option.name}`,
+        label: option.name === option.value ? option.value : `${option.value} — ${option.name}`,
         ...(option.description === undefined ? {} : { description: option.description }),
         ...(option.value === current ? { active: true } : {}),
         ...(option.value === configuredDefault ? { default: true } : {}),
@@ -610,9 +603,7 @@ function errorMessage(error: unknown): string {
 }
 
 /** Read the permission catalog once; missing or throwing means "no local picker". */
-function readPermissionCatalog(
-  permissions: PermissionPresetsLike | undefined,
-): PermissionCatalogLike | undefined {
+function readPermissionCatalog(permissions: PermissionPresetsLike | undefined): PermissionCatalogLike | undefined {
   if (permissions?.catalog === undefined) return undefined
   try {
     return permissions.catalog()

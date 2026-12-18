@@ -107,11 +107,7 @@ test('highlights every supported language without changing text or visible width
     for (const [index, line] of lines.entries()) {
       const visible = stripTerminalSequences(line)
       assert.equal(visible, inputLines[index], `${fixture.name}: line ${index + 1} text`)
-      assert.equal(
-        visibleWidth(visible),
-        visibleWidth(inputLines[index]),
-        `${fixture.name}: line ${index + 1} width`,
-      )
+      assert.equal(visibleWidth(visible), visibleWidth(inputLines[index]), `${fixture.name}: line ${index + 1} width`)
       if (line !== inputLines[index]) styled = true
     }
     assert.ok(styled, `${fixture.name}: expected at least one highlighted token`)
@@ -160,7 +156,11 @@ test('returns undefined when color is disabled', () => {
 })
 
 test('marks comments, types, functions and constants', () => {
-  const lines = highlightCode('const answer: number = true // note\nfunction greet(name: string) {}', 'ts', MARKER_PALETTE)
+  const lines = highlightCode(
+    'const answer: number = true // note\nfunction greet(name: string) {}',
+    'ts',
+    MARKER_PALETTE,
+  )
   assert.ok(lines !== undefined)
   assert.ok(lines[0].includes('<k>const</k>'))
   assert.ok(lines[0].includes('<t>number</t>'))
@@ -206,7 +206,9 @@ test('strips injected ANSI before highlighting and preserves cleaned width', () 
 })
 
 test('colors diff additions and deletions while keeping their symbols', () => {
-  const code = ['--- a/file.ts', '+++ b/file.ts', '@@ -1 +1 @@', '-const old = 1', '+const next = 2', ' context'].join('\n')
+  const code = ['--- a/file.ts', '+++ b/file.ts', '@@ -1 +1 @@', '-const old = 1', '+const next = 2', ' context'].join(
+    '\n',
+  )
   const lines = highlightCode(code, 'diff', MARKER_PALETTE)
   assert.ok(lines !== undefined)
   assert.equal(lines.length, 6)

@@ -73,8 +73,7 @@ class FocusAwareEditor extends Editor {
   override render(width: number): string[] {
     const hint = this.argumentHint?.()
     const rendered = super.render(width)
-    const lines =
-      hint === undefined ? rendered : [...applyArgumentHint(rendered, this.paintHint(sanitizeLine(hint)))]
+    const lines = hint === undefined ? rendered : [...applyArgumentHint(rendered, this.paintHint(sanitizeLine(hint)))]
     if (this.focused) return lines
     return lines.map((line) => line.replaceAll(FAKE_CURSOR_START, '').replaceAll(FAKE_CURSOR_END, ''))
   }
@@ -154,9 +153,7 @@ export class EditorPane {
     const provider = options.autocomplete ?? new SlashCommandProvider(options.commands)
     const shouldTrigger = provider.shouldTriggerFileCompletion
     this.editor.setAutocompleteProvider({
-      ...(provider.triggerCharacters === undefined
-        ? {}
-        : { triggerCharacters: provider.triggerCharacters }),
+      ...(provider.triggerCharacters === undefined ? {} : { triggerCharacters: provider.triggerCharacters }),
       getSuggestions: (lines, cursorLine, cursorCol, autocompleteOptions) =>
         provider.getSuggestions(lines, cursorLine, cursorCol, autocompleteOptions),
       applyCompletion: (lines, cursorLine, cursorCol, item, prefix) => {

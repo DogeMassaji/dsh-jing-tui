@@ -10,7 +10,10 @@ import {
 } from '../scripts/check-arch.js'
 
 function file(path: string, imports: readonly string[]): SourceFile {
-  return { path, text: imports.map((specifier) => `import type { X } from '${specifier}'\nexport type Y = X\n`).join('') }
+  return {
+    path,
+    text: imports.map((specifier) => `import type { X } from '${specifier}'\nexport type Y = X\n`).join(''),
+  }
 }
 
 test('layer detection maps source paths', () => {
@@ -35,10 +38,7 @@ test('forbidden imports are classified per layer', () => {
 })
 
 test('baseline admits known violations and rejects new files or specifiers', () => {
-  const files = [
-    file('src/ui/app.ts', ['../dsh/runtime.js']),
-    file('src/ui/new.ts', ['../dsh/runtime.js']),
-  ]
+  const files = [file('src/ui/app.ts', ['../dsh/runtime.js']), file('src/ui/new.ts', ['../dsh/runtime.js'])]
   const actual = scanViolations(files)
   const baseline = { 'src/ui/app.ts': ['../dsh/runtime.js'] }
   const errors = newViolations(actual, baseline)
@@ -48,7 +48,10 @@ test('baseline admits known violations and rejects new files or specifiers', () 
 
 test('explicit any is rejected by AST scan', () => {
   const bad: SourceFile = { path: 'src/ui/bad.ts', text: 'export function f(value: any): void { void value as any }\n' }
-  const good: SourceFile = { path: 'src/ui/good.ts', text: 'export function f(value: unknown): unknown { return value }\n' }
+  const good: SourceFile = {
+    path: 'src/ui/good.ts',
+    text: 'export function f(value: unknown): unknown { return value }\n',
+  }
   assert.equal(findExplicitAny([bad]).length, 2)
   assert.deepEqual(findExplicitAny([good]), [])
 })

@@ -19,11 +19,7 @@ import type {
   ProviderSnapshot,
   ProviderWriteOutcome,
 } from '../src/dsh/provider-admin.js'
-import type {
-  CredentialInfoLike,
-  LlmModelDiscoveryRequestLike,
-  ResolvedCredentialLike,
-} from '../src/dsh/services.js'
+import type { CredentialInfoLike, LlmModelDiscoveryRequestLike, ResolvedCredentialLike } from '../src/dsh/services.js'
 
 function route(overrides: Partial<ProviderRouteView> = {}): ProviderRouteView {
   return {
@@ -125,10 +121,7 @@ class FakeHost implements ProviderAdminHost {
     return { kind: 'ok' }
   }
 
-  async discoverModels(
-    ns: string,
-    request: LlmModelDiscoveryRequestLike,
-  ): Promise<ProviderDiscoveryOutcome> {
+  async discoverModels(ns: string, request: LlmModelDiscoveryRequestLike): Promise<ProviderDiscoveryOutcome> {
     this.calls.push('discover')
     this.discoveryRequests.push({ ns, request })
     return this.discoverOutcome
@@ -283,10 +276,11 @@ test('validates route ids, display names, endpoints, protocols, keys and manual 
     { id: 'c' },
   ])
   assert.equal(buildModelsValue([{ id: 'a' }], ['a', 'b'], { allCatalogIds: ['a', 'b'] }), undefined)
-  assert.deepEqual(
-    buildAddProfile({ route: 'r', displayName: 'R', apiKeyEnv: 'R_API_KEY', models: [{ id: 'm' }] }),
-    { displayName: 'R', apiKeyEnv: 'R_API_KEY', models: [{ id: 'm' }] },
-  )
+  assert.deepEqual(buildAddProfile({ route: 'r', displayName: 'R', apiKeyEnv: 'R_API_KEY', models: [{ id: 'm' }] }), {
+    displayName: 'R',
+    apiKeyEnv: 'R_API_KEY',
+    models: [{ id: 'm' }],
+  })
 })
 
 test('catalog add uses env credentials, omits full catalog models and writes only declared fields', async () => {
@@ -295,10 +289,7 @@ test('catalog add uses env credentials, omits full catalog models and writes onl
   })
   host.discoverOutcome = {
     kind: 'found',
-    models: [
-      { id: 'gpt-4o', name: 'GPT-4o', contextWindow: 128_000 },
-      { id: 'gpt-4.1' },
-    ],
+    models: [{ id: 'gpt-4o', name: 'GPT-4o', contextWindow: 128_000 }, { id: 'gpt-4.1' }],
   }
   const wizard = new ProviderWizard(host.view)
   const keyPrompt = await (async () => {
@@ -312,7 +303,10 @@ test('catalog add uses env credentials, omits full catalog models and writes onl
   assert.equal(keyPrompt.kind, 'choice')
   if (keyPrompt.kind === 'choice') {
     assert.equal(keyPrompt.initialId, 'use-env')
-    assert.deepEqual(keyPrompt.items.map((item) => item.id), ['use-env', 'store', 'skip'])
+    assert.deepEqual(
+      keyPrompt.items.map((item) => item.id),
+      ['use-env', 'store', 'skip'],
+    )
   }
   assert.equal(wizard.submit('use-env').ok, true)
   await promptOf(wizard, host)
@@ -338,7 +332,9 @@ test('catalog add uses env credentials, omits full catalog models and writes onl
   assert.equal(host.sets.length, 0)
   assert.deepEqual(host.mutations[0], {
     ns: 'llm-pi-ai',
-    ops: [{ op: 'set', path: ['providers', 'openai'], value: { apiKeyEnv: 'OPENAI_API_KEY', models: [{ id: 'gpt-4o' }] } }],
+    ops: [
+      { op: 'set', path: ['providers', 'openai'], value: { apiKeyEnv: 'OPENAI_API_KEY', models: [{ id: 'gpt-4o' }] } },
+    ],
     revision: 7,
   })
   assert.equal(host.discoveryRequests[0]?.request.provider, 'openai')
@@ -364,8 +360,14 @@ test('catalog all-model selection unsets models and keeps the profile minimal', 
     )
   }
   if (review.kind === 'review') {
-    assert.equal(review.lines.find((line) => line.labelKey === 'provider.review.credential')?.valueKey, 'provider.review.value.env')
-    assert.equal(review.lines.find((line) => line.labelKey === 'provider.review.models')?.valueKey, 'provider.review.value.all')
+    assert.equal(
+      review.lines.find((line) => line.labelKey === 'provider.review.credential')?.valueKey,
+      'provider.review.value.env',
+    )
+    assert.equal(
+      review.lines.find((line) => line.labelKey === 'provider.review.models')?.valueKey,
+      'provider.review.value.all',
+    )
   }
   assert.equal(wizard.submit('confirm').ok, true)
   assert.equal((await wizard.apply(host)).kind, 'applied')
@@ -436,7 +438,10 @@ test('custom add requires endpoint, protocol and at least one model and returns 
   assert.equal(wizard.submit('My Gateway').ok, true)
   const keyPrompt = await promptOf(wizard, host)
   if (keyPrompt.kind === 'choice') {
-    assert.deepEqual(keyPrompt.items.map((item) => item.id), ['store', 'none'])
+    assert.deepEqual(
+      keyPrompt.items.map((item) => item.id),
+      ['store', 'none'],
+    )
   }
   assert.equal(wizard.submit('none').ok, true)
   await promptOf(wizard, host)
@@ -478,7 +483,16 @@ test('custom add requires endpoint, protocol and at least one model and returns 
 
 test('custom add is disabled when no adapter namespace is available', async () => {
   const onlyActive = snapshot({
-    routes: [route({ route: 'active-only', active: true, configurable: false, settingsNs: '', settingsPath: [], auth: { source: 'unknown', configured: false } })],
+    routes: [
+      route({
+        route: 'active-only',
+        active: true,
+        configurable: false,
+        settingsNs: '',
+        settingsPath: [],
+        auth: { source: 'unknown', configured: false },
+      }),
+    ],
     namespaces: [],
   })
   const host = new FakeHost(onlyActive)
@@ -555,15 +569,17 @@ test('custom add only borrows a namespace from single-route profile entries', as
   assert.equal((await wizard.apply(customHost)).kind, 'applied')
   assert.deepEqual(customHost.mutations[0], {
     ns: 'llm-custom-adapter',
-    ops: [{
-      op: 'set',
-      path: ['providers', 'my-gateway'],
-      value: {
-        baseURL: 'https://gateway.example/v1',
-        api: 'openai-completions',
-        models: [{ id: 'm1' }],
+    ops: [
+      {
+        op: 'set',
+        path: ['providers', 'my-gateway'],
+        value: {
+          baseURL: 'https://gateway.example/v1',
+          api: 'openai-completions',
+          models: [{ id: 'm1' }],
+        },
       },
-    }],
+    ],
     revision: 4,
   })
 })
@@ -732,7 +748,13 @@ test('apply does not roll back an env-source overwrite and reports it honestly',
 test('apply preserves a shared reference on rollback and reports rollback failure', async () => {
   const sharedSnapshot = snapshot({
     routes: [
-      route({ route: 'other', active: true, configured: true, apiKeyEnv: 'MY_GATEWAY_API_KEY', auth: { source: 'api-key', configured: true } }),
+      route({
+        route: 'other',
+        active: true,
+        configured: true,
+        apiKeyEnv: 'MY_GATEWAY_API_KEY',
+        auth: { source: 'api-key', configured: true },
+      }),
       route(),
     ],
   })
@@ -775,16 +797,18 @@ test('apply refuses read-only settings, unavailable settings and unconfirmed dra
   assert.equal(refused.kind, 'refused')
   if (refused.kind === 'refused') assert.equal(refused.error.key, 'provider.error.readOnly')
 
-  const noSettings = new FakeHost(snapshot({
-    capabilities: {
-      llm: true,
-      settings: false,
-      credentials: true,
-      authorization: true,
-      deepseekAccount: false,
-      discovery: false,
-    },
-  }))
+  const noSettings = new FakeHost(
+    snapshot({
+      capabilities: {
+        llm: true,
+        settings: false,
+        credentials: true,
+        authorization: true,
+        deepseekAccount: false,
+        discovery: false,
+      },
+    }),
+  )
   const second = new ProviderWizard(noSettings.view)
   await toCatalogReview(second, noSettings, { keyChoice: 'skip', models: ['m1'] })
   assert.equal(second.submit('confirm').ok, true)

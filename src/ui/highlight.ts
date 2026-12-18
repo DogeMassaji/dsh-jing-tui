@@ -329,11 +329,7 @@ function followedByParen(text: string, index: number): boolean {
   return text[cursor] === '('
 }
 
-function classifyIdentifier(
-  word: string,
-  config: CLikeConfig,
-  followedByCall: boolean,
-): TokenKind | undefined {
+function classifyIdentifier(word: string, config: CLikeConfig, followedByCall: boolean): TokenKind | undefined {
   const lookup = config.caseInsensitive ? word.toLowerCase() : word
   if (config.constants.has(lookup)) return 'constant'
   if (config.types.has(lookup)) return 'type'

@@ -41,9 +41,7 @@ function twoSettledTurns() {
 }
 
 function firstKeys(state: ReturnType<typeof twoSettledTurns>) {
-  const assistant = state.entries.find(
-    (entry) => entry.kind === 'assistant' && entry.thinking.trim() !== '',
-  )
+  const assistant = state.entries.find((entry) => entry.kind === 'assistant' && entry.thinking.trim() !== '')
   const tool = state.entries.find((entry) => entry.kind === 'tool' && entry.key === 'tool:call-1')
   assert.ok(assistant !== undefined && tool !== undefined)
   return { assistantKey: assistant.key, toolKey: tool.key }

@@ -1,14 +1,6 @@
-import {
-  fuzzyMatch,
-  type AutocompleteItem,
-  type AutocompleteSuggestions,
-} from '@earendil-works/pi-tui'
+import { fuzzyMatch, type AutocompleteItem, type AutocompleteSuggestions } from '@earendil-works/pi-tui'
 import type { I18n } from '../i18n/index.js'
-import type {
-  WorkspaceEntryType,
-  WorkspaceFileScope,
-  WorkspaceFilesLike,
-} from './services.js'
+import type { WorkspaceEntryType, WorkspaceFileScope, WorkspaceFilesLike } from './services.js'
 
 export interface FileToken {
   /** Index of the `@` character. */
@@ -119,9 +111,7 @@ export class FileCompletionProvider {
     const needsQuotes = token?.quoted === true || /\s/u.test(item.value) || item.value.includes('"')
     const needsSpace = !directory && !/\s/u.test(line[cursorCol] ?? '')
     const suffix = needsSpace ? ' ' : ''
-    const insertion = needsQuotes
-      ? `@"${item.value}${directory ? '' : '"'}${suffix}`
-      : `@${item.value}${suffix}`
+    const insertion = needsQuotes ? `@"${item.value}${directory ? '' : '"'}${suffix}` : `@${item.value}${suffix}`
     if (token === undefined) {
       const next = [...lines]
       next[cursorLine] = `${line.slice(0, cursorCol)}${insertion}${line.slice(cursorCol)}`
@@ -132,11 +122,7 @@ export class FileCompletionProvider {
     return { lines: next, cursorLine, cursorCol: token.start + insertion.length }
   }
 
-  shouldTriggerFileCompletion(
-    lines: string[],
-    cursorLine: number,
-    cursorCol: number,
-  ): boolean {
+  shouldTriggerFileCompletion(lines: string[], cursorLine: number, cursorCol: number): boolean {
     const line = lines[cursorLine]
     return line !== undefined && findFileToken(line, cursorCol) !== undefined
   }

@@ -38,11 +38,11 @@ function tempHome(): string {
 test('npm run prune -- --help prints usage and exits cleanly', () => {
   const home = tempHome()
   try {
-    const result = spawnSync(
-      process.execPath,
-      ['--import', 'tsx', 'scripts/prune-empty-sessions.ts', '--help'],
-      { cwd: process.cwd(), env: { ...process.env, DSH_HOME: home }, encoding: 'utf8' },
-    )
+    const result = spawnSync(process.execPath, ['--import', 'tsx', 'scripts/prune-empty-sessions.ts', '--help'], {
+      cwd: process.cwd(),
+      env: { ...process.env, DSH_HOME: home },
+      encoding: 'utf8',
+    })
     assert.equal(result.status, 0)
     const out = result.stdout ?? ''
     assert.match(out, /用法：npm run prune/)
@@ -117,10 +117,7 @@ test('--all crosses workspaces while the default stays in the given cwd', async 
     })
     const scopedText = scoped.join('\n')
     assert.match(scopedText, /可删除的空会话：1 个/)
-    const candidates = scopedText.slice(
-      scopedText.indexOf('可删除的空会话'),
-      scopedText.indexOf('跳过：'),
-    )
+    const candidates = scopedText.slice(scopedText.indexOf('可删除的空会话'), scopedText.indexOf('跳过：'))
     assert.match(candidates, /  - in-a/)
     assert.doesNotMatch(candidates, /  - in-b/)
     assert.match(scopedText, /另有 1 个其他 workspace 的会话未列出/)
@@ -198,7 +195,10 @@ test('candidate strings are stripped of terminal escapes before printing', async
       cwd: '/tmp/project',
       probeLock: async () => false,
     })
-    assert.equal(lines.some((line) => line.includes('\u001b')), false)
+    assert.equal(
+      lines.some((line) => line.includes('\u001b')),
+      false,
+    )
     assert.match(lines.join('\n'), /red/)
   } finally {
     rmSync(home, { recursive: true, force: true })

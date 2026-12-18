@@ -30,12 +30,7 @@ interface SessionSpec {
   lock?: boolean
 }
 
-function writeSession(
-  root: string,
-  workspace: string,
-  id: string,
-  spec: SessionSpec = {},
-): string {
+function writeSession(root: string, workspace: string, id: string, spec: SessionSpec = {}): string {
   const dir = join(root, workspace, id)
   mkdirSync(dir, { recursive: true })
   const header = {
@@ -105,7 +100,10 @@ test('a malformed log is reported as unreadable instead of throwing the scan', a
       probeLock: async () => false,
     })
     assert.deepEqual(result.candidates, [])
-    assert.deepEqual(result.skipped.map((skip) => skip.reason), ['unreadable'])
+    assert.deepEqual(
+      result.skipped.map((skip) => skip.reason),
+      ['unreadable'],
+    )
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
@@ -138,10 +136,10 @@ test('scan keeps only zero-turn unnamed sessions in the requested workspace', as
       },
     })
 
-    assert.deepEqual(
-      result.candidates.map((candidate) => candidate.id).sort(),
-      ['empty-plain-session', 'empty-session'],
-    )
+    assert.deepEqual(result.candidates.map((candidate) => candidate.id).sort(), [
+      'empty-plain-session',
+      'empty-session',
+    ])
     const byId = new Map(result.skipped.map((skip) => [skip.id, skip.reason]))
     assert.equal(byId.get('named-session'), 'named')
     assert.equal(byId.get('messaged-session'), 'has-messages')
@@ -165,7 +163,10 @@ test('--all scans every workspace while the cwd filter scopes the corpus', async
     writeSession(root, 'ws-b', 'in-b', { cwd: '/tmp/other' })
 
     const scoped = await findEmptySessions({ root, cwd: '/tmp/project', probeLock: async () => false })
-    assert.deepEqual(scoped.candidates.map((candidate) => candidate.id), ['in-a'])
+    assert.deepEqual(
+      scoped.candidates.map((candidate) => candidate.id),
+      ['in-a'],
+    )
 
     const all = await findEmptySessions({ root, all: true, probeLock: async () => false })
     assert.deepEqual(all.candidates.map((candidate) => candidate.id).sort(), ['in-a', 'in-b'])
@@ -215,10 +216,10 @@ test('an unknown lock state refuses deletion instead of guessing', async () => {
   const root = tempRoot()
   try {
     const dir = writeSession(root, 'ws', 'empty-session')
-    const result = await removeEmptySessions(
-      [{ id: 'empty-session', dir, workspace: 'ws', bytes: 1 }],
-      { root, probeLock: async () => undefined },
-    )
+    const result = await removeEmptySessions([{ id: 'empty-session', dir, workspace: 'ws', bytes: 1 }], {
+      root,
+      probeLock: async () => undefined,
+    })
     assert.deepEqual(result.removed, [])
     assert.equal(result.skipped[0]?.reason, 'lock-unknown')
     assert.equal(existsSync(dir), true)
@@ -250,14 +251,16 @@ test('the POSIX probe sees a real flock holder', async (t) => {
   }
 })
 
-
 test('dry-run never creates a lock file just to probe it', async (t) => {
   if (process.platform === 'win32') return t.skip('POSIX flock only')
   const root = tempRoot()
   try {
     const dir = writeSession(root, 'ws', 'no-lock-session', { lock: false })
     const result = await findEmptySessions({ root, cwd: '/tmp/project' })
-    assert.deepEqual(result.candidates.map((candidate) => candidate.id), ['no-lock-session'])
+    assert.deepEqual(
+      result.candidates.map((candidate) => candidate.id),
+      ['no-lock-session'],
+    )
     assert.equal(existsSync(join(dir, SESSION_LOCK)), false)
   } finally {
     rmSync(root, { recursive: true, force: true })
@@ -317,7 +320,10 @@ test('a sessionId filter skips other sessions without reading their logs', async
         return readSessionLog(path)
       },
     })
-    assert.deepEqual(scan.candidates.map((row) => row.id), ['target'])
+    assert.deepEqual(
+      scan.candidates.map((row) => row.id),
+      ['target'],
+    )
     assert.equal(read.length, 1)
     assert.match(read[0] ?? '', /target/u)
   } finally {
@@ -362,10 +368,7 @@ test('reclaim keeps a session whose writer lock is still held and reports missin
   const root = tempRoot()
   try {
     const dir = writeSession(root, 'ws', 'busy', { events: ['permission/preset'] })
-    assert.equal(
-      (await reclaimUnusedSession('busy', { root, probeLock: async () => true })).status,
-      'kept',
-    )
+    assert.equal((await reclaimUnusedSession('busy', { root, probeLock: async () => true })).status, 'kept')
     assert.equal(existsSync(dir), true)
     assert.equal((await reclaimUnusedSession('absent', { root })).status, 'kept')
   } finally {

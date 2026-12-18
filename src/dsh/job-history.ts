@@ -131,10 +131,7 @@ function readToolResult(data: unknown): ToolResultData | undefined {
  * foreground call returns its command output and never mentions the id.
  */
 function confirmsBackgroundJob(text: string, jobId: string): boolean {
-  return (
-    text.includes(`started background job ${jobId}`)
-    || text.includes(`moved to background job ${jobId}`)
-  )
+  return text.includes(`started background job ${jobId}`) || text.includes(`moved to background job ${jobId}`)
 }
 
 /** Parse a settlement event; unknown terminal states are ignored, never guessed. */
@@ -196,9 +193,7 @@ export class JobHistory {
 
   /** Visible rows in registration order; callers sort through {@link mergeJobRows}. */
   get rows(): readonly JobHistoryRow[] {
-    return [...this.byId.entries()]
-      .filter(([id]) => this.isVisible(id))
-      .map(([, row]) => row)
+    return [...this.byId.entries()].filter(([id]) => this.isVisible(id)).map(([, row]) => row)
   }
 
   /** Whether one job id belongs in the dock and `/bg` history. */
@@ -240,9 +235,7 @@ export class JobHistory {
     const kind = data.kind ?? existing?.kind
     const callId = data.callId ?? existing?.callId
     const result = callId === undefined ? undefined : this.callResults.get(callId)
-    const background = result !== undefined
-      ? confirmsBackgroundJob(result, row.id)
-      : existing?.background ?? false
+    const background = result !== undefined ? confirmsBackgroundJob(result, row.id) : (existing?.background ?? false)
     this.meta.set(row.id, { kind, callId, background })
     if (callId !== undefined) {
       let ids = this.callJobs.get(callId)
@@ -335,13 +328,12 @@ export function mergeJobRows(
   rows.sort((left, right) => {
     if (left.live !== right.live) return left.live ? -1 : 1
     if (left.live) {
-      const delta =
-        (left.summary.startedAt ?? 0) - (right.summary.startedAt ?? 0)
+      const delta = (left.summary.startedAt ?? 0) - (right.summary.startedAt ?? 0)
       return delta === 0 ? left.index - right.index : delta
     }
     const delta =
-      (right.summary.finishedAt ?? right.summary.startedAt ?? 0)
-      - (left.summary.finishedAt ?? left.summary.startedAt ?? 0)
+      (right.summary.finishedAt ?? right.summary.startedAt ?? 0) -
+      (left.summary.finishedAt ?? left.summary.startedAt ?? 0)
     return delta === 0 ? left.index - right.index : delta
   })
   return rows.map((row) => row.summary)

@@ -36,10 +36,7 @@ test('treeLabelWidth measures indent plus label over the complete row set', () =
     row({ kind: 'tool', depth: 1, label: 'bash' }),
   ]
   assert.equal(treeLabelWidth(rows, 78), 9, 'assistant is wider than the indented tool name')
-  assert.equal(
-    treeLabelWidth([row({ label: 'You' }), row({ kind: 'assistant', label: 'Assistant' })], 78),
-    9,
-  )
+  assert.equal(treeLabelWidth([row({ label: 'You' }), row({ kind: 'assistant', label: 'Assistant' })], 78), 9)
   assert.equal(treeLabelWidth([row({ label: 'user' })], 78), TREE_LABEL_MIN_WIDTH)
   assert.equal(treeLabelWidth([], 78), TREE_LABEL_MIN_WIDTH)
 })
@@ -53,10 +50,7 @@ test('treeLabelWidth caps long labels at 12 and tightens by inner / 3', () => {
 })
 
 test('treeLabelWidth uses display width for CJK labels and depth indentation', () => {
-  const rows = [
-    row({ label: '助手' }),
-    row({ kind: 'thinking', depth: 1, label: '思考过程' }),
-  ]
+  const rows = [row({ label: '助手' }), row({ kind: 'thinking', depth: 1, label: '思考过程' })]
   // depth 1: two indent columns + four CJK characters = 2 + 8 = 10.
   assert.equal(treeLabelWidth(rows, 80), 10)
 })
@@ -91,14 +85,20 @@ test('segments keep muted prefix and padded label, default gap and role-tagged c
   const rows = [userRow, assistantRow]
   const labelWidth = treeLabelWidth(rows, 80)
   const user = formatTreeRow(userRow, { selected: true, inner: 78, labelWidth })
-  assert.deepEqual(user.segments.map((segment) => segment.role), ['muted', 'muted', 'default', 'user'])
+  assert.deepEqual(
+    user.segments.map((segment) => segment.role),
+    ['muted', 'muted', 'default', 'user'],
+  )
   assert.equal(user.segments[0]?.text, '❯   ')
   assert.equal(user.segments[1]?.text, 'user     ', 'label field carries its padding')
   assert.equal(user.segments[2]?.text, ' '.repeat(TREE_LABEL_GAP))
   assert.equal(user.segments[3]?.text, 'run tests')
 
   const assistant = formatTreeRow(assistantRow, { selected: false, inner: 78, labelWidth })
-  assert.deepEqual(assistant.segments.map((segment) => segment.role), ['muted', 'muted', 'default', 'default'])
+  assert.deepEqual(
+    assistant.segments.map((segment) => segment.role),
+    ['muted', 'muted', 'default', 'default'],
+  )
   assert.equal(assistant.segments[1]?.text, 'assistant')
   assert.equal(assistant.segments[3]?.text, 'done')
 })
@@ -203,10 +203,7 @@ test('SGR in row content survives layout and truncation without inventing resets
 
 test('expanding a row with a longer label grows the column once', () => {
   const collapsed = [row({ label: 'user' }), row({ kind: 'assistant', label: 'assistant' })]
-  const expanded = [
-    ...collapsed,
-    row({ kind: 'thinking', depth: 1, label: 'thinking' }),
-  ]
+  const expanded = [...collapsed, row({ kind: 'thinking', depth: 1, label: 'thinking' })]
   assert.equal(treeLabelWidth(collapsed, 78), 9)
   assert.equal(treeLabelWidth(expanded, 78), 10)
   assert.ok(treeLabelWidth(expanded, 78) > treeLabelWidth(collapsed, 78))

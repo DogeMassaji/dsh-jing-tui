@@ -25,8 +25,10 @@ const ATTACHMENT_ERROR_CODES = new Set([
 
 /** Whether a failure carries a recognized attachment error code. */
 export function isAttachmentError(error: unknown): error is Error & { code: string } {
-  return error instanceof Error
-    && 'code' in error
-    && typeof error.code === 'string'
-    && ATTACHMENT_ERROR_CODES.has(error.code)
+  return (
+    error instanceof Error &&
+    'code' in error &&
+    typeof error.code === 'string' &&
+    ATTACHMENT_ERROR_CODES.has(error.code)
+  )
 }

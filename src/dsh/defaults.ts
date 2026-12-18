@@ -81,8 +81,7 @@ export class DefaultsStore {
 
   constructor(options: DefaultsStoreOptions = {}) {
     this.path =
-      options.path ??
-      join(defaultDshHome(options.env ?? process.env, options.home), 'dsh-jing-tui.defaults.json')
+      options.path ?? join(defaultDshHome(options.env ?? process.env, options.home), 'dsh-jing-tui.defaults.json')
   }
 
   load(): GlobalDefaults {
@@ -163,8 +162,7 @@ export class DefaultsStore {
         stepsView: readStepsView(record['stepsView']) ?? DEFAULT_SETTINGS.stepsView,
         thinkingView: readToggle(record['thinkingView']) ?? DEFAULT_SETTINGS.thinkingView,
         toolsView: readToggle(record['toolsView']) ?? DEFAULT_SETTINGS.toolsView,
-        sendWhileRunning:
-          readSendWhileRunning(record['sendWhileRunning']) ?? DEFAULT_SETTINGS.sendWhileRunning,
+        sendWhileRunning: readSendWhileRunning(record['sendWhileRunning']) ?? DEFAULT_SETTINGS.sendWhileRunning,
       },
     }
   }

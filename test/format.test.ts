@@ -1,11 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {
-  formatJobClock,
-  formatJobElapsed,
-  formatMessageTime,
-  formatTokenCount,
-} from '../src/ui/format.js'
+import { formatJobClock, formatJobElapsed, formatMessageTime, formatTokenCount } from '../src/ui/format.js'
 
 test('formatTokenCount keeps three or four visible characters', () => {
   assert.equal(formatTokenCount(0), '0')

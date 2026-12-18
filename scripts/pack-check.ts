@@ -76,7 +76,9 @@ export function validateDistImports(imports: DistImports, manifest: PackageManif
     for (const specifier of specifiers) {
       const kind = classifyRuntimeImport(specifier, manifest)
       if (kind === 'forbidden-host') {
-        errors.push(`${file}: runtime import of host package ${specifier} (implement locally or resolve dynamically in ${DYNAMIC_HOST_ENTRY})`)
+        errors.push(
+          `${file}: runtime import of host package ${specifier} (implement locally or resolve dynamically in ${DYNAMIC_HOST_ENTRY})`,
+        )
       } else if (kind === 'missing-dependency') {
         errors.push(`${file}: runtime import ${specifier} is not declared in dependencies`)
       }
@@ -86,7 +88,9 @@ export function validateDistImports(imports: DistImports, manifest: PackageManif
     for (const specifier of specifiers) {
       const kind = classifyDeclarationImport(specifier, manifest)
       if (kind === 'undeclared') {
-        errors.push(`${file}: declaration imports ${specifier} which is not declared in dependencies or devDependencies`)
+        errors.push(
+          `${file}: declaration imports ${specifier} which is not declared in dependencies or devDependencies`,
+        )
       }
     }
   }
@@ -110,15 +114,35 @@ export function validatePackFiles(files: readonly string[]): string[] {
   const errors: string[] = []
   const normalized = files.map((file) => file.split(sep).join('/'))
   for (const file of normalized) {
-    if (file.startsWith('src/') || file.startsWith('test/') || file.startsWith('scripts/') || file.startsWith('node_modules/')) {
+    if (
+      file.startsWith('src/') ||
+      file.startsWith('test/') ||
+      file.startsWith('scripts/') ||
+      file.startsWith('node_modules/')
+    ) {
       errors.push(`tarball contains development path ${file}`)
     }
-    if (!(file === 'package.json' || file === 'cordis.patch.yml' || file === 'README.md' || file.startsWith('dist/') || file.startsWith('presets/'))) {
+    if (
+      !(
+        file === 'package.json' ||
+        file === 'cordis.patch.yml' ||
+        file === 'README.md' ||
+        file.startsWith('dist/') ||
+        file.startsWith('presets/')
+      )
+    ) {
       errors.push(`tarball contains unexpected path ${file}`)
     }
     if (file.includes('hint-bar')) errors.push(`tarball contains stale build artifact ${file}`)
   }
-  for (const required of ['package.json', 'cordis.patch.yml', 'README.md', 'dist/index.js', 'dist/index.d.ts', 'dist/presets/host.js']) {
+  for (const required of [
+    'package.json',
+    'cordis.patch.yml',
+    'README.md',
+    'dist/index.js',
+    'dist/index.d.ts',
+    'dist/presets/host.js',
+  ]) {
     if (!normalized.includes(required)) errors.push(`tarball is missing ${required}`)
   }
   return errors
@@ -146,9 +170,12 @@ function main(): void {
   errors.push(...validatePatchDependencies(readFileSync('cordis.patch.yml', 'utf8'), manifest))
   errors.push(...validatePackFiles(packFileList()))
   for (const dependency of [...PATCH_HOST_PACKAGES, '@earendil-works/pi-tui', '@silvia-odwyer/photon-node']) {
-    if (manifest.dependencies?.[dependency] === undefined) errors.push(`package.json: ${dependency} must stay a dependency`)
+    if (manifest.dependencies?.[dependency] === undefined)
+      errors.push(`package.json: ${dependency} must stay a dependency`)
   }
-  for (const hostPackage of [...(Object.keys(manifest.devDependencies ?? {})).filter((name) => name.startsWith('@deepseek-ai/'))]) {
+  for (const hostPackage of [
+    ...Object.keys(manifest.devDependencies ?? {}).filter((name) => name.startsWith('@deepseek-ai/')),
+  ]) {
     if (manifest.dependencies?.[hostPackage] !== undefined) {
       errors.push(`package.json: host package ${hostPackage} must not be duplicated in dependencies`)
     }

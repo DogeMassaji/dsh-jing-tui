@@ -76,7 +76,11 @@ test('reserves every preview row so the next image row cannot be covered', () =>
 
 test('moves the selection with up/down and wraps at the ends', () => {
   let changes = 0
-  const strip = new AttachmentStrip(i18n, theme, { onChange: () => { changes += 1 } })
+  const strip = new AttachmentStrip(i18n, theme, {
+    onChange: () => {
+      changes += 1
+    },
+  })
   strip.setImages([image('a.png'), image('b.png'), image('c.png')])
   strip.focused = true
   assert.equal(strip.selected, 0)
@@ -105,11 +109,17 @@ test('deletes the selected image and keeps the next position selected', () => {
   strip.handleInput('\u001b[B')
   strip.handleInput('\u007f')
   assert.deepEqual(removed, [1])
-  assert.deepEqual(images.map((item) => item.name), ['a.png', 'c.png'])
+  assert.deepEqual(
+    images.map((item) => item.name),
+    ['a.png', 'c.png'],
+  )
   assert.equal(strip.selected, 1, 'the row that followed the removed image is selected')
 
   strip.handleInput('\u001b[3~')
-  assert.deepEqual(images.map((item) => item.name), ['a.png'])
+  assert.deepEqual(
+    images.map((item) => item.name),
+    ['a.png'],
+  )
   assert.equal(strip.selected, 0, 'removing the tail clamps to the new tail')
 
   strip.handleInput('\u007f')
@@ -131,7 +141,11 @@ test('clamps the selection when the image list shrinks', () => {
 
 test('leaves the strip on Shift+Tab or Escape', () => {
   let exits = 0
-  const strip = new AttachmentStrip(i18n, theme, { onExit: () => { exits += 1 } })
+  const strip = new AttachmentStrip(i18n, theme, {
+    onExit: () => {
+      exits += 1
+    },
+  })
   strip.setImages([image('a.png')])
   strip.focused = true
   strip.handleInput('\u001b[Z')

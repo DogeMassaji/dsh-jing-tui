@@ -13,7 +13,13 @@ import { App } from '../src/ui/app.js'
 import { createTheme } from '../src/ui/theme.js'
 import { FakeAgent } from './fake-dsh.js'
 import { FakeTerminal } from './fake-terminal.js'
-import { compactionEnd, compactionStart, compactionSummary, compactCheckpoint, resetFixtureSeq } from './fixtures/events.js'
+import {
+  compactionEnd,
+  compactionStart,
+  compactionSummary,
+  compactCheckpoint,
+  resetFixtureSeq,
+} from './fixtures/events.js'
 
 const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
 

@@ -62,8 +62,14 @@ test('collects You and Assistant payloads from source entries and never includes
   const candidates = collectLabelCopyCandidates(state, plan)
   const you = candidates.filter((item) => item.kind === 'user')
   const assistant = candidates.filter((item) => item.kind === 'assistant')
-  assert.deepEqual(you.map((item) => item.text), ['run tests', 'follow up'])
-  assert.deepEqual(assistant.map((item) => item.text), ['first answer', 'second answer'])
+  assert.deepEqual(
+    you.map((item) => item.text),
+    ['run tests', 'follow up'],
+  )
+  assert.deepEqual(
+    assistant.map((item) => item.text),
+    ['first answer', 'second answer'],
+  )
   const payload = resolveLabelCopyPayload(state, plan, you[0]?.labelId ?? '', 'user')
   assert.ok(payload !== undefined)
   assert.equal(payload.text, 'run tests')
@@ -90,7 +96,10 @@ test('collapsed Assistant continuation blocks share one label and join with a bl
   const opened = collectLabelCopyCandidates(state, buildStepPlan(state, 'afterTurn', new Set([1]))).filter(
     (item) => item.kind === 'assistant',
   )
-  assert.deepEqual(opened.map((item) => item.text), ['first part', 'second part'])
+  assert.deepEqual(
+    opened.map((item) => item.text),
+    ['first part', 'second part'],
+  )
 })
 
 test('interrupted or visible thinking breaks continuation grouping; thinking-only has no label', () => {

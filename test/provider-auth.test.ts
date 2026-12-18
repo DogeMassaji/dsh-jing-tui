@@ -20,11 +20,7 @@ import type {
   ProviderSnapshot,
   ProviderWriteOutcome,
 } from '../src/dsh/provider-admin.js'
-import type {
-  AuthorizationRequestLike,
-  CredentialInfoLike,
-  DeepSeekClientMetadataLike,
-} from '../src/dsh/services.js'
+import type { AuthorizationRequestLike, CredentialInfoLike, DeepSeekClientMetadataLike } from '../src/dsh/services.js'
 
 function flow(overrides: Partial<ProviderFlowView> = {}): ProviderFlowView {
   return {
@@ -147,7 +143,9 @@ class FakeHost implements ProviderAdminHost {
       }
     : undefined
 
-  deepSeekSignOut: ((metadata: DeepSeekClientMetadataLike) => Promise<ProviderCredentialOutcome>) | undefined = async (metadata) => {
+  deepSeekSignOut: ((metadata: DeepSeekClientMetadataLike) => Promise<ProviderCredentialOutcome>) | undefined = async (
+    metadata,
+  ) => {
     this.calls.push('deepSeekSignOut')
     this.deepSeekCalls.push(metadata)
     return this.deepSeekOutcome
@@ -229,20 +227,24 @@ test('authorization notices, prompts, success and minimal profile activation flo
   const result = await attempt.run()
   assert.deepEqual(result, { kind: 'authorized', route: 'codex', profile: 'created' })
   assert.equal(host.requests[0]?.method, 'oauth')
-  assert.deepEqual(surface.notices, [{
-    message: 'Continue api_key=[redacted]',
-    url: 'https://auth.example/start?x=1',
-    code: 'CODE-1',
-  }])
+  assert.deepEqual(surface.notices, [
+    {
+      message: 'Continue api_key=[redacted]',
+      url: 'https://auth.example/start?x=1',
+      code: 'CODE-1',
+    },
+  ])
   assert.equal(surface.textPrompts[0]?.message, 'Paste code')
   assert.equal(surface.textPrompts[0]?.placeholder, 'code')
   assert.equal(surface.secretPrompts[0]?.message, 'Paste secret')
   assert.equal(surface.selectPrompts[0]?.options[1]?.label, 'Account B')
-  assert.deepEqual(host.mutations, [{
-    ns: 'llm-pi-ai',
-    ops: [{ op: 'set', path: ['providers', 'codex'], value: {} }],
-    revision: 5,
-  }])
+  assert.deepEqual(host.mutations, [
+    {
+      ns: 'llm-pi-ai',
+      ops: [{ op: 'set', path: ['providers', 'codex'], value: {} }],
+      revision: 5,
+    },
+  ])
   assert.equal(JSON.stringify(result).includes('sk-secret'), false)
 })
 
@@ -252,9 +254,11 @@ test('authorization succeeds without rewriting an existing profile or native rou
   assert.deepEqual(first, { kind: 'authorized', route: 'codex', profile: 'existing' })
   assert.equal(existing.mutations.length, 0)
 
-  const native = new FakeHost(snapshot({
-    routes: [route({ route: 'codex', settingsNs: 'llm-deepseek', settingsPath: [] })],
-  }))
+  const native = new FakeHost(
+    snapshot({
+      routes: [route({ route: 'codex', settingsNs: 'llm-deepseek', settingsPath: [] })],
+    }),
+  )
   const second = await new ProviderAuthorizationAttempt(native, flow(), undefined, new FakeSurface()).run()
   assert.deepEqual(second, { kind: 'authorized', route: 'codex', profile: 'not-needed' })
   assert.equal(native.mutations.length, 0)
@@ -294,9 +298,11 @@ test('minimal profile failure reports signed in but not enabled without losing t
   assert.equal(second.kind, 'authorized-needs-enable')
   assert.equal(readOnly.mutations.length, 0)
 
-  const unavailable = new FakeHost(snapshot({
-    namespaces: [],
-  }))
+  const unavailable = new FakeHost(
+    snapshot({
+      namespaces: [],
+    }),
+  )
   const third = await new ProviderAuthorizationAttempt(unavailable, flow(), 'oauth', new FakeSurface()).run()
   assert.equal(third.kind, 'authorized-needs-enable')
 
@@ -390,7 +396,9 @@ test('external abort and explicit cancel are idempotent and return cancelled', a
   const freshHost = new FakeHost()
   const alreadyAborted = new AbortController()
   alreadyAborted.abort()
-  const second = new ProviderAuthorizationAttempt(freshHost, flow(), 'oauth', new FakeSurface(), { signal: alreadyAborted.signal })
+  const second = new ProviderAuthorizationAttempt(freshHost, flow(), 'oauth', new FakeSurface(), {
+    signal: alreadyAborted.signal,
+  })
   assert.deepEqual(await second.run(), { kind: 'cancelled' })
   assert.deepEqual(freshHost.calls, ['cancel:llm-pi-ai/codex'])
 })

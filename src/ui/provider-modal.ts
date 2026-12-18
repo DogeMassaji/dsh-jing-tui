@@ -1,10 +1,4 @@
-import {
-  matchesKey,
-  truncateToWidth,
-  wrapTextWithAnsi,
-  type Component,
-  type Focusable,
-} from '@earendil-works/pi-tui'
+import { matchesKey, truncateToWidth, wrapTextWithAnsi, type Component, type Focusable } from '@earendil-works/pi-tui'
 import type { ProviderRouteView, ProviderSnapshot } from '../dsh/provider-admin.js'
 import { redactSecretText } from '../dsh/provider-admin.js'
 import type { SanitizedNotice } from '../dsh/provider-auth.js'
@@ -49,10 +43,13 @@ export function providerRowLabel(view: ProviderRouteView, i18n: I18n): string {
   const route = safeExternalText(view.route)
   const displayName = safeExternalText(view.displayName)
   const name = displayName === route ? route : `${route} — ${displayName}`
-  const tags = statusTags(view).map((tag) => i18n.t(`modal.provider.status.${tag}`)).join(' · ')
-  const envNames = view.auth.source === 'env' && (view.auth.envNames?.length ?? 0) > 0
-    ? ` · ${view.auth.envNames?.map(safeExternalText).join(', ')}`
-    : ''
+  const tags = statusTags(view)
+    .map((tag) => i18n.t(`modal.provider.status.${tag}`))
+    .join(' · ')
+  const envNames =
+    view.auth.source === 'env' && (view.auth.envNames?.length ?? 0) > 0
+      ? ` · ${view.auth.envNames?.map(safeExternalText).join(', ')}`
+      : ''
   return `${name} · ${tags}${envNames}`
 }
 
@@ -122,10 +119,12 @@ export class ProviderModal implements Component, Focusable {
   }
 
   private canAdd(): boolean {
-    return this.snapshot.capabilities.llm
-      && this.snapshot.capabilities.settings
-      && this.snapshot.capabilities.credentials
-      && this.snapshot.writable
+    return (
+      this.snapshot.capabilities.llm &&
+      this.snapshot.capabilities.settings &&
+      this.snapshot.capabilities.credentials &&
+      this.snapshot.writable
+    )
   }
 
   private recompute(preferredId: string | undefined): void {
@@ -145,14 +144,16 @@ export class ProviderModal implements Component, Focusable {
         const haystack = `${view.route} ${view.displayName} ${providerRowLabel(view, this.options.i18n)} ${view.error ?? ''}`
         return haystack.toLocaleLowerCase().includes(query)
       })
-      .map((view): ProviderListItem => ({
-        id: view.route,
-        kind: 'route',
-        disabled: false,
-        label: providerRowLabel(view, this.options.i18n),
-        ...(view.error === undefined ? {} : { description: view.error }),
-        view,
-      }))
+      .map(
+        (view): ProviderListItem => ({
+          id: view.route,
+          kind: 'route',
+          disabled: false,
+          label: providerRowLabel(view, this.options.i18n),
+          ...(view.error === undefined ? {} : { description: view.error }),
+          view,
+        }),
+      )
     const next = query === '' ? [add, ...routes] : routes
     this.items = next
     const preferred = preferredId === undefined ? -1 : next.findIndex((item) => item.id === preferredId)
@@ -213,7 +214,12 @@ export class ProviderModal implements Component, Focusable {
       const content = this.pasteBuffer.slice(0, end)
       const rest = this.pasteBuffer.slice(end + 6)
       this.pasteBuffer = undefined
-      this.appendQuery(content.replace(/\r\n/g, '').replace(/[\r\n]/g, '').replace(/\t/g, '    '))
+      this.appendQuery(
+        content
+          .replace(/\r\n/g, '')
+          .replace(/[\r\n]/g, '')
+          .replace(/\t/g, '    '),
+      )
       if (rest !== '') this.handleInput(rest)
       return
     }
@@ -250,9 +256,10 @@ export class ProviderModal implements Component, Focusable {
     const theme = this.options.theme
     const i18n = this.options.i18n
     const body: string[] = []
-    const search = this.query === ''
-      ? theme.muted(truncateToWidth(i18n.t('modal.provider.search'), inner, '…'))
-      : sanitizeLine(this.query)
+    const search =
+      this.query === ''
+        ? theme.muted(truncateToWidth(i18n.t('modal.provider.search'), inner, '…'))
+        : sanitizeLine(this.query)
     body.push(truncateToWidth(`> ${search}`, inner, '…'))
     body.push('')
 
@@ -271,12 +278,15 @@ export class ProviderModal implements Component, Focusable {
       body.push('')
       for (const line of hints) body.push(theme.muted(line))
       const fitted = Number.isFinite(maxRows) ? body.slice(0, Math.max(1, maxRows - 3)) : body
-      return modalRows(i18n.t('modal.provider.title'), fitted.map((line) => fit(line, inner)), width, theme)
+      return modalRows(
+        i18n.t('modal.provider.title'),
+        fitted.map((line) => fit(line, inner)),
+        width,
+        theme,
+      )
     }
 
-    const available = Number.isFinite(maxRows)
-      ? Math.max(1, maxRows - 7 - hints.length)
-      : this.rowWindow()
+    const available = Number.isFinite(maxRows) ? Math.max(1, maxRows - 7 - hints.length) : this.rowWindow()
     const windowSize = Math.min(this.rowWindow(), available)
     const start = Math.max(0, Math.min(this.cursor - Math.floor(windowSize / 2), this.items.length - windowSize))
     const end = Math.min(start + windowSize, this.items.length)
@@ -297,7 +307,12 @@ export class ProviderModal implements Component, Focusable {
     body.push('')
     for (const line of hints) body.push(theme.muted(line))
     const fitted = Number.isFinite(maxRows) ? body.slice(0, Math.max(1, maxRows - 3)) : body
-    return modalRows(i18n.t('modal.provider.title'), fitted.map((line) => fit(line, inner)), width, theme)
+    return modalRows(
+      i18n.t('modal.provider.title'),
+      fitted.map((line) => fit(line, inner)),
+      width,
+      theme,
+    )
   }
 
   private hintLines(inner: number, allowed: number, descriptions: readonly string[]): string[] {
@@ -306,7 +321,11 @@ export class ProviderModal implements Component, Focusable {
     for (const description of descriptions) {
       lines.push(...wrapTextWithAnsi(description, inner).map((line) => line.replace(/\s+$/u, '')))
     }
-    lines.push(...wrapTextWithAnsi(this.options.i18n.t('modal.provider.listHint'), inner).map((line) => line.replace(/\s+$/u, '')))
+    lines.push(
+      ...wrapTextWithAnsi(this.options.i18n.t('modal.provider.listHint'), inner).map((line) =>
+        line.replace(/\s+$/u, ''),
+      ),
+    )
     if (lines.length <= allowed) return lines
     const kept = lines.slice(0, allowed)
     const last = kept[allowed - 1] ?? ''
@@ -395,16 +414,20 @@ export class AuthorizationModal implements Component, Focusable {
       }
     }
     body.push('')
-    const hint = notice?.url === undefined
-      ? i18n.t('modal.provider.auth.hint')
-      : i18n.t('modal.provider.auth.hintOpen')
+    const hint = notice?.url === undefined ? i18n.t('modal.provider.auth.hint') : i18n.t('modal.provider.auth.hintOpen')
     body.push(theme.muted(fit(hint, inner)))
     const maxRows = this.options.maxRows?.() ?? Number.POSITIVE_INFINITY
     const fitted = Number.isFinite(maxRows) ? body.slice(0, Math.max(1, maxRows - 3)) : body
-    const title = this.options.label === undefined
-      ? i18n.t('modal.provider.auth.title', { label: '--' })
-      : i18n.t('modal.provider.auth.title', { label: safeExternalText(this.options.label) })
-    return modalRows(title, fitted.map((line) => fit(line, inner)), width, theme)
+    const title =
+      this.options.label === undefined
+        ? i18n.t('modal.provider.auth.title', { label: '--' })
+        : i18n.t('modal.provider.auth.title', { label: safeExternalText(this.options.label) })
+    return modalRows(
+      title,
+      fitted.map((line) => fit(line, inner)),
+      width,
+      theme,
+    )
   }
 }
 

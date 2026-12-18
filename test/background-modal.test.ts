@@ -30,14 +30,15 @@ const fixture: Fixture = {
         { id: 'w2', path: '/srv/other', title: 'other', sessionCount: 1, current: false, synthetic: false },
       ],
       sessions: new Map([
-        ['id:w1', [
-          { id: 's1', title: 'Fix login page', createdAt: 2900, current: true, archived: false, pinned: true },
-          { id: 's2', title: 'Write docs', createdAt: 2800, current: false, archived: false, pinned: false },
-          { id: 's4', title: 'Old notes', createdAt: 2700, current: false, archived: true, pinned: false },
-        ]],
-        ['id:w2', [
-          { id: 's3', title: 'Other work', createdAt: 3000, current: false, archived: false, pinned: false },
-        ]],
+        [
+          'id:w1',
+          [
+            { id: 's1', title: 'Fix login page', createdAt: 2900, current: true, archived: false, pinned: true },
+            { id: 's2', title: 'Write docs', createdAt: 2800, current: false, archived: false, pinned: false },
+            { id: 's4', title: 'Old notes', createdAt: 2700, current: false, archived: true, pinned: false },
+          ],
+        ],
+        ['id:w2', [{ id: 's3', title: 'Other work', createdAt: 3000, current: false, archived: false, pinned: false }]],
       ]),
       managed: true,
     },
@@ -78,19 +79,21 @@ interface Harness {
   renders: number
 }
 
-function harness(options: {
-  tab?: BackgroundTab
-  data?: Partial<Fixture>
-  load?: (tab: BackgroundTab, signal?: AbortSignal) => Promise<BackgroundData>
-  actions?: Partial<BackgroundWorkspaceActions>
-  maxRows?: () => number
-  maxVisible?: number
-  status?: SessionStatusSource
-  now?: () => number
-  hintsVisible?: boolean
-  refreshIntervalMs?: number
-  color?: boolean
-} = {}): Harness {
+function harness(
+  options: {
+    tab?: BackgroundTab
+    data?: Partial<Fixture>
+    load?: (tab: BackgroundTab, signal?: AbortSignal) => Promise<BackgroundData>
+    actions?: Partial<BackgroundWorkspaceActions>
+    maxRows?: () => number
+    maxVisible?: number
+    status?: SessionStatusSource
+    now?: () => number
+    hintsVisible?: boolean
+    refreshIntervalMs?: number
+    color?: boolean
+  } = {},
+): Harness {
   const calls: BackgroundTab[] = []
   const signals: Array<AbortSignal | undefined> = []
   const actions: ActionLog = []
@@ -106,7 +109,9 @@ function harness(options: {
     renders: 0,
   }
   const data = { ...fixture, ...options.data }
-  const log = (name: string): void => { actions.push(name) }
+  const log = (name: string): void => {
+    actions.push(name)
+  }
   state.modal = new BackgroundModal({
     tab: options.tab ?? 'workspace',
     i18n,
@@ -123,22 +128,48 @@ function harness(options: {
       signals.push(signal)
       return options.load === undefined ? data[tab] : options.load(tab, signal)
     },
-    onChange: () => { state.renders += 1 },
-    onHintsVisibleChange: (visible) => { state.hints.push(visible) },
-    notify: (key) => { notices.push(key) },
+    onChange: () => {
+      state.renders += 1
+    },
+    onHintsVisibleChange: (visible) => {
+      state.hints.push(visible)
+    },
+    notify: (key) => {
+      notices.push(key)
+    },
     actions: {
-      renameWorkspace: (row) => { log(`renameWorkspace:${row.title}`) },
-      createWorkspace: () => { log('createWorkspace') },
-      deleteWorkspace: (row) => { log(`deleteWorkspace:${row.title}`) },
-      newSession: (path) => { log(`newSession:${path}`) },
-      openSession: (row) => { log(`openSession:${row.id}`) },
-      renameSession: (row) => { log(`renameSession:${row.id}`) },
-      archiveSession: (row) => { log(`archiveSession:${row.id}`) },
-      unarchiveSession: (row) => { log(`unarchiveSession:${row.id}`) },
-      togglePin: (row) => { log(`togglePin:${row.id}`) },
+      renameWorkspace: (row) => {
+        log(`renameWorkspace:${row.title}`)
+      },
+      createWorkspace: () => {
+        log('createWorkspace')
+      },
+      deleteWorkspace: (row) => {
+        log(`deleteWorkspace:${row.title}`)
+      },
+      newSession: (path) => {
+        log(`newSession:${path}`)
+      },
+      openSession: (row) => {
+        log(`openSession:${row.id}`)
+      },
+      renameSession: (row) => {
+        log(`renameSession:${row.id}`)
+      },
+      archiveSession: (row) => {
+        log(`archiveSession:${row.id}`)
+      },
+      unarchiveSession: (row) => {
+        log(`unarchiveSession:${row.id}`)
+      },
+      togglePin: (row) => {
+        log(`togglePin:${row.id}`)
+      },
       ...options.actions,
     },
-    onCancel: () => { state.cancels += 1 },
+    onCancel: () => {
+      state.cancels += 1
+    },
   })
   return state
 }
@@ -213,9 +244,7 @@ test('session and workspace rows show live status dots with the worst child', as
   await tick()
 
   const find = (needle: string): string => {
-    const line = h.modal
-      .render(120)
-      .find((candidate) => stripTerminalSequences(candidate).includes(needle))
+    const line = h.modal.render(120).find((candidate) => stripTerminalSequences(candidate).includes(needle))
     assert.ok(line !== undefined, `missing row: ${needle}`)
     return line
   }
@@ -227,9 +256,7 @@ test('session and workspace rows show live status dots with the worst child', as
   assert.ok(find('Write docs').includes(theme.error('●')), 'failed session is red')
 
   h.modal.handleInput('\u001b[B')
-  const selectedWrite = h.modal
-    .render(120)
-    .find((line) => stripTerminalSequences(line).includes('Write docs'))
+  const selectedWrite = h.modal.render(120).find((line) => stripTerminalSequences(line).includes('Write docs'))
   assert.ok(selectedWrite?.includes(theme.error('●')) ?? false, 'selection keeps the status color')
 
   h.modal.handleInput('\u001ba') // alt+a reveals the archived row
@@ -240,12 +267,10 @@ test('session and workspace rows show live status dots with the worst child', as
   assert.ok(find('Old notes').includes(theme.error('●')), 'an archived row keeps its status color')
 
   h.modal.handleInput('Other work')
-  const revealed = h.modal
-    .render(120)
-    .find((line) => {
-      const plain = stripTerminalSequences(line)
-      return plain.includes('Other work') && plain.includes('·')
-    })
+  const revealed = h.modal.render(120).find((line) => {
+    const plain = stripTerminalSequences(line)
+    return plain.includes('Other work') && plain.includes('·')
+  })
   assert.ok(revealed?.includes(theme.warning('●')) ?? false, 'the revealed running session is yellow')
 })
 
@@ -255,13 +280,9 @@ test('the current synthetic workspace keeps both tags at narrow widths', async (
       workspace: {
         kind: 'workspace',
         board: {
-          workspaces: [
-            { path: '/b', title: 'b', sessionCount: 1, current: true, synthetic: true },
-          ],
+          workspaces: [{ path: '/b', title: 'b', sessionCount: 1, current: true, synthetic: true }],
           sessions: new Map([
-            ['cwd:/b', [
-              { id: 's1', title: 'One', createdAt: 1, current: true, archived: false, pinned: false },
-            ]],
+            ['cwd:/b', [{ id: 's1', title: 'One', createdAt: 1, current: true, archived: false, pinned: false }]],
           ]),
           managed: true,
         },
@@ -292,9 +313,7 @@ test('a live status change repaints the tree without reloading it', async () => 
   status.set('s1', 'failed')
   assert.equal(h.renders, renders + 1, 'the modal repaints on a status event')
   assert.deepEqual(h.calls, calls, 'a status event never re-reads the board')
-  const project = h.modal
-    .render(120)
-    .find((line) => stripTerminalSequences(line).includes('2 sessions'))
+  const project = h.modal.render(120).find((line) => stripTerminalSequences(line).includes('2 sessions'))
   assert.ok(project?.includes(theme.error('●')) ?? false, 'the workspace dot follows its child')
 
   h.modal.handleInput('\u001b')
@@ -328,14 +347,7 @@ test('Tab and Shift+Tab cycle the tabs and reload each one', async () => {
 
   h.modal.handleInput('\u001b[Z')
   await tick()
-  assert.deepEqual(h.calls, [
-    'workspace',
-    'jobs',
-    'subagents',
-    'team',
-    'workspace',
-    'team',
-  ])
+  assert.deepEqual(h.calls, ['workspace', 'jobs', 'subagents', 'team', 'workspace', 'team'])
 })
 
 test('the current workspace opens expanded with its current session selected', async () => {
@@ -359,12 +371,33 @@ test('the current workspace opens expanded with its current session selected', a
             { id: 'w2', path: '/b', title: 'CURRENT', sessionCount: 13, current: true, synthetic: false },
           ],
           sessions: new Map([
-            ['id:w1', [{
-              id: 's1', title: 'old work', createdAt: 1, current: false, archived: false, pinned: false,
-            }]],
-            ['id:w2', [...old, {
-              id: 's-new', title: 'NEW SESSION', createdAt: 99, current: true, archived: false, pinned: false,
-            }]],
+            [
+              'id:w1',
+              [
+                {
+                  id: 's1',
+                  title: 'old work',
+                  createdAt: 1,
+                  current: false,
+                  archived: false,
+                  pinned: false,
+                },
+              ],
+            ],
+            [
+              'id:w2',
+              [
+                ...old,
+                {
+                  id: 's-new',
+                  title: 'NEW SESSION',
+                  createdAt: 99,
+                  current: true,
+                  archived: false,
+                  pinned: false,
+                },
+              ],
+            ],
           ]),
           managed: true,
         },
@@ -388,12 +421,32 @@ test('only the current workspace starts expanded', async () => {
             { id: 'w2', path: '/b', title: 'CURRENT', sessionCount: 1, current: true, synthetic: false },
           ],
           sessions: new Map([
-            ['id:w1', [{
-              id: 's1', title: 'first session', createdAt: 1, current: false, archived: false, pinned: false,
-            }]],
-            ['id:w2', [{
-              id: 's2', title: 'NEW SESSION', createdAt: 2, current: true, archived: false, pinned: false,
-            }]],
+            [
+              'id:w1',
+              [
+                {
+                  id: 's1',
+                  title: 'first session',
+                  createdAt: 1,
+                  current: false,
+                  archived: false,
+                  pinned: false,
+                },
+              ],
+            ],
+            [
+              'id:w2',
+              [
+                {
+                  id: 's2',
+                  title: 'NEW SESSION',
+                  createdAt: 2,
+                  current: true,
+                  archived: false,
+                  pinned: false,
+                },
+              ],
+            ],
           ]),
           managed: true,
         },
@@ -538,11 +591,7 @@ test('workspace actions dispatch from the row under the cursor', async () => {
   await tick()
   h.modal.handleInput('\u000e')
   await tick()
-  assert.deepEqual(h.actions.slice(-3), [
-    'renameWorkspace:project',
-    'createWorkspace',
-    'newSession:/home/me/project',
-  ])
+  assert.deepEqual(h.actions.slice(-3), ['renameWorkspace:project', 'createWorkspace', 'newSession:/home/me/project'])
   h.modal.handleInput('\u001bd')
   await tick()
   assert.equal(h.actions.at(-1), 'deleteWorkspace:project')
@@ -615,14 +664,16 @@ test('workspace headers and rows sanitize registry text and show the path', asyn
       workspace: {
         kind: 'workspace',
         board: {
-          workspaces: [{
-            id: 'w1',
-            path: '/home/me/project\u001b[2J',
-            title: 'A\nB\u001b[2JC',
-            sessionCount: 1,
-            current: true,
-            synthetic: false,
-          }],
+          workspaces: [
+            {
+              id: 'w1',
+              path: '/home/me/project\u001b[2J',
+              title: 'A\nB\u001b[2JC',
+              sessionCount: 1,
+              current: true,
+              synthetic: false,
+            },
+          ],
           sessions: new Map([
             ['id:w1', [{ id: 's1', title: 'One', createdAt: 1, current: true, archived: false, pinned: false }]],
           ]),
@@ -645,9 +696,7 @@ test('workspace headers and rows sanitize registry text and show the path', asyn
 test('unselected rows keep the tree prefix muted without the pointer or highlight', async () => {
   const h = harness()
   await tick()
-  const raw = h.modal.render(120).find((line) =>
-    stripTerminalSequences(line).includes('other · /srv/other'),
-  )
+  const raw = h.modal.render(120).find((line) => stripTerminalSequences(line).includes('other · /srv/other'))
   assert.ok(raw !== undefined)
   assert.ok(raw.includes(theme.muted('  ▸ ')), 'unselected workspace label is muted')
   assert.ok(!raw.includes(theme.selected('❯')), 'unselected row is not highlighted')
@@ -657,9 +706,7 @@ test('selecting a workspace keeps the fold marker and tags muted', async () => {
   const h = harness()
   await tick()
   h.modal.handleInput('\u001b[D')
-  const raw = h.modal.render(120).find((line) =>
-    stripTerminalSequences(line).includes('❯ ▾'),
-  )
+  const raw = h.modal.render(120).find((line) => stripTerminalSequences(line).includes('❯ ▾'))
   assert.ok(raw !== undefined)
   assert.ok(raw.includes(theme.selected('❯ ')), 'the cursor is highlighted')
   assert.ok(raw.includes(theme.muted('▾ ')), 'the fold marker stays muted')
@@ -673,9 +720,7 @@ test('a degraded board renders a read-only tree without session rows', async () 
       workspace: {
         kind: 'workspace',
         board: {
-          workspaces: [
-            { path: '/a', title: 'a', sessionCount: 1, current: true, synthetic: false },
-          ],
+          workspaces: [{ path: '/a', title: 'a', sessionCount: 1, current: true, synthetic: false }],
           sessions: new Map([
             ['cwd:/a', [{ id: 's1', title: 'One', createdAt: 1, current: true, archived: false, pinned: false }]],
           ]),
@@ -750,9 +795,7 @@ test('a degraded board refuses registry actions with one notice', async () => {
       workspace: {
         kind: 'workspace',
         board: {
-          workspaces: [
-            { path: '/a', title: 'a', sessionCount: 1, current: true, synthetic: false },
-          ],
+          workspaces: [{ path: '/a', title: 'a', sessionCount: 1, current: true, synthetic: false }],
           sessions: new Map([
             ['cwd:/a', [{ id: 's1', title: 'One', createdAt: 1, current: true, archived: false, pinned: false }]],
           ]),
@@ -900,9 +943,16 @@ test('maxVisible caps the workspace list and PgUp/PgDn move by one page', async 
       workspace: {
         kind: 'workspace',
         board: {
-          workspaces: [{
-            id: 'w1', path: '/a', title: 'project', sessionCount: 40, current: true, synthetic: false,
-          }],
+          workspaces: [
+            {
+              id: 'w1',
+              path: '/a',
+              title: 'project',
+              sessionCount: 40,
+              current: true,
+              synthetic: false,
+            },
+          ],
           sessions: new Map([['id:w1', sessions]]),
           managed: true,
         },
@@ -1005,8 +1055,7 @@ test('all four tabs put one static status dot before the row text', async () => 
   await tick()
 
   const lineWith = (needle: string): string => {
-    const line = h.modal.render(120).find((candidate) =>
-      stripTerminalSequences(candidate).includes(needle))
+    const line = h.modal.render(120).find((candidate) => stripTerminalSequences(candidate).includes(needle))
     assert.ok(line !== undefined, `missing row: ${needle}`)
     return line
   }
@@ -1100,9 +1149,8 @@ test('hiding hints gives the list its rows back instead of only shrinking the mo
     data: { jobs: { kind: 'jobs', items } },
   })
   await tick()
-  const listRows = (): number => h.modal
-    .render(120)
-    .filter((line) => /bash-\d+/u.test(stripTerminalSequences(line))).length
+  const listRows = (): number =>
+    h.modal.render(120).filter((line) => /bash-\d+/u.test(stripTerminalSequences(line))).length
   const visibleRows = listRows()
   const visibleHeight = h.modal.render(120).length
 
@@ -1143,8 +1191,7 @@ test('job rows carry a weak right-edge time label and interrupted stays red', as
   const h = harness({ tab: 'jobs', data: { jobs }, now: () => now })
   await tick()
   const text = screen(h.modal, 80)
-  const line = (id: string): string | undefined =>
-    text.split('\n').find((candidate) => candidate.includes(id))
+  const line = (id: string): string | undefined => text.split('\n').find((candidate) => candidate.includes(id))
   assert.ok(line('bash-live')?.trimEnd().endsWith('1:05') ?? false, 'running shows elapsed time')
   assert.ok(line('bash-done')?.trimEnd().endsWith('11:58') ?? false, 'settled shows completion time')
   assert.ok(line('bash-old')?.trimEnd().endsWith('12-13 23:00') ?? false, 'cross-day keeps the date')
@@ -1154,7 +1201,10 @@ test('job rows carry a weak right-edge time label and interrupted stays red', as
   const rawLine = (id: string): string | undefined =>
     raw.find((candidate) => stripTerminalSequences(candidate).includes(id))
   assert.ok(rawLine('bash-crash')?.includes(theme.error('●')) ?? false, 'interrupted is red')
-  assert.ok(raw.some((candidate) => candidate.includes(theme.muted('1:05'))), 'time is weak-colored')
+  assert.ok(
+    raw.some((candidate) => candidate.includes(theme.muted('1:05'))),
+    'time is weak-colored',
+  )
   for (const candidate of raw) {
     assert.ok(visibleWidth(candidate) <= 80, 'the labeled row never overflows')
   }
@@ -1234,10 +1284,11 @@ test('a refresh keeps the cursor on the same job id even when rows reorder', asy
   await tick()
   h.modal.handleInput('\u001b[B')
   h.modal.handleInput('\u001b[B')
-  const selectedId = (): string | undefined => screen(h.modal)
-    .split('\n')
-    .find((line) => line.includes('❯'))
-    ?.match(/bash-[a-z]/u)?.[0]
+  const selectedId = (): string | undefined =>
+    screen(h.modal)
+      .split('\n')
+      .find((line) => line.includes('❯'))
+      ?.match(/bash-[a-z]/u)?.[0]
   assert.equal(selectedId(), 'bash-c')
 
   t.mock.timers.tick(25)
@@ -1322,7 +1373,10 @@ test('session rows indent two columns past their workspace row', async () => {
   assert.equal(sessionPlain.indexOf('★'), workspacePlain.indexOf('project') + 2, 'the body follows the indent')
   assert.doesNotMatch(workspacePlain, /\bworkspace\b/u)
   assert.doesNotMatch(sessionPlain, /\bsession\b/u)
-  assert.ok(session.includes(theme.muted(' [current]')), `the selected row keeps its tag muted: ${JSON.stringify(session)}`)
+  assert.ok(
+    session.includes(theme.muted(' [current]')),
+    `the selected row keeps its tag muted: ${JSON.stringify(session)}`,
+  )
 })
 
 test('hiding the two-line workspace hint returns three list rows', async () => {
@@ -1341,9 +1395,16 @@ test('hiding the two-line workspace hint returns three list rows', async () => {
       workspace: {
         kind: 'workspace',
         board: {
-          workspaces: [{
-            id: 'w1', path: '/a', title: 'project', sessionCount: 20, current: true, synthetic: false,
-          }],
+          workspaces: [
+            {
+              id: 'w1',
+              path: '/a',
+              title: 'project',
+              sessionCount: 20,
+              current: true,
+              synthetic: false,
+            },
+          ],
           sessions: new Map([['id:w1', sessions]]),
           managed: true,
         },
@@ -1351,9 +1412,8 @@ test('hiding the two-line workspace hint returns three list rows', async () => {
     },
   })
   await tick()
-  const listRows = (): number => h.modal
-    .render(120)
-    .filter((line) => /session \d+/u.test(stripTerminalSequences(line))).length
+  const listRows = (): number =>
+    h.modal.render(120).filter((line) => /session \d+/u.test(stripTerminalSequences(line))).length
   const before = listRows()
   h.modal.handleInput('\x1bOP')
   assert.equal(listRows(), before + 3, 'the blank separator and both hint lines return to the list')
@@ -1369,38 +1429,73 @@ test('session rows prefer the live store, then the loaded value, then createdAt'
       workspace: {
         kind: 'workspace',
         board: {
-          workspaces: [{
-            id: 'w1', path: '/a', title: 'project', sessionCount: 4, current: true, synthetic: false,
-          }],
-          sessions: new Map([['id:w1', [
+          workspaces: [
             {
-              id: 'live', title: 'Live', createdAt: 1_000, lastActivityAt: 1_000,
-              current: true, archived: false, pinned: false,
+              id: 'w1',
+              path: '/a',
+              title: 'project',
+              sessionCount: 4,
+              current: true,
+              synthetic: false,
             },
-            {
-              id: 'cold', title: 'Cold', createdAt: 1_000, lastActivityAt: 1_800_000,
-              current: false, archived: false, pinned: false,
-            },
-            {
-              id: 'fallback', title: 'Fallback', createdAt: 1_000,
-              current: false, archived: false, pinned: false,
-            },
-            {
-              id: 'broken', title: 'Broken', createdAt: 3_599_000, lastActivityAt: Number.NaN,
-              current: false, archived: false, pinned: false,
-            },
-          ]]]),
+          ],
+          sessions: new Map([
+            [
+              'id:w1',
+              [
+                {
+                  id: 'live',
+                  title: 'Live',
+                  createdAt: 1_000,
+                  lastActivityAt: 1_000,
+                  current: true,
+                  archived: false,
+                  pinned: false,
+                },
+                {
+                  id: 'cold',
+                  title: 'Cold',
+                  createdAt: 1_000,
+                  lastActivityAt: 1_800_000,
+                  current: false,
+                  archived: false,
+                  pinned: false,
+                },
+                {
+                  id: 'fallback',
+                  title: 'Fallback',
+                  createdAt: 1_000,
+                  current: false,
+                  archived: false,
+                  pinned: false,
+                },
+                {
+                  id: 'broken',
+                  title: 'Broken',
+                  createdAt: 3_599_000,
+                  lastActivityAt: Number.NaN,
+                  current: false,
+                  archived: false,
+                  pinned: false,
+                },
+              ],
+            ],
+          ]),
           managed: true,
         },
       },
     },
   })
   status.applySessionEvent('live', {
-    type: 'user/message', seq: 1, time: 3_599_000, data: {},
+    type: 'user/message',
+    seq: 1,
+    time: 3_599_000,
+    data: {},
   } as never)
   await tick()
   const line = (needle: string): string => {
-    const found = h.modal.render(120)
+    const found = h.modal
+      .render(120)
       .map((value) => stripTerminalSequences(value))
       .find((value) => value.includes(needle))
     assert.ok(found !== undefined, `missing ${needle}`)
@@ -1443,8 +1538,7 @@ test('truncated workspace hints stay ANSI-free when color is disabled', async ()
   h.modal.handleInput('\u001b[D')
   for (const width of [80, 120]) {
     const lines = h.modal.render(width)
-    const hintLines = lines.filter((line) =>
-      line.includes('↑/↓ move') || line.includes('Ctrl+N new session'))
+    const hintLines = lines.filter((line) => line.includes('↑/↓ move') || line.includes('Ctrl+N new session'))
     assert.equal(hintLines.length, 2, `both hint lines render at ${width}`)
     for (const line of hintLines) {
       assert.ok(!line.includes('\u001b'), `hint has no escape sequences at ${width}: ${JSON.stringify(line)}`)
@@ -1521,9 +1615,16 @@ test('archiving a session lands the cursor on the row above it', async () => {
       workspace: {
         kind: 'workspace',
         board: {
-          workspaces: [{
-            id: 'w1', path: '/a', title: 'project', sessionCount: 3, current: true, synthetic: false,
-          }],
+          workspaces: [
+            {
+              id: 'w1',
+              path: '/a',
+              title: 'project',
+              sessionCount: 3,
+              current: true,
+              synthetic: false,
+            },
+          ],
           sessions: new Map([['id:w1', sessions]]),
           managed: true,
         },

@@ -2,24 +2,10 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { SessionHeader } from '@deepseek-ai/dsh-session'
 import type { SessionQueryEngine, SessionRecord } from '@deepseek-ai/dsh-session-query'
-import {
-  dockWorkspaceName,
-  loadWorkspaceBoard,
-  workspaceKey,
-  workspaceName,
-} from '../src/dsh/workspaces.js'
-import type {
-  SessionProjectionCacheLike,
-  WorkspaceEntityLike,
-  WorkspaceRegistryLike,
-} from '../src/dsh/services.js'
+import { dockWorkspaceName, loadWorkspaceBoard, workspaceKey, workspaceName } from '../src/dsh/workspaces.js'
+import type { SessionProjectionCacheLike, WorkspaceEntityLike, WorkspaceRegistryLike } from '../src/dsh/services.js'
 
-function header(
-  id: string,
-  cwd: string | undefined,
-  createdAt: number,
-  origin = 'root',
-): SessionHeader {
+function header(id: string, cwd: string | undefined, createdAt: number, origin = 'root'): SessionHeader {
   return { id, createdAt, cwd, origin } as unknown as SessionHeader
 }
 
@@ -43,12 +29,7 @@ function query(records: readonly SessionRecord[]): SessionQueryEngine {
   } as unknown as SessionQueryEngine
 }
 
-function entity(
-  id: string,
-  path: string,
-  title: string,
-  sessionIds: readonly string[],
-): WorkspaceEntityLike {
+function entity(id: string, path: string, title: string, sessionIds: readonly string[]): WorkspaceEntityLike {
   return {
     id,
     path,
@@ -130,25 +111,40 @@ test('the board orders pinned, then recorded, then cwd-matched sessions', async 
     { id: 'w1', path: '/a', title: 'Project A', sessionCount: 3, current: true, synthetic: false },
   ])
   const rows = board.sessions.get('id:w1') ?? []
-  assert.deepEqual(rows.map((row) => row.id), ['s3', 's2', 's1', 's4'])
-  assert.deepEqual(rows.map((row) => row.title), ['Three', 'Two', 'One', 'Four'])
-  assert.deepEqual(rows.map((row) => row.pinned), [true, false, false, false])
-  assert.deepEqual(rows.map((row) => row.archived), [false, false, false, true])
-  assert.deepEqual(rows.map((row) => row.current), [false, false, true, false])
+  assert.deepEqual(
+    rows.map((row) => row.id),
+    ['s3', 's2', 's1', 's4'],
+  )
+  assert.deepEqual(
+    rows.map((row) => row.title),
+    ['Three', 'Two', 'One', 'Four'],
+  )
+  assert.deepEqual(
+    rows.map((row) => row.pinned),
+    [true, false, false, false],
+  )
+  assert.deepEqual(
+    rows.map((row) => row.archived),
+    [false, false, false, true],
+  )
+  assert.deepEqual(
+    rows.map((row) => row.current),
+    [false, false, true, false],
+  )
 })
 
 test('subagent sessions never join a workspace pane', async () => {
   const project = entity('w1', '/a', 'Project A', ['s1', 'sub'])
   const board = await loadWorkspaceBoard({
     registry: registry([project], { current: new Map([['/a', project]]) }),
-    query: query([
-      record(header('s1', '/a', 1)),
-      record(header('sub', '/a', 2, 'subagent')),
-    ]),
+    query: query([record(header('s1', '/a', 1)), record(header('sub', '/a', 2, 'subagent'))]),
     currentSessionId: 's1',
     currentCwd: '/a',
   })
-  assert.deepEqual(board.sessions.get('id:w1')?.map((row) => row.id), ['s1'])
+  assert.deepEqual(
+    board.sessions.get('id:w1')?.map((row) => row.id),
+    ['s1'],
+  )
   assert.equal(board.workspaces[0]?.sessionCount, 1)
 })
 
@@ -160,7 +156,10 @@ test('the live session is kept visible even when it is not indexed yet', async (
     currentSessionId: 's1',
     currentCwd: '/a',
   })
-  assert.deepEqual(board.sessions.get('id:w1')?.map((row) => row.id), ['s1'])
+  assert.deepEqual(
+    board.sessions.get('id:w1')?.map((row) => row.id),
+    ['s1'],
+  )
   assert.equal(board.workspaces[0]?.sessionCount, 1)
 })
 
@@ -176,7 +175,10 @@ test('an unregistered current cwd becomes a marked synthetic row', async () => {
     { id: 'w1', path: '/a', title: 'Project A', sessionCount: 1, current: false, synthetic: false },
     { path: '/b', title: 'b', sessionCount: 1, current: true, synthetic: true },
   ])
-  assert.deepEqual(board.sessions.get('cwd:/b')?.map((row) => row.id), ['s2'])
+  assert.deepEqual(
+    board.sessions.get('cwd:/b')?.map((row) => row.id),
+    ['s2'],
+  )
   assert.equal(board.sessions.get('cwd:/b')?.[0]?.current, true)
 })
 
@@ -210,7 +212,10 @@ test('without a registry the board groups cwds and stays read-only', async () =>
     { path: '/b', title: 'b', sessionCount: 1, current: false, synthetic: false },
   ])
   const rows = board.sessions.get('cwd:/a') ?? []
-  assert.deepEqual(rows.map((row) => row.id), ['a1', 'a2'])
+  assert.deepEqual(
+    rows.map((row) => row.id),
+    ['a1', 'a2'],
+  )
   assert.equal(rows[0]?.current, false)
   assert.equal(board.sessions.get('cwd:/b')?.[0]?.title, 'b')
 })

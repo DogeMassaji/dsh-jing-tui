@@ -34,12 +34,7 @@ const SEPARATOR_WIDTH = visibleWidth(DOCK_GROUP_SEPARATOR)
 const DOT = '●'
 
 /** One `label(●:N|●:N)` cell; only non-zero buckets are listed. */
-export function renderDockGroup(
-  key: DockGroupKey,
-  count: DockGroupCount,
-  i18n: I18n,
-  theme: Theme,
-): string {
+export function renderDockGroup(key: DockGroupKey, count: DockGroupCount, i18n: I18n, theme: Theme): string {
   const parts: string[] = []
   if (count.completed > 0) {
     parts.push(`${theme.success(DOT)}${theme.muted(`:${count.completed}`)}`)

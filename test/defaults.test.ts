@@ -76,11 +76,7 @@ test('steps view persists three states and invalid values fall back', () => {
     const reloaded = new DefaultsStore({ path: join(dir, 'defaults.json') })
     assert.equal(reloaded.settings().stepsView, 'fold')
 
-    writeFileSync(
-      store.path,
-      JSON.stringify({ settings: { stepsView: 'bogus', toolsView: 'expand' } }),
-      'utf8',
-    )
+    writeFileSync(store.path, JSON.stringify({ settings: { stepsView: 'bogus', toolsView: 'expand' } }), 'utf8')
     const partial = new DefaultsStore({ path: join(dir, 'defaults.json') })
     assert.deepEqual(partial.settings(), settings({ toolsView: 'expand' }))
   })
@@ -94,11 +90,7 @@ test('send while running persists both modes and invalid values fall back', () =
     const reloaded = new DefaultsStore({ path: join(dir, 'defaults.json') })
     assert.equal(reloaded.settings().sendWhileRunning, 'queue')
 
-    writeFileSync(
-      store.path,
-      JSON.stringify({ settings: { sendWhileRunning: 'bogus', toolsView: 'expand' } }),
-      'utf8',
-    )
+    writeFileSync(store.path, JSON.stringify({ settings: { sendWhileRunning: 'bogus', toolsView: 'expand' } }), 'utf8')
     const partial = new DefaultsStore({ path: join(dir, 'defaults.json') })
     assert.deepEqual(partial.settings(), settings({ toolsView: 'expand' }))
   })
@@ -147,11 +139,7 @@ test('unknown or partial settings degrade field by field', () => {
 
 test('writes preserve unknown top-level fields from other versions', () => {
   withStore((store, dir) => {
-    writeFileSync(
-      store.path,
-      JSON.stringify({ preset: 'minimal', permission: 'read-only', futureFlag: true }),
-      'utf8',
-    )
+    writeFileSync(store.path, JSON.stringify({ preset: 'minimal', permission: 'read-only', futureFlag: true }), 'utf8')
     const loaded = new DefaultsStore({ path: join(dir, 'defaults.json') })
     assert.equal(loaded.preset(), 'minimal')
     loaded.setSettings({ thinkingView: 'expand' })
@@ -197,15 +185,8 @@ test('missing or malformed resume history degrades to an empty list', () => {
     assert.deepEqual(malformed.resumeHistory(), [])
     assert.equal(malformed.preset(), 'minimal')
 
-    writeFileSync(
-      store.path,
-      JSON.stringify({ resumeHistory: [' a ', 7, '', 'a', 'b', null] }),
-      'utf8',
-    )
-    assert.deepEqual(new DefaultsStore({ path: join(dir, 'defaults.json') }).resumeHistory(), [
-      'a',
-      'b',
-    ])
+    writeFileSync(store.path, JSON.stringify({ resumeHistory: [' a ', 7, '', 'a', 'b', null] }), 'utf8')
+    assert.deepEqual(new DefaultsStore({ path: join(dir, 'defaults.json') }).resumeHistory(), ['a', 'b'])
 
     writeFileSync(store.path, JSON.stringify({ resumeHistory: [1, 2, 3] }), 'utf8')
     assert.deepEqual(new DefaultsStore({ path: join(dir, 'defaults.json') }).resumeHistory(), [])
@@ -214,11 +195,7 @@ test('missing or malformed resume history degrades to an empty list', () => {
 
 test('resume history writes preserve unknown fields and vice versa', () => {
   withStore((store, dir) => {
-    writeFileSync(
-      store.path,
-      JSON.stringify({ preset: 'minimal', permission: 'read-only', futureFlag: true }),
-      'utf8',
-    )
+    writeFileSync(store.path, JSON.stringify({ preset: 'minimal', permission: 'read-only', futureFlag: true }), 'utf8')
     const loaded = new DefaultsStore({ path: join(dir, 'defaults.json') })
     loaded.setResumeHistory(['a', 'b'])
     loaded.setPreset('ptc')
@@ -228,10 +205,7 @@ test('resume history writes preserve unknown fields and vice versa', () => {
     assert.equal(written.preset, 'ptc')
     assert.equal(written.permission, 'read-only')
     assert.deepEqual(written.resumeHistory, ['a', 'b'])
-    assert.deepEqual(new DefaultsStore({ path: join(dir, 'defaults.json') }).resumeHistory(), [
-      'a',
-      'b',
-    ])
+    assert.deepEqual(new DefaultsStore({ path: join(dir, 'defaults.json') }).resumeHistory(), ['a', 'b'])
   })
 })
 

@@ -31,11 +31,19 @@ test('tool presenters fall back when the registry, presenter or call throws', ()
   definitions.set('read', {
     name: 'read',
     presentCall: () => ({ card: 'generic', title: 'Read README.md' }),
-    presentResult: () => ({ card: 'read', path: 'README.md', offset: 1, lines: [{ number: 1, text: 'hi' }], totalLines: 1 }),
+    presentResult: () => ({
+      card: 'read',
+      path: 'README.md',
+      offset: 1,
+      lines: [{ number: 1, text: 'hi' }],
+      totalLines: 1,
+    }),
   } as unknown as ToolDefinition)
   definitions.set('broken', {
     name: 'broken',
-    presentCall: () => { throw new Error('boom') },
+    presentCall: () => {
+      throw new Error('boom')
+    },
   } as unknown as ToolDefinition)
 
   const resolvers = createToolResolvers({ get: (name) => definitions.get(name) }, {})
@@ -218,7 +226,13 @@ test('renders read, search and web result cards', () => {
   const read = plain(
     renderToolCard(
       tool({
-        resultView: { card: 'read', path: 'src/a.ts', offset: 10, lines: [{ number: 10, text: 'const x = 1' }], totalLines: 20 },
+        resultView: {
+          card: 'read',
+          path: 'src/a.ts',
+          offset: 10,
+          lines: [{ number: 10, text: 'const x = 1' }],
+          totalLines: 20,
+        },
       }),
       60,
       i18n,
@@ -378,9 +392,9 @@ test('stays width-bounded at 80 and 120 columns with long arguments and output',
 })
 
 test('deduplicates arguments when the presenter already titles the card', () => {
-  const text = plain(
-    renderToolCard(tool({ callView: { card: 'terminal', title: 'npm test' } }), 60, i18n, theme),
-  ).join('\n')
+  const text = plain(renderToolCard(tool({ callView: { card: 'terminal', title: 'npm test' } }), 60, i18n, theme)).join(
+    '\n',
+  )
   assert.match(text, /\$ npm test/)
   assert.doesNotMatch(text, /path="README\.md"/)
 })
@@ -472,14 +486,7 @@ test('shows result summary rows only when expanded', () => {
 
   const output = Array.from({ length: 15 }, (_, index) => `row ${index + 1}`).join('\n')
   const terminal = plain(
-    renderToolCard(
-      tool({ resultView: { card: 'terminal', output, exitCode: 2 } }),
-      60,
-      i18n,
-      theme,
-      2_000,
-      true,
-    ),
+    renderToolCard(tool({ resultView: { card: 'terminal', output, exitCode: 2 } }), 60, i18n, theme, 2_000, true),
   ).join('\n')
   assert.match(terminal, /exit 2/)
 })
@@ -559,7 +566,15 @@ test('renders read and web output in the weak output colour', () => {
   assert.ok(textPrefix !== undefined)
 
   const read = renderToolCard(
-    tool({ resultView: { card: 'read', path: 'src/a.ts', offset: 1, lines: [{ number: 1, text: 'const x = 1' }], totalLines: 1 } }),
+    tool({
+      resultView: {
+        card: 'read',
+        path: 'src/a.ts',
+        offset: 1,
+        lines: [{ number: 1, text: 'const x = 1' }],
+        totalLines: 1,
+      },
+    }),
     80,
     i18n,
     theme,
@@ -610,20 +625,41 @@ test('keeps result rows free of bold so only the call line stands out', () => {
     },
     {
       label: 'read path',
-      card: tool({ resultView: { card: 'read', path: 'src/b.ts', offset: 1, lines: [{ number: 1, text: 'const y = 2' }], totalLines: 1 } }),
+      card: tool({
+        resultView: {
+          card: 'read',
+          path: 'src/b.ts',
+          offset: 1,
+          lines: [{ number: 1, text: 'const y = 2' }],
+          totalLines: 1,
+        },
+      }),
       needle: 'src/b.ts',
     },
     {
       label: 'web source title',
       card: tool({
         name: 'web_search',
-        resultView: { card: 'web', kind: 'search', sources: [{ title: 'Docs', url: 'https://example.com' }], truncated: false },
+        resultView: {
+          card: 'web',
+          kind: 'search',
+          sources: [{ title: 'Docs', url: 'https://example.com' }],
+          truncated: false,
+        },
       }),
       needle: 'Docs',
     },
     {
       label: 'diff path',
-      card: tool({ name: 'edit', callView: { card: 'diff', title: 'Edit src/other.ts', diffs: [{ path: 'src/other.ts', oldText: 'a', newText: 'b' }] }, resultView: { card: 'diff', diffs: [{ path: 'src/c.ts', oldText: 'a', newText: 'b' }] } }),
+      card: tool({
+        name: 'edit',
+        callView: {
+          card: 'diff',
+          title: 'Edit src/other.ts',
+          diffs: [{ path: 'src/other.ts', oldText: 'a', newText: 'b' }],
+        },
+        resultView: { card: 'diff', diffs: [{ path: 'src/c.ts', oldText: 'a', newText: 'b' }] },
+      }),
       needle: 'src/c.ts',
     },
   ]

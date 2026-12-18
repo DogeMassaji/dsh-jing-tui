@@ -104,8 +104,7 @@ test('clicking a thinking title toggles only that block and leaves the body line
   lines = view.render(100)
   assert.match(plain(lines), /first reasoning/)
   assert.doesNotMatch(plain(lines), /output one/)
-  assert.equal(view.renderStats.renderedBlocks, 1,
-    'clicking one thinking block re-renders only that block')
+  assert.equal(view.renderStats.renderedBlocks, 1, 'clicking one thinking block re-renders only that block')
   assert.equal(view.handleMouse(mouse('click', 3, titleRow + 1)), undefined)
   assert.deepEqual(view.handleMouse(mouse('click', 3, titleRow)), { handled: true })
   assert.doesNotMatch(plain(view.render(100)), /first reasoning/)

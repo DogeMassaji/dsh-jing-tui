@@ -20,12 +20,7 @@ import {
 import { workspaceLabel } from '../dsh/session-browser.js'
 import { isLiveJobStatus } from '../dsh/job-history.js'
 import { aggregateStatus, type SessionStatusSource } from '../dsh/session-status.js'
-import {
-  workspaceKey,
-  type WorkspaceBoard,
-  type WorkspaceRow,
-  type WorkspaceSessionRow,
-} from '../dsh/workspaces.js'
+import { workspaceKey, type WorkspaceBoard, type WorkspaceRow, type WorkspaceSessionRow } from '../dsh/workspaces.js'
 import type { I18n } from '../i18n/index.js'
 import { formatJobClock, formatJobElapsed, formatRelativeTime } from './format.js'
 import { modalRows, MODAL_CHROME_ROWS } from './modal.js'
@@ -33,11 +28,7 @@ import { sanitizeLine } from './sanitize.js'
 import { statusDot, type StatusDotState } from './status-dot.js'
 import type { Theme } from './theme.js'
 import { layoutSessionBody, layoutWorkspaceBody } from './workspace-row.js'
-import {
-  buildWorkspaceTree,
-  workspaceTreeNodeId,
-  type WorkspaceTreeRow,
-} from './workspace-tree.js'
+import { buildWorkspaceTree, workspaceTreeNodeId, type WorkspaceTreeRow } from './workspace-tree.js'
 
 /** Search box row plus its blank separator. */
 const SEARCH_BLOCK_ROWS = 2
@@ -198,12 +189,13 @@ export class BackgroundModal implements Component, Focusable {
       placeholderStyle: options.theme.muted,
     })
     this.input.focused = true
-    this.unsubscribeStatus = options.status?.subscribe(() => {
-      if (this.closed) return
-      if (this.tab === 'workspace' && this.board !== undefined) this.rebuildWorkspaceRows()
-      this.syncRefreshTimer()
-      this.options.onChange?.()
-    }) ?? (() => {})
+    this.unsubscribeStatus =
+      options.status?.subscribe(() => {
+        if (this.closed) return
+        if (this.tab === 'workspace' && this.board !== undefined) this.rebuildWorkspaceRows()
+        this.syncRefreshTimer()
+        this.options.onChange?.()
+      }) ?? (() => {})
     this.request(this.tab)
   }
 
@@ -337,13 +329,7 @@ export class BackgroundModal implements Component, Focusable {
         for (const line of hints) body.push(this.options.theme.muted(line))
       }
     }
-    return modalRows(
-      this.options.i18n.t('modal.bg.title'),
-      body,
-      width,
-      this.options.theme,
-      this.tabBar(),
-    )
+    return modalRows(this.options.i18n.t('modal.bg.title'), body, width, this.options.theme, this.tabBar())
   }
 
   // ---- workspace tab -------------------------------------------------------
@@ -523,12 +509,7 @@ export class BackgroundModal implements Component, Focusable {
     return lines
   }
 
-  private workspaceRowLine(
-    row: WorkspaceTreeRow,
-    selected: boolean,
-    inner: number,
-    now: number,
-  ): string {
+  private workspaceRowLine(row: WorkspaceTreeRow, selected: boolean, inner: number, now: number): string {
     const theme = this.options.theme
     const i18n = this.options.i18n
     // The workspace prefix is four columns (cursor + marker); a session adds
@@ -536,28 +517,32 @@ export class BackgroundModal implements Component, Focusable {
     // columns to the right of its workspace and reads as a child row.
     const indent = '  '.repeat(row.depth)
     const cursor = selected ? '❯ ' : '  '
-    const marker = row.kind === 'workspace'
-      ? (row.foldable ? (row.expanded ? '▾ ' : '▸ ') : '  ')
-      : '  '
+    const marker = row.kind === 'workspace' ? (row.foldable ? (row.expanded ? '▾ ' : '▸ ') : '  ') : '  '
     const prefix = `${indent}${cursor}${marker}`
-    const state = row.kind === 'workspace'
-      ? this.workspaceStatus(row.workspace)
-      : this.options.status?.get(row.session.id)
+    const state =
+      row.kind === 'workspace' ? this.workspaceStatus(row.workspace) : this.options.status?.get(row.session.id)
     const dot = statusDot(state, theme)
     const bodyWidth = Math.max(1, inner - visibleWidth(prefix) - 2)
-    const segments = row.kind === 'workspace'
-      ? layoutWorkspaceBody({
-          sessionsLabel: this.workspaceSessionsLabel(row.workspace.sessionCount),
-          title: sanitizeLine(row.workspace.title),
-          tags: this.workspaceTags(row.workspace),
-          path: sanitizeLine(workspaceLabel(row.workspace.path, this.options.home ?? process.env.HOME)),
-        }, bodyWidth)
-      : layoutSessionBody({
-          pinned: row.session.pinned,
-          title: sanitizeLine(row.session.title ?? i18n.t('modal.bg.workspace.untitled')),
-          tags: this.sessionTags(row.session),
-          time: this.sessionTime(row.session, now),
-        }, bodyWidth)
+    const segments =
+      row.kind === 'workspace'
+        ? layoutWorkspaceBody(
+            {
+              sessionsLabel: this.workspaceSessionsLabel(row.workspace.sessionCount),
+              title: sanitizeLine(row.workspace.title),
+              tags: this.workspaceTags(row.workspace),
+              path: sanitizeLine(workspaceLabel(row.workspace.path, this.options.home ?? process.env.HOME)),
+            },
+            bodyWidth,
+          )
+        : layoutSessionBody(
+            {
+              pinned: row.session.pinned,
+              title: sanitizeLine(row.session.title ?? i18n.t('modal.bg.workspace.untitled')),
+              tags: this.sessionTags(row.session),
+              time: this.sessionTime(row.session, now),
+            },
+            bodyWidth,
+          )
     const painted = segments
       .map((segment) => {
         if (segment.role === 'muted') return theme.muted(segment.text)
@@ -590,9 +575,7 @@ export class BackgroundModal implements Component, Focusable {
 
   /** Right-edge label: `1 session` / `N sessions`, always including zero. */
   private workspaceSessionsLabel(count: number): string {
-    const key = count === 1
-      ? 'modal.bg.workspace.sessionCountOne'
-      : 'modal.bg.workspace.sessionCount'
+    const key = count === 1 ? 'modal.bg.workspace.sessionCountOne' : 'modal.bg.workspace.sessionCount'
     return this.options.i18n.t(key, { count })
   }
 
@@ -609,13 +592,9 @@ export class BackgroundModal implements Component, Focusable {
    * live store overrides it once this process has observed a newer event.
    */
   private sessionTime(row: WorkspaceSessionRow, now: number): string {
-    const candidate = this.options.status?.lastActivityAt?.(row.id)
-      ?? row.lastActivityAt
-      ?? row.createdAt
+    const candidate = this.options.status?.lastActivityAt?.(row.id) ?? row.lastActivityAt ?? row.createdAt
     if (!Number.isFinite(candidate)) {
-      return Number.isFinite(row.createdAt)
-        ? formatRelativeTime(row.createdAt, now, this.options.i18n)
-        : ''
+      return Number.isFinite(row.createdAt) ? formatRelativeTime(row.createdAt, now, this.options.i18n) : ''
     }
     return formatRelativeTime(candidate, now, this.options.i18n)
   }
@@ -640,13 +619,13 @@ export class BackgroundModal implements Component, Focusable {
     const row = this.workspaceRows[this.workspaceCursorIndex()]
     if (row === undefined) return i18n.t('modal.bg.workspace.hint.workspace')
     if (row.kind === 'session') {
-      return i18n.t(row.session.archived
-        ? 'modal.bg.workspace.hint.sessionArchived'
-        : 'modal.bg.workspace.hint.session')
+      return i18n.t(
+        row.session.archived ? 'modal.bg.workspace.hint.sessionArchived' : 'modal.bg.workspace.hint.session',
+      )
     }
-    return i18n.t(row.workspace.synthetic
-      ? 'modal.bg.workspace.hint.workspaceSynthetic'
-      : 'modal.bg.workspace.hint.workspace')
+    return i18n.t(
+      row.workspace.synthetic ? 'modal.bg.workspace.hint.workspaceSynthetic' : 'modal.bg.workspace.hint.workspace',
+    )
   }
 
   private workspaceEmptyText(): string {
@@ -684,10 +663,7 @@ export class BackgroundModal implements Component, Focusable {
       query,
       showArchived: this.showArchived,
     })
-    if (
-      this.workspaceCursorId === undefined
-      || !this.workspaceRows.some((row) => row.id === this.workspaceCursorId)
-    ) {
+    if (this.workspaceCursorId === undefined || !this.workspaceRows.some((row) => row.id === this.workspaceCursorId)) {
       this.workspaceCursorId = this.fallbackWorkspaceCursor()
     }
     // Visibility changes (search, fold, archived) can hide or reveal the only
@@ -697,12 +673,8 @@ export class BackgroundModal implements Component, Focusable {
 
   /** Keep the live session in view first, then the current workspace, then the first row. */
   private fallbackWorkspaceCursor(): string | undefined {
-    const currentWorkspace = this.workspaceRows.find(
-      (row) => row.kind === 'workspace' && row.workspace.current,
-    )
-    const currentSession = this.workspaceRows.find(
-      (row) => row.kind === 'session' && row.session.current,
-    )
+    const currentWorkspace = this.workspaceRows.find((row) => row.kind === 'workspace' && row.workspace.current)
+    const currentSession = this.workspaceRows.find((row) => row.kind === 'session' && row.session.current)
     return currentSession?.id ?? currentWorkspace?.id ?? this.workspaceRows[0]?.id
   }
 
@@ -753,9 +725,7 @@ export class BackgroundModal implements Component, Focusable {
     const actions = this.options.jobActions
     if (actions === undefined) return
     const state = this.states.get(this.tab)
-    const items = state?.phase === 'ready' && state.data?.kind === 'jobs'
-      ? state.data.items
-      : []
+    const items = state?.phase === 'ready' && state.data?.kind === 'jobs' ? state.data.items : []
     const live = items.filter((item) => isLiveJobStatus(item.status))
     if (live.length === 0) {
       this.options.notify?.('command.bg.noLiveJobs')
@@ -769,11 +739,7 @@ export class BackgroundModal implements Component, Focusable {
     const actions = this.options.subagentActions
     if (actions === undefined) return
     const subagent = this.filtered[this.selected]?.subagent
-    if (
-      subagent === undefined
-      || subagent.kind !== 'child'
-      || subagent.activity !== 'running'
-    ) {
+    if (subagent === undefined || subagent.kind !== 'child' || subagent.activity !== 'running') {
       this.options.notify?.('command.bg.onlyRunningSubagent')
       return
     }
@@ -788,12 +754,8 @@ export class BackgroundModal implements Component, Focusable {
     const actions = this.options.subagentActions
     if (actions === undefined) return
     const state = this.states.get(this.tab)
-    const items = state?.phase === 'ready' && state.data?.kind === 'subagents'
-      ? state.data.items
-      : []
-    const live = items.filter(
-      (item) => item.kind === 'child' && item.activity === 'running',
-    )
+    const items = state?.phase === 'ready' && state.data?.kind === 'subagents' ? state.data.items : []
+    const live = items.filter((item) => item.kind === 'child' && item.activity === 'running')
     if (live.length === 0) {
       this.options.notify?.('command.bg.noRunningSubagents')
       return
@@ -806,10 +768,7 @@ export class BackgroundModal implements Component, Focusable {
    * a request was attempted. The tab is captured so a delayed resolve after a
    * tab switch or close never reloads the wrong view.
    */
-  private runListAction(
-    tab: BackgroundTab,
-    action: () => Promise<boolean> | boolean,
-  ): void {
+  private runListAction(tab: BackgroundTab, action: () => Promise<boolean> | boolean): void {
     void Promise.resolve()
       .then(() => action())
       .then((refresh) => {
@@ -908,9 +867,7 @@ export class BackgroundModal implements Component, Focusable {
     const previousId = this.filtered[this.selected]?.id
     this.board = data?.kind === 'workspace' ? data.board : undefined
     this.rows =
-      data !== undefined && data.kind !== 'workspace'
-        ? this.formatRows(data, this.options.now?.() ?? Date.now())
-        : []
+      data !== undefined && data.kind !== 'workspace' ? this.formatRows(data, this.options.now?.() ?? Date.now()) : []
     if (this.tab === 'workspace') this.refreshWorkspace()
     this.recompute(previousId)
     this.syncRefreshTimer()
@@ -984,11 +941,7 @@ export class BackgroundModal implements Component, Focusable {
     }).join(' ')
   }
 
-  private stateLines(
-    state: TabState | undefined,
-    inner: number,
-    hintRows: number,
-  ): string[] {
+  private stateLines(state: TabState | undefined, inner: number, hintRows: number): string[] {
     const theme = this.options.theme
     const i18n = this.options.i18n
     if (state === undefined || state.phase === 'loading') {
@@ -1007,9 +960,7 @@ export class BackgroundModal implements Component, Focusable {
     }
     if (this.filtered.length === 0) {
       const query = this.searchEnabled() ? this.input.getValue().trim() : ''
-      const text = query === ''
-        ? this.emptyText()
-        : i18n.t('modal.bg.noMatch')
+      const text = query === '' ? this.emptyText() : i18n.t('modal.bg.noMatch')
       return [theme.muted(fit(text, inner))]
     }
     // One row is held back for the pager: reserving it is cheaper than
@@ -1059,9 +1010,7 @@ export class BackgroundModal implements Component, Focusable {
     if (!visible) return []
     const maxRows = this.rowBudget()
     // Hints give way to one list row and one pager row after their blank.
-    const allowed = Number.isFinite(maxRows)
-      ? Math.max(0, maxRows - this.fixedRows() - 3)
-      : 2
+    const allowed = Number.isFinite(maxRows) ? Math.max(0, maxRows - this.fixedRows() - 3) : 2
     if (allowed <= 0) return []
     const text = this.options.i18n.t(this.hintKey())
     const lines = wrap(text, inner)
@@ -1077,9 +1026,7 @@ export class BackgroundModal implements Component, Focusable {
    * stop on stale data.
    */
   private syncRefreshTimer(): void {
-    const shouldRefresh = !this.closed
-      && this.refreshIntervalMs > 0
-      && this.hasRunning()
+    const shouldRefresh = !this.closed && this.refreshIntervalMs > 0 && this.hasRunning()
     if (!shouldRefresh) {
       this.stopRefreshTimer()
       return
@@ -1164,9 +1111,7 @@ export class BackgroundModal implements Component, Focusable {
     const key = `modal.bg.jobStatus.${item.status}`
     const status = i18n.has(key) ? i18n.t(key) : item.status
     const extra = item.progress ?? item.detail
-    return sanitizeLine(
-      `${item.id}  ·  ${status}  ·  ${item.label}${extra === undefined ? '' : `  ·  ${extra}`}`,
-    )
+    return sanitizeLine(`${item.id}  ·  ${status}  ·  ${item.label}${extra === undefined ? '' : `  ·  ${extra}`}`)
   }
 
   /**
@@ -1178,7 +1123,7 @@ export class BackgroundModal implements Component, Focusable {
     if (isLiveJobStatus(item.status)) {
       return item.startedAt === undefined ? undefined : formatJobElapsed(item.startedAt, now)
     }
-    const at = item.status === 'interrupted' ? item.startedAt : item.finishedAt ?? item.startedAt
+    const at = item.status === 'interrupted' ? item.startedAt : (item.finishedAt ?? item.startedAt)
     return at === undefined ? undefined : formatJobClock(at, now)
   }
 
@@ -1196,9 +1141,8 @@ export class BackgroundModal implements Component, Focusable {
       return sanitizeLine(`${i18n.t('modal.bg.diagnostic', { name })}  ·  ${item.reason ?? i18n.t('modal.bg.unknown')}`)
     }
     const mode = item.mode ?? i18n.t('modal.bg.unknown')
-    const activity = item.activity === undefined
-      ? i18n.t('modal.bg.unknown')
-      : i18n.t(`modal.bg.activity.${item.activity}`)
+    const activity =
+      item.activity === undefined ? i18n.t('modal.bg.unknown') : i18n.t(`modal.bg.activity.${item.activity}`)
     return sanitizeLine(`${name}  ·  ${mode}  ·  ${activity}`)
   }
 
@@ -1209,14 +1153,10 @@ export class BackgroundModal implements Component, Focusable {
    */
   private hintKey(): string {
     if (this.tab === 'jobs') {
-      return this.options.jobActions === undefined
-        ? 'modal.bg.jobs.degradedHint'
-        : 'modal.bg.jobs.hint'
+      return this.options.jobActions === undefined ? 'modal.bg.jobs.degradedHint' : 'modal.bg.jobs.hint'
     }
     if (this.tab === 'subagents') {
-      return this.options.subagentActions === undefined
-        ? 'modal.bg.subagents.degradedHint'
-        : 'modal.bg.subagents.hint'
+      return this.options.subagentActions === undefined ? 'modal.bg.subagents.degradedHint' : 'modal.bg.subagents.hint'
     }
     return 'modal.bg.hint'
   }
@@ -1253,15 +1193,11 @@ export class BackgroundModal implements Component, Focusable {
    * cursor on the same job; only a vanished row falls back to the old index.
    */
   private recompute(keepId?: string): void {
-    const query = this.searchEnabled()
-      ? this.input.getValue().trim().toLocaleLowerCase()
-      : ''
+    const query = this.searchEnabled() ? this.input.getValue().trim().toLocaleLowerCase() : ''
     const next =
       query === ''
         ? [...this.rows]
-        : this.rows.filter((row) =>
-            `${row.text} ${row.time ?? ''}`.toLocaleLowerCase().includes(query),
-          )
+        : this.rows.filter((row) => `${row.text} ${row.time ?? ''}`.toLocaleLowerCase().includes(query))
     this.filtered.length = 0
     this.filtered.push(...next)
     if (keepId !== undefined) {

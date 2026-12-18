@@ -105,12 +105,8 @@ export class SessionBrowser {
     const activity = await this.resolveLastActivity(selected)
     // The resolver may yield; a newer load or dispose wins over this emission.
     if (generation !== this.generation || this.disposed) return this.rows
-    const rows = selected
-      .map((record) => this.rowOf(record, activity?.get(String(record.header.id))))
-      .sort(compareRows)
-    this.rows = this.options.maxSessions === undefined
-      ? rows
-      : rows.slice(0, Math.max(0, this.options.maxSessions))
+    const rows = selected.map((record) => this.rowOf(record, activity?.get(String(record.header.id)))).sort(compareRows)
+    this.rows = this.options.maxSessions === undefined ? rows : rows.slice(0, Math.max(0, this.options.maxSessions))
     this.emit()
     return this.rows
   }
@@ -146,10 +142,7 @@ export class SessionBrowser {
     }
   }
 
-  private rowOf(
-    record: { header: SessionHeader; live: boolean },
-    lastActivityAt?: number,
-  ): SessionRow {
+  private rowOf(record: { header: SessionHeader; live: boolean }, lastActivityAt?: number): SessionRow {
     const header = record.header
     const title = cachedTitleOf(this.options.cache, header)
     const row: SessionRow = {

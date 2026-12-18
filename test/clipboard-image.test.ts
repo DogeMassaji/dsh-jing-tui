@@ -14,14 +14,8 @@ import {
 const PNG = readFileSync(new URL('../docs/assets/Jing-logo.png', import.meta.url))
 
 test('selects the clipboard image format in pi preference order', () => {
-  assert.equal(
-    selectPreferredImageMimeType(['text/plain', 'image/jpeg; charset=binary', 'image/png']),
-    'image/png',
-  )
-  assert.equal(
-    selectPreferredImageMimeType(['text/html', 'image/webp', 'image/jpeg']),
-    'image/jpeg',
-  )
+  assert.equal(selectPreferredImageMimeType(['text/plain', 'image/jpeg; charset=binary', 'image/png']), 'image/png')
+  assert.equal(selectPreferredImageMimeType(['text/html', 'image/webp', 'image/jpeg']), 'image/jpeg')
   assert.equal(selectPreferredImageMimeType(['image/gif']), 'image/gif')
   assert.equal(selectPreferredImageMimeType(['text/plain']), null)
   assert.equal(selectPreferredImageMimeType(['image/tiff']), 'image/tiff')
@@ -31,10 +25,7 @@ test('sniffs the formats the paste path handles', () => {
   assert.equal(sniffImageMimeType(PNG), 'image/png')
   assert.equal(sniffImageMimeType(Uint8Array.from([0xff, 0xd8, 0xff, 0xe0])), 'image/jpeg')
   assert.equal(sniffImageMimeType(Buffer.from('GIF89a')), 'image/gif')
-  assert.equal(
-    sniffImageMimeType(Buffer.from('RIFF0000WEBP', 'ascii')),
-    'image/webp',
-  )
+  assert.equal(sniffImageMimeType(Buffer.from('RIFF0000WEBP', 'ascii')), 'image/webp')
   assert.equal(sniffImageMimeType(Buffer.from('BM', 'ascii')), 'image/bmp')
   assert.equal(sniffImageMimeType(Buffer.from([0x49, 0x49, 0x2a, 0x00])), 'image/tiff')
   assert.equal(sniffImageMimeType(Buffer.from('not an image')), null)
@@ -51,19 +42,13 @@ test('maps supported media types to file extensions', () => {
 test('writes the image bytes to a unique owner-only temp path', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'jing-clipboard-test-'))
   try {
-    const path = await writeClipboardImage(
-      { data: new Uint8Array(PNG), mediaType: 'image/png' },
-      directory,
-    )
+    const path = await writeClipboardImage({ data: new Uint8Array(PNG), mediaType: 'image/png' }, directory)
     assert.match(path, /jing-clipboard-[0-9a-f-]+\.png$/)
     assert.deepEqual(readFileSync(path), PNG)
     if (process.platform !== 'win32') {
       assert.equal(statSync(path).mode & 0o777, 0o600)
     }
-    const second = await writeClipboardImage(
-      { data: new Uint8Array(PNG), mediaType: 'image/png' },
-      directory,
-    )
+    const second = await writeClipboardImage({ data: new Uint8Array(PNG), mediaType: 'image/png' }, directory)
     assert.notEqual(second, path)
   } finally {
     rmSync(directory, { recursive: true, force: true })

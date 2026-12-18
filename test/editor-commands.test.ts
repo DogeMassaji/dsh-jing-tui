@@ -38,27 +38,55 @@ function createHost(): CommandHost & {
     outputs,
     choices,
     answers,
-    newSession: async () => { calls.push('new') },
-    resumeSession: async () => { calls.push('resume') },
-    chooseModel: async () => { calls.push('model') },
-    chooseProvider: async () => { calls.push('provider') },
-    login: async () => { calls.push('login') },
-    logout: async () => { calls.push('logout') },
-    chooseEffort: async () => { calls.push('effort') },
+    newSession: async () => {
+      calls.push('new')
+    },
+    resumeSession: async () => {
+      calls.push('resume')
+    },
+    chooseModel: async () => {
+      calls.push('model')
+    },
+    chooseProvider: async () => {
+      calls.push('provider')
+    },
+    login: async () => {
+      calls.push('login')
+    },
+    logout: async () => {
+      calls.push('logout')
+    },
+    chooseEffort: async () => {
+      calls.push('effort')
+    },
     choose: async (choice) => {
       choices.push(choice)
       return answers.shift()
     },
-    renameSession: async (title) => { calls.push(`rename:${title}`) },
-    settings: async () => { calls.push('settings') },
-    tree: () => { calls.push('tree') },
-    fork: () => { calls.push('fork') },
-    background: async (tab) => { calls.push(`background:${tab}`) },
-    quit: () => { calls.push('quit') },
+    renameSession: async (title) => {
+      calls.push(`rename:${title}`)
+    },
+    settings: async () => {
+      calls.push('settings')
+    },
+    tree: () => {
+      calls.push('tree')
+    },
+    fork: () => {
+      calls.push('fork')
+    },
+    background: async (tab) => {
+      calls.push(`background:${tab}`)
+    },
+    quit: () => {
+      calls.push('quit')
+    },
     notice: (level, messageKey, params) => {
       notices.push({ key: messageKey, level, ...(params === undefined ? {} : { params }) })
     },
-    output: (text) => { outputs.push(text) },
+    output: (text) => {
+      outputs.push(text)
+    },
   }
 }
 
@@ -120,7 +148,10 @@ test('parses slash commands without normalizing trailing input', () => {
 test('dispatches local commands and lists remote descriptors', async () => {
   const host = createHost()
   const agent = new FakeAgent()
-  const remote: CommandDescriptor[] = [{ name: 'compact', description: 'remote compact' }, { name: 'goal', description: 'goal' }]
+  const remote: CommandDescriptor[] = [
+    { name: 'compact', description: 'remote compact' },
+    { name: 'goal', description: 'goal' },
+  ]
   const runtime = {
     list: () => remote,
     execute: async () => undefined,
@@ -166,29 +197,32 @@ test('dispatches local commands and lists remote descriptors', async () => {
   assert.match(helpBody, /\/model .*\/effort .*\/provider .*\/login .*\/logout .*\/permission/u)
   assert.match(helpBody, /\/bg .*\/tree .*\/fork .*\/jobs .*\/team .*\/subagents/u)
   assert.match(helpBody, /\/goal /u)
-  assert.deepEqual(controller.list().map((item) => item.name), [
-    'new',
-    'resume',
-    'model',
-    'effort',
-    'provider',
-    'login',
-    'logout',
-    'permission',
-    'preset',
-    'settings',
-    'bg',
-    'tree',
-    'fork',
-    'jobs',
-    'team',
-    'subagents',
-    'rename',
-    'compact',
-    'help',
-    'quit',
-    'goal',
-  ])
+  assert.deepEqual(
+    controller.list().map((item) => item.name),
+    [
+      'new',
+      'resume',
+      'model',
+      'effort',
+      'provider',
+      'login',
+      'logout',
+      'permission',
+      'preset',
+      'settings',
+      'bg',
+      'tree',
+      'fork',
+      'jobs',
+      'team',
+      'subagents',
+      'rename',
+      'compact',
+      'help',
+      'quit',
+      'goal',
+    ],
+  )
 })
 
 test('delegates remote commands and lets unknown slash lines fall through as prompts', async () => {
@@ -217,7 +251,10 @@ test('delegates remote commands and lets unknown slash lines fall through as pro
   assert.equal(await controller.execute('/dev fix it', new AbortController().signal), false)
   assert.equal(await controller.execute('/missing', new AbortController().signal), false)
   assert.deepEqual(executed, ['/compact'])
-  assert.equal(host.notices.some((notice) => notice.key === 'command.unknown'), false)
+  assert.equal(
+    host.notices.some((notice) => notice.key === 'command.unknown'),
+    false,
+  )
 })
 
 test('the slash menu adds user-invocable skills while /help stays commands-only', async () => {
@@ -244,16 +281,25 @@ test('the slash menu adds user-invocable skills while /help stays commands-only'
   await controller.refreshSkills()
   const suggestions = controller.suggestions()
   assert.equal(suggestions.find((item) => item.name === 'dev')?.description, 'Engineering workflow')
-  assert.equal(suggestions.some((item) => item.name === 'system-only'), false)
+  assert.equal(
+    suggestions.some((item) => item.name === 'system-only'),
+    false,
+  )
   assert.equal(suggestions.filter((item) => item.name === 'model').length, 1)
-  assert.equal(controller.list().some((item) => item.name === 'dev'), false)
+  assert.equal(
+    controller.list().some((item) => item.name === 'dev'),
+    false,
+  )
   // A skill suggestion is still sent as a prompt, never executed as a command.
   assert.equal(await controller.execute('/dev', new AbortController().signal), false)
 
   // A later discovery failure keeps the last good snapshot.
   fail = true
   await controller.refreshSkills()
-  assert.equal(controller.suggestions().some((item) => item.name === 'dev'), true)
+  assert.equal(
+    controller.suggestions().some((item) => item.name === 'dev'),
+    true,
+  )
   assert.ok(controller.suggestions().some((item) => item.name === 'help'))
 })
 
@@ -263,7 +309,10 @@ test('slash provider only suggests commands', async () => {
     { name: 'new', description: 'New' },
   ])
   const suggestions = await provider.getSuggestions(['/re'], 0, 3, { signal: new AbortController().signal })
-  assert.deepEqual(suggestions?.items.map((item) => item.label), ['/resume'])
+  assert.deepEqual(
+    suggestions?.items.map((item) => item.label),
+    ['/resume'],
+  )
   const applied = provider.applyCompletion(['/re'], 0, 3, { value: 'resume', label: '/resume' }, '/re')
   assert.deepEqual(applied.lines, ['/resume '])
   assert.equal(await provider.getSuggestions(['hello'], 0, 5, { signal: new AbortController().signal }), null)
@@ -271,9 +320,7 @@ test('slash provider only suggests commands', async () => {
 })
 
 test('slash provider refreshes the skill catalog only for slash input', async () => {
-  const items: Array<{ name: string; description: string }> = [
-    { name: 'model', description: 'Model' },
-  ]
+  const items: Array<{ name: string; description: string }> = [{ name: 'model', description: 'Model' }]
   let prepared = 0
   const provider = new SlashCommandProvider(
     () => items,
@@ -284,7 +331,10 @@ test('slash provider refreshes the skill catalog only for slash input', async ()
   )
 
   const slash = await provider.getSuggestions(['/d'], 0, 2, { signal: new AbortController().signal })
-  assert.deepEqual(slash?.items.map((item) => item.label), ['/dev'])
+  assert.deepEqual(
+    slash?.items.map((item) => item.label),
+    ['/dev'],
+  )
   assert.equal(prepared, 1)
 
   await provider.getSuggestions(['hello'], 0, 5, { signal: new AbortController().signal })
@@ -303,7 +353,9 @@ test('editor uses Enter to submit, Ctrl+J to newline, and history navigation', a
     i18n,
     theme,
     commands: () => [{ name: 'help', description: 'Help' }],
-    onSubmit: async (text) => { submitted.push(text) },
+    onSubmit: async (text) => {
+      submitted.push(text)
+    },
   })
 
   pane.setText('first')
@@ -337,7 +389,9 @@ test('failed submit restores the text and reports instead of rejecting', async (
     i18n,
     theme,
     commands: () => [],
-    onSubmit: async () => { throw new Error('no live session') },
+    onSubmit: async () => {
+      throw new Error('no live session')
+    },
     onError: (error) => errors.push(error),
   })
   pane.setText('do not lose me')
@@ -453,7 +507,10 @@ test('/preset applies the picker choice on a blank session', async () => {
   await controller.execute('/preset', new AbortController().signal)
 
   assert.deepEqual(presets.selects, [{ id: 'ptc' }])
-  assert.deepEqual(host.notices.map((notice) => notice.key), ['command.preset.selected'])
+  assert.deepEqual(
+    host.notices.map((notice) => notice.key),
+    ['command.preset.selected'],
+  )
 })
 
 test('/preset keeps the roster usable for defaults but refuses Enter once started', async () => {
@@ -477,11 +534,17 @@ test('/preset keeps the roster usable for defaults but refuses Enter once starte
   assert.ok(choice !== undefined)
   assert.match(choice.hint, /Already started/u)
   assert.match(choice.hint, /Shift\+Enter default/u)
-  assert.deepEqual(choice.items.map((item) => item.disabled), [undefined, undefined])
+  assert.deepEqual(
+    choice.items.map((item) => item.disabled),
+    [undefined, undefined],
+  )
   assert.equal(choice.onDefault?.('ptc'), true)
   assert.equal(defaultPreset, 'ptc')
   assert.deepEqual(presets.selects, [])
-  assert.equal(host.notices.some((notice) => notice.key === 'command.preset.locked'), true)
+  assert.equal(
+    host.notices.some((notice) => notice.key === 'command.preset.locked'),
+    true,
+  )
   assert.deepEqual(host.notices.at(-1), {
     level: 'info',
     key: 'command.preset.defaultSet',
@@ -495,7 +558,10 @@ test('/preset <id> selects on a blank session and reports the result', async () 
   await controller.execute('/preset ptc', new AbortController().signal)
 
   assert.deepEqual(presets.selects, [{ id: 'ptc' }])
-  assert.deepEqual(host.notices.map((notice) => notice.key), ['command.preset.selected'])
+  assert.deepEqual(
+    host.notices.map((notice) => notice.key),
+    ['command.preset.selected'],
+  )
   assert.equal(host.notices[0]?.level, 'info')
   assert.equal(host.notices[0]?.params?.id, 'ptc')
 })
@@ -506,7 +572,10 @@ test('/preset <id> refuses a session that already started', async () => {
   await controller.execute('/preset ptc', new AbortController().signal)
 
   assert.deepEqual(presets.selects, [])
-  assert.deepEqual(host.notices.map((notice) => notice.key), ['command.preset.locked'])
+  assert.deepEqual(
+    host.notices.map((notice) => notice.key),
+    ['command.preset.locked'],
+  )
 })
 
 test('/preset <id> defers to the registry when the turn boundary is unknown', async () => {
@@ -522,7 +591,10 @@ test('/preset <id> defers to the registry when the turn boundary is unknown', as
   await controller.execute('/preset ptc', new AbortController().signal)
 
   assert.deepEqual(presets.selects, [{ id: 'ptc' }])
-  assert.deepEqual(host.notices.map((notice) => notice.key), ['command.preset.selected'])
+  assert.deepEqual(
+    host.notices.map((notice) => notice.key),
+    ['command.preset.selected'],
+  )
 })
 
 test('/preset <id> reports an unknown id with the available values', async () => {
@@ -531,7 +603,10 @@ test('/preset <id> reports an unknown id with the available values', async () =>
   await controller.execute('/preset nope', new AbortController().signal)
 
   assert.deepEqual(presets.selects, [])
-  assert.deepEqual(host.notices.map((notice) => notice.key), ['command.preset.unknown'])
+  assert.deepEqual(
+    host.notices.map((notice) => notice.key),
+    ['command.preset.unknown'],
+  )
   assert.equal(host.notices[0]?.params?.id, 'nope')
   assert.equal(host.notices[0]?.params?.available, 'standard, ptc')
 })
@@ -539,14 +614,20 @@ test('/preset <id> reports an unknown id with the available values', async () =>
 test('/preset reports an unavailable registry with and without a reason', async () => {
   const missing = presetController(undefined)
   await missing.controller.execute('/preset', new AbortController().signal)
-  assert.deepEqual(missing.host.notices.map((notice) => notice.key), ['command.preset.unavailable'])
+  assert.deepEqual(
+    missing.host.notices.map((notice) => notice.key),
+    ['command.preset.unavailable'],
+  )
 
   const unavailable = new FakePresets([{ id: 'standard' }])
   unavailable.available = false
   unavailable.reason = 'no installer anchor'
   const { host, controller } = presetController(unavailable)
   await controller.execute('/preset standard', new AbortController().signal)
-  assert.deepEqual(host.notices.map((notice) => notice.key), ['command.preset.unavailableReason'])
+  assert.deepEqual(
+    host.notices.map((notice) => notice.key),
+    ['command.preset.unavailableReason'],
+  )
   assert.equal(host.notices[0]?.params?.reason, 'no installer anchor')
 })
 
@@ -558,5 +639,8 @@ test('/preset translates a racing agent-preset/locked failure', async () => {
   const { host, controller } = presetController(presets)
   await controller.execute('/preset ptc', new AbortController().signal)
 
-  assert.deepEqual(host.notices.map((notice) => notice.key), ['command.preset.locked'])
+  assert.deepEqual(
+    host.notices.map((notice) => notice.key),
+    ['command.preset.locked'],
+  )
 })

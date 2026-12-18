@@ -3,11 +3,7 @@ import type { AssistantStreamFrame } from '@deepseek-ai/dsh-agent'
 import type { MessageId, UserMessage } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
-import type {
-  AgentPresetDiagnostic,
-  AgentPresetSummary,
-  AgentPresetsLike,
-} from '../src/dsh/services.js'
+import type { AgentPresetDiagnostic, AgentPresetSummary, AgentPresetsLike } from '../src/dsh/services.js'
 
 type Listener = (...args: never[]) => void
 
@@ -167,14 +163,21 @@ export class FakeAgent {
     }
   }
 
-
-  emitApproval(request: unknown, next: () => Promise<unknown> = async () => 'unavailable'): Promise<unknown> | undefined {
+  emitApproval(
+    request: unknown,
+    next: () => Promise<unknown> = async () => 'unavailable',
+  ): Promise<unknown> | undefined {
     const listener = [...(this.listeners.get('approval/request') ?? [])][0]
     if (listener === undefined) return undefined
     return (listener as unknown as (req: unknown, next: () => Promise<unknown>) => Promise<unknown>)(request, next)
   }
 
-  emitQuestion(request: unknown, next: () => Promise<unknown> = async () => { throw new Error('no answerer') }): Promise<unknown> | undefined {
+  emitQuestion(
+    request: unknown,
+    next: () => Promise<unknown> = async () => {
+      throw new Error('no answerer')
+    },
+  ): Promise<unknown> | undefined {
     const listener = [...(this.listeners.get('user-questions/request') ?? [])][0]
     if (listener === undefined) return undefined
     return (listener as unknown as (req: unknown, next: () => Promise<unknown>) => Promise<unknown>)(request, next)
@@ -252,10 +255,7 @@ export class FakePresetRegistry implements AgentPresetsLike {
   readonly default: string | undefined
   selectError: unknown
 
-  constructor(
-    rows: AgentPresetSummary[],
-    options: { default?: string; diagnostics?: AgentPresetDiagnostic[] } = {},
-  ) {
+  constructor(rows: AgentPresetSummary[], options: { default?: string; diagnostics?: AgentPresetDiagnostic[] } = {}) {
     this.rows = rows
     this.default = options.default ?? rows[0]?.id
     this.diagnosticsList = options.diagnostics ?? []

@@ -6,7 +6,10 @@ import { diagnoseMissingServices, sanitizeLog, startPlugin } from '../src/plugin
 import { jsYaml } from './fixtures/yaml.js'
 
 test('package exposes a DSH bundle and pi-tui runtime dependency', async () => {
-  const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')) as Record<string, unknown>
+  const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')) as Record<
+    string,
+    unknown
+  >
   assert.equal(manifest.name, 'dsh-jing-tui')
   assert.deepEqual(manifest.dsh, { bundle: { patch: './cordis.patch.yml' } })
   assert.deepEqual(manifest.exports, {
@@ -14,10 +17,7 @@ test('package exposes a DSH bundle and pi-tui runtime dependency', async () => {
   })
   assert.equal((manifest.engines as Record<string, string>).node, '>=24.9.0')
   assert.equal((manifest.dependencies as Record<string, string>)['@earendil-works/pi-tui'], '1.6.1')
-  assert.equal(
-    (manifest.dependencies as Record<string, string>)['@deepseek-ai/dsh-api-workspace-files'],
-    '0.2.2-rc.5',
-  )
+  assert.equal((manifest.dependencies as Record<string, string>)['@deepseek-ai/dsh-api-workspace-files'], '0.2.2-rc.5')
 })
 
 const HOST_OWNED_ROWS = [
@@ -46,19 +46,27 @@ const HOST_OWNED_ROWS = [
 ]
 
 test('bundle patch inserts workspace services, the preset host, then the TUI row', async () => {
-  const patch = parse(await readFile(new URL('../cordis.patch.yml', import.meta.url), 'utf8'), jsYaml) as Array<Record<string, unknown>>
+  const patch = parse(await readFile(new URL('../cordis.patch.yml', import.meta.url), 'utf8'), jsYaml) as Array<
+    Record<string, unknown>
+  >
   assert.deepEqual(patch[0], {
     insert: [
       {
         id: 'dsh-jing-tui-workspace',
         name: '@deepseek-ai/dsh-workspace',
         // The `!!js` tag is evaluated by the host loader; the tag keeps the expression.
-        disabled: { __jsExpr: "[...ctx.loader.entries()].some(entry => entry.options.id === 'workspace' && entry.options.name === '@deepseek-ai/dsh-workspace' && !entry.disabled)" },
+        disabled: {
+          __jsExpr:
+            "[...ctx.loader.entries()].some(entry => entry.options.id === 'workspace' && entry.options.name === '@deepseek-ai/dsh-workspace' && !entry.disabled)",
+        },
       },
       {
         id: 'dsh-jing-tui-workspace-files',
         name: '@deepseek-ai/dsh-api-workspace-files',
-        disabled: { __jsExpr: "[...ctx.loader.entries()].some(entry => entry.options.id === 'workspace-files' && entry.options.name === '@deepseek-ai/dsh-api-workspace-files' && !entry.disabled)" },
+        disabled: {
+          __jsExpr:
+            "[...ctx.loader.entries()].some(entry => entry.options.id === 'workspace-files' && entry.options.name === '@deepseek-ai/dsh-api-workspace-files' && !entry.disabled)",
+        },
       },
       { id: 'preset-host', name: './dist/presets/host.js', config: { default: 'standard' } },
       { id: 'dsh-jing-tui', name: 'dsh-jing-tui' },
@@ -67,14 +75,17 @@ test('bundle patch inserts workspace services, the preset host, then the TUI row
 })
 
 test('host-layer tool rows the presets own are disabled', async () => {
-  const patch = parse(await readFile(new URL('../cordis.patch.yml', import.meta.url), 'utf8'), jsYaml) as Array<Record<string, unknown>>
-  const disabled = patch
-    .filter((row) => row.disabled === true)
-    .map((row) => String(row.id))
+  const patch = parse(await readFile(new URL('../cordis.patch.yml', import.meta.url), 'utf8'), jsYaml) as Array<
+    Record<string, unknown>
+  >
+  const disabled = patch.filter((row) => row.disabled === true).map((row) => String(row.id))
   assert.deepEqual(disabled, HOST_OWNED_ROWS)
   // A disabled row must be composed again by at least the standard preset,
   // otherwise turning it off would remove the capability for every mode.
-  const standard = parse(await readFile(new URL('../presets/standard/agent.cordis.yml', import.meta.url), 'utf8'), jsYaml) as unknown
+  const standard = parse(
+    await readFile(new URL('../presets/standard/agent.cordis.yml', import.meta.url), 'utf8'),
+    jsYaml,
+  ) as unknown
   const declared = new Set<string>()
   JSON.stringify(standard, (_key, value) => {
     if (value !== null && typeof value === 'object' && typeof (value as { id?: unknown }).id === 'string') {

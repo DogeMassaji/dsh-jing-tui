@@ -18,10 +18,7 @@ function validDefinition(definition: ToolDefinition | undefined): definition is 
  * missing tool, or throwing presenter always degrades to undefined; the caller
  * then renders the generic card instead of losing the tool event.
  */
-export function createToolResolvers(
-  tools: ToolRegistryLike | undefined,
-  agent: unknown,
-): ToolResolvers {
+export function createToolResolvers(tools: ToolRegistryLike | undefined, agent: unknown): ToolResolvers {
   if (tools === undefined) return {}
 
   const get = (name: string): ToolDefinition | undefined => {
@@ -54,10 +51,7 @@ export function createToolResolvers(
         ...(result.meta === undefined ? {} : { meta: result.meta as ToolResult['meta'] }),
       }
       try {
-        const view: ToolResultView | undefined = definition.presentResult(
-          parseToolArguments(rawArguments),
-          toolResult,
-        )
+        const view: ToolResultView | undefined = definition.presentResult(parseToolArguments(rawArguments), toolResult)
         if (view === undefined || !RESULT_CARDS.has(view.card)) return undefined
         return view
       } catch {

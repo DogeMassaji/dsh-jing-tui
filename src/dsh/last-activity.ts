@@ -15,10 +15,7 @@
  * @module dsh/last-activity
  */
 import { stat } from 'node:fs/promises'
-import type {
-  SessionPersistenceLike,
-  SessionPersistenceSnapshotLike,
-} from './services.js'
+import type { SessionPersistenceLike, SessionPersistenceSnapshotLike } from './services.js'
 
 export interface LastActivityOptions {
   /** Late-bound probe: the host service may mount after the TUI starts. */
@@ -129,20 +126,18 @@ export class LastActivityIndex {
   }
 }
 
-async function runPool<T>(
-  items: readonly T[],
-  limit: number,
-  worker: (item: T) => Promise<void>,
-): Promise<void> {
+async function runPool<T>(items: readonly T[], limit: number, worker: (item: T) => Promise<void>): Promise<void> {
   let cursor = 0
   const workers = Math.max(1, Math.min(limit, items.length))
-  await Promise.all(Array.from({ length: workers }, async () => {
-    while (true) {
-      const index = cursor
-      cursor += 1
-      const item = items[index]
-      if (item === undefined) return
-      await worker(item)
-    }
-  }))
+  await Promise.all(
+    Array.from({ length: workers }, async () => {
+      while (true) {
+        const index = cursor
+        cursor += 1
+        const item = items[index]
+        if (item === undefined) return
+        await worker(item)
+      }
+    }),
+  )
 }

@@ -26,11 +26,7 @@ import type {
   SettingsPathOpLike,
 } from './services.js'
 
-export const PROVIDER_PROTOCOLS = [
-  'openai-completions',
-  'openai-responses',
-  'anthropic-messages',
-] as const
+export const PROVIDER_PROTOCOLS = ['openai-completions', 'openai-responses', 'anthropic-messages'] as const
 
 export type ProviderProtocol = (typeof PROVIDER_PROTOCOLS)[number]
 
@@ -310,10 +306,7 @@ function stringField(record: unknown, key: string): string | undefined {
   return typeof value === 'string' && value.length > 0 ? value : undefined
 }
 
-function profileOf(
-  namespace: ProviderNamespaceSnapshot | undefined,
-  settingsPath: readonly string[],
-): unknown {
+function profileOf(namespace: ProviderNamespaceSnapshot | undefined, settingsPath: readonly string[]): unknown {
   if (namespace === undefined) return undefined
   if (settingsPath.length === 0) return namespace.value
   return getPath(namespace.value, settingsPath)
@@ -428,64 +421,67 @@ export function mergeProviderSnapshot(input: ProviderMergeInput): ProviderSnapsh
     if (route !== undefined && !flowByRoute.has(route)) flowByRoute.set(route, flow)
   }
 
-  const routes: ProviderRouteView[] = joinProviderRoutes(input.registered, input.directory).map(({ entry, active, configurable }) => {
-    const route = entry.provider
-    const settingsNs = entry.settingsNs
-    const settingsPath = entry.settingsPath
-    const namespace = settingsNs === '' ? undefined : namespaces.get(settingsNs)
-    const profile = profileOf(namespace, settingsPath)
-    const apiKeyEnv = stringField(profile, 'apiKeyEnv')
-    const declared = entry.declared === true
-    const userConfigured = namespace !== undefined
-      && (settingsPath.length === 0 ? namespace.user !== undefined : hasPath(namespace.user, settingsPath))
-    const baseConfigured = namespace !== undefined
-      && (settingsPath.length === 0 ? namespace.base !== undefined : hasPath(namespace.base, settingsPath))
-    const configured = namespace !== undefined
-      && (settingsPath.length === 0 || profile !== undefined)
-    const baseURL = stringField(profile, 'baseURL') ?? entry.defaultBaseURL
-    const api = stringField(profile, 'api')
-    const flow = flowByRoute.get(route)
-    const isAccountRoute = route === 'deepseek-account' || settingsNs === 'llm-deepseek-account'
-    let auth = deriveAuth({
-      route,
-      profile,
-      apiKeyEnv,
-      declared,
-      entry,
-      credentialInfo: input.credentialInfo,
-      recordInfo: input.recordInfo,
-      flow,
-    })
-    if (input.account !== undefined && isAccountRoute) {
-      auth = {
-        source: 'account',
-        configured: input.account.status === 'credential-stored',
-        origin: 'stored',
+  const routes: ProviderRouteView[] = joinProviderRoutes(input.registered, input.directory).map(
+    ({ entry, active, configurable }) => {
+      const route = entry.provider
+      const settingsNs = entry.settingsNs
+      const settingsPath = entry.settingsPath
+      const namespace = settingsNs === '' ? undefined : namespaces.get(settingsNs)
+      const profile = profileOf(namespace, settingsPath)
+      const apiKeyEnv = stringField(profile, 'apiKeyEnv')
+      const declared = entry.declared === true
+      const userConfigured =
+        namespace !== undefined &&
+        (settingsPath.length === 0 ? namespace.user !== undefined : hasPath(namespace.user, settingsPath))
+      const baseConfigured =
+        namespace !== undefined &&
+        (settingsPath.length === 0 ? namespace.base !== undefined : hasPath(namespace.base, settingsPath))
+      const configured = namespace !== undefined && (settingsPath.length === 0 || profile !== undefined)
+      const baseURL = stringField(profile, 'baseURL') ?? entry.defaultBaseURL
+      const api = stringField(profile, 'api')
+      const flow = flowByRoute.get(route)
+      const isAccountRoute = route === 'deepseek-account' || settingsNs === 'llm-deepseek-account'
+      let auth = deriveAuth({
+        route,
+        profile,
+        apiKeyEnv,
+        declared,
+        entry,
+        credentialInfo: input.credentialInfo,
+        recordInfo: input.recordInfo,
+        flow,
+      })
+      if (input.account !== undefined && isAccountRoute) {
+        auth = {
+          source: 'account',
+          configured: input.account.status === 'credential-stored',
+          origin: 'stored',
+        }
       }
-    }
-    const error = entry.error === undefined ? undefined : cleanViewText(redactSecretText(entry.error))
-    return {
-      route,
-      displayName: entry.displayName === '' ? route : entry.displayName,
-      active,
-      configurable,
-      declared,
-      settingsNs,
-      settingsPath: [...settingsPath],
-      configured,
-      userConfigured,
-      baseConfigured,
-      ...(baseURL === undefined ? {} : { baseURL }),
-      ...(api === undefined ? {} : { api }),
-      ...(entry.defaultBaseURL === undefined ? {} : { defaultBaseURL: entry.defaultBaseURL }),
-      ...(apiKeyEnv === undefined ? {} : { apiKeyEnv }),
-      auth,
-      ...(error === undefined || error === '' ? {} : { error }),
-      ...(isAccountRoute ? { account: true } : {}),
-      current: input.currentRoute === route,
-      default: input.defaultRoute === route,
-    }
-  })
+      const error = entry.error === undefined ? undefined : cleanViewText(redactSecretText(entry.error))
+      return {
+        route,
+        displayName: entry.displayName === '' ? route : entry.displayName,
+        active,
+        configurable,
+        declared,
+        settingsNs,
+        settingsPath: [...settingsPath],
+        configured,
+        userConfigured,
+        baseConfigured,
+        ...(baseURL === undefined ? {} : { baseURL }),
+        ...(api === undefined ? {} : { api }),
+        ...(entry.defaultBaseURL === undefined ? {} : { defaultBaseURL: entry.defaultBaseURL }),
+        ...(apiKeyEnv === undefined ? {} : { apiKeyEnv }),
+        auth,
+        ...(error === undefined || error === '' ? {} : { error }),
+        ...(isAccountRoute ? { account: true } : {}),
+        current: input.currentRoute === route,
+        default: input.defaultRoute === route,
+      }
+    },
+  )
 
   const flowViews: ProviderFlowView[] = flows.map((flow) => {
     const record = input.recordInfo?.[flow.key]
@@ -546,8 +542,7 @@ export function createDshProviderAdminHost(ctx: Context): ProviderAdminHost {
   const settings = (): SettingsLike | undefined => service<SettingsLike>(seam, 'settings')
   const credentials = (): CredentialsLike | undefined => service<CredentialsLike>(seam, 'credentials')
   const authorization = (): AuthorizationLike | undefined => service<AuthorizationLike>(seam, 'authorization')
-  const deepseekAccount = (): DeepSeekAccountLike | undefined =>
-    service<DeepSeekAccountLike>(seam, 'deepseekAccount')
+  const deepseekAccount = (): DeepSeekAccountLike | undefined => service<DeepSeekAccountLike>(seam, 'deepseekAccount')
   const llm = (): LlmLike | undefined => service<LlmLike>(seam, 'llm')
 
   const describe = async (context: ProviderDescribeContext = {}): Promise<ProviderSnapshot> => {
@@ -614,14 +609,16 @@ export function createDshProviderAdminHost(ctx: Context): ProviderAdminHost {
     const credentialInfo: Record<string, CredentialInfoLike> = {}
     let credentialError: string | undefined
     if (credentialsService !== undefined) {
-      await Promise.all([...refs].map(async (ref) => {
-        try {
-          const info = await credentialsService.describe(ref)
-          credentialInfo[ref] = info
-        } catch (error) {
-          credentialError ??= cleanViewText(redactSecretText(errorMessage(error)))
-        }
-      }))
+      await Promise.all(
+        [...refs].map(async (ref) => {
+          try {
+            const info = await credentialsService.describe(ref)
+            credentialInfo[ref] = info
+          } catch (error) {
+            credentialError ??= cleanViewText(redactSecretText(errorMessage(error)))
+          }
+        }),
+      )
     }
 
     let flows: ProviderFlowInput[] = []
@@ -639,14 +636,16 @@ export function createDshProviderAdminHost(ctx: Context): ProviderAdminHost {
     }
     const recordInfo: Record<string, CredentialRecordInfoLike> = {}
     if (credentialsService !== undefined) {
-      await Promise.all(flows.map(async (flow) => {
-        try {
-          const info = await credentialsService.describeRecord(flow.key)
-          recordInfo[flow.key] = info
-        } catch (error) {
-          credentialError ??= cleanViewText(redactSecretText(errorMessage(error)))
-        }
-      }))
+      await Promise.all(
+        flows.map(async (flow) => {
+          try {
+            const info = await credentialsService.describeRecord(flow.key)
+            recordInfo[flow.key] = info
+          } catch (error) {
+            credentialError ??= cleanViewText(redactSecretText(errorMessage(error)))
+          }
+        }),
+      )
     }
 
     let account: ProviderDeepSeekAccountView | undefined
@@ -687,9 +686,7 @@ export function createDshProviderAdminHost(ctx: Context): ProviderAdminHost {
         return { kind: 'written' }
       } catch (error) {
         const message = cleanViewText(redactSecretText(errorMessage(error)))
-        return isSettingsConflict(error)
-          ? { kind: 'conflict', message }
-          : { kind: 'refused', message }
+        return isSettingsConflict(error) ? { kind: 'conflict', message } : { kind: 'refused', message }
       }
     },
     async setCredential(ref, value) {
@@ -729,7 +726,9 @@ export function createDshProviderAdminHost(ctx: Context): ProviderAdminHost {
       if (live === undefined) return undefined
       try {
         const hit = await live.resolve(ref)
-        return hit === undefined ? undefined : { value: hit.value, ...(hit.source === undefined ? {} : { source: hit.source }) }
+        return hit === undefined
+          ? undefined
+          : { value: hit.value, ...(hit.source === undefined ? {} : { source: hit.source }) }
       } catch {
         return undefined
       }

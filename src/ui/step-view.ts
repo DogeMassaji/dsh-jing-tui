@@ -153,11 +153,7 @@ export function buildStepPlan(
       const visibleThinking = !hiddenThinking.has(entry.key) && entry.thinking.trim() !== ''
       if (visibleThinking) previousAssistantTurn = undefined
       if (hasText) {
-        if (
-          turn !== undefined &&
-          previousAssistantTurn === turn &&
-          collapsedTurns.has(turn)
-        ) {
+        if (turn !== undefined && previousAssistantTurn === turn && collapsedTurns.has(turn)) {
           assistantContinuations.add(entry.key)
         }
         previousAssistantTurn = turn

@@ -67,9 +67,7 @@ interface Metadata {
  * reported in `diagnostics` instead of failing the whole load. A user preset
  * with the same id as a built-in replaces the built-in.
  */
-export async function loadPresetDefinitions(
-  options: LoadPresetDefinitionsOptions,
-): Promise<PresetLoadResult> {
+export async function loadPresetDefinitions(options: LoadPresetDefinitionsOptions): Promise<PresetLoadResult> {
   const pkgFs = options.fs ?? createNodePresetFileSystem()
   const home = options.home ?? defaultDshHome()
   const presets = new Map<string, PresetDefinitionRow>()

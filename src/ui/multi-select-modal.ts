@@ -1,10 +1,4 @@
-import {
-  matchesKey,
-  truncateToWidth,
-  wrapTextWithAnsi,
-  type Component,
-  type Focusable,
-} from '@earendil-works/pi-tui'
+import { matchesKey, truncateToWidth, wrapTextWithAnsi, type Component, type Focusable } from '@earendil-works/pi-tui'
 import type { I18n } from '../i18n/index.js'
 import { modalRows } from './modal.js'
 import { sanitizeLine } from './sanitize.js'
@@ -114,7 +108,12 @@ export class MultiSelectModal implements Component, Focusable {
       const content = this.pasteBuffer.slice(0, end)
       const rest = this.pasteBuffer.slice(end + 6)
       this.pasteBuffer = undefined
-      this.appendQuery(content.replace(/\r\n/g, '').replace(/[\r\n]/g, '').replace(/\t/g, '    '))
+      this.appendQuery(
+        content
+          .replace(/\r\n/g, '')
+          .replace(/[\r\n]/g, '')
+          .replace(/\t/g, '    '),
+      )
       if (rest !== '') this.handleInput(rest)
       return
     }
@@ -150,11 +149,12 @@ export class MultiSelectModal implements Component, Focusable {
 
   private recompute(): void {
     const query = this.query.trim().toLocaleLowerCase()
-    this.filtered = query === ''
-      ? [...this.options.items]
-      : this.options.items.filter((item) =>
-          `${item.label} ${item.description ?? ''}`.toLocaleLowerCase().includes(query),
-        )
+    this.filtered =
+      query === ''
+        ? [...this.options.items]
+        : this.options.items.filter((item) =>
+            `${item.label} ${item.description ?? ''}`.toLocaleLowerCase().includes(query),
+          )
     this.cursor = 0
   }
 
@@ -171,9 +171,7 @@ export class MultiSelectModal implements Component, Focusable {
   }
 
   private confirm(): void {
-    const ids = this.options.items
-      .filter((item) => this.selected.has(item.id))
-      .map((item) => item.id)
+    const ids = this.options.items.filter((item) => this.selected.has(item.id)).map((item) => item.id)
     this.options.onConfirm(ids)
   }
 
@@ -181,9 +179,10 @@ export class MultiSelectModal implements Component, Focusable {
     const inner = Math.max(1, width - 2)
     const { theme, i18n } = this.options
     const body: string[] = []
-    const search = this.query === ''
-      ? theme.muted(truncateToWidth(i18n.t('modal.choice.search'), inner, '…'))
-      : sanitizeLine(this.query)
+    const search =
+      this.query === ''
+        ? theme.muted(truncateToWidth(i18n.t('modal.choice.search'), inner, '…'))
+        : sanitizeLine(this.query)
     body.push(truncateToWidth(`> ${search}`, inner, '…'))
     body.push('')
 
@@ -196,12 +195,15 @@ export class MultiSelectModal implements Component, Focusable {
       body.push('')
       for (const line of hints) body.push(theme.muted(line))
       const fitted = Number.isFinite(maxRows) ? body.slice(0, Math.max(1, maxRows - 3)) : body
-      return modalRows(this.options.title, fitted.map((line) => fit(line, inner)), width, theme)
+      return modalRows(
+        this.options.title,
+        fitted.map((line) => fit(line, inner)),
+        width,
+        theme,
+      )
     }
 
-    const available = Number.isFinite(maxRows)
-      ? Math.max(1, maxRows - 7 - hints.length)
-      : this.rowWindow()
+    const available = Number.isFinite(maxRows) ? Math.max(1, maxRows - 7 - hints.length) : this.rowWindow()
     const windowSize = Math.min(this.rowWindow(), available)
     const start = Math.max(0, Math.min(this.cursor - Math.floor(windowSize / 2), this.filtered.length - windowSize))
     const end = Math.min(start + windowSize, this.filtered.length)
@@ -222,7 +224,12 @@ export class MultiSelectModal implements Component, Focusable {
     body.push('')
     for (const line of hints) body.push(theme.muted(line))
     const fitted = Number.isFinite(maxRows) ? body.slice(0, Math.max(1, maxRows - 3)) : body
-    return modalRows(this.options.title, fitted.map((line) => fit(line, inner)), width, theme)
+    return modalRows(
+      this.options.title,
+      fitted.map((line) => fit(line, inner)),
+      width,
+      theme,
+    )
   }
 
   private hintLines(inner: number, allowed: number): string[] {

@@ -96,8 +96,7 @@ export function formatJobClock(timestamp: number, now: number): string {
   if (date.getFullYear() !== current.getFullYear()) {
     return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${clock}`
   }
-  const sameDay =
-    date.getMonth() === current.getMonth() && date.getDate() === current.getDate()
+  const sameDay = date.getMonth() === current.getMonth() && date.getDate() === current.getDate()
   if (sameDay) return clock
   return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${clock}`
 }

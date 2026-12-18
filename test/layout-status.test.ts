@@ -42,7 +42,11 @@ test('status bar renders environment and session on row one, model on row two', 
   const [first, second] = lines.map(plain)
   assert.equal(visibleWidth(lines[0]), 120)
   assert.equal(visibleWidth(lines[1]), 120)
-  assert.equal(first, 'dsh-jing-tui · danger-full-access · main'.padEnd(120 - 'fix the login page · ctx 12% (123k/1M)'.length) + 'fix the login page · ctx 12% (123k/1M)')
+  assert.equal(
+    first,
+    'dsh-jing-tui · danger-full-access · main'.padEnd(120 - 'fix the login page · ctx 12% (123k/1M)'.length) +
+      'fix the login page · ctx 12% (123k/1M)',
+  )
   assert.equal(second, 'deepseek-v3 · high · standard'.padStart(120))
 })
 
@@ -54,7 +58,14 @@ test('a long session title at 80 columns keeps the context detail visible on row
     effort: 'high',
     preset: 'standard',
     sessionName: 'a very long session title that describes the whole task in detail',
-    snapshot: { phase: 'running', elapsedMs: 0, model: 'deepseek-flash', contextPercent: 12, contextTokens: 123_000, contextWindow: 1_000_000 },
+    snapshot: {
+      phase: 'running',
+      elapsedMs: 0,
+      model: 'deepseek-flash',
+      contextPercent: 12,
+      contextTokens: 123_000,
+      contextWindow: 1_000_000,
+    },
   })
   const [firstRow, secondRow] = bar.render(80)
   const first = plain(firstRow ?? '')
@@ -76,7 +87,14 @@ test('status bar stays bounded at 80 and 120 columns with long workspace and ses
     effort: 'high',
     preset: 'standard',
     sessionName: 'a session with a rather long title',
-    snapshot: { phase: 'idle', elapsedMs: 0, model: 'deepseek-v3', contextPercent: 12, contextTokens: 1_000, contextWindow: 1_000 },
+    snapshot: {
+      phase: 'idle',
+      elapsedMs: 0,
+      model: 'deepseek-v3',
+      contextPercent: 12,
+      contextTokens: 1_000,
+      contextWindow: 1_000,
+    },
   })
   for (const width of [80, 120]) {
     const lines = bar.render(width)
@@ -116,13 +134,20 @@ test('status bar sanitizes external fields before rendering', () => {
     effort: 'high\twide',
     preset: 'standard',
     sessionName: 'title\u001b]52;c;ZWNoZXM=\u0007',
-    snapshot: { phase: 'running', elapsedMs: 0, model: 'model\u001b[2J\nspoof', contextPercent: 12, contextTokens: 1_000, contextWindow: 1_000 },
+    snapshot: {
+      phase: 'running',
+      elapsedMs: 0,
+      model: 'model\u001b[2J\nspoof',
+      contextPercent: 12,
+      contextTokens: 1_000,
+      contextWindow: 1_000,
+    },
   })
   const lines = bar.render(120)
   assert.equal(lines.length, 2)
   for (const line of lines) {
     assert.equal(visibleWidth(line), 120)
-    assert.doesNotMatch(line, /\n|\r/)  // no row break
+    assert.doesNotMatch(line, /\n|\r/) // no row break
     // Only SGR sequences survive; cursor/erase/OSC must be stripped.
     for (const escape of line.match(/\u001b[^m]*?m|\u001b[^m]/gu) ?? []) assert.match(escape, /^\u001b\[[0-9;]*m$/)
   }
@@ -152,7 +177,14 @@ test('row one truncates the workspace name from the head before touching the ses
     effort: 'high',
     preset: 'standard',
     sessionName: 'fix the login page',
-    snapshot: { phase: 'running', elapsedMs: 0, model: 'deepseek-flash', contextPercent: 12, contextTokens: 123_000, contextWindow: 1_000_000 },
+    snapshot: {
+      phase: 'running',
+      elapsedMs: 0,
+      model: 'deepseek-flash',
+      contextPercent: 12,
+      contextTokens: 123_000,
+      contextWindow: 1_000_000,
+    },
   })
   const first = plain(bar.render(80)[0] ?? '')
   assert.equal(visibleWidth(first), 80)
@@ -167,7 +199,14 @@ test('row one truncates the session name only after the workspace is gone and ke
     permission: 'workspace-write',
     gitBranch: 'main',
     sessionName: 'a very long session title that describes the whole task in detail',
-    snapshot: { phase: 'running', elapsedMs: 0, model: 'deepseek-flash', contextPercent: 12, contextTokens: 123_000, contextWindow: 1_000_000 },
+    snapshot: {
+      phase: 'running',
+      elapsedMs: 0,
+      model: 'deepseek-flash',
+      contextPercent: 12,
+      contextTokens: 123_000,
+      contextWindow: 1_000_000,
+    },
   })
   const first = plain(bar.render(80)[0] ?? '')
   assert.equal(visibleWidth(first), 80)
@@ -190,7 +229,14 @@ test('row two drops groups jobs then subagents then sessions before trimming mod
     effort: 'high',
     preset: 'standard',
     sessionName: 'fix the login page',
-    snapshot: { phase: 'running', elapsedMs: 0, model: 'deepseek-v3', contextPercent: 12, contextTokens: 123_000, contextWindow: 1_000_000 },
+    snapshot: {
+      phase: 'running',
+      elapsedMs: 0,
+      model: 'deepseek-v3',
+      contextPercent: 12,
+      contextTokens: 123_000,
+      contextWindow: 1_000_000,
+    },
     groups,
   })
   const at = (width: number): string => {
@@ -287,8 +333,14 @@ test('working label keeps one row in idle and running states', () => {
   const working = new WorkingLabel(i18n, theme)
   const layout = createStatusLayout(working)
   const idle = layout.render(80).map(plain)
-  assert.equal(idle.some((line) => line.includes('Working…')), false)
-  assert.ok(idle.some((line) => line.includes(i18n.t('status.idleHints'))), 'idle shows its shortcut row')
+  assert.equal(
+    idle.some((line) => line.includes('Working…')),
+    false,
+  )
+  assert.ok(
+    idle.some((line) => line.includes(i18n.t('status.idleHints'))),
+    'idle shows its shortcut row',
+  )
 
   working.setIndicator('working')
   const running = layout.render(80).map(plain)

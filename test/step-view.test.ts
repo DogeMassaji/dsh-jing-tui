@@ -91,7 +91,11 @@ test('afterTurn keeps running steps and collapses them at turn end', () => {
     'the turn summary sits under the prompt, before the assistant answer',
   )
   assert.match(after, /\n\n ▸ Show steps/u, 'one blank row separates the prompt from the summary')
-  assert.match(after, /▸ Show steps[^\n]*\n\n  Assistant \[copy\]\n done/u, 'one blank row separates the summary from the assistant badge')
+  assert.match(
+    after,
+    /▸ Show steps[^\n]*\n\n  Assistant \[copy\]\n done/u,
+    'one blank row separates the summary from the assistant badge',
+  )
 })
 
 test('puts a turn summary under the first user prompt of that turn', () => {
@@ -167,7 +171,6 @@ test('toggleLatestSteps opens and closes the newest settled turn', () => {
   assert.match(plain(view.render(80)), /Show steps \(2\)/)
 })
 
-
 function multiStepAssistantTurn() {
   resetFixtureSeq()
   let state = emptyTranscriptState()
@@ -208,9 +211,7 @@ test('thinking-only assistant entries are not treated as labeled outputs', () =>
   state = applySessionEvent(state, toolResult('call-a', 'one'))
   state = applySessionEvent(state, assistantMessage('', 'thinking only'))
   state = applySessionEvent(state, turnEnd('completed', 3_000))
-  const thinkingOnly = state.entries.find(
-    (entry) => entry.kind === 'assistant' && entry.text.trim() === '',
-  )
+  const thinkingOnly = state.entries.find((entry) => entry.kind === 'assistant' && entry.text.trim() === '')
   assert.ok(thinkingOnly !== undefined)
   for (const view of ['afterTurn', 'expand'] as const) {
     const plan = buildStepPlan(state, view, new Set())

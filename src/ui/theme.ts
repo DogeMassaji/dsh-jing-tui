@@ -103,8 +103,7 @@ export function createTheme(mode: TerminalColorMode = getTerminalColorMode(), co
   const selected = (value: string): string => paint(value, palette.accent, { bold: true })
   const userBg = (value: string): string => paintBg(value, backgrounds.user)
   const userLabel = (value: string): string => userBg(paint(value, palette.white, { bold: true }))
-  const assistantLabel = (value: string): string =>
-    paintBg(paint(value, palette.ink, { bold: true }), palette.warning)
+  const assistantLabel = (value: string): string => paintBg(paint(value, palette.ink, { bold: true }), palette.warning)
   const overlayBg = (value: string): string => paintBg(value, backgrounds.overlay)
   const customBg = (value: string): string => paintBg(value, backgrounds.custom)
 

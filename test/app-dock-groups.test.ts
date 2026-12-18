@@ -3,13 +3,7 @@ import test from 'node:test'
 import { stripTerminalSequences, TuiAltScreen, visibleWidth } from '@earendil-works/pi-tui'
 import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
 import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
-import type {
-  JobEventLike,
-  JobLike,
-  JobsLike,
-  SubagentDescendantLike,
-  SubagentsLike,
-} from '../src/dsh/services.js'
+import type { JobEventLike, JobLike, JobsLike, SubagentDescendantLike, SubagentsLike } from '../src/dsh/services.js'
 import { DshRuntime, type AgentRegistryLike } from '../src/dsh/runtime.js'
 import { SessionStatusStore } from '../src/dsh/session-status.js'
 import { I18n } from '../src/i18n/index.js'
@@ -158,13 +152,15 @@ function switchSession(app: App, id?: string): Promise<void> {
   return (app as unknown as { switchSession(id?: string): Promise<void> }).switchSession(id)
 }
 
-function makeApp(options: {
-  subagents?: SubagentsLike
-  jobs?: JobsLike
-  query?: SessionQueryEngine
-  columns?: number
-  rows?: number
-} = {}): {
+function makeApp(
+  options: {
+    subagents?: SubagentsLike
+    jobs?: JobsLike
+    query?: SessionQueryEngine
+    columns?: number
+    rows?: number
+  } = {},
+): {
   app: App
   tui: TuiAltScreen
   terminal: FakeTerminal
@@ -411,15 +407,31 @@ test('a running job parks its session and a settled one lets the switch dispose 
 
   await switchTo()
   const second = registry.agent?.id
-  assert.equal((runtime as unknown as { parked: Map<string, unknown> }).parked.has(first), true, 'the old handle is parked')
-  assert.equal((app as unknown as { adapter?: { sessionId: string } }).adapter?.sessionId, second, 'the new session is current')
+  assert.equal(
+    (runtime as unknown as { parked: Map<string, unknown> }).parked.has(first),
+    true,
+    'the old handle is parked',
+  )
+  assert.equal(
+    (app as unknown as { adapter?: { sessionId: string } }).adapter?.sessionId,
+    second,
+    'the new session is current',
+  )
   assert.ok(second !== undefined && second !== first)
   assert.equal(registry.disposed.includes(first), false, 'a live job keeps the old session alive')
 
   await switchTo(first)
-  assert.equal((runtime as unknown as { handle?: { agent: { id: string } } }).handle?.agent.id, first, 'runtime bound the parked session')
+  assert.equal(
+    (runtime as unknown as { handle?: { agent: { id: string } } }).handle?.agent.id,
+    first,
+    'runtime bound the parked session',
+  )
   await settle()
-  assert.equal((app as unknown as { adapter?: { sessionId: string } }).adapter?.sessionId, first, 'the returned session is current')
+  assert.equal(
+    (app as unknown as { adapter?: { sessionId: string } }).adapter?.sessionId,
+    first,
+    'the returned session is current',
+  )
   tui.renderNow(true)
   assert.equal(registry.resumed.includes(first), false, 'returning does not resume a parked session')
   assert.match(screen(tui), /jobs\(●:1\)/, 'the running job is still counted')
@@ -679,7 +691,10 @@ test('dispose aborts an in-flight subagent read', async () => {
 })
 
 test('the dock groups stay width-bounded at 80x24 and 120x40', async () => {
-  for (const [columns, rows] of [[80, 24], [120, 40]] as const) {
+  for (const [columns, rows] of [
+    [80, 24],
+    [120, 40],
+  ] as const) {
     const jobs = fakeJobs()
     jobs.items = [
       { id: 'j1', status: 'completed', label: 'done' },

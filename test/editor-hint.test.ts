@@ -92,9 +92,7 @@ test('the hint accepts tabs and repeated spaces after a complete command name', 
 })
 
 test('a hostile hint from a remote command is sanitized before rendering', () => {
-  const editor = pane([
-    { name: 'goal', description: 'Goal', inputHint: '<objective>\u001b[2J\nspoof' },
-  ])
+  const editor = pane([{ name: 'goal', description: 'Goal', inputHint: '<objective>\u001b[2J\nspoof' }])
   editor.setText('/goal ')
   const lines = editor.editor.render(80)
   for (const line of lines) {
@@ -117,7 +115,6 @@ test('hint rendering adds no ANSI when colors are off', () => {
   editor.setText('/rename ')
   for (const line of editor.editor.render(80)) assert.equal(line.includes('\u001b'), false)
 })
-
 
 test('autocomplete rows use the dock pointer glyph', async () => {
   const selected = '\u001b[38;5;111m→ /model\u001b[39m'

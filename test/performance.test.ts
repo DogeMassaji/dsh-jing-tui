@@ -5,7 +5,15 @@ import { visibleWidth } from '@earendil-works/pi-tui'
 import { applySessionEvent, applySessionEvents, emptyTranscriptState } from '../src/dsh/transcript-fold.js'
 import { applyStreamFrame, createStreamDraft } from '../src/dsh/stream-draft.js'
 import type { SessionEvent } from '../src/dsh/types.js'
-import { assistantMessage, resetFixtureSeq, toolCall, toolResult, turnEnd, turnStart, userMessage } from './fixtures/events.js'
+import {
+  assistantMessage,
+  resetFixtureSeq,
+  toolCall,
+  toolResult,
+  turnEnd,
+  turnStart,
+  userMessage,
+} from './fixtures/events.js'
 import { I18n } from '../src/i18n/index.js'
 import { en } from '../src/i18n/en.js'
 import { TranscriptView } from '../src/ui/transcript-view.js'
@@ -78,10 +86,7 @@ test('10,000-event transcript reuses rendered blocks and only appends the tail',
   const started = performance.now()
   let streaming = withOneMore
   for (let index = 10_001; index < 10_101; index += 1) {
-    streaming = applySessionEvent(
-      streaming,
-      index % 100 === 99 ? assistantEvent(index) : userEvent(index),
-    )
+    streaming = applySessionEvent(streaming, index % 100 === 99 ? assistantEvent(index) : userEvent(index))
     view.setState(streaming, undefined)
     view.render(120)
   }

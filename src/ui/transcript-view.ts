@@ -234,8 +234,7 @@ export class TranscriptView implements Component {
     const previous = this.draft
     const previousKey =
       previous === undefined ? undefined : `${previous.attemptId}\u0000${previous.turn}\u0000${previous.step}`
-    const nextKey =
-      draft === undefined ? undefined : `${draft.attemptId}\u0000${draft.turn}\u0000${draft.step}`
+    const nextKey = draft === undefined ? undefined : `${draft.attemptId}\u0000${draft.turn}\u0000${draft.step}`
     if (previousKey !== nextKey) {
       for (const key of [...this.thinkingOverrides.keys()]) {
         if (this.isDraftKey(key)) this.thinkingOverrides.delete(key)
@@ -541,11 +540,7 @@ export class TranscriptView implements Component {
 
   private assistantLabelIds(plan: StepPlan): ReadonlyMap<string, string> {
     const cached = this.assistantLabelCache
-    if (
-      cached !== undefined &&
-      cached.state === this.state &&
-      cached.signature === plan.signature
-    ) {
+    if (cached !== undefined && cached.state === this.state && cached.signature === plan.signature) {
       return cached.map
     }
     const map = new Map<string, string>()
@@ -561,8 +556,7 @@ export class TranscriptView implements Component {
           continue
         }
         if (entry.kind === 'assistant') {
-          const visibleThinking =
-            !hiddenThinking.has(entry.key) && entry.thinking.trim() !== ''
+          const visibleThinking = !hiddenThinking.has(entry.key) && entry.thinking.trim() !== ''
           if (visibleThinking) active = undefined
           if (entry.text.trim() !== '') {
             if (continuations.has(entry.key) && active !== undefined) {
@@ -594,11 +588,7 @@ export class TranscriptView implements Component {
       if (block === undefined) continue
       const blockEnd = this.blockEnds[index] ?? block.start + block.lines.length
       if (block.source === DRAFT_SOURCE) {
-        if (
-          block.labelOffset !== undefined &&
-          this.draft !== undefined &&
-          this.draft.text.trim() !== ''
-        ) {
+        if (block.labelOffset !== undefined && this.draft !== undefined && this.draft.text.trim() !== '') {
           const startY = block.start + block.labelOffset
           if (blockEnd > startY) regions.push({ startY, endY: blockEnd, labelId: DRAFT_LABEL_ID })
         }
@@ -609,10 +599,7 @@ export class TranscriptView implements Component {
         if (entry.text.trim() === '') continue
         const divider = this.firstEntryTurn.has(entry.key) ? 1 : 0
         const startY = block.start + divider
-        const endY =
-          block.stepSummaryOffset === undefined
-            ? blockEnd
-            : block.start + block.stepSummaryOffset - 1
+        const endY = block.stepSummaryOffset === undefined ? blockEnd : block.start + block.stepSummaryOffset - 1
         if (endY > startY) regions.push({ startY, endY, labelId: entry.key })
         continue
       }
@@ -655,9 +642,7 @@ export class TranscriptView implements Component {
   /** True while a spinner or streaming-thinking frame still needs repainting. */
   get needsAnimationTick(): boolean {
     if (this.draftThinkingRunning()) return true
-    return this.state?.entries.some(
-      (entry) => entry.kind === 'tool' && entry.tool.status === 'running',
-    ) ?? false
+    return this.state?.entries.some((entry) => entry.kind === 'tool' && entry.tool.status === 'running') ?? false
   }
 
   invalidate(): void {
@@ -767,7 +752,8 @@ export class TranscriptView implements Component {
         return this.flat
       }
       const running = this.blocks.findIndex(
-        (block) => block.source !== DRAFT_SOURCE && block.source.kind === 'tool' && block.source.tool.status === 'running',
+        (block) =>
+          block.source !== DRAFT_SOURCE && block.source.kind === 'tool' && block.source.tool.status === 'running',
       )
       const draftAnimating = this.draftThinkingRunning()
       if (running < 0 && !draftAnimating) {
@@ -865,7 +851,12 @@ export class TranscriptView implements Component {
     const turns = new Set<number>()
     for (const summary of previous.summaries.values()) {
       const after = next.summaries.get(summary.turn)
-      if (after === undefined || after.count !== summary.count || after.expanded !== summary.expanded || after.latest !== summary.latest) {
+      if (
+        after === undefined ||
+        after.count !== summary.count ||
+        after.expanded !== summary.expanded ||
+        after.latest !== summary.latest
+      ) {
         turns.add(summary.turn)
       }
     }
@@ -932,9 +923,7 @@ export class TranscriptView implements Component {
       this.draftCacheKey = ''
       return
     }
-    const index = this.blocks.findIndex(
-      (block) => block.source !== DRAFT_SOURCE && block.source.key === entryKey,
-    )
+    const index = this.blocks.findIndex((block) => block.source !== DRAFT_SOURCE && block.source.key === entryKey)
     if (index < 0) {
       this.invalidate()
       return
@@ -992,9 +981,10 @@ export class TranscriptView implements Component {
     plan: StepPlan,
   ): Omit<RenderedBlock, 'start'> {
     const turn = this.state?.turnIndexByKey.get(entry.key)
-    const divider = turn !== undefined && this.firstEntryTurn.has(entry.key)
-      ? renderTurnDivider(turn, width, this.i18n, this.theme)
-      : []
+    const divider =
+      turn !== undefined && this.firstEntryTurn.has(entry.key)
+        ? renderTurnDivider(turn, width, this.i18n, this.theme)
+        : []
 
     if (entry.kind === 'tool' && plan.hiddenTools.has(entry.key)) {
       return { source: entry, lines: sanitizeLines(divider), reused: false }
@@ -1003,9 +993,10 @@ export class TranscriptView implements Component {
     const thinkingExpanded = forcedCollapsed ? false : this.effectiveThinkingExpanded(entry.key)
     const toolsExpanded = forcedCollapsed ? false : this.effectiveToolsExpanded(entry.key)
     const showThinking = entry.kind !== 'assistant' || !plan.hiddenThinking.has(entry.key)
-    const summary = entry.kind === 'user' && turn !== undefined && this.firstUserTurn.get(entry.key) === turn
-      ? plan.summaries.get(turn)
-      : undefined
+    const summary =
+      entry.kind === 'user' && turn !== undefined && this.firstUserTurn.get(entry.key) === turn
+        ? plan.summaries.get(turn)
+        : undefined
     const planKey =
       entry.kind === 'user'
         ? summary === undefined
@@ -1054,16 +1045,17 @@ export class TranscriptView implements Component {
     let copyButton: CopyButtonBox | undefined
     let labelOffset: number | undefined
     if (entry.kind === 'user') {
-      const summaryLines = summary === undefined
-        ? []
-        : renderStepSummary({
-            count: summary.count,
-            expanded: summary.expanded,
-            hint: summary.latest,
-            width,
-            i18n: this.i18n,
-            theme: this.theme,
-          })
+      const summaryLines =
+        summary === undefined
+          ? []
+          : renderStepSummary({
+              count: summary.count,
+              expanded: summary.expanded,
+              hint: summary.latest,
+              width,
+              i18n: this.i18n,
+              theme: this.theme,
+            })
       const user = renderUserEntryDetailed(
         entry,
         width,
@@ -1078,13 +1070,8 @@ export class TranscriptView implements Component {
       if (user.copyButton !== undefined) {
         copyButton = { offset: divider.length, ...user.copyButton }
       }
-      stepSummaryOffset =
-        summaryLines.length === 0 ? undefined : divider.length + userLines.length + 1
-      lines = [
-        ...divider,
-        ...userLines,
-        ...(summaryLines.length === 0 ? [] : ['', ...summaryLines]),
-      ]
+      stepSummaryOffset = summaryLines.length === 0 ? undefined : divider.length + userLines.length + 1
+      lines = [...divider, ...userLines, ...(summaryLines.length === 0 ? [] : ['', ...summaryLines])]
     } else if (entry.kind === 'assistant') {
       const detailed = renderAssistantBlockDetailed({
         key: entry.key,
@@ -1100,9 +1087,7 @@ export class TranscriptView implements Component {
       })
       const labelText = !plan.assistantContinuations.has(entry.key)
       const insertLabel = detailed.textOffset !== undefined && labelText
-      const label = insertLabel
-        ? renderAssistantLabel(this.i18n, this.theme, width, copyShown)
-        : undefined
+      const label = insertLabel ? renderAssistantLabel(this.i18n, this.theme, width, copyShown) : undefined
       const labelLines = label === undefined ? [] : [label.line]
       const thinkingHeight = divider.length
       const textShift = divider.length + (insertLabel ? 1 : 0)
@@ -1224,9 +1209,7 @@ export class TranscriptView implements Component {
     })
     this.draftCacheKey = `${draft.text}\u0000${draft.thinking}`
     const label =
-      detailed.textOffset !== undefined
-        ? renderAssistantLabel(this.i18n, this.theme, width, copyShown)
-        : undefined
+      detailed.textOffset !== undefined ? renderAssistantLabel(this.i18n, this.theme, width, copyShown) : undefined
     const labelLines = label === undefined ? [] : [label.line]
     const safe = sanitizeLines(
       detailed.textOffset === undefined
@@ -1239,9 +1222,7 @@ export class TranscriptView implements Component {
     )
     const thinkingOffset = detailed.thinkingOffset
     const textOffset =
-      detailed.textOffset === undefined
-        ? undefined
-        : detailed.textOffset + (labelLines.length > 0 ? 1 : 0)
+      detailed.textOffset === undefined ? undefined : detailed.textOffset + (labelLines.length > 0 ? 1 : 0)
     const labelOffset = detailed.textOffset
     const copyButton: CopyButtonBox | undefined =
       label?.copyButton !== undefined && detailed.textOffset !== undefined
@@ -1274,15 +1255,12 @@ export class TranscriptView implements Component {
   private draftMatches(): boolean {
     if (this.draftBlock === undefined) return false
     const overrideKey = this.draftOverrideKey()
-    const effective = this.isForcedCollapsed(overrideKey)
-      ? false
-      : this.effectiveThinkingExpanded(overrideKey)
-    const copyShown =
-      (this.draft?.text.trim() ?? '') !== '' && this.shouldShowCopy(DRAFT_LABEL_ID)
+    const effective = this.isForcedCollapsed(overrideKey) ? false : this.effectiveThinkingExpanded(overrideKey)
+    const copyShown = (this.draft?.text.trim() ?? '') !== '' && this.shouldShowCopy(DRAFT_LABEL_ID)
     return (
-      this.draftBlock.thinking === effective
-      && this.draftBlock.copyShown === copyShown
-      && this.draftCacheKey === `${this.draft?.text ?? ''}\u0000${this.draft?.thinking ?? ''}`
+      this.draftBlock.thinking === effective &&
+      this.draftBlock.copyShown === copyShown &&
+      this.draftCacheKey === `${this.draft?.text ?? ''}\u0000${this.draft?.thinking ?? ''}`
     )
   }
 }

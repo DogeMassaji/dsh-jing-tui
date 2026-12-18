@@ -80,9 +80,8 @@ export class ChoiceModal implements Component, Focusable {
     })
     this.input.focused = this.searchable
     this.filtered.push(...this.items)
-    const initial = options.initialId === undefined
-      ? -1
-      : this.filtered.findIndex((item) => item.id === options.initialId)
+    const initial =
+      options.initialId === undefined ? -1 : this.filtered.findIndex((item) => item.id === options.initialId)
     if (initial >= 0) this.selected = initial
   }
 
@@ -139,11 +138,7 @@ export class ChoiceModal implements Component, Focusable {
     }
     // Kitty reports CSI-u; Ghostty maps shift+enter to a bare newline. Treat
     // the newline as Shift+Enter only when this modal offers a default action.
-    if (
-      matchesKey(data, 'shift+enter') ||
-      data === '\u001b\r' ||
-      (data === '\n' && this.onDefault !== undefined)
-    ) {
+    if (matchesKey(data, 'shift+enter') || data === '\u001b\r' || (data === '\n' && this.onDefault !== undefined)) {
       const item = this.filtered[this.selected]
       if (item !== undefined && item.disabled !== true && this.onDefault !== undefined) {
         if (this.onDefault(item) !== false) this.defaultId = item.id
@@ -189,9 +184,7 @@ export class ChoiceModal implements Component, Focusable {
     // One row per item: the prototype forbids a second explanation row, so a
     // focused item's description moves to the hint bar instead.
     const fixedRows = this.searchable ? MODAL_FIXED_ROWS : MODAL_FIXED_ROWS - 2
-    const available = Number.isFinite(maxRows)
-      ? Math.max(1, maxRows - fixedRows - hints.length)
-      : this.rowWindow()
+    const available = Number.isFinite(maxRows) ? Math.max(1, maxRows - fixedRows - hints.length) : this.rowWindow()
     const { start, end } = this.window(Math.min(this.rowWindow(), available))
 
     for (let index = start; index < end; index += 1) {

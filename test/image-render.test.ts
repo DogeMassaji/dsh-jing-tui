@@ -1,11 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import {
-  resetCapabilitiesCache,
-  setCapabilities,
-  setCellDimensions,
-} from '@earendil-works/pi-tui'
+import { resetCapabilitiesCache, setCapabilities, setCellDimensions } from '@earendil-works/pi-tui'
 import type { ImageAttachmentRef, StoredImageAttachment } from '@deepseek-ai/dsh-attachment'
 import { applySessionEvent, emptyTranscriptState } from '../src/dsh/transcript-fold.js'
 import { I18n } from '../src/i18n/index.js'
@@ -84,8 +80,14 @@ test('falls back when the attachment read fails', async () => {
   capabilities('kitty')
   let changes = 0
   const cache = new AttachmentImageCache(
-    () => ({ readImage: async () => { throw new Error('disk') } }),
-    () => { changes += 1 },
+    () => ({
+      readImage: async () => {
+        throw new Error('disk')
+      },
+    }),
+    () => {
+      changes += 1
+    },
   )
   const render = createImageBlockRenderer(cache, theme)
   assert.match(render([REF], 40).join('\n'), /\[Image:/)
@@ -96,7 +98,10 @@ test('falls back when the attachment read fails', async () => {
 
 test('falls back when no attachment store is mounted', async () => {
   capabilities('kitty')
-  const cache = new AttachmentImageCache(() => undefined, () => {})
+  const cache = new AttachmentImageCache(
+    () => undefined,
+    () => {},
+  )
   const render = createImageBlockRenderer(cache, theme)
   assert.match(render([REF], 40).join('\n'), /\[Image:/)
   await tick()
@@ -126,26 +131,29 @@ test('a folded tool result paints its durable image into the transcript', async 
   const state = (() => {
     let value = emptyTranscriptState()
     value = applySessionEvent(value, toolCall('call-image', 'read_image', '{"file_path":"/tmp/a.png"}'))
-    value = applySessionEvent(value, toolResult('call-image', 'Read image file [image/png]', {
-      images: [{ type: 'image', attachment: REF }],
-    }))
+    value = applySessionEvent(
+      value,
+      toolResult('call-image', 'Read image file [image/png]', {
+        images: [{ type: 'image', attachment: REF }],
+      }),
+    )
     return value
   })()
   const cache = new AttachmentImageCache(
     () => ({ readImage: async (ref) => ({ ref, data: PNG }) }),
-    () => { view.invalidate() },
+    () => {
+      view.invalidate()
+    },
   )
-  const view = new TranscriptView(
-    new I18n(en),
-    theme,
-    () => 1_000,
-    createImageBlockRenderer(cache, theme),
-  )
+  const view = new TranscriptView(new I18n(en), theme, () => 1_000, createImageBlockRenderer(cache, theme))
   view.setState(state, undefined)
   assert.doesNotMatch(view.render(80).join('\n'), /\u001b_G/)
   await tick()
   const lines = view.render(80)
-  assert.ok(lines.some((line) => line.includes('\u001b_G')), 'image row reaches the terminal')
+  assert.ok(
+    lines.some((line) => line.includes('\u001b_G')),
+    'image row reaches the terminal',
+  )
   assert.ok(lines.some((line) => line.includes('read_image')))
 })
 
@@ -167,18 +175,18 @@ test('a user message with an image block renders inline above the composer', asy
   } as never)
   const cache = new AttachmentImageCache(
     () => ({ readImage: async (ref) => ({ ref, data: PNG }) }),
-    () => { view.invalidate() },
+    () => {
+      view.invalidate()
+    },
   )
-  const view = new TranscriptView(
-    new I18n(en),
-    theme,
-    () => 1_000,
-    createImageBlockRenderer(cache, theme),
-  )
+  const view = new TranscriptView(new I18n(en), theme, () => 1_000, createImageBlockRenderer(cache, theme))
   view.setState(state, undefined)
   assert.doesNotMatch(view.render(80).join('\n'), /\u001b_G/)
   await tick()
   const lines = view.render(80)
-  assert.ok(lines.some((line) => line.includes('\u001b_G')), 'user image row reaches the terminal')
+  assert.ok(
+    lines.some((line) => line.includes('\u001b_G')),
+    'user image row reaches the terminal',
+  )
   assert.ok(lines.some((line) => line.includes('what is this?')))
 })

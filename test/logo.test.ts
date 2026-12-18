@@ -9,11 +9,7 @@ const theme = createTheme('256color')
 const plainTheme = createTheme('256color', false)
 const plain = (lines: readonly string[]): string[] => lines.map((line) => stripTerminalSequences(line))
 
-const COMPACT = [
-  ' ▀█▀▀▀ ▄▄  ▄▄',
-  '  █ █ █ █ █ █',
-  '▄▄▀      ▄▄▄▀',
-]
+const COMPACT = [' ▀█▀▀▀ ▄▄  ▄▄', '  █ █ █ █ █ █', '▄▄▀      ▄▄▄▀']
 
 /** A theme stub that makes the two logo colours visible in assertions. */
 const markedTheme = {

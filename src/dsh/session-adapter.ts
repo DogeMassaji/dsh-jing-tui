@@ -19,13 +19,7 @@ import type { AttachmentsLike, LlmLike } from './services.js'
 import { JobHistory, type JobHistoryRow } from './job-history.js'
 import { applySessionEvent, applySessionEvents, emptyTranscriptState } from './transcript-fold.js'
 import { createToolResolvers, type ToolRegistryLike } from './tool-presenters.js'
-import {
-  applyStreamFrame,
-  createStreamDraft,
-  draftSettled,
-  hasVisibleDraft,
-  type StreamDraft,
-} from './stream-draft.js'
+import { applyStreamFrame, createStreamDraft, draftSettled, hasVisibleDraft, type StreamDraft } from './stream-draft.js'
 import {
   applyStatusEvent,
   createStatusState,
@@ -147,8 +141,7 @@ export class SessionAdapter {
     this.clock = options.clock ?? Date.now
     this.interactions = options.interactions
     this.loadChunkSize = Math.max(1, options.loadChunkSize ?? 200)
-    this.yieldToLoop =
-      options.yieldToLoop ?? ((): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0)))
+    this.yieldToLoop = options.yieldToLoop ?? ((): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0)))
     this.refreshModel()
   }
 
@@ -585,11 +578,7 @@ export class SessionAdapter {
     if (fresh.length === 0) return
     this.trackInboxOrder(fresh)
     try {
-      this.transcript = applySessionEvents(
-        this.transcript,
-        fresh,
-        createToolResolvers(this.options.tools, this.agent),
-      )
+      this.transcript = applySessionEvents(this.transcript, fresh, createToolResolvers(this.options.tools, this.agent))
     } catch (error) {
       const failed = fresh.find((event) => !this.transcript.seenSeq.has(event.seq))
       if (fresh.length > 1) {
@@ -614,11 +603,7 @@ export class SessionAdapter {
   private acceptSingle(event: SessionEvent): void {
     if (this.stopped || this.badSeqs.has(event.seq) || this.transcript.seenSeq.has(event.seq)) return
     try {
-      this.transcript = applySessionEvent(
-        this.transcript,
-        event,
-        createToolResolvers(this.options.tools, this.agent),
-      )
+      this.transcript = applySessionEvent(this.transcript, event, createToolResolvers(this.options.tools, this.agent))
     } catch (error) {
       this.badSeqs.add(event.seq)
       this.pushNotice('error', 'notice.badEvent', { seq: event.seq, reason: errorMessage(error) })
@@ -635,14 +620,13 @@ export class SessionAdapter {
         this.draft = draftSettled(this.draft, event.data.turn, event.data.step)
       }
       const surfaceOp = event.surfaceOp
-      const replacesSurface =
-        typeof surfaceOp === 'object' && surfaceOp !== null && surfaceOp.op === 'replace'
+      const replacesSurface = typeof surfaceOp === 'object' && surfaceOp !== null && surfaceOp.op === 'replace'
       if (
-        event.type === 'request/context'
-        || event.type === 'assistant/message'
-        || event.type === 'turn/end'
-        || (event.type as string) === 'compaction/end'
-        || replacesSurface
+        event.type === 'request/context' ||
+        event.type === 'assistant/message' ||
+        event.type === 'turn/end' ||
+        (event.type as string) === 'compaction/end' ||
+        replacesSurface
       ) {
         this.refreshContext()
       }

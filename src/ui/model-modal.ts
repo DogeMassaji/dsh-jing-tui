@@ -165,19 +165,14 @@ export class ModelModal implements Component, Focusable {
       body.push(this.options.theme.muted(this.options.i18n.t('modal.resume.noMatch')))
     } else {
       const windowSize = this.rowWindow()
-      const start = Math.max(
-        0,
-        Math.min(this.selected - Math.floor(windowSize / 2), this.filtered.length - windowSize),
-      )
+      const start = Math.max(0, Math.min(this.selected - Math.floor(windowSize / 2), this.filtered.length - windowSize))
       const end = Math.min(start + windowSize, this.filtered.length)
       for (let index = start; index < end; index += 1) {
         const row = this.filtered[index]
         if (row === undefined) continue
         const active = index === this.selected
         const isCurrent =
-          this.current !== undefined &&
-          this.current.provider === row.provider &&
-          this.current.model === row.model
+          this.current !== undefined && this.current.provider === row.provider && this.current.model === row.model
         // One row per model: identity and description only. Context window and
         // effort belong to the second step (or to the status bar); `·` marks the
         // session value and `(default)` marks the user-set global default.

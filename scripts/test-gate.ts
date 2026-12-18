@@ -7,9 +7,7 @@ const warningLine = /^\(node:\d+\)\s+(?:\[[^\]]+\]\s+)?[A-Za-z]*Warning:/mu
 
 /** Lines that mark unexpected runtime warnings in test output. */
 export function findUnexpectedWarnings(output: string): string[] {
-  return output
-    .split(/\r?\n/u)
-    .filter((line) => warningLine.test(line) || /UnhandledPromiseRejection/u.test(line))
+  return output.split(/\r?\n/u).filter((line) => warningLine.test(line) || /UnhandledPromiseRejection/u.test(line))
 }
 
 /** Top-level `*.test.ts` files that make up the default offline suite. */

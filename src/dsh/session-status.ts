@@ -187,9 +187,7 @@ const STATUS_RANK: Readonly<Record<SessionRunState, number>> = {
  * Worst child status for a workspace row: failed outranks running, running
  * outranks completed. Unmarked children are ignored.
  */
-export function aggregateStatus(
-  states: Iterable<SessionRunState | undefined>,
-): SessionRunState | undefined {
+export function aggregateStatus(states: Iterable<SessionRunState | undefined>): SessionRunState | undefined {
   let worst: SessionRunState | undefined
   for (const state of states) {
     if (state === undefined) continue

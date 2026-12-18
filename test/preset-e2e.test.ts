@@ -100,7 +100,10 @@ test('fake DSH walks /preset list, switch, lock and unknown id end to end', asyn
   await runtime.open()
 
   // Creating the session mounted the default preset before publication.
-  assert.deepEqual(presets.mounts.map((mount) => mount.id), ['standard'])
+  assert.deepEqual(
+    presets.mounts.map((mount) => mount.id),
+    ['standard'],
+  )
 
   const agent = runtime.agent
   assert.ok(agent !== undefined)
@@ -120,11 +123,7 @@ test('fake DSH walks /preset list, switch, lock and unknown id end to end', asyn
   assert.ok(choice !== undefined)
   assert.deepEqual(
     choice.items.map((item) => item.label),
-    [
-      'standard — Standard mode',
-      'ptc — PTC mode',
-      'minimal — Minimal mode',
-    ],
+    ['standard — Standard mode', 'ptc — PTC mode', 'minimal — Minimal mode'],
   )
   assert.equal(choice.items[0]?.default, true)
   assert.equal(presets.selects.length, 0)
@@ -132,7 +131,10 @@ test('fake DSH walks /preset list, switch, lock and unknown id end to end', asyn
   // 2. Switch on the blank session.
   agents.blank = true
   await controller.execute('/preset ptc', new AbortController().signal)
-  assert.deepEqual(presets.selects.map((select) => select.id), ['ptc'])
+  assert.deepEqual(
+    presets.selects.map((select) => select.id),
+    ['ptc'],
+  )
   assert.deepEqual(host.notices.at(-1), {
     level: 'info',
     key: 'command.preset.selected',
@@ -142,12 +144,18 @@ test('fake DSH walks /preset list, switch, lock and unknown id end to end', asyn
   // 3. Refuse once the session has a completed turn.
   agents.blank = false
   await controller.execute('/preset standard', new AbortController().signal)
-  assert.deepEqual(presets.selects.map((select) => select.id), ['ptc'])
+  assert.deepEqual(
+    presets.selects.map((select) => select.id),
+    ['ptc'],
+  )
   assert.deepEqual(host.notices.at(-1), { level: 'warn', key: 'command.preset.locked' })
 
   // 4. Unknown id reports the roster instead of selecting.
   await controller.execute('/preset nope', new AbortController().signal)
-  assert.deepEqual(presets.selects.map((select) => select.id), ['ptc'])
+  assert.deepEqual(
+    presets.selects.map((select) => select.id),
+    ['ptc'],
+  )
   assert.deepEqual(host.notices.at(-1), {
     level: 'warn',
     key: 'command.preset.unknown',
@@ -179,5 +187,8 @@ test('resuming a session mounts the preset recorded in its log', async () => {
 
   await runtime.open('saved-session')
   assert.equal(typeof agents.resumed[0]?.setup, 'function')
-  assert.deepEqual(presets.mounts.map((mount) => mount.id), ['minimal'])
+  assert.deepEqual(
+    presets.mounts.map((mount) => mount.id),
+    ['minimal'],
+  )
 })

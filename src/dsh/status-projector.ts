@@ -63,10 +63,7 @@ export function applyStatusEvent(state: StatusState, event: SessionEvent): Statu
         ...state,
         phase: 'idle',
         turnStartedAt: undefined,
-        interrupted:
-          event.data.reason.kind === 'completed' || event.data.reason.kind === 'forked'
-            ? undefined
-            : true,
+        interrupted: event.data.reason.kind === 'completed' || event.data.reason.kind === 'forked' ? undefined : true,
         lastDurationMs:
           state.turnStartedAt === undefined ? state.lastDurationMs : Math.max(0, event.time - state.turnStartedAt),
       }
@@ -74,9 +71,7 @@ export function applyStatusEvent(state: StatusState, event: SessionEvent): Statu
     case 'assistant/message': {
       if (event.data.usage === undefined) return state
       const tokens = usageTokens(event.data.usage)
-      return tokens === undefined
-        ? state
-        : { ...state, contextTokens: tokens, contextWindow: state.contextWindow }
+      return tokens === undefined ? state : { ...state, contextTokens: tokens, contextWindow: state.contextWindow }
     }
 
     case 'request/context': {
@@ -123,10 +118,7 @@ export function usageTokens(usage: TokenUsage): number {
   return (usage.inputTokens ?? 0) + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0)
 }
 
-export function setContext(
-  state: StatusState,
-  pressure: ContextPressure | undefined,
-): StatusState {
+export function setContext(state: StatusState, pressure: ContextPressure | undefined): StatusState {
   if (pressure === undefined) return state
   const tokens = pressure.projectedTokens ?? pressure.pressureTokens
   return {

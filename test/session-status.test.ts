@@ -48,13 +48,7 @@ test('the store follows turn events and never lets idle erase an outcome', () =>
   store.applySessionEvent('a', event('turn/end', { turn: 2, reason: { kind: 'forked' } }))
   assert.equal(store.get('a'), undefined)
 
-  assert.deepEqual(seen, [
-    'a:running',
-    'a:completed',
-    'a:running',
-    'a:failed',
-    'a:none',
-  ])
+  assert.deepEqual(seen, ['a:running', 'a:completed', 'a:running', 'a:failed', 'a:none'])
   unsubscribe()
   store.set('a', 'running')
   assert.deepEqual(seen.at(-1), 'a:none', 'unsubscribe stops notifications')
@@ -90,10 +84,7 @@ test('transcript seeding covers running, completed, failed and empty', () => {
   const stopped = applySessionEvents(base, [turnStart(), turnEnd('aborted')])
   assert.equal(statusFromTranscript(stopped), 'failed')
 
-  const blocked = applySessionEvents(base, [
-    turnStart(),
-    event('turn/end', { turn: 1, reason: { kind: 'blocked' } }),
-  ])
+  const blocked = applySessionEvents(base, [turnStart(), event('turn/end', { turn: 1, reason: { kind: 'blocked' } })])
   assert.equal(statusFromTranscript(blocked), 'failed', 'blocked is abnormal even though the footer is completed')
 
   const maxTokens = applySessionEvents(base, [
@@ -102,10 +93,7 @@ test('transcript seeding covers running, completed, failed and empty', () => {
   ])
   assert.equal(statusFromTranscript(maxTokens), 'failed')
 
-  const forked = applySessionEvents(base, [
-    turnStart(),
-    event('turn/end', { turn: 1, reason: { kind: 'forked' } }),
-  ])
+  const forked = applySessionEvents(base, [turnStart(), event('turn/end', { turn: 1, reason: { kind: 'forked' } })])
   assert.equal(statusFromTranscript(forked), undefined)
 })
 

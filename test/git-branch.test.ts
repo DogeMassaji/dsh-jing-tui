@@ -13,10 +13,7 @@ test('parseGitHead reads branches, tags and detached heads', () => {
   assert.equal(parseGitHead('ref: refs/heads/main\n'), 'main')
   assert.equal(parseGitHead('ref: refs/heads/feature/login\n'), 'feature/login')
   assert.equal(parseGitHead('ref: refs/tags/v1.2.0\n'), 'v1.2.0')
-  assert.equal(
-    parseGitHead('0F1E2D3C4B5A69788796A5B4C3D2E1F00F1E2D3C\n'),
-    '0f1e2d3',
-  )
+  assert.equal(parseGitHead('0F1E2D3C4B5A69788796A5B4C3D2E1F00F1E2D3C\n'), '0f1e2d3')
   assert.equal(
     parseGitHead('0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0\n'),
     '0f1e2d3',

@@ -49,31 +49,23 @@ test('a group renders the non-zero buckets in green / yellow / red order', () =>
   assert.ok(rendered.includes(`${theme.warning('●')}${theme.muted(':1')}`))
   assert.ok(rendered.includes(`${theme.error('●')}${theme.muted(':1')}`))
 
-  const sparse = renderDockGroup(
-    'jobs',
-    { completed: 0, running: 2, failed: 0, total: 2 },
-    i18n,
-    theme,
-  )
+  const sparse = renderDockGroup('jobs', { completed: 0, running: 2, failed: 0, total: 2 }, i18n, theme)
   assert.equal(plain(sparse), 'jobs(●:2)')
 })
 
 test('groups with no known row are not turned into segments', () => {
   assert.deepEqual(dockGroupSegments(undefined, i18n, theme), [])
   assert.deepEqual(dockGroupSegments({}, i18n, theme), [])
-  assert.deepEqual(
-    dockGroupSegments({ sessions: { completed: 0, running: 0, failed: 0, total: 0 } }, i18n, theme),
-    [],
-  )
+  assert.deepEqual(dockGroupSegments({ sessions: { completed: 0, running: 0, failed: 0, total: 0 } }, i18n, theme), [])
 })
 
 test('narrow layouts drop jobs, then subagents, and never split a group', () => {
   const segments = dockGroupSegments(groups, i18n, theme)
-  assert.deepEqual(segments.map((segment) => segment.key), ['sessions', 'subagents', 'jobs'])
-  assert.equal(
-    plain(joinDockGroups(segments)),
-    segments.map((segment) => plain(segment.text)).join(' · '),
+  assert.deepEqual(
+    segments.map((segment) => segment.key),
+    ['sessions', 'subagents', 'jobs'],
   )
+  assert.equal(plain(joinDockGroups(segments)), segments.map((segment) => plain(segment.text)).join(' · '))
 
   const full = groupWidth(segments)
   assert.deepEqual(fitDockGroups(segments, 0, full + 1), segments, 'everything fits exactly')

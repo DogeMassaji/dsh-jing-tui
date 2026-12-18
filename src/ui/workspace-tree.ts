@@ -7,12 +7,7 @@
  *
  * @module ui/workspace-tree
  */
-import {
-  workspaceKey,
-  type WorkspaceBoard,
-  type WorkspaceRow,
-  type WorkspaceSessionRow,
-} from '../dsh/workspaces.js'
+import { workspaceKey, type WorkspaceBoard, type WorkspaceRow, type WorkspaceSessionRow } from '../dsh/workspaces.js'
 
 /** One workspace parent row. */
 export interface WorkspaceTreeWorkspaceRow {
@@ -75,9 +70,7 @@ export function buildWorkspaceTree(
   for (const workspace of board.workspaces) {
     const key = workspaceKey(workspace)
     const sessions = board.sessions.get(key) ?? []
-    const visible = options.showArchived
-      ? sessions
-      : sessions.filter((session) => !session.archived)
+    const visible = options.showArchived ? sessions : sessions.filter((session) => !session.archived)
 
     if (!board.managed) {
       // A read-only board has no session rows and no session actions; its
@@ -127,10 +120,7 @@ function workspaceRow(
   }
 }
 
-function sessionRow(
-  workspace: WorkspaceRow,
-  session: WorkspaceSessionRow,
-): WorkspaceTreeSessionRow {
+function sessionRow(workspace: WorkspaceRow, session: WorkspaceSessionRow): WorkspaceTreeSessionRow {
   return {
     kind: 'session',
     id: sessionTreeNodeId(session.id),

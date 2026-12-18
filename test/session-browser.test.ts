@@ -3,12 +3,7 @@ import test from 'node:test'
 import type { SessionHeader } from '@deepseek-ai/dsh-session'
 import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import type { ProjectionSnapshotLike, SessionProjectionCacheLike } from '../src/dsh/services.js'
-import {
-  filterSessionRows,
-  orderByVisit,
-  SessionBrowser,
-  workspaceLabel,
-} from '../src/dsh/session-browser.js'
+import { filterSessionRows, orderByVisit, SessionBrowser, workspaceLabel } from '../src/dsh/session-browser.js'
 
 interface RecordShape {
   header: SessionHeader
@@ -98,7 +93,10 @@ test('builds complete rows from the projection cache without reading a log', asy
   browser.subscribe((rows) => emissions.push(rows.length))
   const rows = await browser.load()
 
-  assert.deepEqual(rows.map((row) => row.id), ['other', 's2', 's1'])
+  assert.deepEqual(
+    rows.map((row) => row.id),
+    ['other', 's2', 's1'],
+  )
   assert.equal(rows.find((row) => row.id === 's1')?.title, 'Parser fix')
   assert.equal(rows.find((row) => row.id === 's1')?.live, true)
   assert.equal(rows.find((row) => row.id === 's2')?.title, undefined)
@@ -121,7 +119,10 @@ test('keeps every workspace and applies an explicit limit after ordering', async
   ])
   const browser = new SessionBrowser({ query: query.asQuery(), cwd: '/w/a', maxSessions: 2 })
   const rows = await browser.load()
-  assert.deepEqual(rows.map((row) => row.id), ['b1', 'b2'])
+  assert.deepEqual(
+    rows.map((row) => row.id),
+    ['b1', 'b2'],
+  )
   browser.dispose()
 })
 
@@ -132,7 +133,10 @@ test('an explicit id list narrows the corpus before rows are built', async () =>
   cache.snapshots.set('b', block({ title: 'B' }))
   const browser = new SessionBrowser({ query: query.asQuery(), cwd: '/w/a', cache })
   const rows = await browser.load(['b'])
-  assert.deepEqual(rows.map((row) => row.id), ['b'])
+  assert.deepEqual(
+    rows.map((row) => row.id),
+    ['b'],
+  )
   assert.equal(rows[0]?.title, 'B')
   browser.dispose()
 })
@@ -148,7 +152,10 @@ test('orders rows by creation time even when the cache carries list metadata', a
   )
   const browser = new SessionBrowser({ query: query.asQuery(), cwd: '/w/a', cache })
   const rows = await browser.load()
-  assert.deepEqual(rows.map((row) => row.id), ['new-created-idle', 'old-created-used'])
+  assert.deepEqual(
+    rows.map((row) => row.id),
+    ['new-created-idle', 'old-created-used'],
+  )
   browser.dispose()
 })
 
@@ -156,7 +163,10 @@ test('equal creation times keep a stable id order', async () => {
   const query = new FakeQuery([record('b', 500), record('a', 500), record('c', 500)])
   const browser = new SessionBrowser({ query: query.asQuery(), cwd: '/w/a' })
   const rows = await browser.load()
-  assert.deepEqual(rows.map((row) => row.id), ['a', 'b', 'c'])
+  assert.deepEqual(
+    rows.map((row) => row.id),
+    ['a', 'b', 'c'],
+  )
   browser.dispose()
 })
 
@@ -164,7 +174,10 @@ test('degrades to untitled header rows when the cache is absent, stale or malfor
   const query = new FakeQuery([record('a', 10), record('b', 20)])
   const without = new SessionBrowser({ query: query.asQuery(), cwd: '/w/a' })
   const bare = await without.load()
-  assert.deepEqual(bare.map((row) => row.title), [undefined, undefined])
+  assert.deepEqual(
+    bare.map((row) => row.title),
+    [undefined, undefined],
+  )
   assert.equal(bare.find((row) => row.id === 'a')?.createdAt, 10)
   without.dispose()
 
@@ -198,7 +211,10 @@ test('excludes subagent sessions', async () => {
   const query = new FakeQuery([record('main', 200), record('sub', 300, { origin: 'subagent' })])
   const browser = new SessionBrowser({ query: query.asQuery(), cwd: '/w/a' })
   const rows = await browser.load()
-  assert.deepEqual(rows.map((row) => row.id), ['main'])
+  assert.deepEqual(
+    rows.map((row) => row.id),
+    ['main'],
+  )
   browser.dispose()
 })
 
@@ -274,10 +290,22 @@ test('filters by workspace, title and path', () => {
     { id: '2', cwd: '/w/b', createdAt: 2, live: false, title: 'Resume design' },
     { id: '3', cwd: '/w/a', createdAt: 3, live: false, title: 'Untitled work' },
   ]
-  assert.deepEqual(filterSessionRows(rows, { cwd: '/w/a' }).map((row) => row.id), ['1', '3'])
-  assert.deepEqual(filterSessionRows(rows, { cwd: '/w/a', query: 'untitled' }).map((row) => row.id), ['3'])
-  assert.deepEqual(filterSessionRows(rows, { cwd: '/w/b', query: 'design' }).map((row) => row.id), ['2'])
-  assert.deepEqual(filterSessionRows(rows, { cwd: '/w/a', query: 'w/a' }).map((row) => row.id), ['1', '3'])
+  assert.deepEqual(
+    filterSessionRows(rows, { cwd: '/w/a' }).map((row) => row.id),
+    ['1', '3'],
+  )
+  assert.deepEqual(
+    filterSessionRows(rows, { cwd: '/w/a', query: 'untitled' }).map((row) => row.id),
+    ['3'],
+  )
+  assert.deepEqual(
+    filterSessionRows(rows, { cwd: '/w/b', query: 'design' }).map((row) => row.id),
+    ['2'],
+  )
+  assert.deepEqual(
+    filterSessionRows(rows, { cwd: '/w/a', query: 'w/a' }).map((row) => row.id),
+    ['1', '3'],
+  )
 })
 
 test('projects rows into visit order with the current session first', () => {
@@ -300,7 +328,10 @@ test('projects rows into visit order with the current session first', () => {
     ['b'],
     'unknown ids are skipped and the current id is not duplicated',
   )
-  assert.deepEqual(orderByVisit(rows, []).map((row) => row.id), [])
+  assert.deepEqual(
+    orderByVisit(rows, []).map((row) => row.id),
+    [],
+  )
 })
 
 test('shortens home paths for display', () => {
@@ -320,7 +351,10 @@ test('fills lastActivityAt without changing the visit projection', async () => {
     },
   })
   const rows = await browser.load()
-  assert.deepEqual(rows.map((row) => row.id), ['s2', 's1'])
+  assert.deepEqual(
+    rows.map((row) => row.id),
+    ['s2', 's1'],
+  )
   assert.equal(rows.find((row) => row.id === 's1')?.lastActivityAt, 900)
   assert.equal(rows.find((row) => row.id === 's2')?.lastActivityAt, undefined)
   assert.deepEqual(requested, [['s1', 's2']], 'the resolver sees the corpus order')
@@ -337,7 +371,10 @@ test('a failing activity resolver leaves the rows intact', async () => {
     },
   })
   const rows = await browser.load()
-  assert.deepEqual(rows.map((row) => row.id), ['s2', 's1'])
+  assert.deepEqual(
+    rows.map((row) => row.id),
+    ['s2', 's1'],
+  )
   assert.ok(rows.every((row) => row.lastActivityAt === undefined))
   browser.dispose()
 })
@@ -348,7 +385,10 @@ test('a late activity result cannot overwrite a disposed browser', async () => {
   const browser = new SessionBrowser({
     query: query.asQuery(),
     cwd: '/w/a',
-    lastActivity: () => new Promise((resolve) => { release = resolve }),
+    lastActivity: () =>
+      new Promise((resolve) => {
+        release = resolve
+      }),
   })
   const emissions: number[] = []
   browser.subscribe((rows) => emissions.push(rows.length))
@@ -370,7 +410,9 @@ test('a newer load wins over a late activity result from an older one', async ()
     lastActivity: () => {
       calls += 1
       return calls === 1
-        ? new Promise((resolve) => { releaseFirst = resolve })
+        ? new Promise((resolve) => {
+            releaseFirst = resolve
+          })
         : Promise.resolve(new Map([['s1', 900]]))
     },
   })

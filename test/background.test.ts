@@ -21,12 +21,7 @@ import type {
 import type { SessionQueryEngine } from '../src/dsh/types.js'
 import { FakeAgent } from './fake-dsh.js'
 
-function header(
-  id: string,
-  cwd: string | undefined,
-  createdAt: number,
-  origin = 'root',
-): SessionHeader {
+function header(id: string, cwd: string | undefined, createdAt: number, origin = 'root'): SessionHeader {
   return { id, createdAt, cwd, origin } as unknown as SessionHeader
 }
 
@@ -44,12 +39,7 @@ function query(records: readonly SessionRecord[]): SessionQueryEngine {
   } as unknown as SessionQueryEngine
 }
 
-function workspaceEntity(
-  id: string,
-  path: string,
-  title: string,
-  sessionIds: readonly string[],
-): WorkspaceEntityLike {
+function workspaceEntity(id: string, path: string, title: string, sessionIds: readonly string[]): WorkspaceEntityLike {
   return {
     id,
     path,
@@ -95,12 +85,9 @@ test('jobs keep id, kind, label, status and optional notes', () => {
     ],
   )
   assert.deepEqual(summarizeJobs([]), [])
-  assert.deepEqual(
-    summarizeJobs([
-      { id: 'bash-3', label: 'timed', status: 'failed', startedAt: 10, finishedAt: 20 },
-    ]),
-    [{ id: 'bash-3', label: 'timed', status: 'failed', startedAt: 10, finishedAt: 20 }],
-  )
+  assert.deepEqual(summarizeJobs([{ id: 'bash-3', label: 'timed', status: 'failed', startedAt: 10, finishedAt: 20 }]), [
+    { id: 'bash-3', label: 'timed', status: 'failed', startedAt: 10, finishedAt: 20 },
+  ])
 })
 
 test('team tasks keep id, status and subject', () => {
@@ -149,10 +136,7 @@ test('workspace data falls back to cwd aggregation without the registry', async 
       throw new Error('corpus offline')
     },
   } as unknown as SessionQueryEngine
-  await assert.rejects(
-    loadBackgroundData({ tab: 'workspace', query: failing }),
-    /corpus offline/u,
-  )
+  await assert.rejects(loadBackgroundData({ tab: 'workspace', query: failing }), /corpus offline/u)
 })
 
 test('workspace data joins the registry and marks the live session', async () => {
@@ -171,7 +155,10 @@ test('workspace data joins the registry and marks the live session', async () =>
   assert.deepEqual(data.board.workspaces, [
     { id: 'w1', path: '/a', title: 'Project A', sessionCount: 2, current: true, synthetic: false },
   ])
-  assert.deepEqual(data.board.sessions.get('id:w1')?.map((row) => row.id), ['a2', 'a1'])
+  assert.deepEqual(
+    data.board.sessions.get('id:w1')?.map((row) => row.id),
+    ['a2', 'a1'],
+  )
   assert.equal(data.board.sessions.get('id:w1')?.[1]?.current, true)
 })
 
@@ -191,16 +178,22 @@ test('workspace data fills activity from the injected resolver', async () => {
     currentCwd: '/a',
     lastActivity: async (ids) => {
       requested.push([...ids])
-      return new Map([['a2', 900], ['a1', 800]])
+      return new Map([
+        ['a2', 900],
+        ['a1', 800],
+      ])
     },
   })
   assert.equal(data.kind, 'workspace')
   if (data.kind !== 'workspace') return
   const rows = data.board.sessions.get('id:w1') ?? []
-  assert.deepEqual(rows.map((row) => [row.id, row.lastActivityAt]), [
-    ['a2', 900],
-    ['a1', 800],
-  ])
+  assert.deepEqual(
+    rows.map((row) => [row.id, row.lastActivityAt]),
+    [
+      ['a2', 900],
+      ['a1', 800],
+    ],
+  )
   assert.deepEqual(requested, [['a1', 'a2']], 'subagent logs are never stat-ed')
 })
 
@@ -253,10 +246,7 @@ test('jobs read the session roster and fenced caller', async () => {
       throw new Error('jobs offline')
     },
   }
-  await assert.rejects(
-    loadBackgroundData({ tab: 'jobs', jobs: broken, sessionId: 's1' }),
-    /jobs offline/u,
-  )
+  await assert.rejects(loadBackgroundData({ tab: 'jobs', jobs: broken, sessionId: 's1' }), /jobs offline/u)
 })
 
 test('jobs merge live rows with durable history and mark orphaned running as interrupted', async () => {
@@ -397,10 +387,7 @@ test('team reads the Team board for a live agent only', async () => {
       throw new Error('team offline')
     },
   }
-  await assert.rejects(
-    loadBackgroundData({ tab: 'team', agentTeams: broken, agent: live }),
-    /team offline/u,
-  )
+  await assert.rejects(loadBackgroundData({ tab: 'team', agentTeams: broken, agent: live }), /team offline/u)
 })
 
 test('subagents walk the catalog from the live session id', async () => {
@@ -432,10 +419,7 @@ test('subagents walk the catalog from the live session id', async () => {
       throw new Error('roster offline')
     },
   }
-  await assert.rejects(
-    loadBackgroundData({ tab: 'subagents', subagents: broken, sessionId: 's1' }),
-    /roster offline/u,
-  )
+  await assert.rejects(loadBackgroundData({ tab: 'subagents', subagents: broken, sessionId: 's1' }), /roster offline/u)
 })
 
 test('inactive subagents read the timing projection and dispose every lease', async () => {
@@ -449,10 +433,7 @@ test('inactive subagents read the timing projection and dispose every lease', as
   const calls: Array<{ id: string; projectionMode?: string }> = []
   const disposed: string[] = []
   const sessionQuery = {
-    observeSession: async (
-      id: string,
-      options: { projectionMode?: string },
-    ): Promise<unknown> => {
+    observeSession: async (id: string, options: { projectionMode?: string }): Promise<unknown> => {
       calls.push({ id, ...(options.projectionMode === undefined ? {} : { projectionMode: options.projectionMode }) })
       if (id === 'c5') {
         throw Object.assign(new Error('cold session unavailable'), { code: 'SESSION_QUERY_SESSION_NOT_FOUND' })
@@ -463,7 +444,9 @@ test('inactive subagents read the timing projection and dispose every lease', as
             subagentTiming: { lastTurnCompleted: id === 'c1' },
           },
         },
-        [Symbol.dispose]: () => { disposed.push(id) },
+        [Symbol.dispose]: () => {
+          disposed.push(id)
+        },
       }
     },
   } as unknown as SessionQueryEngine
@@ -483,23 +466,27 @@ test('inactive subagents read the timing projection and dispose every lease', as
     { kind: 'child', id: 'c5', path: 'cold', mode: 'one-shot', activity: 'inactive' },
     { kind: 'diagnostic', id: 'c4', reason: 'corrupt' },
   ])
-  assert.deepEqual(calls, [
-    { id: 'c1', projectionMode: 'all' },
-    { id: 'c2', projectionMode: 'all' },
-    { id: 'c5', projectionMode: 'all' },
-  ], 'only inactive children are observed, with projections on')
+  assert.deepEqual(
+    calls,
+    [
+      { id: 'c1', projectionMode: 'all' },
+      { id: 'c2', projectionMode: 'all' },
+      { id: 'c5', projectionMode: 'all' },
+    ],
+    'only inactive children are observed, with projections on',
+  )
   assert.deepEqual(disposed, ['c1', 'c2'], 'every successful observation lease is disposed')
 })
 
 test('a missing timing projection keeps the subagent unmarked', async () => {
-  const rows: SubagentDescendantLike[] = [
-    { kind: 'child', id: 'c1', mode: 'one-shot', activity: 'inactive' },
-  ]
+  const rows: SubagentDescendantLike[] = [{ kind: 'child', id: 'c1', mode: 'one-shot', activity: 'inactive' }]
   const disposed: string[] = []
   const sessionQuery = {
     observeSession: async (id: string): Promise<unknown> => ({
       projections: { values: {} },
-      [Symbol.dispose]: () => { disposed.push(id) },
+      [Symbol.dispose]: () => {
+        disposed.push(id)
+      },
     }),
   } as unknown as SessionQueryEngine
   const data = await loadBackgroundData({
@@ -515,9 +502,7 @@ test('a missing timing projection keeps the subagent unmarked', async () => {
 })
 
 test('an unexpected or aborted observation failure escapes instead of looking empty', async () => {
-  const rows: SubagentDescendantLike[] = [
-    { kind: 'child', id: 'c1', mode: 'one-shot', activity: 'inactive' },
-  ]
+  const rows: SubagentDescendantLike[] = [{ kind: 'child', id: 'c1', mode: 'one-shot', activity: 'inactive' }]
   const unexpected = {
     observeSession: async () => {
       throw new TypeError('projection bug')
@@ -553,9 +538,7 @@ test('an unexpected or aborted observation failure escapes instead of looking em
 })
 
 test('a refresh reuses inactive outcomes and invalidates a child that ran again', async () => {
-  const rows: SubagentDescendantLike[] = [
-    { kind: 'child', id: 'c1', mode: 'one-shot', activity: 'inactive' },
-  ]
+  const rows: SubagentDescendantLike[] = [{ kind: 'child', id: 'c1', mode: 'one-shot', activity: 'inactive' }]
   const cache = new Map<string, 'completed' | 'failed'>()
   let observations = 0
   const sessionQuery = {
@@ -567,15 +550,16 @@ test('a refresh reuses inactive outcomes and invalidates a child that ran again'
       }
     },
   } as unknown as SessionQueryEngine
-  const load = (activity: 'running' | 'inactive') => loadBackgroundData({
-    tab: 'subagents',
-    subagents: {
-      listDescendants: async () => [{ ...rows[0]!, activity }],
-    },
-    sessionId: 's1',
-    query: sessionQuery,
-    subagentOutcomeCache: cache,
-  })
+  const load = (activity: 'running' | 'inactive') =>
+    loadBackgroundData({
+      tab: 'subagents',
+      subagents: {
+        listDescendants: async () => [{ ...rows[0]!, activity }],
+      },
+      sessionId: 's1',
+      query: sessionQuery,
+      subagentOutcomeCache: cache,
+    })
 
   const first = await load('inactive')
   assert.equal(first.kind, 'subagents')
@@ -615,17 +599,16 @@ test('a child with no closed turn caches the empty result instead of re-reading'
       }
     },
   } as unknown as SessionQueryEngine
-  const load = () => loadBackgroundData({
-    tab: 'subagents',
-    subagents: {
-      listDescendants: async () => [
-        { kind: 'child', id: 'never', mode: 'one-shot', activity: 'inactive' },
-      ],
-    },
-    sessionId: 's1',
-    query: sessionQuery,
-    subagentOutcomeCache: cache,
-  })
+  const load = () =>
+    loadBackgroundData({
+      tab: 'subagents',
+      subagents: {
+        listDescendants: async () => [{ kind: 'child', id: 'never', mode: 'one-shot', activity: 'inactive' }],
+      },
+      sessionId: 's1',
+      query: sessionQuery,
+      subagentOutcomeCache: cache,
+    })
 
   const first = await load()
   assert.equal(first.kind, 'subagents')
@@ -651,26 +634,23 @@ test('a continuable child is re-read because a new turn can settle unobserved', 
       return {
         projections: {
           values: {
-            subagentTiming: lastTurnCompleted === undefined
-              ? {}
-              : { lastTurnCompleted },
+            subagentTiming: lastTurnCompleted === undefined ? {} : { lastTurnCompleted },
           },
         },
         [Symbol.dispose]: () => {},
       }
     },
   } as unknown as SessionQueryEngine
-  const load = () => loadBackgroundData({
-    tab: 'subagents',
-    subagents: {
-      listDescendants: async () => [
-        { kind: 'child', id: 'c1', mode: 'continuable', activity: 'inactive' },
-      ],
-    },
-    sessionId: 's1',
-    query: sessionQuery,
-    subagentOutcomeCache: cache,
-  })
+  const load = () =>
+    loadBackgroundData({
+      tab: 'subagents',
+      subagents: {
+        listDescendants: async () => [{ kind: 'child', id: 'c1', mode: 'continuable', activity: 'inactive' }],
+      },
+      sessionId: 's1',
+      query: sessionQuery,
+      subagentOutcomeCache: cache,
+    })
 
   const never = await load()
   assert.equal(never.kind, 'subagents')

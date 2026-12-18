@@ -146,17 +146,22 @@ export const en = {
   'modal.settings.hint': '←/→ change · ↑/↓ select · Esc close',
   'modal.settings.values': 'fold: collapsed by default · expand: shown by default',
   'modal.settings.stepsView': 'steps view',
-  'modal.settings.stepsView.description': 'Work steps (thinking + tool cards) in a turn: after turn collapses them when the turn ends, always fold keeps one live step, always show keeps every step.',
+  'modal.settings.stepsView.description':
+    'Work steps (thinking + tool cards) in a turn: after turn collapses them when the turn ends, always fold keeps one live step, always show keeps every step.',
   'modal.settings.afterTurn': 'after turn',
   'modal.settings.alwaysFold': 'always fold',
   'modal.settings.alwaysShow': 'always show',
-  'modal.settings.stepsValues': 'after turn: collapse at turn end · always fold: one live step · always show: every step',
+  'modal.settings.stepsValues':
+    'after turn: collapse at turn end · always fold: one live step · always show: every step',
   'modal.settings.thinkingView': 'thinking view',
-  'modal.settings.thinkingView.description': 'Thinking blocks in the transcript: fold hides the reasoning, expand shows it.',
+  'modal.settings.thinkingView.description':
+    'Thinking blocks in the transcript: fold hides the reasoning, expand shows it.',
   'modal.settings.toolsView': 'tools view',
-  'modal.settings.toolsView.description': 'Tool output cards: fold keeps only the summary line, expand shows the output.',
+  'modal.settings.toolsView.description':
+    'Tool output cards: fold keeps only the summary line, expand shows the output.',
   'modal.settings.sendWhileRunning': 'send while running',
-  'modal.settings.sendWhileRunning.description': 'When the agent is busy, interject delivers your message at the next step; queue saves it for the next turn.',
+  'modal.settings.sendWhileRunning.description':
+    'When the agent is busy, interject delivers your message at the next step; queue saves it for the next turn.',
   'modal.settings.sendValues': 'interject: next step · queue: next turn',
   'modal.settings.interject': 'interject',
   'modal.settings.queue': 'queue',
@@ -189,7 +194,8 @@ export const en = {
   'modal.permission.title': 'Permission preset',
   'modal.permission.hint': '↑/↓ select · Enter apply · Shift+Enter default · Esc cancel',
   'modal.permission.autoConfirmTitle': 'Enable auto review?',
-  'modal.permission.autoConfirmHint': 'Auto review runs without a sandbox. Before every tool call the same model reviews whether to allow it; denied calls still ask you. It is experimental, can wrongly allow or deny actions, and uses extra tokens.',
+  'modal.permission.autoConfirmHint':
+    'Auto review runs without a sandbox. Before every tool call the same model reviews whether to allow it; denied calls still ask you. It is experimental, can wrongly allow or deny actions, and uses extra tokens.',
   'modal.permission.autoConfirm': 'Enable auto review',
   'modal.permission.cancel': 'Cancel',
 
@@ -330,7 +336,8 @@ export const en = {
   'provider.error.writeFailed': 'Could not save the provider: {reason}',
   'provider.error.conflict': 'Settings changed in another window; reopen the provider and try again.',
   'provider.error.confirmRequired': 'Confirm the shared credential change before continuing.',
-  'provider.error.sharedKeyRemoveBlocked': 'This API key reference is shared by other providers ({routes}); remove those routes or their key first.',
+  'provider.error.sharedKeyRemoveBlocked':
+    'This API key reference is shared by other providers ({routes}); remove those routes or their key first.',
   'provider.error.invalidChoice': 'That choice is not available.',
   'provider.error.invalidStep': 'That step cannot be completed now.',
   'provider.error.profileNotEnabled': 'Signed in, but the provider is not enabled yet.',
@@ -454,7 +461,8 @@ export const en = {
   'provider.edit.resetInherited': 'Reset to inherited',
   'provider.edit.resetInheritedDescription': 'Remove the user override; the inherited base profile stays active',
   'provider.edit.resetTitle': 'Reset to inherited?',
-  'provider.edit.resetHint': 'The user layer is removed and the base profile remains active. Enter confirm · Esc cancel',
+  'provider.edit.resetHint':
+    'The user layer is removed and the base profile remains active. Enter confirm · Esc cancel',
   'provider.edit.resetConfirm': 'Reset to inherited',
   'provider.edit.key.title': 'API key action',
   'provider.edit.key.hint': '↑/↓ action · Enter select · Esc cancel',
@@ -473,7 +481,8 @@ export const en = {
   'provider.edit.sharedConfirmDescription': 'Other routes use this reference: {routes}',
   'provider.edit.sharedCancel': 'Cancel',
   'provider.edit.cleanupTitle': 'Remove credentials too?',
-  'provider.edit.cleanupHint': 'The profile is removed first; credentials are kept by default. Enter select · Esc cancel',
+  'provider.edit.cleanupHint':
+    'The profile is removed first; credentials are kept by default. Enter select · Esc cancel',
   'provider.edit.cleanup.keep': 'Keep credentials (default)',
   'provider.edit.cleanup.keepDescription': 'Leave the API key and any account record untouched',
   'provider.edit.cleanup.removeKey': 'Also remove API key',
@@ -483,7 +492,8 @@ export const en = {
   'notice.provider.authCancelled': 'Sign-in cancelled for {label}.',
   'notice.provider.authCancelRequested': 'Sign-in cancellation requested.',
   'notice.provider.loggedOut': 'Signed out of {label}.',
-  'notice.provider.loggedOutCurrent': 'The current model uses this provider; the next request will fail until you choose another model.',
+  'notice.provider.loggedOutCurrent':
+    'The current model uses this provider; the next request will fail until you choose another model.',
   'notice.provider.deepseekLoggedOut': 'Signed out of the DeepSeek account.',
   'provider.error.profileNotEnabledReason': 'Signed in, but the provider is not enabled yet: {reason}',
   'provider.login.title': 'Sign in',
@@ -497,7 +507,8 @@ export const en = {
   'provider.login.deepseekSignedIn': 'signed in',
   'provider.login.deepseekSignedOut': 'not signed in',
   'provider.login.deepseekSignedInNotice': 'The DeepSeek account is already signed in.',
-  'provider.login.deepseekGuide': 'Sign in to the DeepSeek account in the web UI or DSH; this TUI has no browser callback.',
+  'provider.login.deepseekGuide':
+    'Sign in to the DeepSeek account in the web UI or DSH; this TUI has no browser callback.',
   'provider.login.empty': 'No account sign-in flows are available.',
   'provider.login.cancelOnly': 'Cancel sign-in',
   'provider.login.cancelOnlyHint': 'Enter cancel · Esc close',
@@ -533,10 +544,13 @@ export const en = {
   'modal.bg.session.current': '[current]',
   'modal.bg.session.archived': '[archived]',
   'modal.bg.workspace.hint.nav': '↑/↓ move · → expand · ← collapse · Enter open · Tab switch · Esc close',
-  'modal.bg.workspace.hint.workspace': 'Ctrl+N new session · Ctrl+R rename · Alt+N add workspace · Alt+D remove workspace · Alt+A show archived',
-  'modal.bg.workspace.hint.workspaceSynthetic': 'Ctrl+N new session · Ctrl+R rename · Alt+N add workspace · Alt+A show archived',
+  'modal.bg.workspace.hint.workspace':
+    'Ctrl+N new session · Ctrl+R rename · Alt+N add workspace · Alt+D remove workspace · Alt+A show archived',
+  'modal.bg.workspace.hint.workspaceSynthetic':
+    'Ctrl+N new session · Ctrl+R rename · Alt+N add workspace · Alt+A show archived',
   'modal.bg.workspace.hint.session': 'Enter open · Ctrl+R rename · Ctrl+D archive · Ctrl+P pin · Ctrl+N new session',
-  'modal.bg.workspace.hint.sessionArchived': 'Enter open · Ctrl+R rename · Ctrl+D unarchive · Ctrl+P pin · Ctrl+N new session',
+  'modal.bg.workspace.hint.sessionArchived':
+    'Enter open · Ctrl+R rename · Ctrl+D unarchive · Ctrl+P pin · Ctrl+N new session',
   'modal.bg.workspace.degradedHint': 'Read-only · the workspace service is unavailable · Esc close',
   'modal.bg.workspace.unavailable': 'Session history is unavailable.',
   'modal.bg.workspace.untitled': '(untitled)',
@@ -592,7 +606,8 @@ export const en = {
   'command.bg.archiveTitle': 'Archive this session?',
   'command.bg.archiveHint': 'It disappears from the list; its log is kept. Enter confirm · Esc cancel',
   'command.bg.deleteTitle': 'Remove this workspace?',
-  'command.bg.deleteHint': 'Only the registration is removed; the directory and its session logs are kept. Enter confirm · Esc cancel',
+  'command.bg.deleteHint':
+    'Only the registration is removed; the directory and its session logs are kept. Enter confirm · Esc cancel',
   'command.bg.pathPlaceholder': '/absolute/path/to/directory',
   'command.bg.workspaceGone': 'That workspace is no longer registered.',
   'modal.confirm.cancel': 'Cancel',

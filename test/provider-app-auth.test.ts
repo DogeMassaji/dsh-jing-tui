@@ -253,7 +253,9 @@ async function createHarness(
 test('/login walks notify, text/secret/select prompts, activates a minimal profile and redacts secrets', async () => {
   const opened: string[] = []
   const harness = await createHarness(snapshot([route()]), {
-    openUrl: (url) => { opened.push(url) },
+    openUrl: (url) => {
+      opened.push(url)
+    },
   })
   let captured: AuthorizationInteractionLike | undefined
   harness.host.beginImpl = async (request) => {
@@ -304,11 +306,13 @@ test('/login walks notify, text/secret/select prompts, activates a minimal profi
   await harness.key('\r')
 
   assert.equal(harness.host.requests[0]?.method, 'oauth')
-  assert.deepEqual(harness.host.mutations, [{
-    ns: 'llm-pi-ai',
-    ops: [{ op: 'set', path: ['providers', 'codex'], value: {} }],
-    revision: 5,
-  }])
+  assert.deepEqual(harness.host.mutations, [
+    {
+      ns: 'llm-pi-ai',
+      ops: [{ op: 'set', path: ['providers', 'codex'], value: {} }],
+      revision: 5,
+    },
+  ])
   const final = harness.render()
   assert.match(final, /Signed in to ChatGPT \(Codex\)\./u)
   assert.doesNotMatch(final, /sk-secret/u)
@@ -375,9 +379,11 @@ test('login cancellation, in-flight cancel-only and failure paths report sanitiz
   assert.equal(cancelHarness.host.calls.includes('mutate'), false)
   await cancelHarness.app.quit(0)
 
-  const inFlight = await createHarness(snapshot([route()], {
-    flows: [flow({ inFlight: true })],
-  }))
+  const inFlight = await createHarness(
+    snapshot([route()], {
+      flows: [flow({ inFlight: true })],
+    }),
+  )
   await inFlight.command('/login')
   await inFlight.key('\r')
   assert.match(inFlight.render(), /Cancel sign-in/u)
@@ -459,9 +465,12 @@ test('/logout cancels in-flight attempts, removes records without deleting profi
 })
 
 test('provider action menu starts login and DeepSeek guidance without faking browser login', async () => {
-  const harness = await createHarness(snapshot([
-    route({ configured: true, auth: { source: 'account', configured: false, recordKey: 'llm-pi-ai/codex' } }),
-  ], { flows: [flow()] }))
+  const harness = await createHarness(
+    snapshot(
+      [route({ configured: true, auth: { source: 'account', configured: false, recordKey: 'llm-pi-ai/codex' } })],
+      { flows: [flow()] },
+    ),
+  )
   await harness.command('/provider')
   await harness.key('\r') // action menu
   // Items: Choose model, Edit provider, Sign in.
@@ -475,18 +484,23 @@ test('provider action menu starts login and DeepSeek guidance without faking bro
   assert.match(harness.render(), /Signed in to ChatGPT \(Codex\)\./u)
   await harness.app.quit(0)
 
-  const deepseek = await createHarness(snapshot([
-    route({
-      route: 'deepseek-account',
-      displayName: 'DeepSeek account',
-      settingsNs: 'llm-deepseek-account',
-      settingsPath: [],
-      apiKeyEnv: undefined,
-      auth: { source: 'account', configured: false },
-      account: true,
-      current: true,
-    }),
-  ], { flows: [], account: { status: 'signed-out' } }))
+  const deepseek = await createHarness(
+    snapshot(
+      [
+        route({
+          route: 'deepseek-account',
+          displayName: 'DeepSeek account',
+          settingsNs: 'llm-deepseek-account',
+          settingsPath: [],
+          apiKeyEnv: undefined,
+          auth: { source: 'account', configured: false },
+          account: true,
+          current: true,
+        }),
+      ],
+      { flows: [], account: { status: 'signed-out' } },
+    ),
+  )
   await deepseek.command('/provider')
   await deepseek.key('\r')
   // Items: Choose model, Sign in to DeepSeek account.
@@ -495,18 +509,23 @@ test('provider action menu starts login and DeepSeek guidance without faking bro
   assert.match(deepseek.render(), /Sign in to the DeepSeek account in the web UI or DSH/u)
   await deepseek.app.quit(0)
 
-  const signedIn = await createHarness(snapshot([
-    route({
-      route: 'deepseek-account',
-      displayName: 'DeepSeek account',
-      settingsNs: 'llm-deepseek-account',
-      settingsPath: [],
-      apiKeyEnv: undefined,
-      auth: { source: 'account', configured: true },
-      account: true,
-      current: true,
-    }),
-  ], { flows: [], account: { status: 'credential-stored' } }))
+  const signedIn = await createHarness(
+    snapshot(
+      [
+        route({
+          route: 'deepseek-account',
+          displayName: 'DeepSeek account',
+          settingsNs: 'llm-deepseek-account',
+          settingsPath: [],
+          apiKeyEnv: undefined,
+          auth: { source: 'account', configured: true },
+          account: true,
+          current: true,
+        }),
+      ],
+      { flows: [], account: { status: 'credential-stored' } },
+    ),
+  )
   signedIn.agent.currentModel = { provider: 'deepseek-account', model: 'm1' }
   await signedIn.command('/provider')
   await signedIn.key('\r')
@@ -529,10 +548,12 @@ test('/login and /logout show one DeepSeek account entry instead of duplicating 
     route: undefined,
     account: true,
   }
-  const harness = await createHarness(snapshot([route()], {
-    flows: [flow(), platformFlow],
-    account: { status: 'signed-out' },
-  }))
+  const harness = await createHarness(
+    snapshot([route()], {
+      flows: [flow(), platformFlow],
+      account: { status: 'signed-out' },
+    }),
+  )
   await harness.command('/login')
   const picker = harness.render()
   assert.match(picker, /ChatGPT \(Codex\)/u)
@@ -546,10 +567,12 @@ test('/login and /logout show one DeepSeek account entry instead of duplicating 
   assert.match(harness.render(), /Sign in to the DeepSeek account in the web UI or DSH/u)
   await harness.app.quit(0)
 
-  const signedIn = await createHarness(snapshot([route()], {
-    flows: [{ ...platformFlow, configured: true }],
-    account: { status: 'credential-stored' },
-  }))
+  const signedIn = await createHarness(
+    snapshot([route()], {
+      flows: [{ ...platformFlow, configured: true }],
+      account: { status: 'credential-stored' },
+    }),
+  )
   await signedIn.command('/logout')
   const logoutPicker = signedIn.render()
   assert.match(logoutPicker, /DeepSeek account/u)

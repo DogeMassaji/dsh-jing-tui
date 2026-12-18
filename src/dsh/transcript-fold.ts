@@ -237,8 +237,7 @@ function settleRunningTool(tool: ToolCardData, time: number, cancelled: boolean)
   const status = tool.status === 'running' ? (cancelled ? 'cancelled' : 'failed') : tool.status
   const subCalls = tool.subCalls?.map((child) => settleRunningTool(child, time, cancelled))
   const statusChanged = status !== tool.status
-  const subCallsChanged =
-    subCalls !== undefined && subCalls.some((child, index) => child !== tool.subCalls?.[index])
+  const subCallsChanged = subCalls !== undefined && subCalls.some((child, index) => child !== tool.subCalls?.[index])
   if (!statusChanged && !subCallsChanged) return tool
   return {
     ...tool,
@@ -437,12 +436,10 @@ function foldOne(state: TranscriptState, event: SessionEvent, resolvers: ToolRes
 
       case 'turn/end': {
         ensureTurn()
-        const durationMs =
-          turnStartedAt === undefined ? undefined : Math.max(0, event.time - turnStartedAt)
+        const durationMs = turnStartedAt === undefined ? undefined : Math.max(0, event.time - turnStartedAt)
         if (durationMs !== undefined) lastTurnDurationMs = durationMs
         turnStartedAt = undefined
-        const cancelled =
-          event.data.reason.kind === 'aborted' || event.data.reason.kind === 'interrupted'
+        const cancelled = event.data.reason.kind === 'aborted' || event.data.reason.kind === 'interrupted'
         for (let index = 0; index < entries.length; index += 1) {
           const entry = entries[index]
           if (entry?.kind === 'tool') {
@@ -450,8 +447,7 @@ function foldOne(state: TranscriptState, event: SessionEvent, resolvers: ToolRes
             if (tool !== entry.tool) entries[index] = { ...entry, tool }
           }
         }
-        const outcome =
-          cancelled ? 'stopped' : event.data.reason.kind === 'error' ? 'failed' : 'completed'
+        const outcome = cancelled ? 'stopped' : event.data.reason.kind === 'error' ? 'failed' : 'completed'
         if (event.data.reason.kind === 'error') {
           const reason = event.data.reason.error.message
           const errorNotice = notice(event.seq, 'error', 'notice.turnError', { reason })
@@ -490,21 +486,9 @@ function foldOne(state: TranscriptState, event: SessionEvent, resolvers: ToolRes
         // this package does not depend on; narrow the payload locally instead
         // of adding the package only for two event shapes.
         if (type === 'tool/ptc-dispatch-start') {
-          foldPtcStart(
-            state,
-            entries,
-            (event as unknown as { data: PtcDispatchStartData }).data,
-            event.time,
-            resolvers,
-          )
+          foldPtcStart(state, entries, (event as unknown as { data: PtcDispatchStartData }).data, event.time, resolvers)
         } else if (type === 'tool/ptc-dispatch') {
-          foldPtcDispatch(
-            state,
-            entries,
-            (event as unknown as { data: PtcDispatchData }).data,
-            event.time,
-            resolvers,
-          )
+          foldPtcDispatch(state, entries, (event as unknown as { data: PtcDispatchData }).data, event.time, resolvers)
         } else if (type === 'compaction/end') {
           // `compaction/end` closes exactly one compaction attempt: `start` is
           // only the lock, `summary`/`prune` are the payload. Reporting the end

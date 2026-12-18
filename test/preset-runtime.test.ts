@@ -216,7 +216,10 @@ test('resume mounts the preset recorded by the session log', async () => {
   const options = agents.resumed[0]
   assert.equal(typeof options?.setup, 'function')
   await options?.setup?.({} as never, fakeAgent('saved-session'))
-  assert.deepEqual(presets.mounts.map((mount) => mount.id), ['ptc'])
+  assert.deepEqual(
+    presets.mounts.map((mount) => mount.id),
+    ['ptc'],
+  )
 })
 
 test('resume falls back to the default when the log records no selection', async () => {
@@ -227,7 +230,10 @@ test('resume falls back to the default when the log records no selection', async
 
   await runtime.open('saved-session')
   await agents.resumed[0]?.setup?.({} as never, fakeAgent('saved-session'))
-  assert.deepEqual(presets.mounts.map((mount) => mount.id), ['standard'])
+  assert.deepEqual(
+    presets.mounts.map((mount) => mount.id),
+    ['standard'],
+  )
 })
 
 test('resume uses the header preset when the log records no selection', async () => {
@@ -238,7 +244,10 @@ test('resume uses the header preset when the log records no selection', async ()
 
   await runtime.open('saved-session')
   await agents.resumed[0]?.setup?.({} as never, fakeAgent('saved-session'))
-  assert.deepEqual(presets.mounts.map((mount) => mount.id), ['minimal'])
+  assert.deepEqual(
+    presets.mounts.map((mount) => mount.id),
+    ['minimal'],
+  )
   assert.equal(query.reads, 0)
   assert.equal(query.disposals, 1)
 })
@@ -251,7 +260,10 @@ test('resume with an unreadable log still uses the default preset', async () => 
 
   await runtime.open('saved-session')
   await agents.resumed[0]?.setup?.({} as never, fakeAgent('saved-session'))
-  assert.deepEqual(presets.mounts.map((mount) => mount.id), ['standard'])
+  assert.deepEqual(
+    presets.mounts.map((mount) => mount.id),
+    ['standard'],
+  )
   assert.equal(query.reads, 0)
   assert.equal(query.disposals, 0)
 })
@@ -289,7 +301,10 @@ test('resume falls back to the default when the recorded preset is gone', async 
   await runtime.open('saved-session')
   const options = agents.resumed[0]
   await options?.setup?.({} as never, fakeAgent('saved-session'))
-  assert.deepEqual(presets.mounts.map((mount) => mount.id), ['standard'])
+  assert.deepEqual(
+    presets.mounts.map((mount) => mount.id),
+    ['standard'],
+  )
   assert.deepEqual(runtime.takePresetWarning(), {
     key: 'notice.preset.fallback',
     params: { id: 'deleted-mode', fallback: 'standard' },
@@ -304,7 +319,10 @@ test('resume falls back when the recorded preset definition is broken', async ()
 
   await runtime.open('saved-session')
   await agents.resumed[0]?.setup?.({} as never, fakeAgent('saved-session'))
-  assert.deepEqual(presets.mounts.map((mount) => mount.id), ['standard'])
+  assert.deepEqual(
+    presets.mounts.map((mount) => mount.id),
+    ['standard'],
+  )
   assert.equal(runtime.takePresetWarning()?.key, 'notice.preset.fallback')
 })
 
@@ -325,7 +343,9 @@ test('isBlankSession checks the registry turn boundary and degrades safely', asy
   }
   assert.equal(runtime.isBlankSession(fakeAgent('session')), undefined)
 
-  const withoutBoundary = new DshRuntime({ agents: { ...agents, turnBoundaryOf: undefined } as unknown as AgentRegistryLike })
+  const withoutBoundary = new DshRuntime({
+    agents: { ...agents, turnBoundaryOf: undefined } as unknown as AgentRegistryLike,
+  })
   assert.equal(withoutBoundary.isBlankSession(fakeAgent('session')), undefined)
 })
 
@@ -340,7 +360,10 @@ test('selectedAgentPreset reads the newest valid selection', () => {
     'standard',
   )
   assert.equal(
-    selectedAgentPreset([event(0, 'agent-preset/selected', { agentPreset: 'standard' }), event(1, 'agent-preset/selected', { agentPreset: 'cordis' })]),
+    selectedAgentPreset([
+      event(0, 'agent-preset/selected', { agentPreset: 'standard' }),
+      event(1, 'agent-preset/selected', { agentPreset: 'cordis' }),
+    ]),
     'cordis',
   )
 })

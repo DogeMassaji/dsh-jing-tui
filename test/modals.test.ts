@@ -42,7 +42,8 @@ function questionRequest(agent: FakeAgent, signal?: AbortSignal): AskUserQuestio
   } as unknown as AskUserQuestionRequest
 }
 
-const plainText = (lines: readonly string[]): string => lines.map((line) => line.replace(/\u001b\[[0-9;]*m/gu, '')).join('\n')
+const plainText = (lines: readonly string[]): string =>
+  lines.map((line) => line.replace(/\u001b\[[0-9;]*m/gu, '')).join('\n')
 
 test('selected rows use the accent highlight, not reverse video', () => {
   assert.match(theme.selected('X'), /\u001b\[38;5;111m/u, 'accent foreground')
@@ -53,7 +54,10 @@ test('selected rows use the accent highlight, not reverse video', () => {
     i18n,
     theme,
     'Resume session',
-    [{ id: 'a', label: 'First' }, { id: 'b', label: 'Second' }],
+    [
+      { id: 'a', label: 'First' },
+      { id: 'b', label: 'Second' },
+    ],
     'hint',
     () => {},
     () => {},
@@ -69,7 +73,13 @@ test('selected rows use the accent highlight, not reverse video', () => {
 })
 
 test('question options use one pointer glyph and keep multi-select checkboxes', () => {
-  const modal = new QuestionModal(questionRequest(new FakeAgent()), i18n, theme, () => {}, () => {})
+  const modal = new QuestionModal(
+    questionRequest(new FakeAgent()),
+    i18n,
+    theme,
+    () => {},
+    () => {},
+  )
   const first = plainText(modal.render(60))
   assert.match(first, /❯ Red/u)
   assert.match(first, /  Blue/u)
@@ -88,20 +98,18 @@ test('approval modal allows, denies and cancels', () => {
   const decisions: ApprovalOutcome[] = []
   const decisionsOf = () => {
     let outcome: ApprovalOutcome | undefined
-    const modal = new ApprovalModal(
-      { toolName: 'bash', reason: 'clean build artifacts' },
-      i18n,
-      theme,
-      (value) => {
-        outcome = value
-        decisions.push(value)
-      },
-    )
+    const modal = new ApprovalModal({ toolName: 'bash', reason: 'clean build artifacts' }, i18n, theme, (value) => {
+      outcome = value
+      decisions.push(value)
+    })
     return { modal, outcome: () => outcome }
   }
 
   const allow = decisionsOf()
-  const text = allow.modal.render(60).map((line) => line.replace(/\u001b\[[0-9;]*m/gu, '')).join('\n')
+  const text = allow.modal
+    .render(60)
+    .map((line) => line.replace(/\u001b\[[0-9;]*m/gu, ''))
+    .join('\n')
   assert.match(text, /Confirmation needed/)
   assert.match(text, /Tool: bash/)
   assert.match(text, /Allow once/)
@@ -145,11 +153,13 @@ test('question modal supports single, multi and custom answers', () => {
 })
 
 test('question options window inside the row budget and keep the selection visible', () => {
-  const questions = [{
-    id: 'q',
-    question: 'Pick one',
-    options: Array.from({ length: 20 }, (_, index) => ({ label: `Option ${index + 1}` })),
-  }]
+  const questions = [
+    {
+      id: 'q',
+      question: 'Pick one',
+      options: Array.from({ length: 20 }, (_, index) => ({ label: `Option ${index + 1}` })),
+    },
+  ]
   const modal = new QuestionModal(
     { questions } as AskUserQuestionRequest,
     i18n,
@@ -178,7 +188,15 @@ test('question options window inside the row budget and keep the selection visib
 
 test('question modal cancels on escape', () => {
   let cancelled = 0
-  const modal = new QuestionModal(questionRequest(new FakeAgent()), i18n, theme, () => {}, () => { cancelled += 1 })
+  const modal = new QuestionModal(
+    questionRequest(new FakeAgent()),
+    i18n,
+    theme,
+    () => {},
+    () => {
+      cancelled += 1
+    },
+  )
   modal.handleInput('\u001b')
   assert.equal(cancelled, 1)
 })
@@ -189,7 +207,10 @@ test('choice modal selects and cancels', () => {
     i18n,
     theme,
     'Resume session',
-    [{ id: 'a', label: 'First' }, { id: 'b', label: 'Second' }],
+    [
+      { id: 'a', label: 'First' },
+      { id: 'b', label: 'Second' },
+    ],
     '↑/↓ select · Enter resume · Esc cancel',
     (item) => selected.push(item.id),
     () => selected.push('cancelled'),
@@ -217,8 +238,7 @@ test('choice modal windows long lists and keeps the selection on screen', () => 
     () => {},
     { maxVisible: 7 },
   )
-  const plain = (width = 72): string[] =>
-    modal.render(width).map((line) => line.replace(/\u001b\[[0-9;]*m/gu, ''))
+  const plain = (width = 72): string[] => modal.render(width).map((line) => line.replace(/\u001b\[[0-9;]*m/gu, ''))
 
   const first = plain()
   assert.ok(first.length <= 20)
@@ -256,7 +276,11 @@ test('choice modal keeps disabled rows focusable but unconfirmable', () => {
     () => {},
     { maxVisible: 10 },
   )
-  const plain = (): string => modal.render(60).map((line) => line.replace(/\u001b\[[0-9;]*m/gu, '')).join('\n')
+  const plain = (): string =>
+    modal
+      .render(60)
+      .map((line) => line.replace(/\u001b\[[0-9;]*m/gu, ''))
+      .join('\n')
 
   const first = plain()
   assert.match(first, /❯ Read Only/u)
@@ -299,7 +323,11 @@ test('choice modal marks current with a dot and default with a suffix, and Shift
       },
     },
   )
-  const plain = (): string => modal.render(60).map((line) => line.replace(/\u001b\[[0-9;]*m/gu, '')).join('\n')
+  const plain = (): string =>
+    modal
+      .render(60)
+      .map((line) => line.replace(/\u001b\[[0-9;]*m/gu, ''))
+      .join('\n')
 
   assert.match(plain(), /❯ · standard \(default\)/u)
   assert.doesNotMatch(plain(), /· ptc/u)
@@ -347,7 +375,11 @@ test('choice modal keeps the marker when a default is rejected', () => {
     () => {},
     { onDefault: () => false },
   )
-  const plain = (): string => modal.render(60).map((line) => line.replace(/\u001b\[[0-9;]*m/gu, '')).join('\n')
+  const plain = (): string =>
+    modal
+      .render(60)
+      .map((line) => line.replace(/\u001b\[[0-9;]*m/gu, ''))
+      .join('\n')
   modal.handleInput('\u001b[B')
   modal.handleInput('\n')
   assert.match(plain(), /workspace-write \(default\)/u)
@@ -365,7 +397,10 @@ test('choice modal empty text replaces the default session message', () => {
     () => {},
     { emptyText: 'No agent presets are available.' },
   )
-  const text = modal.render(60).map((line) => line.replace(/\u001b\[[0-9;]*m/gu, '')).join('\n')
+  const text = modal
+    .render(60)
+    .map((line) => line.replace(/\u001b\[[0-9;]*m/gu, ''))
+    .join('\n')
   assert.match(text, /No agent presets are available\./u)
   assert.doesNotMatch(text, /No sessions in this workspace/u)
 })
@@ -383,7 +418,11 @@ test('choice modal re-evaluates a function window on every render', () => {
     () => {},
     { maxVisible: () => window },
   )
-  const plain = (): string => modal.render(60).map((line) => line.replace(/\u001b\[[0-9;]*m/gu, '')).join('\n')
+  const plain = (): string =>
+    modal
+      .render(60)
+      .map((line) => line.replace(/\u001b\[[0-9;]*m/gu, ''))
+      .join('\n')
 
   assert.match(plain(), /Item 3\b/u)
   assert.doesNotMatch(plain(), /Item 4\b/u)
@@ -432,7 +471,11 @@ test('choice modal keeps the pager and cursor when every row is disabled', () =>
     () => {},
     { maxVisible: 3 },
   )
-  const plain = (): string => modal.render(80).map((line) => line.replace(/\u001b\[[0-9;]*m/gu, '')).join('\n')
+  const plain = (): string =>
+    modal
+      .render(80)
+      .map((line) => line.replace(/\u001b\[[0-9;]*m/gu, ''))
+      .join('\n')
   assert.match(plain(), /❯ Preset 1/u)
   assert.match(plain(), /\(1\/12\)/u)
   modal.handleInput('\u001b[B')
@@ -457,7 +500,11 @@ test('choice modal starts on the requested item and applies it', () => {
     () => {},
     { initialId: 'high' },
   )
-  const plain = (): string => modal.render(60).map((line) => line.replace(/\u001b\[[0-9;]*m/gu, '')).join('\n')
+  const plain = (): string =>
+    modal
+      .render(60)
+      .map((line) => line.replace(/\u001b\[[0-9;]*m/gu, ''))
+      .join('\n')
   assert.match(plain(), /❯ · high — High/u)
   assert.match(plain(), /  low — Low/u)
   modal.handleInput('\u001b[A')
@@ -471,10 +518,23 @@ test('choice modal renders one row per item and moves the focused description to
     { id: 'standard', label: 'Standard', description: 'default mode' },
     { id: 'cordis', label: 'Creator', description: 'unavailable: waiting for cordisInspect', disabled: true },
   ]
-  const modal = new ChoiceModal(i18n, theme, 'Agent preset', items, 'hint', () => {}, () => {}, {
-    maxVisible: 6,
-  })
-  const plain = (): string => modal.render(60).map((line) => line.replace(/\u001b\[[0-9;]*m/gu, '')).join('\n')
+  const modal = new ChoiceModal(
+    i18n,
+    theme,
+    'Agent preset',
+    items,
+    'hint',
+    () => {},
+    () => {},
+    {
+      maxVisible: 6,
+    },
+  )
+  const plain = (): string =>
+    modal
+      .render(60)
+      .map((line) => line.replace(/\u001b\[[0-9;]*m/gu, ''))
+      .join('\n')
 
   const first = plain()
   assert.match(first, /Standard/u)
@@ -498,7 +558,9 @@ test('approval broker queues FIFO, aborts and closes', async () => {
       prompts.push(prompt.toolName)
       return new Promise<ApprovalOutcome>((resolve) => resolvers.push(resolve))
     },
-    close: () => { closed += 1 },
+    close: () => {
+      closed += 1
+    },
   })
 
   const first = agent.emitApproval(approvalRequest(agent))
@@ -531,7 +593,9 @@ test('question broker answers, aborts and closes', async () => {
   const resolvers: Array<(answer: AskUserQuestionAnswer) => void> = []
   const broker = new QuestionBroker(agent.asAgent(), {
     question: () => new Promise<AskUserQuestionAnswer>((resolve) => resolvers.push(resolve)),
-    close: () => { closed += 1 },
+    close: () => {
+      closed += 1
+    },
   })
 
   const first = agent.emitQuestion(questionRequest(agent))
@@ -565,7 +629,9 @@ test('escape leaves custom question mode before cancelling the request', () => {
     i18n,
     theme,
     (value) => answer.push(value),
-    () => { cancelled += 1 },
+    () => {
+      cancelled += 1
+    },
   )
   modal.focused = true
   modal.handleInput('\u001b[B')
@@ -578,13 +644,26 @@ test('escape leaves custom question mode before cancelling the request', () => {
   assert.equal(cancelled, 1)
 })
 
-
 test('dock modals render without a frame, background or overflow', () => {
   const plainTheme = createTheme('256color', false)
   const modals = [
     new ApprovalModal({ toolName: 'bash', reason: 'run tests' }, i18n, theme, () => {}),
-    new QuestionModal(questionRequest(new FakeAgent()), i18n, theme, () => {}, () => {}),
-    new ChoiceModal(i18n, theme, 'Choice', [{ id: 'a', label: 'A' }], 'hint', () => {}, () => {}),
+    new QuestionModal(
+      questionRequest(new FakeAgent()),
+      i18n,
+      theme,
+      () => {},
+      () => {},
+    ),
+    new ChoiceModal(
+      i18n,
+      theme,
+      'Choice',
+      [{ id: 'a', label: 'A' }],
+      'hint',
+      () => {},
+      () => {},
+    ),
     new ModelModal({
       rows: [{ provider: 'p', providerName: 'P', model: 'm', name: 'Model', efforts: [] }],
       i18n,
@@ -615,7 +694,13 @@ test('dock modals render without a frame, background or overflow', () => {
 
   const plainModals = [
     new ApprovalModal({ toolName: 'bash', reason: 'x'.repeat(200) }, i18n, plainTheme, () => {}),
-    new QuestionModal(questionRequest(new FakeAgent()), i18n, plainTheme, () => {}, () => {}),
+    new QuestionModal(
+      questionRequest(new FakeAgent()),
+      i18n,
+      plainTheme,
+      () => {},
+      () => {},
+    ),
   ]
   // ChoiceModal now owns a text input like ModelModal/ResumeModal, so its rows
   // carry the input's cursor ANSI even with colors off; it is excluded here.
@@ -651,12 +736,14 @@ test('long question and approval content stay inside the row budget', () => {
 
   const modal = new QuestionModal(
     {
-      questions: [{
-        id: 'q',
-        question: 'q'.repeat(240),
-        detail: 'd'.repeat(200),
-        options: Array.from({ length: 5 }, (_, index) => ({ label: `O${index + 1}` })),
-      }],
+      questions: [
+        {
+          id: 'q',
+          question: 'q'.repeat(240),
+          detail: 'd'.repeat(200),
+          options: Array.from({ length: 5 }, (_, index) => ({ label: `O${index + 1}` })),
+        },
+      ],
     } as AskUserQuestionRequest,
     i18n,
     theme,
@@ -750,11 +837,7 @@ test('settings modal cycles steps view through three states', () => {
   assert.match(text(), /steps view +always show/u)
   modal.handleInput('\u001b[C')
   assert.match(text(), /steps view +after turn/u)
-  assert.deepEqual(changes, [
-    { stepsView: 'fold' },
-    { stepsView: 'expand' },
-    { stepsView: 'afterTurn' },
-  ])
+  assert.deepEqual(changes, [{ stepsView: 'fold' }, { stepsView: 'expand' }, { stepsView: 'afterTurn' }])
 })
 
 test('settings modal toggles send while running and filters to it', () => {
@@ -779,10 +862,7 @@ test('settings modal toggles send while running and filters to it', () => {
   assert.match(text(), /❯ send while running +queue/u)
   modal.handleInput('\u001b[C')
   assert.match(text(), /❯ send while running +interject/u)
-  assert.deepEqual(changes, [
-    { sendWhileRunning: 'queue' },
-    { sendWhileRunning: 'interject' },
-  ])
+  assert.deepEqual(changes, [{ sendWhileRunning: 'queue' }, { sendWhileRunning: 'interject' }])
 })
 
 test('settings modal reports no match and stays inside its row budget', () => {
@@ -890,10 +970,15 @@ test('a non-searchable confirm modal hides the filter and ignores typing', () =>
     i18n,
     theme,
     'Archive this session?',
-    [{ id: 'cancel', label: 'Cancel' }, { id: 'confirm', label: 'Confirm' }],
+    [
+      { id: 'cancel', label: 'Cancel' },
+      { id: 'confirm', label: 'Confirm' },
+    ],
     'Archive it?',
     () => {},
-    () => { calls.push('escape') },
+    () => {
+      calls.push('escape')
+    },
     { searchable: false },
   )
   cancelled.handleInput('\u001b')
@@ -906,10 +991,19 @@ test('choice modal Shift+Enter and pager work on the filtered list', () => {
     label: `Item ${index}`,
     ...(index === 12 ? { default: true } : {}),
   }))
-  const modal = new ChoiceModal(i18n, theme, 'Choice', items, 'hint', () => {}, () => {}, {
-    maxVisible: 3,
-    onDefault: () => true,
-  })
+  const modal = new ChoiceModal(
+    i18n,
+    theme,
+    'Choice',
+    items,
+    'hint',
+    () => {},
+    () => {},
+    {
+      maxVisible: 3,
+      onDefault: () => true,
+    },
+  )
   const text = (): string => plainText(modal.render(80))
 
   modal.handleInput('item')
@@ -917,9 +1011,18 @@ test('choice modal Shift+Enter and pager work on the filtered list', () => {
   assert.match(text(), /\(1\/20\)/u)
 
   // A narrower query pages through the filtered subset, not the full list.
-  const narrowed = new ChoiceModal(i18n, theme, 'Choice', items, 'hint', () => {}, () => {}, {
-    maxVisible: 3,
-  })
+  const narrowed = new ChoiceModal(
+    i18n,
+    theme,
+    'Choice',
+    items,
+    'hint',
+    () => {},
+    () => {},
+    {
+      maxVisible: 3,
+    },
+  )
   narrowed.handleInput('1')
   const narrowedText = plainText(narrowed.render(80))
   assert.match(narrowedText, /\(1\/11\)/u)
@@ -948,9 +1051,18 @@ test('choice modal Shift+Enter and pager work on the filtered list', () => {
 })
 
 test('choice modal tab does not edit the query and rows stay inside the dock budget', () => {
-  const modal = new ChoiceModal(i18n, theme, 'Choice', [{ id: 'a', label: 'Alpha' }], 'hint', () => {}, () => {}, {
-    maxVisible: 3,
-  })
+  const modal = new ChoiceModal(
+    i18n,
+    theme,
+    'Choice',
+    [{ id: 'a', label: 'Alpha' }],
+    'hint',
+    () => {},
+    () => {},
+    {
+      maxVisible: 3,
+    },
+  )
   modal.handleInput('\t')
   assert.doesNotMatch(plainText(modal.render(80)), /\t/u)
 
@@ -993,19 +1105,37 @@ test('choice modal trades item rows for wrapped hints under a row budget', () =>
   }))
   const hint = '↑/↓ select · Enter apply · Shift+Enter default · Esc cancel'
 
-  const at80 = new ChoiceModal(i18n, theme, 'Choice', items, hint, () => {}, () => {}, {
-    maxVisible: 3,
-    maxRows: () => 12,
-  })
+  const at80 = new ChoiceModal(
+    i18n,
+    theme,
+    'Choice',
+    items,
+    hint,
+    () => {},
+    () => {},
+    {
+      maxVisible: 3,
+      maxRows: () => 12,
+    },
+  )
   const rows80 = at80.render(80)
   assert.ok(rows80.length <= 12, `80x24 modal is ${rows80.length} rows`)
   assert.match(plainText(rows80), /Item 0/u)
   assert.match(plainText(rows80), /↑\/↓ select/u)
 
-  const at120 = new ChoiceModal(i18n, theme, 'Choice', items, hint, () => {}, () => {}, {
-    maxVisible: 11,
-    maxRows: () => 20,
-  })
+  const at120 = new ChoiceModal(
+    i18n,
+    theme,
+    'Choice',
+    items,
+    hint,
+    () => {},
+    () => {},
+    {
+      maxVisible: 11,
+      maxRows: () => 20,
+    },
+  )
   const rows120 = at120.render(120)
   assert.ok(rows120.length <= 20, `120x40 modal is ${rows120.length} rows`)
   assert.match(plainText(rows120), /Shift\+Enter default/u)
@@ -1020,8 +1150,12 @@ test('text prompt submits the trimmed value and cancels on escape', () => {
     value: 'Old name',
     i18n,
     theme,
-    onSubmit: (value) => { submitted.push(value) },
-    onCancel: () => { cancels += 1 },
+    onSubmit: (value) => {
+      submitted.push(value)
+    },
+    onCancel: () => {
+      cancels += 1
+    },
   })
   assert.match(stripTerminalSequences(modal.render(80).join('\n')), /Old name/u)
   modal.handleInput('!')
@@ -1047,7 +1181,9 @@ test('text prompt strips control bytes from a prefilled value', () => {
     value: 'A\nB\u001b[2JC',
     i18n,
     theme,
-    onSubmit: (value) => { submitted.push(value) },
+    onSubmit: (value) => {
+      submitted.push(value)
+    },
     onCancel: () => {},
   })
   const text = stripTerminalSequences(modal.render(80).join('\n'))

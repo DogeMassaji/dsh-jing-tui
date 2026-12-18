@@ -1,10 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { LastActivityIndex } from '../src/dsh/last-activity.js'
-import type {
-  SessionPersistenceLike,
-  SessionPersistenceSnapshotLike,
-} from '../src/dsh/services.js'
+import type { SessionPersistenceLike, SessionPersistenceSnapshotLike } from '../src/dsh/services.js'
 
 function snapshot(id: string, revision: string, path?: string): SessionPersistenceSnapshotLike {
   return {
@@ -17,10 +14,7 @@ function snapshot(id: string, revision: string, path?: string): SessionPersisten
 test('resolves mtimes once and caches them by id and revision', async () => {
   const stats: string[] = []
   const persistence: SessionPersistenceLike = {
-    list: async () => [
-      snapshot('a', 'r1', '/logs/a.jsonl'),
-      snapshot('b', 'r1', '/logs/b.jsonl'),
-    ],
+    list: async () => [snapshot('a', 'r1', '/logs/a.jsonl'), snapshot('b', 'r1', '/logs/b.jsonl')],
   }
   const index = new LastActivityIndex({
     persistence: () => persistence,
@@ -30,10 +24,22 @@ test('resolves mtimes once and caches them by id and revision', async () => {
     },
   })
 
-  assert.deepEqual([...(await index.resolve(['a', 'b']))], [['a', 100], ['b', 200]])
+  assert.deepEqual(
+    [...(await index.resolve(['a', 'b']))],
+    [
+      ['a', 100],
+      ['b', 200],
+    ],
+  )
   assert.deepEqual(stats, ['/logs/a.jsonl', '/logs/b.jsonl'])
 
-  assert.deepEqual([...(await index.resolve(['a', 'b']))], [['a', 100], ['b', 200]])
+  assert.deepEqual(
+    [...(await index.resolve(['a', 'b']))],
+    [
+      ['a', 100],
+      ['b', 200],
+    ],
+  )
   assert.deepEqual(stats, ['/logs/a.jsonl', '/logs/b.jsonl'], 'a warm revision never stats again')
 })
 
@@ -41,10 +47,7 @@ test('a changed revision invalidates only that row', async () => {
   let revision = 'r1'
   const stats: string[] = []
   const service: SessionPersistenceLike = {
-    list: async () => [
-      snapshot('a', revision, '/logs/a.jsonl'),
-      snapshot('b', 'r1', '/logs/b.jsonl'),
-    ],
+    list: async () => [snapshot('a', revision, '/logs/a.jsonl'), snapshot('b', 'r1', '/logs/b.jsonl')],
   }
   const index = new LastActivityIndex({
     persistence: () => service,
@@ -79,10 +82,7 @@ test('snapshots without a location or with a failed stat are omitted', async () 
 test('a non-finite or negative mtime is ignored', async () => {
   const index = new LastActivityIndex({
     persistence: () => ({
-      list: async () => [
-        snapshot('nan', 'r1', '/logs/nan'),
-        snapshot('zero', 'r1', '/logs/zero'),
-      ],
+      list: async () => [snapshot('nan', 'r1', '/logs/nan'), snapshot('zero', 'r1', '/logs/zero')],
     }),
     statFile: async (path) => ({ mtimeMs: path === '/logs/nan' ? Number.NaN : 0 }),
   })
@@ -99,7 +99,13 @@ test('when list fails the per-id stat path still resolves rows', async () => {
     }),
     statFile: async () => ({ mtimeMs: 500 }),
   })
-  assert.deepEqual([...(await index.resolve(['a', 'b']))], [['a', 500], ['b', 500]])
+  assert.deepEqual(
+    [...(await index.resolve(['a', 'b']))],
+    [
+      ['a', 500],
+      ['b', 500],
+    ],
+  )
 })
 
 test('a missing service returns an empty map without touching stat', async () => {
@@ -118,10 +124,7 @@ test('only requested ids are stat-ed', async () => {
   const stats: string[] = []
   const index = new LastActivityIndex({
     persistence: () => ({
-      list: async () => [
-        snapshot('a', 'r1', '/logs/a'),
-        snapshot('unused', 'r1', '/logs/unused'),
-      ],
+      list: async () => [snapshot('a', 'r1', '/logs/a'), snapshot('unused', 'r1', '/logs/unused')],
     }),
     statFile: async (path) => {
       stats.push(path)

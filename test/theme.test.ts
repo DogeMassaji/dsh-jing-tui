@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { okhslColor, parseColor, stripTerminalSequences, styleText, type TerminalColorMode } from '@earendil-works/pi-tui'
+import {
+  okhslColor,
+  parseColor,
+  stripTerminalSequences,
+  styleText,
+  type TerminalColorMode,
+} from '@earendil-works/pi-tui'
 import { createTheme } from '../src/ui/theme.js'
 
 const bands = ['userBg', 'overlayBg', 'customBg'] as const
@@ -66,7 +72,7 @@ test('the inverse painter adds and restores reverse video', () => {
   assert.equal(theme.inverse('x'), '\u001b[7mx\u001b[27m')
 })
 
-test('thinking uses pi\'s thinkingText colour', () => {
+test("thinking uses pi's thinkingText colour", () => {
   const expected = styleText('reasoning', { fg: okhslColor(226, 0.07, 0.65) }, 'truecolor')
   assert.equal(createTheme('truecolor').thinking('reasoning'), expected)
 })

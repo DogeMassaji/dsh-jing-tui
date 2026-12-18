@@ -36,12 +36,7 @@ const SUPPORTED_IMAGE_MIME_TYPES: readonly ClipboardImageMediaType[] = [
   'image/gif',
 ]
 
-const PREFERRED_IMAGE_MIME_TYPES: readonly string[] = [
-  'image/png',
-  'image/jpeg',
-  'image/webp',
-  'image/gif',
-]
+const PREFERRED_IMAGE_MIME_TYPES: readonly string[] = ['image/png', 'image/jpeg', 'image/webp', 'image/gif']
 
 const LIST_TIMEOUT_MS = 1_000
 const DATA_TIMEOUT_MS = 5_000
@@ -90,9 +85,17 @@ export function extensionForImageMimeType(mediaType: string): 'png' | 'jpg' | 'w
 
 /** Magic-byte sniffing; the attachment store still verifies the decoded image. */
 export function sniffImageMimeType(data: Uint8Array): string | null {
-  if (data.length >= 8
-    && data[0] === 0x89 && data[1] === 0x50 && data[2] === 0x4e && data[3] === 0x47
-    && data[4] === 0x0d && data[5] === 0x0a && data[6] === 0x1a && data[7] === 0x0a) {
+  if (
+    data.length >= 8 &&
+    data[0] === 0x89 &&
+    data[1] === 0x50 &&
+    data[2] === 0x4e &&
+    data[3] === 0x47 &&
+    data[4] === 0x0d &&
+    data[5] === 0x0a &&
+    data[6] === 0x1a &&
+    data[7] === 0x0a
+  ) {
     return 'image/png'
   }
   if (data.length >= 3 && data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff) {
@@ -108,9 +111,11 @@ export function sniffImageMimeType(data: Uint8Array): string | null {
     if (riff === 'RIFF' && webp === 'WEBP') return 'image/webp'
   }
   if (data.length >= 2 && data[0] === 0x42 && data[1] === 0x4d) return 'image/bmp'
-  if (data.length >= 4
-    && ((data[0] === 0x49 && data[1] === 0x49 && data[2] === 0x2a && data[3] === 0x00)
-      || (data[0] === 0x4d && data[1] === 0x4d && data[2] === 0x00 && data[3] === 0x2a))) {
+  if (
+    data.length >= 4 &&
+    ((data[0] === 0x49 && data[1] === 0x49 && data[2] === 0x2a && data[3] === 0x00) ||
+      (data[0] === 0x4d && data[1] === 0x4d && data[2] === 0x00 && data[3] === 0x2a))
+  ) {
     return 'image/tiff'
   }
   return null
@@ -125,10 +130,7 @@ export function hasUnsafePathCharacters(value: string): boolean {
  * Persist one clipboard image under a unique, owner-only temp path. The path is
  * what the editor sees, mirroring pi: the model reads it with `read_image`.
  */
-export async function writeClipboardImage(
-  image: ClipboardImage,
-  directory: string = tmpdir(),
-): Promise<string> {
+export async function writeClipboardImage(image: ClipboardImage, directory: string = tmpdir()): Promise<string> {
   const extension = extensionForImageMimeType(image.mediaType)
   if (extension === null) throw new Error(`unsupported clipboard image type: ${image.mediaType}`)
   const path = join(directory, `jing-clipboard-${randomUUID()}.${extension}`)
@@ -206,35 +208,53 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
 }
 
 async function readWlPasteImage(signal?: AbortSignal): Promise<RawClipboardImage | null | undefined> {
-  const list = await run('wl-paste', ['--list-types'], { timeoutMs: LIST_TIMEOUT_MS, ...(signal === undefined ? {} : { signal }) })
+  const list = await run('wl-paste', ['--list-types'], {
+    timeoutMs: LIST_TIMEOUT_MS,
+    ...(signal === undefined ? {} : { signal }),
+  })
   if (list === undefined) return undefined
   const selected = selectPreferredImageMimeType(list.toString('utf8').split(/\r?\n/))
   if (selected === null) return null
-  const data = await run('wl-paste', ['--type', selected, '--no-newline'], { timeoutMs: DATA_TIMEOUT_MS, ...(signal === undefined ? {} : { signal }) })
+  const data = await run('wl-paste', ['--type', selected, '--no-newline'], {
+    timeoutMs: DATA_TIMEOUT_MS,
+    ...(signal === undefined ? {} : { signal }),
+  })
   if (data === undefined) return undefined
   if (data.length === 0) return null
   return { bytes: new Uint8Array(data), mimeType: baseMimeType(selected) }
 }
 
 async function readXclipImage(signal?: AbortSignal): Promise<RawClipboardImage | null | undefined> {
-  const targets = await run('xclip', ['-selection', 'clipboard', '-t', 'TARGETS', '-o'], { timeoutMs: LIST_TIMEOUT_MS, ...(signal === undefined ? {} : { signal }) })
+  const targets = await run('xclip', ['-selection', 'clipboard', '-t', 'TARGETS', '-o'], {
+    timeoutMs: LIST_TIMEOUT_MS,
+    ...(signal === undefined ? {} : { signal }),
+  })
   if (targets === undefined) return undefined
   const selected = selectPreferredImageMimeType(targets.toString('utf8').split(/\r?\n/))
   if (selected === null) return null
-  const data = await run('xclip', ['-selection', 'clipboard', '-t', selected, '-o'], { timeoutMs: DATA_TIMEOUT_MS, ...(signal === undefined ? {} : { signal }) })
+  const data = await run('xclip', ['-selection', 'clipboard', '-t', selected, '-o'], {
+    timeoutMs: DATA_TIMEOUT_MS,
+    ...(signal === undefined ? {} : { signal }),
+  })
   if (data === undefined) return undefined
   if (data.length === 0) return null
   return { bytes: new Uint8Array(data), mimeType: baseMimeType(selected) }
 }
 
 async function readWlPasteText(signal?: AbortSignal): Promise<string | null | undefined> {
-  const data = await run('wl-paste', ['--no-newline'], { timeoutMs: DATA_TIMEOUT_MS, ...(signal === undefined ? {} : { signal }) })
+  const data = await run('wl-paste', ['--no-newline'], {
+    timeoutMs: DATA_TIMEOUT_MS,
+    ...(signal === undefined ? {} : { signal }),
+  })
   if (data === undefined) return undefined
   return data.length === 0 ? null : data.toString('utf8')
 }
 
 async function readXclipText(signal?: AbortSignal): Promise<string | null | undefined> {
-  const data = await run('xclip', ['-selection', 'clipboard', '-o'], { timeoutMs: DATA_TIMEOUT_MS, ...(signal === undefined ? {} : { signal }) })
+  const data = await run('xclip', ['-selection', 'clipboard', '-o'], {
+    timeoutMs: DATA_TIMEOUT_MS,
+    ...(signal === undefined ? {} : { signal }),
+  })
   if (data === undefined) return undefined
   return data.length === 0 ? null : data.toString('utf8')
 }

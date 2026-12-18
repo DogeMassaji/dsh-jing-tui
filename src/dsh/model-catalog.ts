@@ -1,10 +1,5 @@
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import type {
-  LlmLike,
-  LlmModelLike,
-  LlmReasoningEffortLike,
-  LlmResolvedModelLike,
-} from './services.js'
+import type { LlmLike, LlmModelLike, LlmReasoningEffortLike, LlmResolvedModelLike } from './services.js'
 
 export interface ModelChoice {
   provider: string
@@ -131,7 +126,6 @@ export class ModelCatalog {
     this.cached = { at: now, rows: complete }
     return complete
   }
-
 }
 
 /** Read the live agent's recorded or fallback selection. */
@@ -154,9 +148,7 @@ export function applyModelSelection(agent: Agent, selection: ModelSelectionChoic
   agent.model.select({
     provider: selection.provider,
     model: selection.model,
-    ...(selection.reasoningEffort === undefined
-      ? {}
-      : { reasoningEffort: selection.reasoningEffort as never }),
+    ...(selection.reasoningEffort === undefined ? {} : { reasoningEffort: selection.reasoningEffort as never }),
   })
 }
 

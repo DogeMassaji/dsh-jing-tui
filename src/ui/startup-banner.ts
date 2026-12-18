@@ -24,17 +24,11 @@ const MIN_TEXT_COLUMNS = 20
  * mark is dropped and the text uses the full width. With colours disabled the
  * output is plain text.
  */
-export function renderStartupBanner(
-  banner: StartupBannerData,
-  width: number,
-  i18n: I18n,
-  theme: Theme,
-): string[] {
+export function renderStartupBanner(banner: StartupBannerData, width: number, i18n: I18n, theme: Theme): string[] {
   // One column of left padding still needs a content column.
   if (width <= 1) return []
   const contentWidth = width - 1
-  const dshVersion =
-    banner.dshVersion === undefined ? '--' : `v${banner.dshVersion.replace(/^v/u, '')}`
+  const dshVersion = banner.dshVersion === undefined ? '--' : `v${banner.dshVersion.replace(/^v/u, '')}`
   const versionText = i18n.t('startup.version', { version: banner.version, dshVersion })
   const introText = i18n.t('startup.intro')
 
@@ -45,16 +39,10 @@ export function renderStartupBanner(
   const introLines = wrap(introText, textWidth)
 
   if (!sideBySide) {
-    return [
-      ...versionLines.map((line) => ` ${theme.text(line)}`),
-      ...introLines.map((line) => ` ${theme.muted(line)}`),
-    ]
+    return [...versionLines.map((line) => ` ${theme.text(line)}`), ...introLines.map((line) => ` ${theme.muted(line)}`)]
   }
 
-  const textLines = [
-    ...versionLines.map((line) => theme.text(line)),
-    ...introLines.map((line) => theme.muted(line)),
-  ]
+  const textLines = [...versionLines.map((line) => theme.text(line)), ...introLines.map((line) => theme.muted(line))]
   const leftColumn = logo.map((line) => padVisible(line, LOGO_WIDTH))
   const rows = Math.max(leftColumn.length, textLines.length)
   const lines: string[] = []

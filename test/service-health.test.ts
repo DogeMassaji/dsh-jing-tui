@@ -59,12 +59,7 @@ test('hard services cover every input-path dependency and soft ones stay out', (
     'tools',
     'tokenMeter',
   ])
-  assert.deepEqual(SOFT_SERVICES, [
-    'workspaceFiles',
-    'permissionPresets',
-    'jingTuiAgentPresets',
-    'workspaceRegistry',
-  ])
+  assert.deepEqual(SOFT_SERVICES, ['workspaceFiles', 'permissionPresets', 'jingTuiAgentPresets', 'workspaceRegistry'])
   for (const name of SOFT_SERVICES) assert.equal(HARD_SERVICES.includes(name as never), false)
   assert.equal(SERVICE_WAIT_MS, 10_000)
 })
@@ -146,9 +141,15 @@ test('gateStartup mounts, then begins only when every service is ready', async (
 
   await gateStartup({
     source,
-    mount: () => { calls.push('mount') },
-    begin: () => { calls.push('begin') },
-    fail: () => { calls.push('fail') },
+    mount: () => {
+      calls.push('mount')
+    },
+    begin: () => {
+      calls.push('begin')
+    },
+    fail: () => {
+      calls.push('fail')
+    },
     timeoutMs: 50,
   })
 
@@ -162,8 +163,12 @@ test('gateStartup never begins when the timeout expires and reports the missing 
 
   await gateStartup({
     source,
-    mount: () => { calls.push('mount') },
-    begin: () => { calls.push('begin') },
+    mount: () => {
+      calls.push('mount')
+    },
+    begin: () => {
+      calls.push('begin')
+    },
     fail: (missing) => {
       failures.push(missing)
       calls.push('fail')
@@ -182,9 +187,15 @@ test('a cancelled gate neither fails nor begins', async () => {
 
   const pending = gateStartup({
     source,
-    mount: () => { calls.push('mount') },
-    begin: () => { calls.push('begin') },
-    fail: () => { calls.push('fail') },
+    mount: () => {
+      calls.push('mount')
+    },
+    begin: () => {
+      calls.push('begin')
+    },
+    fail: () => {
+      calls.push('fail')
+    },
     timeoutMs: 1_000,
     signal: controller.signal,
   })

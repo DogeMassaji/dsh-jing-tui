@@ -112,7 +112,10 @@ test('empty lines in a user message carry no prefix or bar', () => {
   view.setState(state, undefined)
   const lines = view.render(80)
   const body = lines.slice(2).map((line) => plainText(line))
-  assert.ok(body.some((line) => line === ''), 'the paragraph gap is a truly empty line')
+  assert.ok(
+    body.some((line) => line === ''),
+    'the paragraph gap is a truly empty line',
+  )
   assert.ok(body.some((line) => line === ' first paragraph'))
   assert.ok(body.some((line) => line === ' second paragraph'))
   assert.doesNotMatch(lines.join('\n'), /▌/)
@@ -129,10 +132,7 @@ test('renders pending metadata on the You header', () => {
   }
   for (const width of [80, 120]) {
     const lines = renderUserEntry(entry, width, theme, new Map(), NOW, undefined, i18n)
-    assert.equal(
-      plain(lines)[0]?.trim(),
-      'You  20:26:01 [copy] · Interjection · pending · Ctrl+Z undo',
-    )
+    assert.equal(plain(lines)[0]?.trim(), 'You  20:26:01 [copy] · Interjection · pending · Ctrl+Z undo')
     assert.ok(visibleWidth(lines[0] ?? '') <= width)
     assert.match(lines[0] ?? '', /\u001b\[48;/, 'the You badge has a background')
     assert.equal(plain(lines)[1], ' hold on a moment')
@@ -150,15 +150,7 @@ test('renders queued pending images below the You header and keeps colourless ou
     pending: { mode: 'queue' as const },
   }
   const noColor = createTheme('256color', false)
-  const lines = renderUserEntry(
-    entry,
-    80,
-    noColor,
-    new Map(),
-    NOW,
-    () => ['[image]'],
-    i18n,
-  )
+  const lines = renderUserEntry(entry, 80, noColor, new Map(), NOW, () => ['[image]'], i18n)
   assert.equal(plain(lines)[0]?.trim(), 'You  20:26:01 · Queued · pending · Ctrl+Z undo')
   assert.deepEqual(plain(lines).slice(1), ['[image]'])
   for (const line of lines) assert.doesNotMatch(line, /\u001b/u)
@@ -326,7 +318,11 @@ test('separates thinking from the Assistant badge with exactly one blank line', 
     else assert.equal(bodyIndex, -1)
     const textIndex = lines.indexOf(' visible text')
     assert.ok(textIndex > headerIndex)
-    assert.equal(lines[textIndex - 1].trim(), 'Assistant [copy]', `Assistant badge sits directly above the text when expanded=${expanded}`)
+    assert.equal(
+      lines[textIndex - 1].trim(),
+      'Assistant [copy]',
+      `Assistant badge sits directly above the text when expanded=${expanded}`,
+    )
     if (expanded) {
       assert.equal(lines[textIndex - 2], '', `one blank line between thinking and the badge when expanded=${expanded}`)
       assert.equal(lines.filter((line) => line === '').length, 1, `one blank line when expanded=${expanded}`)
@@ -621,10 +617,7 @@ test('never lets a rendered row emit cursor-moving bytes', () => {
   let state = emptyTranscriptState()
   state = applySessionEvent(state, assistantMessage('answer'))
   state = applySessionEvent(state, toolCall('call-1', 'bash', '{"command":"run"}'))
-  state = applySessionEvent(
-    state,
-    toolResult('call-1', 'clean\u001b[2Jover\nrow two\twith tab\rrewind'),
-  )
+  state = applySessionEvent(state, toolResult('call-1', 'clean\u001b[2Jover\nrow two\twith tab\rrewind'))
   const view = new TranscriptView(i18n, theme)
   view.setState(state, undefined)
   for (const line of view.render(60)) {
@@ -645,8 +638,7 @@ test('renders the startup banner once, before every entry', () => {
 
   const banner = 'dsh-jing-tui v9.9.9 · DSH v0.2.2-rc.5'
   const intro = 'A pi-tui frontend for DeepSeek Harness.'
-  const count = (lines: readonly string[], text: string): number =>
-    lines.filter((line) => line.includes(text)).length
+  const count = (lines: readonly string[], text: string): number => lines.filter((line) => line.includes(text)).length
 
   const first = plain(view.render(80))
   assert.match(first[0] ?? '', /[▀▄█]/u, 'the wordmark shares the version row')
@@ -687,11 +679,18 @@ test('the startup banner is not part of the transcript entries or render stats',
   view.render(80)
   assert.equal(state.entries.length, 1)
   assert.equal(view.renderStats.blocks, 1, 'banner must not count as a transcript block')
-  assert.equal(state.entries.some((entry) => JSON.stringify(entry).includes('9.9.9')), false)
+  assert.equal(
+    state.entries.some((entry) => JSON.stringify(entry).includes('9.9.9')),
+    false,
+  )
 
   const empty = new TranscriptView(i18n, theme)
   empty.setBanner({ version: '9.9.9' })
-  assert.ok(plain(empty.render(80)).find((line) => line.includes('dsh-jing-tui'))?.endsWith('dsh-jing-tui v9.9.9 · DSH --'))
+  assert.ok(
+    plain(empty.render(80))
+      .find((line) => line.includes('dsh-jing-tui'))
+      ?.endsWith('dsh-jing-tui v9.9.9 · DSH --'),
+  )
 })
 
 test('an empty banner view keeps its banner when the first entry arrives', () => {
@@ -793,15 +792,27 @@ test('Completed footer renders cross-day timestamps and omits missing or invalid
     'Completed in 5.0s',
   )
   assert.equal(
-    plain(renderTurnEntry({ ...base, endedAt: new Date(2026, 11, 15, 17, 42, 5).getTime() }, 80, i18n, theme, now))[0]?.trim(),
+    plain(
+      renderTurnEntry({ ...base, endedAt: new Date(2026, 11, 15, 17, 42, 5).getTime() }, 80, i18n, theme, now),
+    )[0]?.trim(),
     'Completed in 5.0s · 17:42:05',
   )
   assert.equal(
-    plain(renderTurnEntry({ ...base, endedAt: new Date(2026, 11, 14, 17, 42, 5).getTime() }, 80, i18n, theme, now))[0]?.trim(),
+    plain(
+      renderTurnEntry({ ...base, endedAt: new Date(2026, 11, 14, 17, 42, 5).getTime() }, 80, i18n, theme, now),
+    )[0]?.trim(),
     'Completed in 5.0s · 2026/12/14 17:42:05',
   )
   assert.equal(
-    plain(renderTurnEntry({ ...base, durationMs: undefined, endedAt: new Date(2026, 11, 15, 17, 42, 5).getTime() }, 80, i18n, theme, now))[0]?.trim(),
+    plain(
+      renderTurnEntry(
+        { ...base, durationMs: undefined, endedAt: new Date(2026, 11, 15, 17, 42, 5).getTime() },
+        80,
+        i18n,
+        theme,
+        now,
+      ),
+    )[0]?.trim(),
     'Completed · 17:42:05',
   )
   const stopped = { ...base, endedAt: new Date(2026, 11, 15, 17, 42, 5).getTime(), outcome: 'stopped' as const }

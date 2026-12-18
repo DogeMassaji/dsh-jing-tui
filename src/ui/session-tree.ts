@@ -74,8 +74,9 @@ export function buildSessionTree(
     const entries = byTurn.get(turn) as TranscriptEntry[]
     const users = entries.filter((entry) => entry.kind === 'user')
     const assistants = entries
-      .filter((entry): entry is Extract<TranscriptEntry, { kind: 'assistant' }> =>
-        entry.kind === 'assistant' && entry.text.trim() !== '',
+      .filter(
+        (entry): entry is Extract<TranscriptEntry, { kind: 'assistant' }> =>
+          entry.kind === 'assistant' && entry.text.trim() !== '',
       )
       .sort((a, b) => a.seq - b.seq)
     const children: TreeRow[] = []
@@ -90,11 +91,7 @@ export function buildSessionTree(
           turn,
           seq: entry.seq,
           label: entry.tool.name,
-          text: summary === entry.tool.name
-            ? ''
-            : summary.startsWith(prefix)
-              ? summary.slice(prefix.length)
-              : summary,
+          text: summary === entry.tool.name ? '' : summary.startsWith(prefix) ? summary.slice(prefix.length) : summary,
           target: { entryKey: entry.key },
           foldable: false,
           expanded: false,
@@ -203,18 +200,20 @@ export function buildSessionTree(
   }
 
   for (const entry of orphans as Array<Extract<TranscriptEntry, { kind: 'notice' }>>) {
-    groups.push([{
-      id: rowId(0, 'notice', entry.key),
-      kind: 'notice',
-      depth: 0,
-      seq: entry.seq,
-      label: i18n.t('modal.tree.notice'),
-      text: firstLine(noticeText(entry, i18n)),
-      target: { entryKey: entry.key },
-      foldable: false,
-      expanded: false,
-      muted: true,
-    }])
+    groups.push([
+      {
+        id: rowId(0, 'notice', entry.key),
+        kind: 'notice',
+        depth: 0,
+        seq: entry.seq,
+        label: i18n.t('modal.tree.notice'),
+        text: firstLine(noticeText(entry, i18n)),
+        target: { entryKey: entry.key },
+        foldable: false,
+        expanded: false,
+        muted: true,
+      },
+    ])
   }
   groups.sort((a, b) => (a[0]?.seq ?? 0) - (b[0]?.seq ?? 0))
   return groups.flat()
@@ -235,9 +234,7 @@ export function buildBranchRows(state: TranscriptState | undefined, i18n: I18n):
     .sort((left, right) => left.seq - right.seq)
     .map((entry) => {
       const user = entry.kind === 'user'
-      const text = firstLine(entry.text) || (user && (entry.images?.length ?? 0) > 0
-        ? i18n.t('modal.tree.image')
-        : '')
+      const text = firstLine(entry.text) || (user && (entry.images?.length ?? 0) > 0 ? i18n.t('modal.tree.image') : '')
       return {
         id: `branch:${entry.seq}:${entry.kind}:${entry.key}`,
         kind: entry.kind,

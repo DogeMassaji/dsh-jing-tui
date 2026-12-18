@@ -17,10 +17,7 @@ interface SkillServiceLike {
  * Agent-scoped catalog, or undefined when the composition mounts no skill
  * registry. A missing or broken service degrades to no suggestions.
  */
-export function skillCatalogForAgent(
-  agent: Agent,
-  fallbackCwd: string,
-): SkillCatalogLike | undefined {
+export function skillCatalogForAgent(agent: Agent, fallbackCwd: string): SkillCatalogLike | undefined {
   const ctx = agent.ctx as unknown as { get?: (name: string) => unknown }
   const service = ctx.get?.('skills') as Partial<SkillServiceLike> | undefined
   if (service === undefined || typeof service.list !== 'function') return undefined

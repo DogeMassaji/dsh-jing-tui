@@ -95,9 +95,7 @@ export class TextPromptModal implements Component, Focusable {
     const maxRows = this.options.maxRows?.() ?? Number.POSITIVE_INFINITY
     const allowed = Number.isFinite(maxRows) ? Math.max(0, maxRows - 5) : 2
     if (allowed <= 0) return []
-    const lines = wrapTextWithAnsi(this.options.hint, inner).map((line) =>
-      line.replace(/\s+$/u, ''),
-    )
+    const lines = wrapTextWithAnsi(this.options.hint, inner).map((line) => line.replace(/\s+$/u, ''))
     return capLines(lines, Math.min(2, allowed), inner)
   }
 

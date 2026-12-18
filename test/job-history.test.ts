@@ -1,11 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {
-  JobHistory,
-  isLiveJobStatus,
-  mergeJobRows,
-  type JobHistoryRow,
-} from '../src/dsh/job-history.js'
+import { JobHistory, isLiveJobStatus, mergeJobRows, type JobHistoryRow } from '../src/dsh/job-history.js'
 import { event, toolResult } from './fixtures/events.js'
 
 function registered(
@@ -21,9 +16,7 @@ function registered(
       kind: 'bash',
       label: options.label ?? `run ${jobId}`,
       startedAt: options.startedAt ?? 1_000,
-      ...(options.callId === undefined
-        ? {}
-        : { toolCall: { callId: options.callId, rootCallId: options.callId } }),
+      ...(options.callId === undefined ? {} : { toolCall: { callId: options.callId, rootCallId: options.callId } }),
     },
     options.seq === undefined ? {} : { seq: options.seq },
   )
@@ -55,9 +48,7 @@ function settled(
       cause: 'producer',
       producerReported: true,
       ...(options.detail === undefined ? {} : { detail: options.detail }),
-      ...(options.callId === undefined
-        ? {}
-        : { toolCall: { callId: options.callId, rootCallId: options.callId } }),
+      ...(options.callId === undefined ? {} : { toolCall: { callId: options.callId, rootCallId: options.callId } }),
     },
     options.seq === undefined ? {} : { seq: options.seq },
   )
@@ -140,14 +131,19 @@ test('malformed payloads are ignored instead of throwing', () => {
     event('job/registered', { jobId: 'no-label', owner: 's1', startedAt: 1 }),
     event('job/registered', { jobId: 'no-time', owner: 's1', label: 'x' }),
     event('job/registered', { jobId: 'nan', owner: 's1', label: 'x', startedAt: Number.NaN }),
-    event('job/settled', { jobId: 'bad-status', owner: 's1', label: 'x', startedAt: 1, finishedAt: 2, status: 'bogus' }),
+    event('job/settled', {
+      jobId: 'bad-status',
+      owner: 's1',
+      label: 'x',
+      startedAt: 1,
+      finishedAt: 2,
+      status: 'bogus',
+    }),
     event('job/settled', { jobId: 'no-finish', owner: 's1', label: 'x', startedAt: 1, status: 'completed' }),
     event('job/registered', { jobId: 'ok', owner: 's1', label: 'x', startedAt: 1 }),
     event('user/message', { text: 'unrelated' }),
   ])
-  assert.deepEqual(fold.rows, [
-    { id: 'ok', owner: 's1', label: 'x', status: 'running', startedAt: 1 },
-  ])
+  assert.deepEqual(fold.rows, [{ id: 'ok', owner: 's1', label: 'x', status: 'running', startedAt: 1 }])
 })
 
 test('the last event for a job id wins', () => {
@@ -156,9 +152,7 @@ test('the last event for a job id wins', () => {
     settled('bash-1', 's1', { status: 'completed', label: 'first', finishedAt: 200 }),
     registered('bash-1', 's1', { label: 'second', startedAt: 300 }),
   ])
-  assert.deepEqual(fold.rows, [
-    { id: 'bash-1', owner: 's1', label: 'second', status: 'running', startedAt: 300 },
-  ])
+  assert.deepEqual(fold.rows, [{ id: 'bash-1', owner: 's1', label: 'second', status: 'running', startedAt: 300 }])
 })
 
 test('live rows win over history for the same id', () => {
@@ -275,7 +269,10 @@ test('bash jobs with a tool call stay hidden until a background result names the
   assert.equal(fold.isVisible('bash-1'), false, 'unconfirmed bash jobs are hidden')
 
   fold.apply([toolResult('call-1', 'started background job bash-1')])
-  assert.deepEqual(fold.rows.map((row) => row.id), ['bash-1'])
+  assert.deepEqual(
+    fold.rows.map((row) => row.id),
+    ['bash-1'],
+  )
   assert.equal(fold.isVisible('bash-1'), true)
 })
 
@@ -294,10 +291,7 @@ test('promoted bash and non-bash jobs remain visible', () => {
   const fold = new JobHistory('s1')
   fold.apply([
     registered('bash-promoted', 's1', { callId: 'call-promoted' }),
-    toolResult(
-      'call-promoted',
-      'output\n[still running after 1000ms; moved to background job bash-promoted]',
-    ),
+    toolResult('call-promoted', 'output\n[still running after 1000ms; moved to background job bash-promoted]'),
     event('job/registered', {
       jobId: 'wf-1',
       owner: 's1',
@@ -307,7 +301,10 @@ test('promoted bash and non-bash jobs remain visible', () => {
       toolCall: { callId: 'call-wf', rootCallId: 'call-wf' },
     }),
   ])
-  assert.deepEqual(fold.rows.map((row) => row.id), ['bash-promoted', 'wf-1'])
+  assert.deepEqual(
+    fold.rows.map((row) => row.id),
+    ['bash-promoted', 'wf-1'],
+  )
   assert.equal(fold.isVisible('wf-1'), true)
 })
 
@@ -317,7 +314,10 @@ test('a tool result that arrives before registration still classifies the job', 
     toolResult('call-late', 'started background job bash-late'),
     registered('bash-late', 's1', { callId: 'call-late' }),
   ])
-  assert.deepEqual(fold.rows.map((row) => row.id), ['bash-late'])
+  assert.deepEqual(
+    fold.rows.map((row) => row.id),
+    ['bash-late'],
+  )
   assert.equal(fold.isVisible('bash-late'), true)
 })
 

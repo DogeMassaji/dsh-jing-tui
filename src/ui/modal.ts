@@ -51,12 +51,7 @@ export function modalRows(
   if (width < 8) return [rule, theme.bold(fit(title, width))]
   const inner = width - 2
   const titleLine = titleRow(title, aside, inner, theme)
-  return [
-    rule,
-    ...([titleLine, '', ...body.map((line) => fit(line, inner))].map(
-      (line) => ` ${line}`,
-    )),
-  ]
+  return [rule, ...[titleLine, '', ...body.map((line) => fit(line, inner))].map((line) => ` ${line}`)]
 }
 
 /** Title, a vertical separator and the aside, clipped to `width` columns. */
@@ -254,11 +249,15 @@ export class QuestionModal implements Component, Focusable {
     const header: string[] = []
     if (question.header !== undefined) header.push(this.theme.muted(question.header))
     header.push(...wrap(question.question, inner))
-    if (question.detail !== undefined) header.push(...wrap(question.detail, inner).map((line) => this.theme.muted(line)))
+    if (question.detail !== undefined)
+      header.push(...wrap(question.detail, inner).map((line) => this.theme.muted(line)))
     if (options.length === 0) header.push(this.theme.muted(this.i18n.t('modal.question.noOptions')))
 
     const hintLines = this.customMode
-      ? [...this.input.render(inner).map((line) => fit(line, inner)), this.theme.muted(fit(this.i18n.t('modal.question.customHint'), inner))]
+      ? [
+          ...this.input.render(inner).map((line) => fit(line, inner)),
+          this.theme.muted(fit(this.i18n.t('modal.question.customHint'), inner)),
+        ]
       : [
           this.theme.muted(
             fit(
@@ -340,9 +339,10 @@ export class QuestionModal implements Component, Focusable {
 
   private advance(question: AskUserQuestionItem): void {
     const custom = this.customs.get(this.index)
-    const selected = question.multiSelect === true || custom === undefined || custom === ''
-      ? [...(this.selections.get(this.index) ?? [])]
-      : []
+    const selected =
+      question.multiSelect === true || custom === undefined || custom === ''
+        ? [...(this.selections.get(this.index) ?? [])]
+        : []
     this.answers.push({
       id: question.id,
       selected,

@@ -21,7 +21,9 @@ function secretModal(overrides: Partial<ConstructorParameters<typeof SecretPromp
     i18n,
     theme,
     onSubmit: (value) => submitted.push(value),
-    onCancel: () => { cancelled += 1 },
+    onCancel: () => {
+      cancelled += 1
+    },
     ...overrides,
   })
   return { modal, submitted, cancelled: () => cancelled }
@@ -111,7 +113,9 @@ function multiModal(overrides: Partial<ConstructorParameters<typeof MultiSelectM
     i18n,
     theme,
     onConfirm: (ids) => confirmed.push(ids),
-    onCancel: () => { cancelled += 1 },
+    onCancel: () => {
+      cancelled += 1
+    },
     ...overrides,
   })
   return { modal, confirmed, cancelled: () => cancelled }

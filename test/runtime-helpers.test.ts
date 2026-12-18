@@ -32,11 +32,7 @@ const CODES = [
 
 test('local isAttachmentError matches the host guard for known and unknown errors', () => {
   for (const code of CODES) {
-    for (const make of [
-      () => Object.assign(new Error(code), { code }),
-      () => ({ code }),
-      () => new Error(code),
-    ]) {
+    for (const make of [() => Object.assign(new Error(code), { code }), () => ({ code }), () => new Error(code)]) {
       const value = make()
       assert.equal(isAttachmentError(value), dshIsAttachmentError(value), code)
     }
@@ -54,26 +50,41 @@ test('local sequence validators match the host validators', () => {
     assert.equal(SessionLogOffset(value), dshLogOffset(value))
   }
   for (const value of [-1, 0.5, Number.NaN, Number.POSITIVE_INFINITY, -0]) {
-    assert.throws(() => SessionSeq(value), (error: Error) => error.message === (() => {
-      try {
-        dshSeq(value)
-        return ''
-      } catch (hostError) {
-        return (hostError as Error).message
-      }
-    })())
-    assert.throws(() => SessionLogOffset(value), (error: Error) => error.message === (() => {
-      try {
-        dshLogOffset(value)
-        return ''
-      } catch (hostError) {
-        return (hostError as Error).message
-      }
-    })())
+    assert.throws(
+      () => SessionSeq(value),
+      (error: Error) =>
+        error.message ===
+        (() => {
+          try {
+            dshSeq(value)
+            return ''
+          } catch (hostError) {
+            return (hostError as Error).message
+          }
+        })(),
+    )
+    assert.throws(
+      () => SessionLogOffset(value),
+      (error: Error) =>
+        error.message ===
+        (() => {
+          try {
+            dshLogOffset(value)
+            return ''
+          } catch (hostError) {
+            return (hostError as Error).message
+          }
+        })(),
+    )
   }
 })
 
-function ev(type: string, seq: number, data: Record<string, unknown> = {}, extra: Record<string, unknown> = {}): SessionEvent {
+function ev(
+  type: string,
+  seq: number,
+  data: Record<string, unknown> = {},
+  extra: Record<string, unknown> = {},
+): SessionEvent {
   return { type, seq, time: 1_000 + seq, data, ...extra } as unknown as SessionEvent
 }
 
@@ -101,10 +112,7 @@ const SCENARIOS: Record<string, SessionEvent[]> = {
     ev('turn/start', 0, { turn: 1 }),
     ev('user/message', 1, { id: 'u1', role: 'user', content: [], source: { kind: 'user' } }),
   ],
-  openTurnWithStep: [
-    ev('turn/start', 0, { turn: 1 }),
-    ev('step/start', 1, { turn: 1, step: 1 }),
-  ],
+  openTurnWithStep: [ev('turn/start', 0, { turn: 1 }), ev('step/start', 1, { turn: 1, step: 1 })],
   toolCallNotStarted: [
     ev('turn/start', 0, { turn: 1 }),
     ev('step/start', 1, { turn: 1, step: 1 }),
@@ -143,11 +151,16 @@ const SCENARIOS: Record<string, SessionEvent[]> = {
     ev('step/start', 1, { turn: 1, step: 1 }),
     assistantWithCall('call-d', 2),
     ev('tool/call', 3, { turn: 1, step: 1, callId: 'call-d', name: 'bash', arguments: '{}' }),
-    ev('tool/result', 4, {
-      turn: 1,
-      step: 1,
-      message: { id: 'r-d', role: 'tool', source: { kind: 'tool', callId: 'call-d' } },
-    }, { surfaceOp: 'append' }),
+    ev(
+      'tool/result',
+      4,
+      {
+        turn: 1,
+        step: 1,
+        message: { id: 'r-d', role: 'tool', source: { kind: 'tool', callId: 'call-d' } },
+      },
+      { surfaceOp: 'append' },
+    ),
     ev('turn/end', 5, { turn: 1, reason: { kind: 'completed' } }),
     ev('turn/start', 6, { turn: 2 }),
     ev('step/start', 7, { turn: 2, step: 1 }),

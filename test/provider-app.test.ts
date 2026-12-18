@@ -175,7 +175,10 @@ function fakeLlm(calls: string[] = []): LlmLike {
       id: model,
       name: model,
       reasoning: {
-        efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }],
+        efforts: [
+          { id: 'low', name: 'Low' },
+          { id: 'high', name: 'High' },
+        ],
         defaultEffort: 'low',
       },
     }),
@@ -227,8 +230,20 @@ async function createHarness(
 test('/provider lists provider routes with status, add entry and describe context', async () => {
   const routes = [
     route({ route: 'openai', displayName: 'OpenAI', current: true }),
-    route({ route: 'anthropic', displayName: 'Anthropic', active: false, configured: false, auth: { source: 'unknown', configured: false } }),
-    route({ route: 'gateway', displayName: 'Gateway', declared: true, apiKeyEnv: undefined, auth: { source: 'none', configured: true } }),
+    route({
+      route: 'anthropic',
+      displayName: 'Anthropic',
+      active: false,
+      configured: false,
+      auth: { source: 'unknown', configured: false },
+    }),
+    route({
+      route: 'gateway',
+      displayName: 'Gateway',
+      declared: true,
+      apiKeyEnv: undefined,
+      auth: { source: 'none', configured: true },
+    }),
   ]
   const harness = await createHarness(snapshot(routes))
   harness.terminal.input('/provider')
@@ -247,9 +262,20 @@ test('/provider lists provider routes with status, add entry and describe contex
 })
 
 test('choosing a route opens actions and reuses the model picker with back navigation', async () => {
-  const harness = await createHarness(snapshot([route({ current: true })], {
-    flows: [{ key: 'llm-pi-ai/openai', label: 'OpenAI', methods: [{ id: 'oauth', label: 'Sign in' }], inFlight: false, configured: false, route: 'openai' }],
-  }))
+  const harness = await createHarness(
+    snapshot([route({ current: true })], {
+      flows: [
+        {
+          key: 'llm-pi-ai/openai',
+          label: 'OpenAI',
+          methods: [{ id: 'oauth', label: 'Sign in' }],
+          inFlight: false,
+          configured: false,
+          route: 'openai',
+        },
+      ],
+    }),
+  )
   harness.terminal.input('/provider')
   harness.terminal.input('\r')
   await settle()
@@ -294,33 +320,38 @@ test('choosing a route opens actions and reuses the model picker with back navig
 })
 
 test('read-only snapshots disable management, list account actions and cancel in-flight attempts', async () => {
-  const readOnly = snapshot([
-    route({
-      route: 'deepseek-account',
-      displayName: 'DeepSeek account',
-      settingsNs: 'llm-deepseek-account',
-      settingsPath: [],
-      apiKeyEnv: undefined,
-      auth: { source: 'account', configured: true },
-      account: true,
-    }),
-    route({
-      route: 'openai',
-      current: true,
-      auth: { source: 'account', configured: false, recordKey: 'llm-pi-ai/openai' },
-    }),
-  ], {
-    writable: false,
-    flows: [{
-      key: 'llm-pi-ai/openai',
-      label: 'OpenAI',
-      methods: [{ id: 'oauth', label: 'Sign in' }],
-      inFlight: true,
-      configured: true,
-      route: 'openai',
-    }],
-    account: { status: 'credential-stored' },
-  })
+  const readOnly = snapshot(
+    [
+      route({
+        route: 'deepseek-account',
+        displayName: 'DeepSeek account',
+        settingsNs: 'llm-deepseek-account',
+        settingsPath: [],
+        apiKeyEnv: undefined,
+        auth: { source: 'account', configured: true },
+        account: true,
+      }),
+      route({
+        route: 'openai',
+        current: true,
+        auth: { source: 'account', configured: false, recordKey: 'llm-pi-ai/openai' },
+      }),
+    ],
+    {
+      writable: false,
+      flows: [
+        {
+          key: 'llm-pi-ai/openai',
+          label: 'OpenAI',
+          methods: [{ id: 'oauth', label: 'Sign in' }],
+          inFlight: true,
+          configured: true,
+          route: 'openai',
+        },
+      ],
+      account: { status: 'credential-stored' },
+    },
+  )
   const harness = await createHarness(readOnly)
   harness.terminal.input('/provider')
   harness.terminal.input('\r')
@@ -346,18 +377,23 @@ test('read-only snapshots disable management, list account actions and cancel in
   assert.deepEqual(harness.host.cancelled, ['llm-pi-ai/openai'])
   await harness.app.quit(0)
 
-  const account = await createHarness(snapshot([
-    route({
-      route: 'deepseek-account',
-      displayName: 'DeepSeek account',
-      settingsNs: 'llm-deepseek-account',
-      settingsPath: [],
-      apiKeyEnv: undefined,
-      auth: { source: 'account', configured: true },
-      account: true,
-      current: true,
-    }),
-  ], { account: { status: 'credential-stored' } }))
+  const account = await createHarness(
+    snapshot(
+      [
+        route({
+          route: 'deepseek-account',
+          displayName: 'DeepSeek account',
+          settingsNs: 'llm-deepseek-account',
+          settingsPath: [],
+          apiKeyEnv: undefined,
+          auth: { source: 'account', configured: true },
+          account: true,
+          current: true,
+        }),
+      ],
+      { account: { status: 'credential-stored' } },
+    ),
+  )
   account.terminal.input('/provider')
   account.terminal.input('\r')
   await settle()
@@ -389,7 +425,11 @@ test('provider host events refresh the open list and invalidate the model catalo
   assert.match(harness.screen(), /openai — OpenAI/u)
 
   harness.host.snapshot = snapshot([
-    route({ current: true, displayName: 'OpenAI Updated', auth: { source: 'env', configured: true, envNames: ['OPENAI_API_KEY'] } }),
+    route({
+      current: true,
+      displayName: 'OpenAI Updated',
+      auth: { source: 'env', configured: true, envNames: ['OPENAI_API_KEY'] },
+    }),
   ])
   const describesBeforeBurst = harness.host.describedContexts.length
   harness.host.emit('credentials')
@@ -414,13 +454,37 @@ test('provider host events refresh the open list and invalidate the model catalo
 })
 
 test('provider management and action menus stay within 80x24 and 120x40 terminals', async () => {
-  for (const [columns, rows] of [[80, 24], [120, 40]] as const) {
-    const harness = await createHarness(snapshot([
-      route({ current: true }),
-      route({ route: 'anthropic', displayName: 'Anthropic with a very long display name', active: false, configured: false, auth: { source: 'unknown', configured: false } }),
-    ], {
-      flows: [{ key: 'llm-pi-ai/openai', label: 'OpenAI', methods: [{ id: 'oauth', label: 'Sign in' }], inFlight: false, configured: false, route: 'openai' }],
-    }), { columns, rows })
+  for (const [columns, rows] of [
+    [80, 24],
+    [120, 40],
+  ] as const) {
+    const harness = await createHarness(
+      snapshot(
+        [
+          route({ current: true }),
+          route({
+            route: 'anthropic',
+            displayName: 'Anthropic with a very long display name',
+            active: false,
+            configured: false,
+            auth: { source: 'unknown', configured: false },
+          }),
+        ],
+        {
+          flows: [
+            {
+              key: 'llm-pi-ai/openai',
+              label: 'OpenAI',
+              methods: [{ id: 'oauth', label: 'Sign in' }],
+              inFlight: false,
+              configured: false,
+              route: 'openai',
+            },
+          ],
+        },
+      ),
+      { columns, rows },
+    )
     harness.terminal.input('/provider')
     harness.terminal.input('\r')
     await settle()

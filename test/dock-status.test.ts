@@ -25,10 +25,12 @@ function statusSource(states: Record<string, SessionRunState>): { get(id: string
 
 test('counts only the three colored buckets and sums them into total', () => {
   assert.deepEqual(countDockStates([]), { completed: 0, running: 0, failed: 0, total: 0 })
-  assert.deepEqual(
-    countDockStates(['completed', undefined, 'running', 'failed', 'completed']),
-    { completed: 2, running: 1, failed: 1, total: 4 },
-  )
+  assert.deepEqual(countDockStates(['completed', undefined, 'running', 'failed', 'completed']), {
+    completed: 2,
+    running: 1,
+    failed: 1,
+    total: 4,
+  })
 })
 
 test('sessions exclude the current session, subagent ids and unknown states', () => {
@@ -48,13 +50,10 @@ test('sessions exclude the current session, subagent ids and unknown states', ()
 
 test('a missing sessions source or an all-unknown snapshot hides the group', () => {
   assert.equal(groupDockSessions({}), undefined)
-  assert.equal(
-    groupDockSessions({ sessions: [{ id: 'a', state: undefined }], currentSessionId: 'b' }),
-    undefined,
-  )
+  assert.equal(groupDockSessions({ sessions: [{ id: 'a', state: undefined }], currentSessionId: 'b' }), undefined)
 })
 
-test('subagents keep this process\'s completed / failed results', () => {
+test("subagents keep this process's completed / failed results", () => {
   const count = groupDockSubagents({
     subagents: [
       child('finished-but-stale-roster', 'inactive'),
@@ -73,10 +72,7 @@ test('subagents keep this process\'s completed / failed results', () => {
 
 test('subagents stay hidden without a service or without any observed child', () => {
   assert.equal(groupDockSubagents({}), undefined)
-  assert.equal(
-    groupDockSubagents({ subagents: [child('a', 'inactive')], status: statusSource({}) }),
-    undefined,
-  )
+  assert.equal(groupDockSubagents({ subagents: [child('a', 'inactive')], status: statusSource({}) }), undefined)
 })
 
 test('jobs keep completed / running / stopping / failed / killed and drop unknown', () => {

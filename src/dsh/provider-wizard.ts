@@ -27,9 +27,7 @@ export interface WizardError {
   readonly params?: Readonly<Record<string, string | number>>
 }
 
-export type WizardSubmitResult =
-  | { readonly ok: true }
-  | { readonly ok: false; readonly error: WizardError }
+export type WizardSubmitResult = { readonly ok: true } | { readonly ok: false; readonly error: WizardError }
 
 export interface WizardChoiceItem {
   readonly id: string
@@ -136,7 +134,10 @@ export const MAX_API_KEY_BYTES = 8 * 1024
 
 const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f-\u009f]/u
 
-function fail(key: string, params?: Readonly<Record<string, string | number>>): { readonly ok: false; readonly error: WizardError } {
+function fail(
+  key: string,
+  params?: Readonly<Record<string, string | number>>,
+): { readonly ok: false; readonly error: WizardError } {
   return { ok: false, error: { key, ...(params === undefined ? {} : { params }) } }
 }
 
@@ -213,8 +214,7 @@ export function validateApiKey(raw: string): WizardSubmitResult {
 }
 
 export type ManualModelsResult =
-  | { readonly ok: true; readonly ids?: readonly string[] }
-  | { readonly ok: false; readonly error: WizardError }
+  { readonly ok: true; readonly ids?: readonly string[] } | { readonly ok: false; readonly error: WizardError }
 
 export function parseManualModelIds(raw: string): ManualModelsResult {
   const text = raw.trim()
@@ -320,12 +320,7 @@ function normalizeDiscoveredModels(raw: readonly LlmDiscoveredModelLike[]): {
   let rejected = 0
   for (const model of raw) {
     const id = typeof model.id === 'string' ? model.id.trim() : ''
-    if (
-      id === ''
-      || id.length > MAX_MODEL_ID_LENGTH
-      || CONTROL_CHARACTERS.test(id)
-      || seen.has(id)
-    ) {
+    if (id === '' || id.length > MAX_MODEL_ID_LENGTH || CONTROL_CHARACTERS.test(id) || seen.has(id)) {
       if (id === '' || id.length > MAX_MODEL_ID_LENGTH || CONTROL_CHARACTERS.test(id)) rejected += 1
       continue
     }
@@ -348,11 +343,7 @@ function unknownOrNewKeyWrite(
   return { kind: 'unknown-existing' }
 }
 
-function discoveryError(
-  outcome: ProviderDiscoveryOutcome,
-  signal: AbortSignal | undefined,
-  rejected = 0,
-): WizardError {
+function discoveryError(outcome: ProviderDiscoveryOutcome, signal: AbortSignal | undefined, rejected = 0): WizardError {
   if (signal?.aborted === true || (outcome.kind === 'refused' && outcome.message === 'aborted')) {
     return { key: 'provider.error.discoveryAborted' }
   }
@@ -433,12 +424,13 @@ export class ProviderWizard {
 
   private catalogCandidates(): readonly ProviderRouteView[] {
     return this.snapshot.routes.filter(
-      (route) => route.configurable
-        && route.settingsNs !== ''
-        && route.settingsPath.length > 0
-        && !route.active
-        && !route.configured
-        && !route.declared,
+      (route) =>
+        route.configurable &&
+        route.settingsNs !== '' &&
+        route.settingsPath.length > 0 &&
+        !route.active &&
+        !route.configured &&
+        !route.declared,
     )
   }
 
@@ -456,7 +448,11 @@ export class ProviderWizard {
           titleKey: 'provider.wizard.mode.title',
           hintKey: 'provider.wizard.mode.hint',
           items: [
-            { id: 'catalog', labelKey: 'provider.wizard.mode.catalog', descriptionKey: 'provider.wizard.mode.catalogDescription' },
+            {
+              id: 'catalog',
+              labelKey: 'provider.wizard.mode.catalog',
+              descriptionKey: 'provider.wizard.mode.catalogDescription',
+            },
             {
               id: 'custom',
               labelKey: 'provider.wizard.mode.custom',
@@ -465,7 +461,11 @@ export class ProviderWizard {
                 : 'provider.wizard.mode.customUnavailable',
               ...(custom ? {} : { disabled: true }),
             },
-            { id: 'account', labelKey: 'provider.wizard.mode.account', descriptionKey: 'provider.wizard.mode.accountDescription' },
+            {
+              id: 'account',
+              labelKey: 'provider.wizard.mode.account',
+              descriptionKey: 'provider.wizard.mode.accountDescription',
+            },
           ],
         }
       }
@@ -547,7 +547,13 @@ export class ProviderWizard {
             descriptionKey: 'provider.wizard.key.skipDescription',
           })
         }
-        const initialId = isEnv ? 'use-env' : configured ? 'use-existing' : this.draft.mode === 'custom' ? 'store' : 'skip'
+        const initialId = isEnv
+          ? 'use-env'
+          : configured
+            ? 'use-existing'
+            : this.draft.mode === 'custom'
+              ? 'store'
+              : 'skip'
         return {
           kind: 'choice',
           id: 'key',
@@ -570,13 +576,15 @@ export class ProviderWizard {
           kind: 'text',
           id: 'baseURL',
           titleKey: 'provider.wizard.endpoint.title',
-          hintKey: this.draft.mode === 'custom'
-            ? 'provider.wizard.endpoint.customHint'
-            : 'provider.wizard.endpoint.catalogHint',
+          hintKey:
+            this.draft.mode === 'custom'
+              ? 'provider.wizard.endpoint.customHint'
+              : 'provider.wizard.endpoint.catalogHint',
           allowEmpty: this.draft.mode !== 'custom',
-          placeholderKey: this.draft.mode === 'custom'
-            ? 'provider.wizard.endpoint.customPlaceholder'
-            : 'provider.wizard.endpoint.catalogPlaceholder',
+          placeholderKey:
+            this.draft.mode === 'custom'
+              ? 'provider.wizard.endpoint.customPlaceholder'
+              : 'provider.wizard.endpoint.catalogPlaceholder',
           ...(this.draft.baseURL === undefined ? {} : { initialValue: this.draft.baseURL }),
         }
       case 'protocol':
@@ -598,8 +606,16 @@ export class ProviderWizard {
           hintKey: 'provider.wizard.discovery.hint',
           searchable: false,
           items: [
-            { id: 'discover', labelKey: 'provider.wizard.discovery.discover', descriptionKey: 'provider.wizard.discovery.discoverDescription' },
-            { id: 'manual', labelKey: 'provider.wizard.discovery.manual', descriptionKey: 'provider.wizard.discovery.manualDescription' },
+            {
+              id: 'discover',
+              labelKey: 'provider.wizard.discovery.discover',
+              descriptionKey: 'provider.wizard.discovery.discoverDescription',
+            },
+            {
+              id: 'manual',
+              labelKey: 'provider.wizard.discovery.manual',
+              descriptionKey: 'provider.wizard.discovery.manualDescription',
+            },
           ],
         }
       case 'discovering':
@@ -661,21 +677,21 @@ export class ProviderWizard {
     const endpoint = endpointRaw === undefined ? '' : displayEndpoint(endpointRaw)
     const protocol = draft.api ?? (draft.mode === 'catalog' ? 'catalog' : '—')
     const modelCount = draft.modelIds?.length ?? 0
-    const modelsKey = draft.mode === 'catalog' && draft.modelsMode === 'all'
-      ? 'provider.review.value.all'
-      : undefined
-    const credentialKey = draft.keyMode === 'store' || draft.keyMode === 'existing'
-      ? 'provider.review.value.stored'
-      : draft.keyMode === 'env'
-        ? 'provider.review.value.env'
-        : draft.keyMode === 'skip'
-          ? 'provider.review.value.ambient'
-          : 'provider.review.value.none'
-    const protocolKey = draft.api !== undefined
-      ? protocolLabelKey(draft.api)
-      : draft.mode === 'catalog'
-        ? 'provider.review.value.catalog'
-        : 'provider.review.value.unset'
+    const modelsKey = draft.mode === 'catalog' && draft.modelsMode === 'all' ? 'provider.review.value.all' : undefined
+    const credentialKey =
+      draft.keyMode === 'store' || draft.keyMode === 'existing'
+        ? 'provider.review.value.stored'
+        : draft.keyMode === 'env'
+          ? 'provider.review.value.env'
+          : draft.keyMode === 'skip'
+            ? 'provider.review.value.ambient'
+            : 'provider.review.value.none'
+    const protocolKey =
+      draft.api !== undefined
+        ? protocolLabelKey(draft.api)
+        : draft.mode === 'catalog'
+          ? 'provider.review.value.catalog'
+          : 'provider.review.value.unset'
     const lines: WizardLine[] = [
       { labelKey: 'provider.review.route', value: route },
       { labelKey: 'provider.review.displayName', value: draft.displayName ?? route },
@@ -702,9 +718,9 @@ export class ProviderWizard {
     const warnings: WizardError[] = []
     if (this.draft.baseWarning !== undefined) warnings.push(this.draft.baseWarning)
     if (
-      this.draft.keyMode === 'store'
-      && isEnvironmentCredentialSource(this.draft.keyInfo?.source)
-      && this.draft.keyRef !== undefined
+      this.draft.keyMode === 'store' &&
+      isEnvironmentCredentialSource(this.draft.keyInfo?.source) &&
+      this.draft.keyRef !== undefined
     ) {
       warnings.push({ key: 'provider.warning.envOverridden', params: { ref: this.draft.keyRef } })
     }
@@ -882,9 +898,7 @@ export class ProviderWizard {
     if (ids.some((id) => !known.has(id))) return fail('provider.error.invalidChoice')
     this.draft.modelIds = ids
     const all = discovered.map((model) => model.id)
-    this.draft.modelsMode = ids.length === all.length && ids.every((id) => all.includes(id))
-      ? 'all'
-      : 'selected'
+    this.draft.modelsMode = ids.length === all.length && ids.every((id) => all.includes(id)) ? 'all' : 'selected'
     this.step = 'review'
     return { ok: true }
   }
@@ -1002,7 +1016,7 @@ export class ProviderWizard {
     }
     const apiKeyEnv =
       draft.keyMode === 'env' || draft.keyMode === 'existing' || draft.keyMode === 'store'
-        ? draft.keyRef ?? deriveKeyRef(route)
+        ? (draft.keyRef ?? deriveKeyRef(route))
         : undefined
     const profile = buildAddProfile({
       route,
@@ -1030,16 +1044,17 @@ export class ProviderWizard {
       const shared = sharedKeyRefRoutes(this.snapshot, ref, route).length > 0
       const described = await host.describeCredential?.(ref)
       const knownConfigured = draft.keyInfo?.configured === true || described?.configured === true
-      const knownUnconfigured = described?.configured === false
-        || (described === undefined && draft.keyInfo?.configured === false)
+      const knownUnconfigured =
+        described?.configured === false || (described === undefined && draft.keyInfo?.configured === false)
       const before = await host.resolveCredential(ref)
       const stored = await host.setCredential(ref, value)
       if (stored.kind !== 'ok') {
         this.clearSecret()
         const reason = redactSecretText(stored.message)
-        const error: WizardError = stored.kind === 'unavailable'
-          ? { key: 'provider.error.credentialsUnavailable' }
-          : { key: 'provider.error.credentialFailed', params: { reason } }
+        const error: WizardError =
+          stored.kind === 'unavailable'
+            ? { key: 'provider.error.credentialsUnavailable' }
+            : { key: 'provider.error.credentialFailed', params: { reason } }
         return {
           kind: stored.kind === 'unavailable' ? 'unavailable' : 'refused',
           error,
@@ -1115,13 +1130,7 @@ export class ProviderWizard {
   }
 }
 
-export type ProviderEditAction =
-  | 'apiKey'
-  | 'baseURL'
-  | 'protocol'
-  | 'models'
-  | 'displayName'
-  | 'delete'
+export type ProviderEditAction = 'apiKey' | 'baseURL' | 'protocol' | 'models' | 'displayName' | 'delete'
 
 export interface ProviderEditMenuItem {
   readonly id: ProviderEditAction
@@ -1153,7 +1162,11 @@ export function editMenuItems(route: ProviderRouteView): readonly ProviderEditMe
   }
   items.push(
     { id: 'models', labelKey: 'provider.edit.models', descriptionKey: 'provider.edit.modelsDescription' },
-    { id: 'displayName', labelKey: 'provider.edit.displayName', descriptionKey: 'provider.edit.displayNameDescription' },
+    {
+      id: 'displayName',
+      labelKey: 'provider.edit.displayName',
+      descriptionKey: 'provider.edit.displayNameDescription',
+    },
     {
       id: 'delete',
       labelKey: route.baseConfigured ? 'provider.edit.resetInherited' : 'provider.edit.delete',
@@ -1206,11 +1219,8 @@ function modelIdsFrom(value: unknown): string[] {
   const ids: string[] = []
   const seen = new Set<string>()
   for (const entry of value) {
-    const id = typeof entry === 'string'
-      ? entry
-      : isRecord(entry) && typeof entry.id === 'string'
-        ? entry.id
-        : undefined
+    const id =
+      typeof entry === 'string' ? entry : isRecord(entry) && typeof entry.id === 'string' ? entry.id : undefined
     if (id !== undefined && id !== '' && !seen.has(id)) {
       seen.add(id)
       ids.push(id)
@@ -1347,9 +1357,17 @@ export class ProviderEditWizard {
           initialId: env ? 'keepEnvironment' : 'keep',
           items: [
             env
-              ? { id: 'keepEnvironment', labelKey: 'provider.edit.key.keepEnvironment', descriptionKey: 'provider.edit.key.keepEnvironmentDescription' }
+              ? {
+                  id: 'keepEnvironment',
+                  labelKey: 'provider.edit.key.keepEnvironment',
+                  descriptionKey: 'provider.edit.key.keepEnvironmentDescription',
+                }
               : { id: 'keep', labelKey: 'provider.edit.key.keep', descriptionKey: 'provider.edit.key.keepDescription' },
-            { id: 'replace', labelKey: 'provider.edit.key.replace', descriptionKey: 'provider.edit.key.replaceDescription' },
+            {
+              id: 'replace',
+              labelKey: 'provider.edit.key.replace',
+              descriptionKey: 'provider.edit.key.replaceDescription',
+            },
             shared.length > 0
               ? {
                   id: 'remove',
@@ -1358,7 +1376,11 @@ export class ProviderEditWizard {
                   descriptionParams: { routes: shared.join(', ') },
                   disabled: true,
                 }
-              : { id: 'remove', labelKey: 'provider.edit.key.remove', descriptionKey: 'provider.edit.key.removeDescription' },
+              : {
+                  id: 'remove',
+                  labelKey: 'provider.edit.key.remove',
+                  descriptionKey: 'provider.edit.key.removeDescription',
+                },
           ],
         }
       }
@@ -1428,8 +1450,16 @@ export class ProviderEditWizard {
           hintKey: 'provider.edit.models.discoveryHint',
           searchable: false,
           items: [
-            { id: 'discover', labelKey: 'provider.wizard.discovery.discover', descriptionKey: 'provider.wizard.discovery.discoverDescription' },
-            { id: 'manual', labelKey: 'provider.wizard.discovery.manual', descriptionKey: 'provider.wizard.discovery.manualDescription' },
+            {
+              id: 'discover',
+              labelKey: 'provider.wizard.discovery.discover',
+              descriptionKey: 'provider.wizard.discovery.discoverDescription',
+            },
+            {
+              id: 'manual',
+              labelKey: 'provider.wizard.discovery.manual',
+              descriptionKey: 'provider.wizard.discovery.manualDescription',
+            },
           ],
         }
       case 'discovering':
@@ -1442,9 +1472,10 @@ export class ProviderEditWizard {
       case 'models': {
         const existing = this.existingModelIds()
         const items = this.modelPromptItems()
-        const selected = existing.length > 0
-          ? existing.filter((id) => items.some((item) => item.id === id))
-          : items.map((item) => item.id)
+        const selected =
+          existing.length > 0
+            ? existing.filter((id) => items.some((item) => item.id === id))
+            : items.map((item) => item.id)
         return {
           kind: 'multiSelect',
           id: 'models',
@@ -1479,7 +1510,11 @@ export class ProviderEditWizard {
         const hasKey = this.route.apiKeyEnv !== undefined
         const hasRecord = this.flow !== undefined
         const items: WizardChoiceItem[] = [
-          { id: 'keep', labelKey: 'provider.edit.cleanup.keep', descriptionKey: 'provider.edit.cleanup.keepDescription' },
+          {
+            id: 'keep',
+            labelKey: 'provider.edit.cleanup.keep',
+            descriptionKey: 'provider.edit.cleanup.keepDescription',
+          },
         ]
         if (hasKey) items.push({ id: 'removeKey', labelKey: 'provider.edit.cleanup.removeKey' })
         if (hasRecord) items.push({ id: 'removeRecord', labelKey: 'provider.edit.cleanup.removeRecord' })
@@ -1606,7 +1641,12 @@ export class ProviderEditWizard {
         }
         return fail('provider.error.invalidChoice')
       case 'credentialCleanup': {
-        if (answer !== 'keep' && answer !== 'removeKey' && answer !== 'removeRecord' && answer !== 'removeKeyAndRecord') {
+        if (
+          answer !== 'keep' &&
+          answer !== 'removeKey' &&
+          answer !== 'removeRecord' &&
+          answer !== 'removeKeyAndRecord'
+        ) {
           return fail('provider.error.invalidChoice')
         }
         if (answer === 'removeKey' && this.route.apiKeyEnv === undefined) return fail('provider.error.invalidChoice')
@@ -1615,9 +1655,9 @@ export class ProviderEditWizard {
         }
         this.deleteCleanup = answer
         if (
-          (answer === 'removeKey' || answer === 'removeKeyAndRecord')
-          && this.route.apiKeyEnv !== undefined
-          && this.sharedRoutes(this.route.apiKeyEnv).length > 0
+          (answer === 'removeKey' || answer === 'removeKeyAndRecord') &&
+          this.route.apiKeyEnv !== undefined &&
+          this.sharedRoutes(this.route.apiKeyEnv).length > 0
         ) {
           this.step = 'sharedConfirm'
         } else {
@@ -1643,10 +1683,11 @@ export class ProviderEditWizard {
     if (ids.some((id) => !known.has(id))) return fail('provider.error.invalidChoice')
     const discoveredIds = (this.discovered ?? []).map((model) => model.id)
     this.modelIds = ids
-    this.modelsAll = this.route.declared !== true
-      && discoveredIds.length > 0
-      && ids.length === discoveredIds.length
-      && ids.every((id) => discoveredIds.includes(id))
+    this.modelsAll =
+      this.route.declared !== true &&
+      discoveredIds.length > 0 &&
+      ids.length === discoveredIds.length &&
+      ids.every((id) => discoveredIds.includes(id))
     this.step = 'ready'
     return { ok: true }
   }
@@ -1660,9 +1701,10 @@ export class ProviderEditWizard {
       ...(this.route.api === undefined ? {} : { api: this.route.api }),
       ...(apiKey === undefined || apiKey === '' ? {} : { apiKey }),
     }
-    const outcome: ProviderDiscoveryOutcome = this.route.settingsNs === ''
-      ? { kind: 'unavailable', message: 'settings namespace unavailable' }
-      : await host.discoverModels(this.route.settingsNs, request, signal)
+    const outcome: ProviderDiscoveryOutcome =
+      this.route.settingsNs === ''
+        ? { kind: 'unavailable', message: 'settings namespace unavailable' }
+        : await host.discoverModels(this.route.settingsNs, request, signal)
     if (outcome.kind === 'found') {
       const normalized = normalizeDiscoveredModels(outcome.models)
       if (normalized.models.length > 0) {
@@ -1751,7 +1793,12 @@ export class ProviderEditWizard {
       case 'apiKey':
         return this.applyApiKey(host)
       case 'displayName':
-        return this.applyProfileField(host, this.displayNameValue === undefined ? { op: 'unset', path: ['displayName'] } : { op: 'set', path: ['displayName'], value: this.displayNameValue })
+        return this.applyProfileField(
+          host,
+          this.displayNameValue === undefined
+            ? { op: 'unset', path: ['displayName'] }
+            : { op: 'set', path: ['displayName'], value: this.displayNameValue },
+        )
       case 'baseURL': {
         if (this.route.declared !== true) {
           return { kind: 'refused', error: { key: 'provider.error.invalidStep' }, warnings: [] }
@@ -1813,14 +1860,16 @@ export class ProviderEditWizard {
     if (this.route.declared !== true && this.modelsAll) {
       op = { op: 'unset', path: [...this.route.settingsPath, 'models'] }
     } else {
-      const models = this.route.declared !== true
-        ? buildModelsValue(existing, this.modelIds, {
-            allCatalogIds: (this.discovered ?? []).map((model) => model.id),
-          })
-        : buildModelsValue(existing, this.modelIds)
-      op = models === undefined
-        ? { op: 'unset', path: [...this.route.settingsPath, 'models'] }
-        : { op: 'set', path: [...this.route.settingsPath, 'models'], value: models }
+      const models =
+        this.route.declared !== true
+          ? buildModelsValue(existing, this.modelIds, {
+              allCatalogIds: (this.discovered ?? []).map((model) => model.id),
+            })
+          : buildModelsValue(existing, this.modelIds)
+      op =
+        models === undefined
+          ? { op: 'unset', path: [...this.route.settingsPath, 'models'] }
+          : { op: 'set', path: [...this.route.settingsPath, 'models'], value: models }
     }
     const written = await host.mutate(guard.ns, [op], guard.revision)
     const mapped = this.mapWriteOutcome(written, [...this.warnings])
@@ -1879,11 +1928,12 @@ export class ProviderEditWizard {
         const mapped = this.mapCredentialOutcome(stored, warnings)
         if (mapped !== undefined) return mapped
       }
-      const keyWrite = before === undefined
-        ? unknownOrNewKeyWrite(knownConfigured, knownUnconfigured, shared.length > 0)
-        : isEnvironmentCredentialSource(before.source)
-          ? { kind: 'env-replaced' as const }
-          : { kind: 'replaced' as const, oldValue: before.value }
+      const keyWrite =
+        before === undefined
+          ? unknownOrNewKeyWrite(knownConfigured, knownUnconfigured, shared.length > 0)
+          : isEnvironmentCredentialSource(before.source)
+            ? { kind: 'env-replaced' as const }
+            : { kind: 'replaced' as const, oldValue: before.value }
       if (needsProfileWrite && guard !== undefined) {
         const written = await host.mutate(
           guard.ns,
@@ -1919,39 +1969,47 @@ export class ProviderEditWizard {
     if (this.route.settingsPath.length === 0) {
       return { kind: 'refused', error: { key: 'provider.error.invalidStep' }, warnings: [...this.warnings] }
     }
-    const removeKey = !this.resetOnly
-      && this.route.apiKeyEnv !== undefined
-      && (this.deleteCleanup === 'removeKey' || this.deleteCleanup === 'removeKeyAndRecord')
-    const removeRecord = !this.resetOnly
-      && this.flow !== undefined
-      && (this.deleteCleanup === 'removeRecord' || this.deleteCleanup === 'removeKeyAndRecord')
-    if (removeKey && this.route.apiKeyEnv !== undefined && this.sharedRoutes(this.route.apiKeyEnv).length > 0 && !this.sharedConfirmed) {
+    const removeKey =
+      !this.resetOnly &&
+      this.route.apiKeyEnv !== undefined &&
+      (this.deleteCleanup === 'removeKey' || this.deleteCleanup === 'removeKeyAndRecord')
+    const removeRecord =
+      !this.resetOnly &&
+      this.flow !== undefined &&
+      (this.deleteCleanup === 'removeRecord' || this.deleteCleanup === 'removeKeyAndRecord')
+    if (
+      removeKey &&
+      this.route.apiKeyEnv !== undefined &&
+      this.sharedRoutes(this.route.apiKeyEnv).length > 0 &&
+      !this.sharedConfirmed
+    ) {
       return { kind: 'refused', error: { key: 'provider.error.confirmRequired' }, warnings: [...this.warnings] }
     }
     const guard = this.settingsGuard()
     if (guard.kind !== 'ok') return guard
-    const written = await host.mutate(
-      guard.ns,
-      [{ op: 'unset', path: [...this.route.settingsPath] }],
-      guard.revision,
-    )
+    const written = await host.mutate(guard.ns, [{ op: 'unset', path: [...this.route.settingsPath] }], guard.revision)
     const mapped = this.mapWriteOutcome(written, [...this.warnings])
     if (mapped !== undefined) return mapped
     const warnings = [...this.warnings]
     if (removeKey && this.route.apiKeyEnv !== undefined) {
       const cleanup = await host.removeCredential(this.route.apiKeyEnv)
       if (cleanup.kind !== 'ok') {
-        warnings.push({ key: 'provider.warning.credentialCleanupFailed', params: { reason: redactSecretText(cleanup.message) } })
+        warnings.push({
+          key: 'provider.warning.credentialCleanupFailed',
+          params: { reason: redactSecretText(cleanup.message) },
+        })
       }
     }
     if (removeRecord && this.flow !== undefined) {
       const cleanup = await host.deleteRecord(this.flow.key)
       if (cleanup.kind !== 'ok') {
-        warnings.push({ key: 'provider.warning.credentialCleanupFailed', params: { reason: redactSecretText(cleanup.message) } })
+        warnings.push({
+          key: 'provider.warning.credentialCleanupFailed',
+          params: { reason: redactSecretText(cleanup.message) },
+        })
       }
     }
     this.step = 'done'
     return { kind: 'applied', warnings }
   }
 }
-

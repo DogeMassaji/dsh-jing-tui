@@ -115,9 +115,7 @@ export async function loadBackgroundData(options: BackgroundLoadOptions): Promis
         ...(options.workspaceRegistry === undefined ? {} : { registry: options.workspaceRegistry }),
         query: options.query,
         ...(options.cache === undefined ? {} : { cache: options.cache }),
-        ...(options.currentSessionId === undefined
-          ? {}
-          : { currentSessionId: options.currentSessionId }),
+        ...(options.currentSessionId === undefined ? {} : { currentSessionId: options.currentSessionId }),
         ...(options.lastActivity === undefined ? {} : { lastActivity: options.lastActivity }),
         ...(options.signal === undefined ? {} : { signal: options.signal }),
         currentCwd: options.currentCwd ?? '',
@@ -133,11 +131,7 @@ export async function loadBackgroundData(options: BackgroundLoadOptions): Promis
       const visibleLive = isVisible === undefined ? live : live.filter((job) => isVisible(job.id))
       return {
         kind: 'jobs',
-        items: mergeJobRows(
-          visibleLive,
-          history?.rows ?? [],
-          history?.hydrated ?? false,
-        ),
+        items: mergeJobRows(visibleLive, history?.rows ?? [], history?.hydrated ?? false),
       }
     }
     case 'team': {
@@ -149,12 +143,7 @@ export async function loadBackgroundData(options: BackgroundLoadOptions): Promis
       if (options.subagents === undefined) return { kind: 'unavailable', reason: 'service' }
       if (options.sessionId === undefined) return { kind: 'unavailable', reason: 'noSession' }
       const rows = await options.subagents.listDescendants(options.sessionId, options.signal)
-      const outcomes = await readSubagentOutcomes(
-        rows,
-        options.query,
-        options.subagentOutcomeCache,
-        options.signal,
-      )
+      const outcomes = await readSubagentOutcomes(rows, options.query, options.subagentOutcomeCache, options.signal)
       return { kind: 'subagents', items: summarizeSubagents(rows, outcomes) }
     }
   }
@@ -268,47 +257,44 @@ async function readSubagentOutcomes(
     // A child that ran again has a new last turn; its cached result is stale.
     if (row.kind === 'child' && row.activity === 'running') cache?.delete(row.id)
   }
-  const children = rows.filter(
-    (row) => row.kind === 'child' && row.activity !== 'running',
-  )
+  const children = rows.filter((row) => row.kind === 'child' && row.activity !== 'running')
   for (let start = 0; start < children.length; start += SUBAGENT_READ_CONCURRENCY) {
-    await Promise.all(children.slice(start, start + SUBAGENT_READ_CONCURRENCY).map(async (row) => {
-      // Only a terminal one-shot child is safe to cache: a continuable child
-      // can run and settle between two refreshes without ever being observed
-      // as running, so its last-turn result must be re-read.
-      const cacheable = row.mode === 'one-shot'
-      const cached = cacheable ? cache?.get(row.id) : undefined
-      if (cached === 'none') return
-      if (cached !== undefined) {
-        outcomes.set(row.id, cached)
-        return
-      }
-      try {
-        const observation = await observe(row.id as SessionId, {
-          projectionMode: 'all',
-          ...(signal === undefined ? {} : { signal }),
-        })
-        try {
-          const timing = (observation.projections?.values as
-            | Readonly<Record<string, unknown>>
-            | undefined)?.subagentTiming as
-            | { lastTurnCompleted?: boolean }
-            | undefined
-          if (timing?.lastTurnCompleted === undefined) {
-            if (cacheable) cache?.set(row.id, 'none')
-          } else {
-            const outcome = timing.lastTurnCompleted ? 'completed' : 'failed'
-            outcomes.set(row.id, outcome)
-            if (cacheable) cache?.set(row.id, outcome)
-          }
-        } finally {
-          observation[Symbol.dispose]()
+    await Promise.all(
+      children.slice(start, start + SUBAGENT_READ_CONCURRENCY).map(async (row) => {
+        // Only a terminal one-shot child is safe to cache: a continuable child
+        // can run and settle between two refreshes without ever being observed
+        // as running, so its last-turn result must be re-read.
+        const cacheable = row.mode === 'one-shot'
+        const cached = cacheable ? cache?.get(row.id) : undefined
+        if (cached === 'none') return
+        if (cached !== undefined) {
+          outcomes.set(row.id, cached)
+          return
         }
-      } catch (error: unknown) {
-        if (signal?.aborted === true || !isObservationFailure(error)) throw error
-        // An unreadable child stays unmarked; the diagnostic row explains itself.
-      }
-    }))
+        try {
+          const observation = await observe(row.id as SessionId, {
+            projectionMode: 'all',
+            ...(signal === undefined ? {} : { signal }),
+          })
+          try {
+            const timing = (observation.projections?.values as Readonly<Record<string, unknown>> | undefined)
+              ?.subagentTiming as { lastTurnCompleted?: boolean } | undefined
+            if (timing?.lastTurnCompleted === undefined) {
+              if (cacheable) cache?.set(row.id, 'none')
+            } else {
+              const outcome = timing.lastTurnCompleted ? 'completed' : 'failed'
+              outcomes.set(row.id, outcome)
+              if (cacheable) cache?.set(row.id, outcome)
+            }
+          } finally {
+            observation[Symbol.dispose]()
+          }
+        } catch (error: unknown) {
+          if (signal?.aborted === true || !isObservationFailure(error)) throw error
+          // An unreadable child stays unmarked; the diagnostic row explains itself.
+        }
+      }),
+    )
   }
   return outcomes
 }

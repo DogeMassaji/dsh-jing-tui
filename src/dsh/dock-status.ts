@@ -75,9 +75,7 @@ export function groupDockSessions(input: DockGroupsInput): DockGroupCount | unde
   for (const row of input.subagents ?? []) {
     if (row.kind === 'child') excluded.add(row.id)
   }
-  const count = countDockStates(
-    sessions.filter((session) => !excluded.has(session.id)).map((session) => session.state),
-  )
+  const count = countDockStates(sessions.filter((session) => !excluded.has(session.id)).map((session) => session.state))
   return count.total > 0 ? count : undefined
 }
 

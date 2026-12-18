@@ -91,7 +91,9 @@ function simpleDiff(oldText: string | null, newText: string): Array<{ kind: 'add
     return newLines.map((text) => ({ kind: 'add' as const, text }))
   }
 
-  const dp: number[][] = Array.from({ length: oldLines.length + 1 }, () => new Array<number>(newLines.length + 1).fill(0))
+  const dp: number[][] = Array.from({ length: oldLines.length + 1 }, () =>
+    new Array<number>(newLines.length + 1).fill(0),
+  )
   for (let i = oldLines.length - 1; i >= 0; i -= 1) {
     for (let j = newLines.length - 1; j >= 0; j -= 1) {
       dp[i][j] = oldLines[i] === newLines[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1])
@@ -132,7 +134,9 @@ function diffLines(theme: Theme, diffs: readonly FileDiff[]): string[] {
     for (const line of simpleDiff(diff.oldText, diff.newText)) {
       const marker = line.kind === 'add' ? '+' : line.kind === 'del' ? '-' : ' '
       const text = `${marker} ${line.text}`
-      lines.push(line.kind === 'add' ? theme.diffAdd(text) : line.kind === 'del' ? theme.diffDel(text) : theme.muted(text))
+      lines.push(
+        line.kind === 'add' ? theme.diffAdd(text) : line.kind === 'del' ? theme.diffDel(text) : theme.muted(text),
+      )
     }
   }
   return lines
@@ -220,10 +224,7 @@ function resultParts(theme: Theme, i18n: I18n, view: ToolResultView, tool: ToolC
     case 'web':
       return {
         lines: webLines(theme, view),
-        footer:
-          view.kind === 'search'
-            ? [theme.muted(i18n.t('tool.sources', { count: view.sources.length }))]
-            : [],
+        footer: view.kind === 'search' ? [theme.muted(i18n.t('tool.sources', { count: view.sources.length }))] : [],
       }
     case 'generic': {
       if (tool.resultText === undefined || tool.resultText === '') return { lines: [], footer: [] }
@@ -293,13 +294,7 @@ function valueCoveredByTitle(value: unknown, title: string): boolean {
   return text !== '' && title.includes(text)
 }
 
-function headerText(
-  tool: ToolCardData,
-  i18n: I18n,
-  theme: Theme,
-  now: number,
-  inlineArgs: string,
-): string {
+function headerText(tool: ToolCardData, i18n: I18n, theme: Theme, now: number, inlineArgs: string): string {
   const description = terminalDescription(tool)
   const presented = presentedTitle(tool)
   const title =
@@ -323,11 +318,7 @@ function headerText(
  * already contain. Diff cards skip this block because their body already is the
  * call's content, so the raw argument would repeat the whole file.
  */
-function callInfoRows(
-  tool: ToolCardData,
-  entries: readonly ArgumentEntry[],
-  theme: Theme,
-): string[] {
+function callInfoRows(tool: ToolCardData, entries: readonly ArgumentEntry[], theme: Theme): string[] {
   if (tool.callView?.card === 'diff') return []
   const terminal = tool.callView?.card === 'terminal' ? tool.callView : undefined
   const description = terminalDescription(tool)
@@ -438,10 +429,7 @@ export function renderToolCard(
   const imageRows = renderImageBlocks(tool.images, width, theme, images)
 
   if (!expanded) {
-    return [
-      ` ${prefixText}${fit(header, titleWidth)}`,
-      ...(imageRows.length === 0 ? [] : ['', ...imageRows]),
-    ]
+    return [` ${prefixText}${fit(header, titleWidth)}`, ...(imageRows.length === 0 ? [] : ['', ...imageRows])]
   }
 
   const headerRows = wrap(header, titleWidth)
@@ -469,9 +457,5 @@ export function renderToolCard(
   rows.push(...body.flatMap((line) => wrap(line, contentWidth)).map((row) => ` ${row}`))
   const subCallRows = renderSubCalls(tool.subCalls, width, i18n, theme, now, depth, images, frame)
   rows.push(...footer.flatMap((line) => wrap(line, contentWidth)).map((row) => ` ${row}`))
-  return [
-    ...rows,
-    ...subCallRows,
-    ...(imageRows.length === 0 ? [] : ['', ...imageRows]),
-  ]
+  return [...rows, ...subCallRows, ...(imageRows.length === 0 ? [] : ['', ...imageRows])]
 }

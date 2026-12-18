@@ -164,10 +164,7 @@ export interface ProjectionSnapshotLike {
 
 /** Read face of the host `sessionProjections` registry used for occupancy. */
 export interface SessionProjectionsLike {
-  snapshot(
-    session: Agent['session'],
-    keys?: readonly string[],
-  ): ProjectionSnapshotLike
+  snapshot(session: Agent['session'], keys?: readonly string[]): ProjectionSnapshotLike
 }
 
 /**
@@ -286,10 +283,7 @@ export interface SubagentDescendantLike {
  * composition without the service shows an empty tab instead of failing.
  */
 export interface SubagentsLike {
-  listDescendants(
-    rootSessionId: string,
-    signal?: AbortSignal,
-  ): Promise<readonly SubagentDescendantLike[]>
+  listDescendants(rootSessionId: string, signal?: AbortSignal): Promise<readonly SubagentDescendantLike[]>
   /**
    * Interrupt the active turn/activation of one descendant session. DSH takes
    * a trusted user authority; the TUI always passes `{ kind: 'user' }` and
@@ -380,9 +374,7 @@ export interface LlmResolvedModelLike extends LlmModelLike {
 /** Read and admission faces of the durable attachment store. */
 export interface AttachmentsLike {
   readImage(ref: ImageAttachmentRef, signal?: AbortSignal): Promise<StoredImageAttachment>
-  admitPromptContent(
-    content: readonly AttachmentAdmissionPart[],
-  ): Promise<readonly AdmittedPromptContentPart[]>
+  admitPromptContent(content: readonly AttachmentAdmissionPart[]): Promise<readonly AdmittedPromptContentPart[]>
 }
 
 /** Authentication a route performs without a credential reference in its profile. */

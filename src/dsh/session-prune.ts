@@ -235,8 +235,7 @@ export async function removeEmptySessions(
   const rootReal = await realpath(root).catch(() => root)
   const probeLock = options.probeLock ?? probeWriterLock
   const readLog = options.readLog ?? readSessionLog
-  const removeDir =
-    options.removeDir ?? (async (dir: string) => rm(dir, { recursive: true, maxRetries: 3 }))
+  const removeDir = options.removeDir ?? (async (dir: string) => rm(dir, { recursive: true, maxRetries: 3 }))
   const removed: string[] = []
   const skipped: PruneSkip[] = []
 
@@ -319,7 +318,13 @@ export async function readSessionLog(path: string): Promise<PruneSessionLog> {
   const lines = text.split('\n').filter((line) => line.trim() !== '')
   const first = lines[0]
   if (first === undefined) throw new Error('session log is empty')
-  const header = JSON.parse(first) as { type?: unknown; id?: unknown; cwd?: unknown; origin?: unknown; createdAt?: unknown }
+  const header = JSON.parse(first) as {
+    type?: unknown
+    id?: unknown
+    cwd?: unknown
+    origin?: unknown
+    createdAt?: unknown
+  }
   if (header.type !== 'session' || typeof header.id !== 'string') {
     throw new Error('session log has no header record')
   }

@@ -155,11 +155,7 @@ export class SecretPromptModal implements Component, Focusable {
 
   render(width: number): readonly string[] {
     const inner = Math.max(1, width - 2)
-    const body = [
-      this.renderInput(inner),
-      '',
-      ...this.hintLines(inner),
-    ]
+    const body = [this.renderInput(inner), '', ...this.hintLines(inner)]
     return modalRows(this.options.title, body, width, this.options.theme)
   }
 
@@ -167,12 +163,11 @@ export class SecretPromptModal implements Component, Focusable {
     const prompt = '> '
     const available = Math.max(1, inner - visibleWidth(prompt))
     if (this.chars.length === 0) {
-      const placeholder = this.options.placeholder === undefined
-        ? ''
-        : truncateToWidth(sanitizeLine(this.options.placeholder), available, '…')
-      const line = placeholder === ''
-        ? `${prompt} `
-        : `${prompt}${this.options.theme.muted(placeholder)}`
+      const placeholder =
+        this.options.placeholder === undefined
+          ? ''
+          : truncateToWidth(sanitizeLine(this.options.placeholder), available, '…')
+      const line = placeholder === '' ? `${prompt} ` : `${prompt}${this.options.theme.muted(placeholder)}`
       return line
     }
     const cursorAtEnd = this.cursor === this.chars.length
@@ -191,9 +186,7 @@ export class SecretPromptModal implements Component, Focusable {
     for (let index = start; index < end; index += 1) {
       const cursor = index === this.cursor
       const glyph = this.options.theme.selected('•')
-      masked += cursor
-        ? `${this._focused ? CURSOR_MARKER : ''}${glyph}`
-        : '•'
+      masked += cursor ? `${this._focused ? CURSOR_MARKER : ''}${glyph}` : '•'
     }
     if (cursorAtEnd) {
       masked += `${this._focused ? CURSOR_MARKER : ''}${this.options.theme.selected(' ')}`
@@ -207,9 +200,7 @@ export class SecretPromptModal implements Component, Focusable {
     const maxRows = this.options.maxRows?.() ?? Number.POSITIVE_INFINITY
     const allowed = Number.isFinite(maxRows) ? Math.max(0, maxRows - 5) : 2
     if (allowed <= 0) return []
-    const lines = wrapTextWithAnsi(this.options.hint, Math.max(1, inner)).map((line) =>
-      line.replace(/\s+$/u, ''),
-    )
+    const lines = wrapTextWithAnsi(this.options.hint, Math.max(1, inner)).map((line) => line.replace(/\s+$/u, ''))
     return capLines(lines, Math.min(2, allowed), inner)
   }
 }

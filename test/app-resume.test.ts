@@ -170,9 +170,7 @@ interface Harness {
   screen: () => string
 }
 
-function workspaceRegistryOf(
-  entries: ReadonlyArray<{ path: string; title: string }>,
-): WorkspaceRegistryLike {
+function workspaceRegistryOf(entries: ReadonlyArray<{ path: string; title: string }>): WorkspaceRegistryLike {
   const entities: WorkspaceEntityLike[] = entries.map((entry, index) => ({
     id: `workspace-${index}`,
     path: entry.path,
@@ -255,7 +253,13 @@ async function harness(
         id: 'm1',
         name: 'Model one',
         context: { contextWindow: 32_000 },
-        reasoning: { efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }], defaultEffort: 'low' },
+        reasoning: {
+          efforts: [
+            { id: 'low', name: 'Low' },
+            { id: 'high', name: 'High' },
+          ],
+          defaultEffort: 'low',
+        },
       }),
     },
     ...(titleService === undefined ? {} : { sessionTitle: titleService }),
@@ -380,13 +384,19 @@ test('/model applies a selection, /rename calls the title service, /resume switc
 })
 
 test('resume lists only visited sessions across workspaces in MRU order', async () => {
-  const { app, terminal, tui, screen } = await harness(120, 40, 0, {}, {
-    sessions: [
-      { id: 'session-test', createdAt: 1, cwd: '/tmp/project' },
-      { id: 'other-ws', createdAt: 2, cwd: '/tmp/other' },
-      { id: 'never', createdAt: 3, cwd: '/tmp/project' },
-    ],
-  })
+  const { app, terminal, tui, screen } = await harness(
+    120,
+    40,
+    0,
+    {},
+    {
+      sessions: [
+        { id: 'session-test', createdAt: 1, cwd: '/tmp/project' },
+        { id: 'other-ws', createdAt: 2, cwd: '/tmp/other' },
+        { id: 'never', createdAt: 3, cwd: '/tmp/project' },
+      ],
+    },
+  )
   await switchTo(app, 'other-ws')
   await switchTo(app, 'session-test')
 
@@ -421,15 +431,21 @@ test('resume headings prefer the registry title, fall back to the path tail, and
     { path: '/tmp/project', title: 'Project Alpha' },
     { path: '/tmp/blank', title: '   ' },
   ])
-  const { app, terminal, tui, screen } = await harness(120, 40, 0, {}, {
-    workspaceRegistry: registry,
-    sessions: [
-      { id: 'session-test', createdAt: 1, cwd: '/tmp/project' },
-      { id: 'older', createdAt: 2, cwd: '/tmp/project' },
-      { id: 'blank-ws', createdAt: 3, cwd: '/tmp/blank' },
-      { id: 'other-ws', createdAt: 4, cwd: '/tmp/other' },
-    ],
-  })
+  const { app, terminal, tui, screen } = await harness(
+    120,
+    40,
+    0,
+    {},
+    {
+      workspaceRegistry: registry,
+      sessions: [
+        { id: 'session-test', createdAt: 1, cwd: '/tmp/project' },
+        { id: 'older', createdAt: 2, cwd: '/tmp/project' },
+        { id: 'blank-ws', createdAt: 3, cwd: '/tmp/blank' },
+        { id: 'other-ws', createdAt: 4, cwd: '/tmp/other' },
+      ],
+    },
+  )
   await switchTo(app, 'other-ws')
   await switchTo(app, 'blank-ws')
   await switchTo(app, 'older')
@@ -455,19 +471,25 @@ test('resume headings prefer the registry title, fall back to the path tail, and
   terminal.input('\u001b[B') // current -> older
   await tick(10)
   tui.renderNow(true)
-  let selected = screen().split('\n').find((line) => line.includes('❯'))
+  let selected = screen()
+    .split('\n')
+    .find((line) => line.includes('❯'))
   assert.match(selected ?? '', /title older/u)
 
   terminal.input('\u001b[B') // older -> blank-ws, skipping the blank heading
   await tick(10)
   tui.renderNow(true)
-  selected = screen().split('\n').find((line) => line.includes('❯'))
+  selected = screen()
+    .split('\n')
+    .find((line) => line.includes('❯'))
   assert.match(selected ?? '', /title blank-ws/u)
 
   terminal.input('d')
   await tick(10)
   tui.renderNow(true)
-  selected = screen().split('\n').find((line) => line.includes('❯'))
+  selected = screen()
+    .split('\n')
+    .find((line) => line.includes('❯'))
   assert.match(selected ?? '', /title other-ws/u, 'the cursor moves to the next session across the regroup')
   assert.doesNotMatch(screen(), /blank · \/tmp\/blank/)
   assert.doesNotMatch(screen(), /title blank-ws/)
@@ -479,9 +501,15 @@ test('resume falls back to the path tail when the workspace registry listing thr
   registry.list = () => {
     throw new Error('registry offline')
   }
-  const { app, terminal, tui, screen } = await harness(120, 40, 0, {}, {
-    workspaceRegistry: registry,
-  })
+  const { app, terminal, tui, screen } = await harness(
+    120,
+    40,
+    0,
+    {},
+    {
+      workspaceRegistry: registry,
+    },
+  )
   terminal.input('/resume')
   terminal.input('\r')
   await tick(50)
@@ -498,18 +526,30 @@ test('resume visit history survives a restart and keeps the MRU order', async ()
       { id: 'session-test', createdAt: 1, cwd: '/tmp/project' },
       { id: 'other-ws', createdAt: 2, cwd: '/tmp/other' },
     ]
-    const first = await harness(120, 40, 0, {}, {
-      sessions,
-      defaults: new DefaultsStore({ path }),
-    })
+    const first = await harness(
+      120,
+      40,
+      0,
+      {},
+      {
+        sessions,
+        defaults: new DefaultsStore({ path }),
+      },
+    )
     await switchTo(first.app, 'other-ws')
     await first.app.quit(0)
     assert.deepEqual(new DefaultsStore({ path }).resumeHistory(), ['other-ws', 'session-test'])
 
-    const second = await harness(120, 40, 0, {}, {
-      sessions,
-      defaults: new DefaultsStore({ path }),
-    })
+    const second = await harness(
+      120,
+      40,
+      0,
+      {},
+      {
+        sessions,
+        defaults: new DefaultsStore({ path }),
+      },
+    )
     second.terminal.input('/resume')
     second.terminal.input('\r')
     await tick(50)
@@ -539,10 +579,16 @@ test('d removes one entry from disk and a later visit records it again', async (
       { id: 'session-test', createdAt: 1, cwd: '/tmp/project' },
       { id: 'other-ws', createdAt: 2, cwd: '/tmp/other' },
     ]
-    const first = await harness(120, 40, 0, {}, {
-      sessions,
-      defaults: new DefaultsStore({ path }),
-    })
+    const first = await harness(
+      120,
+      40,
+      0,
+      {},
+      {
+        sessions,
+        defaults: new DefaultsStore({ path }),
+      },
+    )
     await switchTo(first.app, 'other-ws')
     await switchTo(first.app, 'session-test')
     first.terminal.input('/resume')
@@ -556,9 +602,11 @@ test('d removes one entry from disk and a later visit records it again', async (
     assert.doesNotMatch(first.screen(), /title other-ws/)
     // A live title emission must not resurrect the row the user just removed:
     // resumeRows projects the browser rows through the updated visit order.
-    const browser = (first.app as unknown as {
-      sessionBrowser?: { applyTitle(id: string, title: string): void }
-    }).sessionBrowser
+    const browser = (
+      first.app as unknown as {
+        sessionBrowser?: { applyTitle(id: string, title: string): void }
+      }
+    ).sessionBrowser
     browser?.applyTitle('other-ws', 'resurrected title')
     await tick(10)
     first.tui.renderNow(true)
@@ -568,10 +616,16 @@ test('d removes one entry from disk and a later visit records it again', async (
     assert.deepEqual(new DefaultsStore({ path }).resumeHistory(), ['session-test'])
     await first.app.quit(0)
 
-    const second = await harness(120, 40, 0, {}, {
-      sessions,
-      defaults: new DefaultsStore({ path }),
-    })
+    const second = await harness(
+      120,
+      40,
+      0,
+      {},
+      {
+        sessions,
+        defaults: new DefaultsStore({ path }),
+      },
+    )
     second.terminal.input('/resume')
     second.terminal.input('\r')
     await tick(50)
@@ -599,10 +653,16 @@ test('current-row Delete is inert and Ctrl+X keeps only the current session', as
       { id: 'session-test', createdAt: 1, cwd: '/tmp/project' },
       { id: 'other-ws', createdAt: 2, cwd: '/tmp/other' },
     ]
-    const first = await harness(120, 40, 0, {}, {
-      sessions,
-      defaults: new DefaultsStore({ path }),
-    })
+    const first = await harness(
+      120,
+      40,
+      0,
+      {},
+      {
+        sessions,
+        defaults: new DefaultsStore({ path }),
+      },
+    )
     await switchTo(first.app, 'other-ws')
     await switchTo(first.app, 'session-test')
     first.terminal.input('/resume')
@@ -626,10 +686,16 @@ test('current-row Delete is inert and Ctrl+X keeps only the current session', as
     assert.deepEqual(new DefaultsStore({ path }).resumeHistory(), ['session-test'])
     await first.app.quit(0)
 
-    const second = await harness(120, 40, 0, {}, {
-      sessions,
-      defaults: new DefaultsStore({ path }),
-    })
+    const second = await harness(
+      120,
+      40,
+      0,
+      {},
+      {
+        sessions,
+        defaults: new DefaultsStore({ path }),
+      },
+    )
     second.terminal.input('/resume')
     second.terminal.input('\r')
     await tick(50)
@@ -655,10 +721,16 @@ test('a session missing from the corpus is pruned from persisted history', async
       }),
       'utf8',
     )
-    const { app, terminal, tui } = await harness(120, 40, 0, {}, {
-      sessions: [{ id: 'session-test', createdAt: 1, cwd: '/tmp/project' }],
-      defaults: new DefaultsStore({ path }),
-    })
+    const { app, terminal, tui } = await harness(
+      120,
+      40,
+      0,
+      {},
+      {
+        sessions: [{ id: 'session-test', createdAt: 1, cwd: '/tmp/project' }],
+        defaults: new DefaultsStore({ path }),
+      },
+    )
     terminal.input('/resume')
     terminal.input('\r')
     await tick(50)
@@ -671,12 +743,18 @@ test('a session missing from the corpus is pruned from persisted history', async
 })
 
 test('removing a resume entry clears its dock session status', async () => {
-  const { app, terminal, tui, status, screen } = await harness(120, 40, 0, {}, {
-    sessions: [
-      { id: 'session-test', createdAt: 1, cwd: '/tmp/project' },
-      { id: 'other-ws', createdAt: 2, cwd: '/tmp/other' },
-    ],
-  })
+  const { app, terminal, tui, status, screen } = await harness(
+    120,
+    40,
+    0,
+    {},
+    {
+      sessions: [
+        { id: 'session-test', createdAt: 1, cwd: '/tmp/project' },
+        { id: 'other-ws', createdAt: 2, cwd: '/tmp/other' },
+      ],
+    },
+  )
   await switchTo(app, 'other-ws')
   status.observe('other-ws', {})
   status.set('other-ws', 'completed')
@@ -703,13 +781,19 @@ test('removing a resume entry clears its dock session status', async () => {
 })
 
 test('clearing resume history clears every removed session status', async () => {
-  const { app, terminal, tui, status, screen } = await harness(120, 40, 0, {}, {
-    sessions: [
-      { id: 'session-test', createdAt: 1, cwd: '/tmp/project' },
-      { id: 'older', createdAt: 2, cwd: '/tmp/project' },
-      { id: 'other-ws', createdAt: 3, cwd: '/tmp/other' },
-    ],
-  })
+  const { app, terminal, tui, status, screen } = await harness(
+    120,
+    40,
+    0,
+    {},
+    {
+      sessions: [
+        { id: 'session-test', createdAt: 1, cwd: '/tmp/project' },
+        { id: 'older', createdAt: 2, cwd: '/tmp/project' },
+        { id: 'other-ws', createdAt: 3, cwd: '/tmp/other' },
+      ],
+    },
+  )
   await switchTo(app, 'older')
   status.set('older', 'completed')
   await switchTo(app, 'other-ws')
@@ -748,13 +832,19 @@ test('a failed corpus read neither prunes nor clears persisted history', async (
       }),
       'utf8',
     )
-    const { app, terminal, tui, query, screen } = await harness(120, 40, 0, {}, {
-      sessions: [
-        { id: 'session-test', createdAt: 1, cwd: '/tmp/project' },
-        { id: 'other-ws', createdAt: 2, cwd: '/tmp/other' },
-      ],
-      defaults: new DefaultsStore({ path }),
-    })
+    const { app, terminal, tui, query, screen } = await harness(
+      120,
+      40,
+      0,
+      {},
+      {
+        sessions: [
+          { id: 'session-test', createdAt: 1, cwd: '/tmp/project' },
+          { id: 'other-ws', createdAt: 2, cwd: '/tmp/other' },
+        ],
+        defaults: new DefaultsStore({ path }),
+      },
+    )
     query.listSessions = async () => {
       throw new Error('session service offline')
     }
@@ -789,9 +879,15 @@ test('the persisted visit order caps at 20 entries including the current session
   const dir = mkdtempSync(join(tmpdir(), 'jing-resume-'))
   try {
     const path = join(dir, 'defaults.json')
-    const { app } = await harness(120, 40, 20, {}, {
-      defaults: new DefaultsStore({ path }),
-    })
+    const { app } = await harness(
+      120,
+      40,
+      20,
+      {},
+      {
+        defaults: new DefaultsStore({ path }),
+      },
+    )
     for (let index = 0; index < 20; index += 1) await switchTo(app, `extra-${index}`)
     const history = new DefaultsStore({ path }).resumeHistory()
     assert.equal(history.length, 20)
@@ -808,13 +904,19 @@ test('a failed switch is not written to persisted history', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'jing-resume-'))
   try {
     const path = join(dir, 'defaults.json')
-    const { app, registry } = await harness(120, 40, 0, {}, {
-      sessions: [
-        { id: 'session-test', createdAt: 1, cwd: '/tmp/project' },
-        { id: 'older', createdAt: 2, cwd: '/tmp/project' },
-      ],
-      defaults: new DefaultsStore({ path }),
-    })
+    const { app, registry } = await harness(
+      120,
+      40,
+      0,
+      {},
+      {
+        sessions: [
+          { id: 'session-test', createdAt: 1, cwd: '/tmp/project' },
+          { id: 'older', createdAt: 2, cwd: '/tmp/project' },
+        ],
+        defaults: new DefaultsStore({ path }),
+      },
+    )
     registry.resume = async () => {
       throw new Error('workspace offline')
     }
@@ -842,12 +944,18 @@ test('a history write failure never blocks switching or quitting', async () => {
 })
 
 test('a failed switch does not enter the visit list', async () => {
-  const { app, registry, terminal, tui, screen } = await harness(120, 40, 0, {}, {
-    sessions: [
-      { id: 'session-test', createdAt: 1, cwd: '/tmp/project' },
-      { id: 'other-ws', createdAt: 2, cwd: '/tmp/other' },
-    ],
-  })
+  const { app, registry, terminal, tui, screen } = await harness(
+    120,
+    40,
+    0,
+    {},
+    {
+      sessions: [
+        { id: 'session-test', createdAt: 1, cwd: '/tmp/project' },
+        { id: 'other-ws', createdAt: 2, cwd: '/tmp/other' },
+      ],
+    },
+  )
   registry.resume = async () => {
     throw new Error('workspace offline')
   }
@@ -888,9 +996,15 @@ test('an open resume picker repaints on a live status change', async () => {
 
 test('resume shows the stored activity time and refreshes it on live events without reloading', async () => {
   const now = 1_000_000
-  const { app, terminal, tui, status, query, screen } = await harness(120, 40, 0, {}, {
-    clock: () => now,
-  })
+  const { app, terminal, tui, status, query, screen } = await harness(
+    120,
+    40,
+    0,
+    {},
+    {
+      clock: () => now,
+    },
+  )
   status.applySessionEvent('session-test', turnEnd('completed', now - 5 * 60_000))
 
   terminal.input('/resume')
@@ -915,10 +1029,16 @@ test('resume shows the stored activity time and refreshes it on live events with
 })
 
 test('startup keeps input closed and hints starting until begin opens the dock', async () => {
-  const { app, tui, terminal, registry, screen } = await harness(120, 40, 0, {}, {
-    mountOnly: true,
-    startupHintMs: 30,
-  })
+  const { app, tui, terminal, registry, screen } = await harness(
+    120,
+    40,
+    0,
+    {},
+    {
+      mountOnly: true,
+      startupHintMs: 30,
+    },
+  )
   tui.renderNow(true)
 
   assert.match(screen(), /DSH starting…/)
@@ -954,10 +1074,16 @@ test('quit during startup prevents begin from opening a session', async () => {
 })
 
 test('a failed begin clears the starting hint and stays retryable', async () => {
-  const { app, tui, registry, screen } = await harness(120, 40, 0, {}, {
-    mountOnly: true,
-    startupHintMs: 30,
-  })
+  const { app, tui, registry, screen } = await harness(
+    120,
+    40,
+    0,
+    {},
+    {
+      mountOnly: true,
+      startupHintMs: 30,
+    },
+  )
   const beginApp = app as unknown as {
     openSession(sessionId?: string, options?: { cwd?: string }): Promise<void>
   }
@@ -1035,7 +1161,10 @@ test('switching repaints incrementally and leaves no stale transcript rows', asy
   const frame = terminal.writes.slice(writesBefore).join('')
 
   assert.doesNotMatch(screen(), /alpha-only line/)
-  assert.equal(forced.some((force) => force === true), false)
+  assert.equal(
+    forced.some((force) => force === true),
+    false,
+  )
   assert.doesNotMatch(frame, /\u001b\[2J/u)
   await app.quit(0)
 })
@@ -1408,12 +1537,18 @@ test('an idle session is still disposed on switch', async () => {
 })
 
 test('/new after resuming a session in another workspace uses that workspace', async () => {
-  const { app, registry, terminal, tui } = await harness(120, 40, 0, {}, {
-    sessions: [
-      { id: 'session-test', createdAt: 1, cwd: '/tmp/project' },
-      { id: 'other-ws', createdAt: 2, cwd: '/tmp/other' },
-    ],
-  })
+  const { app, registry, terminal, tui } = await harness(
+    120,
+    40,
+    0,
+    {},
+    {
+      sessions: [
+        { id: 'session-test', createdAt: 1, cwd: '/tmp/project' },
+        { id: 'other-ws', createdAt: 2, cwd: '/tmp/other' },
+      ],
+    },
+  )
   const createdCwds: Array<string | undefined> = []
   const originalCreate = registry.create.bind(registry)
   registry.create = async (options?: { meta?: { cwd?: string } }) => {

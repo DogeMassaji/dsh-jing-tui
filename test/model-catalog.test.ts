@@ -2,12 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { stripTerminalSequences, visibleWidth } from '@earendil-works/pi-tui'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import {
-  applyModelSelection,
-  currentSelection,
-  ModelCatalog,
-  sameSelection,
-} from '../src/dsh/model-catalog.js'
+import { applyModelSelection, currentSelection, ModelCatalog, sameSelection } from '../src/dsh/model-catalog.js'
 import type { LlmLike } from '../src/dsh/services.js'
 import { I18n } from '../src/i18n/index.js'
 import { en } from '../src/i18n/en.js'
@@ -40,14 +35,32 @@ class FakeLlm implements LlmLike {
       : [{ provider, id: 'm3', name: 'Model three' }]
   }
 
-  async resolveModelInfo(provider: string, model: string): Promise<never | { provider: string; id: string; name: string; context: { contextWindow: number }; reasoning: { efforts: { id: string; name: string }[]; defaultEffort: string } }> {
+  async resolveModelInfo(
+    provider: string,
+    model: string,
+  ): Promise<
+    | never
+    | {
+        provider: string
+        id: string
+        name: string
+        context: { contextWindow: number }
+        reasoning: { efforts: { id: string; name: string }[]; defaultEffort: string }
+      }
+  > {
     if (model === this.failResolve) throw new Error('metadata down')
     return {
       provider,
       id: model,
       name: `resolved ${model}`,
       context: { contextWindow: 64_000 },
-      reasoning: { efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }], defaultEffort: 'low' },
+      reasoning: {
+        efforts: [
+          { id: 'low', name: 'Low' },
+          { id: 'high', name: 'High' },
+        ],
+        defaultEffort: 'low',
+      },
     } as never
   }
 }
@@ -70,9 +83,15 @@ test('builds the catalog from the DSH LLM directory and caches it', async () => 
   let now = 1_000
   const catalog = new ModelCatalog({ llm, now: () => now, ttlMs: 30_000 })
   const rows = await catalog.list()
-  assert.deepEqual(rows.map((row) => `${row.provider}/${row.model}`), ['p1/m1', 'p1/m2', 'p2/m3'])
+  assert.deepEqual(
+    rows.map((row) => `${row.provider}/${row.model}`),
+    ['p1/m1', 'p1/m2', 'p2/m3'],
+  )
   assert.equal(rows[0]?.contextWindow, 64_000)
-  assert.deepEqual(rows[0]?.efforts.map((effort) => effort.id), ['low', 'high'])
+  assert.deepEqual(
+    rows[0]?.efforts.map((effort) => effort.id),
+    ['low', 'high'],
+  )
   assert.equal(rows[0]?.defaultEffort, 'low')
 
   const calls = llm.calls.length
@@ -99,7 +118,10 @@ test('a broken provider or metadata lookup does not hide the rest', async () => 
   llm.failResolve = 'm2'
   const catalog = new ModelCatalog({ llm })
   const rows = await catalog.list()
-  assert.deepEqual(rows.map((row) => row.model), ['m1', 'm2'])
+  assert.deepEqual(
+    rows.map((row) => row.model),
+    ['m1', 'm2'],
+  )
   assert.equal(rows[1]?.contextWindow, undefined)
   assert.deepEqual(rows[1]?.efforts, [])
 })
@@ -117,7 +139,10 @@ test('applies and compares model selections through the agent', () => {
   assert.deepEqual(calls, [{ provider: 'p1', model: 'm1', reasoningEffort: 'high' }])
   assert.equal(currentSelection(target), undefined)
   assert.equal(sameSelection({ provider: 'p', model: 'm' }, { provider: 'p', model: 'm' }), true)
-  assert.equal(sameSelection({ provider: 'p', model: 'm' }, { provider: 'p', model: 'm', reasoningEffort: 'high' }), false)
+  assert.equal(
+    sameSelection({ provider: 'p', model: 'm' }, { provider: 'p', model: 'm', reasoningEffort: 'high' }),
+    false,
+  )
 })
 
 test('model modal filters, cycles reasoning effort and applies the selection', () => {
@@ -125,7 +150,18 @@ test('model modal filters, cycles reasoning effort and applies the selection', (
   const applied: unknown[] = []
   const modal = new ModelModal({
     rows: [
-      { provider: 'p1', providerName: 'P1', model: 'm1', name: 'Model one', contextWindow: 64_000, efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }], defaultEffort: 'low' },
+      {
+        provider: 'p1',
+        providerName: 'P1',
+        model: 'm1',
+        name: 'Model one',
+        contextWindow: 64_000,
+        efforts: [
+          { id: 'low', name: 'Low' },
+          { id: 'high', name: 'High' },
+        ],
+        defaultEffort: 'low',
+      },
       { provider: 'p2', providerName: 'P2', model: 'm3', name: 'Model three', efforts: [] },
     ],
     current: target.model.current(),
@@ -135,21 +171,30 @@ test('model modal filters, cycles reasoning effort and applies the selection', (
     onApply: (_choice, selection) => applied.push(selection),
     onCancel: () => {},
   })
-  const text = modal.render(80).map((line) => line.replace(/\u001b\[[0-9;]*m/gu, '')).join('\n')
+  const text = modal
+    .render(80)
+    .map((line) => line.replace(/\u001b\[[0-9;]*m/gu, ''))
+    .join('\n')
   assert.match(text, /p1\/m1/)
   // One row per model: identity, current marker and description; context and
   // effort moved to the second step.
   assert.match(text, /❯ · p1\/m1 · Model one/)
   assert.doesNotMatch(text, /ctx \d|effort (?:Low|High|default)/)
   assert.equal(text.split('\n').filter((line) => line.includes('Model three')).length, 1)
-  const wide = modal.render(120).map((line) => line.replace(/\u001b\[[0-9;]*m/gu, '')).join('\n')
+  const wide = modal
+    .render(120)
+    .map((line) => line.replace(/\u001b\[[0-9;]*m/gu, ''))
+    .join('\n')
   assert.match(wide, /❯ · p1\/m1 · Model one/)
   assert.match(wide, /   p2\/m3 · Model three/)
   for (const line of modal.render(120)) assert.ok(visibleWidth(line) <= 120)
 
   // Enter asks for the effort; the recorded effort is preselected.
   modal.handleInput('\r')
-  const effortStep = modal.render(80).map((line) => line.replace(/\u001b\[[0-9;]*m/gu, '')).join('\n')
+  const effortStep = modal
+    .render(80)
+    .map((line) => line.replace(/\u001b\[[0-9;]*m/gu, ''))
+    .join('\n')
   assert.match(effortStep, /Reasoning effort · p1\/m1/)
   assert.match(effortStep, /❯ Low/)
   assert.match(effortStep, /High \(default\)/u)
@@ -179,8 +224,28 @@ test('Enter opens an effort step that preselects the effective effort', () => {
   const target = agent({ provider: 'p1', model: 'm1', reasoningEffort: 'high' })
   const modal = new ModelModal({
     rows: [
-      { provider: 'p1', providerName: 'P1', model: 'm1', name: 'Model one', efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }], defaultEffort: 'low' },
-      { provider: 'p2', providerName: 'P2', model: 'm2', name: 'Model two', efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }], defaultEffort: 'low' },
+      {
+        provider: 'p1',
+        providerName: 'P1',
+        model: 'm1',
+        name: 'Model one',
+        efforts: [
+          { id: 'low', name: 'Low' },
+          { id: 'high', name: 'High' },
+        ],
+        defaultEffort: 'low',
+      },
+      {
+        provider: 'p2',
+        providerName: 'P2',
+        model: 'm2',
+        name: 'Model two',
+        efforts: [
+          { id: 'low', name: 'Low' },
+          { id: 'high', name: 'High' },
+        ],
+        defaultEffort: 'low',
+      },
     ],
     current: target.model.current(),
     i18n,
@@ -188,7 +253,11 @@ test('Enter opens an effort step that preselects the effective effort', () => {
     onApply: (_choice, selection) => applied.push(selection),
     onCancel: () => {},
   })
-  const text = (): string => modal.render(120).map((line) => stripTerminalSequences(line)).join('\n')
+  const text = (): string =>
+    modal
+      .render(120)
+      .map((line) => stripTerminalSequences(line))
+      .join('\n')
   assert.match(text(), /❯ · p1\/m1 · Model one/)
   modal.handleInput('\r')
   // The session's recorded effort wins over the model's declared default.
@@ -214,7 +283,10 @@ test('the model search box draws a single prompt glyph', () => {
     onApply: () => {},
     onCancel: () => {},
   })
-  const line = modal.render(80).map((entry) => stripTerminalSequences(entry)).find((entry) => entry.includes('Search provider'))
+  const line = modal
+    .render(80)
+    .map((entry) => stripTerminalSequences(entry))
+    .find((entry) => entry.includes('Search provider'))
   assert.ok(line !== undefined)
   assert.match(line, /^ > Search provider/u)
   assert.equal((line.match(/>/gu) ?? []).length, 1)
@@ -229,8 +301,12 @@ test('model modal cancels without applying the current selection', () => {
     current: target.model.current(),
     i18n,
     theme,
-    onApply: () => { applied += 1 },
-    onCancel: () => { cancelled += 1 },
+    onApply: () => {
+      applied += 1
+    },
+    onCancel: () => {
+      cancelled += 1
+    },
   })
   modal.handleInput('\r')
   assert.equal(applied, 0)
@@ -245,11 +321,25 @@ test('model modal shows a loading state that can be replaced or cancelled', () =
     i18n,
     theme,
     onApply: () => {},
-    onCancel: () => { cancelled += 1 },
+    onCancel: () => {
+      cancelled += 1
+    },
   })
-  assert.match(modal.render(80).map((line) => line.replace(/\u001b\[[0-9;]*m/gu, '')).join('\n'), /Loading models/)
+  assert.match(
+    modal
+      .render(80)
+      .map((line) => line.replace(/\u001b\[[0-9;]*m/gu, ''))
+      .join('\n'),
+    /Loading models/,
+  )
   modal.setRows([{ provider: 'p', providerName: 'P', model: 'm', name: 'Model', efforts: [] }])
-  assert.match(modal.render(80).map((line) => line.replace(/\u001b\[[0-9;]*m/gu, '')).join('\n'), /p\/m/)
+  assert.match(
+    modal
+      .render(80)
+      .map((line) => line.replace(/\u001b\[[0-9;]*m/gu, ''))
+      .join('\n'),
+    /p\/m/,
+  )
   modal.handleInput('\u001b')
   assert.equal(cancelled, 1)
 })

@@ -54,9 +54,8 @@ export function layoutWorkspaceBody(input: WorkspaceBodyInput, width: number): R
   const tags = input.tags.filter((tag) => tag !== '').join(' ')
   const tagText = tags === '' ? '' : ` ${tags}`
   // Tags are fixed until they would leave no title column; only then clip them.
-  const tagOut = visibleWidth(tagText) > leftWidth - MIN_TITLE
-    ? fit(tagText, Math.max(0, leftWidth - MIN_TITLE))
-    : tagText
+  const tagOut =
+    visibleWidth(tagText) > leftWidth - MIN_TITLE ? fit(tagText, Math.max(0, leftWidth - MIN_TITLE)) : tagText
   const textBudget = leftWidth - visibleWidth(tagOut)
   const titleWidth = visibleWidth(input.title)
 

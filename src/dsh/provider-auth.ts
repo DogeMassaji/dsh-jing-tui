@@ -108,7 +108,10 @@ function errorCode(error: unknown): string | undefined {
   return typeof code === 'string' ? code : undefined
 }
 
-function linkAbort(primary: AbortSignal, secondary: AbortSignal): {
+function linkAbort(
+  primary: AbortSignal,
+  secondary: AbortSignal,
+): {
   readonly signal: AbortSignal
   readonly dispose: () => void
 } {
@@ -187,18 +190,19 @@ export class ProviderAuthorizationAttempt {
         ...(placeholder === undefined ? {} : { placeholder: cleanAuthText(placeholder) }),
         signal: linked.signal,
       }
-      const waiting = prompt.kind === 'text'
-        ? this.surface.promptText(input)
-        : prompt.kind === 'secret'
-          ? this.surface.promptSecret(input)
-          : this.surface.promptSelect({
-              ...input,
-              options: prompt.options.map((option) => ({
-                id: option.id,
-                label: cleanAuthText(option.label),
-                ...(option.description === undefined ? {} : { description: cleanAuthText(option.description) }),
-              })),
-            })
+      const waiting =
+        prompt.kind === 'text'
+          ? this.surface.promptText(input)
+          : prompt.kind === 'secret'
+            ? this.surface.promptSecret(input)
+            : this.surface.promptSelect({
+                ...input,
+                options: prompt.options.map((option) => ({
+                  id: option.id,
+                  label: cleanAuthText(option.label),
+                  ...(option.description === undefined ? {} : { description: cleanAuthText(option.description) }),
+                })),
+              })
       const raced = new Promise<string | undefined>((resolve, reject) => {
         const onAbort = (): void => reject(abortError())
         if (linked.signal.aborted) onAbort()
@@ -260,9 +264,10 @@ export class ProviderAuthorizationAttempt {
       const message = cleanAuthText(errorMessage(error), extra)
       return {
         kind: 'failed',
-        error: code === 'ALREADY_IN_FLIGHT'
-          ? { key: 'provider.error.authorizationInFlight' }
-          : { key: 'provider.error.authorizationFailed', params: { reason: message } },
+        error:
+          code === 'ALREADY_IN_FLIGHT'
+            ? { key: 'provider.error.authorizationInFlight' }
+            : { key: 'provider.error.authorizationFailed', params: { reason: message } },
         message,
       }
     } finally {
@@ -284,9 +289,10 @@ export class ProviderAuthorizationAttempt {
       const message = cleanAuthText(outcome.message, extra)
       return {
         kind: 'failed',
-        error: outcome.code === 'ALREADY_IN_FLIGHT'
-          ? { key: 'provider.error.authorizationInFlight' }
-          : { key: 'provider.error.authorizationFailed', params: { reason: message } },
+        error:
+          outcome.code === 'ALREADY_IN_FLIGHT'
+            ? { key: 'provider.error.authorizationInFlight' }
+            : { key: 'provider.error.authorizationFailed', params: { reason: message } },
         message,
       }
     }
@@ -491,11 +497,7 @@ export function defaultOpenUrl(url: string): void {
     return
   }
   const platform = process.platform
-  const command = platform === 'darwin'
-    ? 'open'
-    : platform === 'win32'
-      ? 'explorer.exe'
-      : 'xdg-open'
+  const command = platform === 'darwin' ? 'open' : platform === 'win32' ? 'explorer.exe' : 'xdg-open'
   try {
     // Never go through a shell: explorer.exe opens the URL without cmd
     // interpreting '&', '|', '^' or '%' in the query string.

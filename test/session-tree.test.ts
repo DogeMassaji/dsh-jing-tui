@@ -35,7 +35,10 @@ function settledTurn() {
 
 test('defaults to user and assistant rows with children folded', () => {
   const rows = buildSessionTree(settledTurn(), new Set(), i18n)
-  assert.deepEqual(rows.map((row) => row.kind), ['user', 'assistant'])
+  assert.deepEqual(
+    rows.map((row) => row.kind),
+    ['user', 'assistant'],
+  )
   assert.equal(rows[0]?.text, 'run tests')
   assert.equal(rows[0]?.foldable, true)
   assert.equal(rows[0]?.expanded, false)
@@ -46,7 +49,10 @@ test('defaults to user and assistant rows with children folded', () => {
 
 test('expanding a user group adds muted thinking, tool and notice rows before the answer', () => {
   const rows = buildSessionTree(settledTurn(), new Set([1]), i18n)
-  assert.deepEqual(rows.map((row) => row.kind), ['user', 'thinking', 'tool', 'notice', 'assistant'])
+  assert.deepEqual(
+    rows.map((row) => row.kind),
+    ['user', 'thinking', 'tool', 'notice', 'assistant'],
+  )
   assert.equal(rows[0]?.expanded, true)
   for (const row of rows.slice(1, 4)) {
     assert.equal(row.depth, 1)
@@ -80,7 +86,10 @@ test('keeps the first user row as the parent for a multi-user turn', () => {
   state = applySessionEvent(state, toolCall('call-1', 'read', '{"path":"a"}'))
   state = applySessionEvent(state, turnEnd('completed', 2_000))
   const rows = buildSessionTree(state, new Set([1]), i18n)
-  assert.deepEqual(rows.map((row) => row.kind), ['user', 'tool', 'user'])
+  assert.deepEqual(
+    rows.map((row) => row.kind),
+    ['user', 'tool', 'user'],
+  )
   assert.equal(rows[0]?.text, 'first')
   assert.equal(rows[1]?.depth, 1)
   assert.equal(rows[2]?.text, 'second')
@@ -94,11 +103,17 @@ test('uses a muted turn row when a turn has no user message', () => {
   state = applySessionEvent(state, assistantMessage('done'))
   state = applySessionEvent(state, turnEnd('completed', 2_000))
   const closed = buildSessionTree(state, new Set(), i18n)
-  assert.deepEqual(closed.map((row) => row.kind), ['turn', 'assistant'])
+  assert.deepEqual(
+    closed.map((row) => row.kind),
+    ['turn', 'assistant'],
+  )
   assert.equal(closed[0]?.muted, true)
   assert.equal(closed[0]?.foldable, true)
   const opened = buildSessionTree(state, new Set([1]), i18n)
-  assert.deepEqual(opened.map((row) => row.kind), ['turn', 'tool', 'assistant'])
+  assert.deepEqual(
+    opened.map((row) => row.kind),
+    ['turn', 'tool', 'assistant'],
+  )
 })
 
 test('puts orphan notices at the top level and keeps PTC subcalls off the tree', () => {
@@ -149,7 +164,10 @@ test('attaches a mapped local notice to its turn instead of the orphan tail', ()
 
 test('branch rows list only user input and assistant text, in sequence order', () => {
   const rows = buildBranchRows(settledTurn(), i18n)
-  assert.deepEqual(rows.map((row) => row.kind), ['user', 'assistant'])
+  assert.deepEqual(
+    rows.map((row) => row.kind),
+    ['user', 'assistant'],
+  )
   assert.equal(rows[0]?.text, 'run tests')
   assert.equal(rows[1]?.text, 'done')
   assert.ok((rows[0]?.seq ?? -1) < (rows[1]?.seq ?? -1))
@@ -172,7 +190,10 @@ test('branch rows drop thinking, tool and notice entries', () => {
   state = applySessionEvent(state, event('notice/local', { level: 'info', messageKey: 'x' }))
   state = applySessionEvent(state, turnEnd('completed', 2_000))
   const rows = buildBranchRows(state, i18n)
-  assert.deepEqual(rows.map((row) => row.kind), ['user'])
+  assert.deepEqual(
+    rows.map((row) => row.kind),
+    ['user'],
+  )
   assert.equal(rows[0]?.text, 'hello')
 })
 
@@ -185,7 +206,10 @@ test('branch rows keep every assistant text row and the empty state', () => {
   state = applySessionEvent(state, assistantMessage('second answer'))
   state = applySessionEvent(state, turnEnd('completed', 2_000))
   const rows = buildBranchRows(state, i18n)
-  assert.deepEqual(rows.map((row) => row.text), ['one', 'first answer', 'second answer'])
+  assert.deepEqual(
+    rows.map((row) => row.text),
+    ['one', 'first answer', 'second answer'],
+  )
 
   assert.deepEqual(buildBranchRows(undefined, i18n), [])
   assert.deepEqual(buildBranchRows(emptyTranscriptState(), i18n), [])

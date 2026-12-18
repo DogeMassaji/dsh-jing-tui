@@ -37,9 +37,7 @@ test('permission probe re-reads the host service on every call', () => {
 })
 
 test('permission probe tolerates a service with only current()', () => {
-  const probe = permissionPresetsProbe(
-    fakeContext(() => ({ current: () => 'custom' }) satisfies PermissionPresetsLike),
-  )
+  const probe = permissionPresetsProbe(fakeContext(() => ({ current: () => 'custom' }) satisfies PermissionPresetsLike))
 
   assert.equal(probe.current(session), 'custom')
   assert.equal(probe.catalog?.(), undefined)

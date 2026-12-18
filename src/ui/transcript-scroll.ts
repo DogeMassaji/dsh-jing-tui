@@ -41,10 +41,7 @@ export class JumpToLatestHintRow implements Component {
 
   render(width: number): readonly string[] {
     if (width <= 0 || this.hint.text === '') return []
-    const text =
-      visibleWidth(this.hint.text) <= width
-        ? this.hint.text
-        : truncateToWidth(this.hint.text, width, '…')
+    const text = visibleWidth(this.hint.text) <= width ? this.hint.text : truncateToWidth(this.hint.text, width, '…')
     return [this.hint.paint(text)]
   }
 

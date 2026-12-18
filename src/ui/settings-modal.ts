@@ -14,12 +14,7 @@ import { modalRows, MODAL_CHROME_ROWS } from './modal.js'
 import type { Theme } from './theme.js'
 
 /** Group-level step display first, then the two body-level view toggles and submission. */
-const SETTINGS_ROWS: readonly SettingsKey[] = [
-  'stepsView',
-  'thinkingView',
-  'toolsView',
-  'sendWhileRunning',
-]
+const SETTINGS_ROWS: readonly SettingsKey[] = ['stepsView', 'thinkingView', 'toolsView', 'sendWhileRunning']
 
 export interface SettingsModalOptions {
   /** Current values; missing keys fall back to defaults inside the modal. */

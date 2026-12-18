@@ -10,10 +10,7 @@
  * @module dsh/workspaces
  */
 import type { SessionRecord } from '@deepseek-ai/dsh-session-query'
-import type {
-  SessionProjectionCacheLike,
-  WorkspaceRegistryLike,
-} from './services.js'
+import type { SessionProjectionCacheLike, WorkspaceRegistryLike } from './services.js'
 import { cachedTitleOf } from './session-browser.js'
 import type { SessionQueryEngine } from './types.js'
 
@@ -162,10 +159,7 @@ export async function loadWorkspaceBoard(options: WorkspaceBoardOptions): Promis
       current: true,
       synthetic: true,
     }
-    const rows = joinWorkspaceSessions(
-      { path: cwd, sessionIds: [] },
-      context,
-    )
+    const rows = joinWorkspaceSessions({ path: cwd, sessionIds: [] }, context)
     sessions.set(workspaceKey(synthetic), rows)
     synthetic.sessionCount = rows.filter((session) => !session.archived).length
     workspaces.push(synthetic)
@@ -213,7 +207,10 @@ function joinWorkspaceSessions(
   for (const id of entity.sessionIds.map(String)) push(id)
   const extras = [...members]
     .filter((id) => !seen.has(id))
-    .sort((left, right) => (createdAtOf(context, right) - createdAtOf(context, left)) || (left < right ? -1 : left > right ? 1 : 0))
+    .sort(
+      (left, right) =>
+        createdAtOf(context, right) - createdAtOf(context, left) || (left < right ? -1 : left > right ? 1 : 0),
+    )
   for (const id of extras) push(id)
 
   // `push` only admits ids present in the corpus map.
@@ -308,9 +305,7 @@ async function resolveLastActivity(
   if (options.lastActivity === undefined) return undefined
   try {
     return await options.lastActivity(
-      records
-        .filter((record) => record.header.origin !== 'subagent')
-        .map((record) => String(record.header.id)),
+      records.filter((record) => record.header.origin !== 'subagent').map((record) => String(record.header.id)),
     )
   } catch {
     return undefined

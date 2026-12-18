@@ -16,16 +16,8 @@ import { createRequire } from 'node:module'
 import { dirname } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
-import {
-  defaultDshHome,
-  loadPresetDefinitions,
-  type LoadPresetDefinitionsOptions,
-} from './definitions.js'
-import type {
-  AgentPresetDiagnostic,
-  AgentPresetSummary,
-  AgentPresetsLike,
-} from '../dsh/services.js'
+import { defaultDshHome, loadPresetDefinitions, type LoadPresetDefinitionsOptions } from './definitions.js'
+import type { AgentPresetDiagnostic, AgentPresetSummary, AgentPresetsLike } from '../dsh/services.js'
 import type { PresetDiagnostic, PresetLoadResult, PresetYamlParser } from './types.js'
 
 export const name = 'dsh-jing-tui-preset-host'
@@ -46,9 +38,7 @@ export const Config = {
     validate(value: unknown): { value: HostConfig } {
       const raw = typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {}
       const requested = raw.default
-      const id = typeof requested === 'string' && requested.trim() !== ''
-        ? requested.trim()
-        : DEFAULT_PRESET_ID
+      const id = typeof requested === 'string' && requested.trim() !== '' ? requested.trim() : DEFAULT_PRESET_ID
       return { value: { default: id } }
     },
   },
@@ -96,11 +86,11 @@ export async function resolveHostModules(installAnchor: string): Promise<HostMod
   const registryPath = anchor.resolve('@deepseek-ai/dsh-agent-preset-registry')
   const includePath = anchor.resolve('@deepseek-ai/cordis-plugin-include')
   const yamlPath = anchor.resolve('js-yaml')
-  const [registryModule, includeModule, yamlModule] = await Promise.all([
+  const [registryModule, includeModule, yamlModule] = (await Promise.all([
     import(pathToFileURL(registryPath).href),
     import(pathToFileURL(includePath).href),
     import(pathToFileURL(yamlPath).href),
-  ]) as Array<Record<string, unknown>>
+  ])) as Array<Record<string, unknown>>
   const AgentPresetRegistry = registryModule.AgentPresetRegistry ?? registryModule.default
   if (typeof AgentPresetRegistry !== 'function') {
     throw new Error('the host installation does not export AgentPresetRegistry')
@@ -251,13 +241,10 @@ export function apply(
   }
 
   const resolvedConfig: HostConfig = {
-    default: typeof config?.default === 'string' && config.default.trim() !== ''
-      ? config.default.trim()
-      : DEFAULT_PRESET_ID,
+    default:
+      typeof config?.default === 'string' && config.default.trim() !== '' ? config.default.trim() : DEFAULT_PRESET_ID,
   }
-  const adapter = new HostPresetAdapter(
-    () => initialize(ctx, resolvedConfig, deps),
-  )
+  const adapter = new HostPresetAdapter(() => initialize(ctx, resolvedConfig, deps))
   ctx.provide('jingTuiAgentPresets', adapter)
 }
 

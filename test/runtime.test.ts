@@ -106,7 +106,6 @@ function fakeSubagents(
   return service
 }
 
-
 function fakeWorkspace(path = '/tmp/project'): {
   registry: WorkspaceRegistryLike
   entity: WorkspaceEntityLike & { sessionIds: string[] }
@@ -206,7 +205,14 @@ test('fake terminal exposes input, resize and writes for integration tests', () 
   const terminal = new FakeTerminal()
   let input = ''
   let resized = 0
-  terminal.start((data) => { input += data }, () => { resized += 1 })
+  terminal.start(
+    (data) => {
+      input += data
+    },
+    () => {
+      resized += 1
+    },
+  )
   terminal.input('x')
   terminal.resize(120, 40)
   terminal.write('hello')
@@ -239,11 +245,17 @@ test('commit with park keeps the previous session live for a zero-resume return'
   await runtime.open('a')
   await runtime.commit(await runtime.prepare('b'), { park: true })
   assert.equal(agents.disposed, 0)
-  assert.deepEqual(agents.resumed.map((options) => options.resumeSessionId), ['a', 'b'])
+  assert.deepEqual(
+    agents.resumed.map((options) => options.resumeSessionId),
+    ['a', 'b'],
+  )
 
   await runtime.open('a')
   // The parked handle came back: no second resume for "a".
-  assert.deepEqual(agents.resumed.map((options) => options.resumeSessionId), ['a', 'b'])
+  assert.deepEqual(
+    agents.resumed.map((options) => options.resumeSessionId),
+    ['a', 'b'],
+  )
   assert.equal(agents.disposed, 1)
 })
 
@@ -467,10 +479,7 @@ test('dispose logs a parked drain failure and still releases the handle', async 
   await runtime.dispose()
   assert.equal(agents.disposed, 2, 'both the current and parked handles are released')
   assert.ok(warn.mock.callCount() >= 2, 'each failed drain is reported')
-  assert.match(
-    warn.mock.calls.map((call) => String(call.arguments[0])).join('\n'),
-    /drain failed/u,
-  )
+  assert.match(warn.mock.calls.map((call) => String(call.arguments[0])).join('\n'), /drain failed/u)
 })
 
 test('dispose drains every parked session before releasing it', async () => {
@@ -545,7 +554,10 @@ test('a rollback returns a claimed parked session to the map', async () => {
   await runtime.rollback(claimed)
 
   await runtime.open('a')
-  assert.deepEqual(agents.resumed.map((options) => options.resumeSessionId), ['a', 'b'])
+  assert.deepEqual(
+    agents.resumed.map((options) => options.resumeSessionId),
+    ['a', 'b'],
+  )
   assert.equal(agents.disposed, 1)
 })
 
@@ -554,7 +566,10 @@ test('opening the current session again does not dispose it', async () => {
   const runtime = new DshRuntime({ agents })
   await runtime.open('a')
   await runtime.open('a')
-  assert.deepEqual(agents.resumed.map((options) => options.resumeSessionId), ['a'])
+  assert.deepEqual(
+    agents.resumed.map((options) => options.resumeSessionId),
+    ['a'],
+  )
   assert.equal(agents.disposed, 0)
 })
 
@@ -679,7 +694,6 @@ test('every optional capability follows the live source object', () => {
   assert.equal(runtime.jobs, jobs)
   assert.equal(runtime.agentPresets, agentPresets)
 })
-
 
 test('new sessions use the stored agent preset and permission defaults', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'jing-runtime-defaults-'))
@@ -810,7 +824,10 @@ test('releaseCurrent parks unfinished work and disposes an idle session', async 
 
   const prepared = await runtime.prepare('a')
   assert.equal(prepared.parked, true)
-  assert.deepEqual(agents.resumed.map((options) => options.resumeSessionId), ['a'])
+  assert.deepEqual(
+    agents.resumed.map((options) => options.resumeSessionId),
+    ['a'],
+  )
   await runtime.commit(prepared)
 
   await runtime.releaseCurrent()
@@ -868,7 +885,9 @@ test('an attach failure keeps the created session usable and reports a warning',
   const agents = new FakeRegistry()
   const workspaces = fakeWorkspace()
   const entity = workspaces.entity as unknown as { attachSession: (id: string) => Promise<void> }
-  entity.attachSession = async () => { throw new Error('workspace write failed') }
+  entity.attachSession = async () => {
+    throw new Error('workspace write failed')
+  }
   const runtime = new DshRuntime({
     agents,
     workspaceRegistry: workspaces.registry,
@@ -886,7 +905,9 @@ test('a late workspace service still receives the pending created session', asyn
   let registry: WorkspaceRegistryLike | undefined
   const runtime = new DshRuntime({
     agents,
-    get workspaceRegistry() { return registry },
+    get workspaceRegistry() {
+      return registry
+    },
     cwd: '/tmp/project',
   })
   const session = await runtime.open()
@@ -926,7 +947,12 @@ test('reclaims only sessions this process created, after their handle is dispose
   const agents = new FakeRegistry()
   const runtime = new DshRuntime(
     { agents },
-    { reclaim: async (id) => { reclaimed.push(id); return { status: 'removed' } } },
+    {
+      reclaim: async (id) => {
+        reclaimed.push(id)
+        return { status: 'removed' }
+      },
+    },
   )
 
   const first = await runtime.open()
@@ -946,7 +972,12 @@ test('resumed and borrowed sessions are never reclaimed', async () => {
   agents.live.set('borrowed', fakeAgent('borrowed'))
   const runtime = new DshRuntime(
     { agents },
-    { reclaim: async (id) => { reclaimed.push(id); return { status: 'kept' } } },
+    {
+      reclaim: async (id) => {
+        reclaimed.push(id)
+        return { status: 'kept' }
+      },
+    },
   )
 
   await runtime.open('borrowed')
@@ -960,7 +991,12 @@ test('an aborted creation is reclaimed by rollback', async () => {
   const agents = new FakeRegistry()
   const runtime = new DshRuntime(
     { agents },
-    { reclaim: async (id) => { reclaimed.push(id); return { status: 'removed' } } },
+    {
+      reclaim: async (id) => {
+        reclaimed.push(id)
+        return { status: 'removed' }
+      },
+    },
   )
 
   const prepared = await runtime.prepare()
@@ -975,7 +1011,11 @@ test('a failing reclaim is logged and never fails commit, rollback or dispose', 
   const agents = new FakeRegistry()
   const runtime = new DshRuntime(
     { agents },
-    { reclaim: async () => { throw new Error('boom') } },
+    {
+      reclaim: async () => {
+        throw new Error('boom')
+      },
+    },
   )
 
   await runtime.open()
@@ -993,7 +1033,12 @@ test('a failing handle release is logged and still attempts reclaim', async (t) 
   agents.failDispose = new Error('close failed')
   const runtime = new DshRuntime(
     { agents },
-    { reclaim: async (id) => { reclaimed.push(id); return { status: 'kept' } } },
+    {
+      reclaim: async (id) => {
+        reclaimed.push(id)
+        return { status: 'kept' }
+      },
+    },
   )
 
   const session = await runtime.open()
@@ -1007,12 +1052,16 @@ test('a failing handle release is logged and still attempts reclaim', async (t) 
 })
 
 function genericEvents(count: number): SessionEvent[] {
-  return Array.from({ length: count }, (_, seq) => ({
-    type: 'custom/event',
-    seq,
-    time: 1_000 + seq,
-    data: {},
-  }) as unknown as SessionEvent)
+  return Array.from(
+    { length: count },
+    (_, seq) =>
+      ({
+        type: 'custom/event',
+        seq,
+        time: 1_000 + seq,
+        data: {},
+      }) as unknown as SessionEvent,
+  )
 }
 
 async function liveRuntime(
@@ -1046,7 +1095,11 @@ test('forks at an inclusive boundary with lineage and the parent preset', async 
   assert.equal(options.meta['isSeeded'], true)
   assert.equal(options.meta['agentPreset'], 'ptc')
   assert.equal(options.meta['cwd'], '/tmp/project')
-  assert.deepEqual(events.map((event) => event.seq), [0, 1, 2, 3, 4], 'the parent log is untouched')
+  assert.deepEqual(
+    events.map((event) => event.seq),
+    [0, 1, 2, 3, 4],
+    'the parent log is untouched',
+  )
   await runtime.rollback(prepared)
 })
 
@@ -1067,7 +1120,12 @@ test('an empty-history fork keeps lineage without a seed', async () => {
 test('fork seed closes an open turn with a forked ending', async () => {
   const events = [
     { type: 'turn/start', seq: 0, time: 1_000, data: { turn: 1 } },
-    { type: 'assistant/message', seq: 1, time: 1_100, data: { turn: 1, step: 1, message: { content: [] }, stream: [] } },
+    {
+      type: 'assistant/message',
+      seq: 1,
+      time: 1_100,
+      data: { turn: 1, step: 1, message: { content: [] }, stream: [] },
+    },
   ] as unknown as SessionEvent[]
   const { runtime, registry } = await liveRuntime(events)
   const prepared = await runtime.prepareFork(1)

@@ -1,8 +1,4 @@
-import type {
-  AdmittedPromptContentPart,
-  AttachmentAdmissionPart,
-  ImageMediaType,
-} from '@deepseek-ai/dsh-attachment'
+import type { AdmittedPromptContentPart, AttachmentAdmissionPart, ImageMediaType } from '@deepseek-ai/dsh-attachment'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 
 /** UI cap; the focused attachment list keeps four numbered rows bounded. */
@@ -48,10 +44,7 @@ export class ImageRejectedError extends Error {
  * Build the prompt parts for one user turn. Text comes first, then images in
  * the order the composer showed them; DSH admission preserves that order.
  */
-export function buildPromptParts(
-  text: string,
-  images: readonly OutgoingImage[],
-): AttachmentAdmissionPart[] {
+export function buildPromptParts(text: string, images: readonly OutgoingImage[]): AttachmentAdmissionPart[] {
   const parts: AttachmentAdmissionPart[] = []
   if (text !== '') parts.push({ type: 'text', text })
   for (const image of images) {

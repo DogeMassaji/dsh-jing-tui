@@ -1,10 +1,4 @@
-import {
-  matchesKey,
-  truncateToWidth,
-  visibleWidth,
-  type Component,
-  type Focusable,
-} from '@earendil-works/pi-tui'
+import { matchesKey, truncateToWidth, visibleWidth, type Component, type Focusable } from '@earendil-works/pi-tui'
 import type { I18n } from '../i18n/index.js'
 import type { SessionRow } from '../dsh/session-browser.js'
 import { sessionLabel, workspaceLabel } from '../dsh/session-browser.js'
@@ -73,9 +67,10 @@ export class ResumeModal implements Component, Focusable {
     this.rows = options.rows
     this.maxVisible = options.maxVisible ?? 8
     this.loading = options.rows.length === 0
-    this.unsubscribeStatus = options.status?.subscribe(() => {
-      if (!this.disposed) this.options.onChange?.()
-    }) ?? (() => {})
+    this.unsubscribeStatus =
+      options.status?.subscribe(() => {
+        if (!this.disposed) this.options.onChange?.()
+      }) ?? (() => {})
   }
 
   /** Release the status subscription; safe to call more than once. */
@@ -164,11 +159,7 @@ export class ResumeModal implements Component, Focusable {
     if (this.error !== undefined) {
       body.push(theme.error(fit(this.error, inner)))
     } else if (this.rows.length === 0) {
-      body.push(
-        theme.muted(
-          i18n.t(this.loading ? 'modal.resume.loading' : 'modal.resume.empty'),
-        ),
-      )
+      body.push(theme.muted(i18n.t(this.loading ? 'modal.resume.loading' : 'modal.resume.empty')))
     } else {
       const display = flattenResumeGroups(groupResumeRows(this.rows))
       const { start, end } = this.windowBounds(display)
@@ -257,11 +248,7 @@ export class ResumeModal implements Component, Focusable {
 
   /** Relative activity time: observed store, persisted mtime, then createdAt. */
   private rowTime(row: SessionRow): string {
-    const candidate = resumeActivityAt(
-      this.options.status?.lastActivityAt?.(row.id),
-      row.lastActivityAt,
-      row.createdAt,
-    )
+    const candidate = resumeActivityAt(this.options.status?.lastActivityAt?.(row.id), row.lastActivityAt, row.createdAt)
     if (candidate === undefined) return ''
     return formatRelativeTime(candidate, this.options.now, this.options.i18n)
   }
@@ -274,12 +261,9 @@ export class ResumeModal implements Component, Focusable {
   /** Visible slice bounds in display rows; headings count against the budget. */
   private windowBounds(display: readonly ResumeDisplayRow[]): { start: number; end: number } {
     const size = Math.max(1, Math.min(this.rowWindow(), display.length))
-    const selectedIndex = display.findIndex(
-      (entry) => entry.kind === 'session' && entry.sessionIndex === this.selected,
-    )
-    const start = selectedIndex < 0
-      ? 0
-      : Math.max(0, Math.min(selectedIndex - Math.floor(size / 2), display.length - size))
+    const selectedIndex = display.findIndex((entry) => entry.kind === 'session' && entry.sessionIndex === this.selected)
+    const start =
+      selectedIndex < 0 ? 0 : Math.max(0, Math.min(selectedIndex - Math.floor(size / 2), display.length - size))
     return { start, end: Math.min(display.length, start + size) }
   }
 

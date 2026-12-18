@@ -53,10 +53,7 @@ import {
 const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
 
 /** Drive the draft through its first message, then keep the inbox clean. */
-async function startLive(
-  terminal: FakeTerminal,
-  registry: { agent: FakeAgent | undefined },
-): Promise<FakeAgent> {
+async function startLive(terminal: FakeTerminal, registry: { agent: FakeAgent | undefined }): Promise<FakeAgent> {
   terminal.input('seed')
   terminal.input('\r')
   for (let step = 0; step < 4; step += 1) await tick()
@@ -70,10 +67,7 @@ class Registry implements AgentRegistryLike {
   agent: FakeAgent | undefined
   readonly metas: Array<{ cwd?: string }> = []
 
-  async create(
-    options?: { meta?: { cwd?: string } },
-    id = 'session-test',
-  ): Promise<AgentHandle> {
+  async create(options?: { meta?: { cwd?: string } }, id = 'session-test'): Promise<AgentHandle> {
     this.metas.push(options?.meta ?? {})
     const agent = new FakeAgent(id)
     this.agent = agent
@@ -129,7 +123,9 @@ test('app boots, streams, shows cards, resolves approval, cancels and restores t
     runtime,
     i18n: new I18n(en),
     theme: createTheme('256color'),
-    onExit: (code) => { exitCode = code },
+    onExit: (code) => {
+      exitCode = code
+    },
     startupHintMs: 0,
   })
 
@@ -244,7 +240,9 @@ test('/new releases the live session and the next message starts a new one', asy
     runtime,
     i18n: new I18n(en),
     theme: createTheme('256color'),
-    onExit: () => { exited = true },
+    onExit: () => {
+      exited = true
+    },
   })
 
   await app.start()
@@ -378,7 +376,6 @@ test('turn end appends the footer line', async () => {
   await app.quit(0)
 })
 
-
 test('a new session shows context occupancy before its first turn ends', async () => {
   resetFixtureSeq()
   const terminal = new FakeTerminal()
@@ -408,18 +405,20 @@ test('a new session shows context occupancy before its first turn ends', async (
   pressure = { contextWindow: 100_000 }
   agent.emitSession(event('request/context', { provider: 'p', model: 'm', contextWindow: 100_000 }))
   pressure = { pressureTokens: 9_000, contextWindow: 100_000 }
-  agent.emitSession(event('assistant/message', {
-    turn: 1,
-    step: 1,
-    message: {
-      id: 'assistant-1',
-      role: 'assistant',
-      content: [{ type: 'text', text: 'hi' }],
-      source: { kind: 'model' },
-    },
-    stream: [],
-    usage: { inputTokens: 2_000, outputTokens: 10, cacheReadTokens: 7_000, cacheWriteTokens: 0, totalTokens: 9_010 },
-  }))
+  agent.emitSession(
+    event('assistant/message', {
+      turn: 1,
+      step: 1,
+      message: {
+        id: 'assistant-1',
+        role: 'assistant',
+        content: [{ type: 'text', text: 'hi' }],
+        source: { kind: 'model' },
+      },
+      stream: [],
+      usage: { inputTokens: 2_000, outputTokens: 10, cacheReadTokens: 7_000, cacheWriteTokens: 0, totalTokens: 9_010 },
+    }),
+  )
   tui.renderNow(true)
   assert.match(screen(), /ctx 9% \(9k\/100k\)/)
   assert.doesNotMatch(screen(), /ctx --/)
@@ -454,30 +453,44 @@ test('the status bar refreshes context occupancy after compaction', async () => 
   agent.emitSession(turnStart(1_000))
   pressure = { pressureTokens: 543_466, projectedTokens: 543_608, contextWindow: 1_048_576 }
   agent.emitSession(event('request/context', { provider: 'p', model: 'm', contextWindow: 1_048_576 }))
-  agent.emitSession(event('assistant/message', {
-    turn: 1,
-    step: 1,
-    message: {
-      id: 'assistant-1',
-      role: 'assistant',
-      content: [{ type: 'text', text: 'hi' }],
-      source: { kind: 'model' },
-    },
-    stream: [],
-    usage: { inputTokens: 100_000, outputTokens: 100, cacheReadTokens: 443_466, cacheWriteTokens: 0, totalTokens: 543_566 },
-  }))
+  agent.emitSession(
+    event('assistant/message', {
+      turn: 1,
+      step: 1,
+      message: {
+        id: 'assistant-1',
+        role: 'assistant',
+        content: [{ type: 'text', text: 'hi' }],
+        source: { kind: 'model' },
+      },
+      stream: [],
+      usage: {
+        inputTokens: 100_000,
+        outputTokens: 100,
+        cacheReadTokens: 443_466,
+        cacheWriteTokens: 0,
+        totalTokens: 543_566,
+      },
+    }),
+  )
   tui.renderNow(true)
   assert.match(screen(), /ctx 52% \(544k\/1M\)/)
 
   pressure = { pressureTokens: 543_466, projectedTokens: 135_317, contextWindow: 1_048_576 }
   agent.emitSession(compactionStart('c1'))
   agent.emitSession(compactionSummary('c1', 410_411))
-  agent.emitSession(event('user/message', {
-    id: 'checkpoint-1',
-    role: 'user',
-    content: [{ type: 'text', text: 'condensed history' }],
-    source: { kind: 'compact-checkpoint', compactionId: 'c1' },
-  }, { surfaceOp: { op: 'replace', startSeq: 1, endSeq: 1 } }))
+  agent.emitSession(
+    event(
+      'user/message',
+      {
+        id: 'checkpoint-1',
+        role: 'user',
+        content: [{ type: 'text', text: 'condensed history' }],
+        source: { kind: 'compact-checkpoint', compactionId: 'c1' },
+      },
+      { surfaceOp: { op: 'replace', startSeq: 1, endSeq: 1 } },
+    ),
+  )
   agent.emitSession(compactionEnd('c1'))
   tui.renderNow(true)
   assert.match(screen(), /ctx 13% \(135k\/1M\)/)
@@ -908,9 +921,7 @@ test('the dock picker routes Shift+Enter to the default callback without closing
 
   const defaults: string[] = []
   let settled = false
-  const choose = (
-    app as unknown as { choose(request: CommandChoice): Promise<string | undefined> }
-  ).choose.bind(app)
+  const choose = (app as unknown as { choose(request: CommandChoice): Promise<string | undefined> }).choose.bind(app)
   const pending = choose({
     title: 'Pick',
     hint: '↑/↓ select · Enter apply · Shift+Enter default · Esc cancel',
@@ -939,7 +950,10 @@ test('the dock picker routes Shift+Enter to the default callback without closing
   modal.handleInput('\u001b[13;2u')
   assert.deepEqual(defaults, ['standard'])
   assert.match(
-    modal.render(60).map((line) => stripTerminalSequences(line)).join('\n'),
+    modal
+      .render(60)
+      .map((line) => stripTerminalSequences(line))
+      .join('\n'),
     /standard \(default\)/u,
   )
 
@@ -1577,11 +1591,17 @@ test('ctrl+t and ctrl+o persist the view settings and idle shows the hint row', 
 
     terminal.input('\u0014')
     await tick()
-    assert.equal((JSON.parse(readFileSync(path, 'utf8')) as { settings: { thinkingView: string } }).settings.thinkingView, 'expand')
+    assert.equal(
+      (JSON.parse(readFileSync(path, 'utf8')) as { settings: { thinkingView: string } }).settings.thinkingView,
+      'expand',
+    )
 
     terminal.input('\u000f')
     await tick()
-    assert.equal((JSON.parse(readFileSync(path, 'utf8')) as { settings: { toolsView: string } }).settings.toolsView, 'expand')
+    assert.equal(
+      (JSON.parse(readFileSync(path, 'utf8')) as { settings: { toolsView: string } }).settings.toolsView,
+      'expand',
+    )
     await app.quit(0)
   } finally {
     rmSync(dir, { recursive: true, force: true })
@@ -1659,7 +1679,9 @@ test('/effort lists the model efforts, applies the pick and persists it', async 
     llm: fakeLlm(),
     agentDefaultModel: {
       currentSelection: () => ({ provider: 'fake', model: 'fake-model' }),
-      saveSelection: async (next) => { saved.push(next) },
+      saveSelection: async (next) => {
+        saved.push(next)
+      },
     },
     cwd: '/tmp/project',
   })
@@ -1801,7 +1823,9 @@ test('/provider narrows the catalog to one provider and saves the route', async 
     llm: fakeLlm(),
     agentDefaultModel: {
       currentSelection: () => ({ provider: 'fake', model: 'fake-model' }),
-      saveSelection: async (next) => { saved.push(next) },
+      saveSelection: async (next) => {
+        saved.push(next)
+      },
     },
     cwd: '/tmp/project',
   })
@@ -1870,7 +1894,9 @@ test('/provider returns to the provider list when the model step is cancelled', 
     llm: fakeLlm(),
     agentDefaultModel: {
       currentSelection: () => ({ provider: 'fake', model: 'fake-model' }),
-      saveSelection: async (next) => { saved.push(next) },
+      saveSelection: async (next) => {
+        saved.push(next)
+      },
     },
     cwd: '/tmp/project',
   })
@@ -1968,7 +1994,9 @@ test('/effort applies the pick to the live session and persists it', async () =>
     llm: fakeLlm(),
     agentDefaultModel: {
       currentSelection: () => ({ provider: 'p1', model: 'm1' }),
-      saveSelection: async (next) => { saved.push(next) },
+      saveSelection: async (next) => {
+        saved.push(next)
+      },
     },
     cwd: '/tmp/project',
   })
@@ -2122,12 +2150,7 @@ test('/provider marks only the persisted default when the session has no model',
 })
 
 /** One session-corpus row for the workspace aggregation. */
-function sessionRecord(
-  id: string,
-  cwd: string,
-  createdAt: number,
-  origin = 'root',
-): SessionRecord {
+function sessionRecord(id: string, cwd: string, createdAt: number, origin = 'root'): SessionRecord {
   return {
     header: { id, cwd, createdAt, origin },
     live: false,
@@ -2658,26 +2681,30 @@ test('a thousand durable job rows open in /jobs and scroll to the end', async ()
   for (let index = 0; index < 1_000; index += 1) {
     const startedAt = 1_700_000_000_000 + index * 1_000
     const id = `bash-${String(index).padStart(4, '0')}`
-    events.push(event(
-      'job/registered',
-      { jobId: id, owner: 's1', kind: 'bash', label: `task ${index}`, startedAt },
-      { seq: seq++ },
-    ))
-    events.push(event(
-      'job/settled',
-      {
-        jobId: id,
-        owner: 's1',
-        kind: 'bash',
-        label: `task ${index}`,
-        startedAt,
-        finishedAt: startedAt + 500,
-        status: 'completed',
-        cause: 'producer',
-        producerReported: true,
-      },
-      { seq: seq++ },
-    ))
+    events.push(
+      event(
+        'job/registered',
+        { jobId: id, owner: 's1', kind: 'bash', label: `task ${index}`, startedAt },
+        { seq: seq++ },
+      ),
+    )
+    events.push(
+      event(
+        'job/settled',
+        {
+          jobId: id,
+          owner: 's1',
+          kind: 'bash',
+          label: `task ${index}`,
+          startedAt,
+          finishedAt: startedAt + 500,
+          status: 'completed',
+          cause: 'producer',
+          producerReported: true,
+        },
+        { seq: seq++ },
+      ),
+    )
   }
   const query = {
     observeSession: async (id: string) => liveObservation(id, events),
@@ -2732,11 +2759,13 @@ test('a thousand durable job rows open in /jobs and scroll to the end', async ()
 })
 
 /** One in-memory workspace registry with recorded mutations. */
-function fakeWorkspaceRegistry(options: {
-  workspaces?: Array<{ id: string; path: string; title: string; sessionIds: readonly string[] }>
-  archived?: readonly string[]
-  pinned?: readonly string[]
-} = {}) {
+function fakeWorkspaceRegistry(
+  options: {
+    workspaces?: Array<{ id: string; path: string; title: string; sessionIds: readonly string[] }>
+    archived?: readonly string[]
+    pinned?: readonly string[]
+  } = {},
+) {
   let archived = [...(options.archived ?? [])]
   let pinned = [...(options.pinned ?? [])]
   const state = {
@@ -2749,8 +2778,12 @@ function fakeWorkspaceRegistry(options: {
     unpins: [] as string[],
     attached: [] as string[],
     detached: [] as string[],
-    get archived() { return archived },
-    get pinned() { return pinned },
+    get archived() {
+      return archived
+    },
+    get pinned() {
+      return pinned
+    },
   }
   const entities: WorkspaceEntityLike[] = (options.workspaces ?? []).map((input) => {
     const entity = {
@@ -2785,7 +2818,13 @@ function fakeWorkspaceRegistry(options: {
       const created = {
         id: `w${entities.length + 1}`,
         path,
-        title: title ?? path.split('/').filter((part) => part !== '').at(-1) ?? path,
+        title:
+          title ??
+          path
+            .split('/')
+            .filter((part) => part !== '')
+            .at(-1) ??
+          path,
         sessionIds: [] as string[],
         async setTitle(next: string) {
           state.titles.push({ id: `w${entities.length + 1}`, title: next })
@@ -2822,7 +2861,9 @@ function fakeWorkspaceRegistry(options: {
       state.unarchivedCalls.push(id)
       archived = archived.filter((value) => value !== id)
     },
-    get archivedSessionIds() { return archived },
+    get archivedSessionIds() {
+      return archived
+    },
     pinSession: async (id) => {
       state.pins.push(id)
       if (!pinned.includes(id)) pinned = [id, ...pinned]
@@ -2831,7 +2872,9 @@ function fakeWorkspaceRegistry(options: {
       state.unpins.push(id)
       pinned = pinned.filter((value) => value !== id)
     },
-    get pinnedSessionIds() { return pinned },
+    get pinnedSessionIds() {
+      return pinned
+    },
   }
   return { registry, state, entities }
 }
@@ -2843,10 +2886,7 @@ test('workspace tab renames, creates and removes registrations', async () => {
   terminal.rows = 40
   const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
   const registry = new Registry()
-  const records = [
-    sessionRecord('s1', '/tmp/project', 2),
-    sessionRecord('s2', '/tmp/project', 1),
-  ]
+  const records = [sessionRecord('s1', '/tmp/project', 2), sessionRecord('s2', '/tmp/project', 1)]
   const workspaces = fakeWorkspaceRegistry({
     workspaces: [{ id: 'w1', path: '/tmp/project', title: 'Project A', sessionIds: ['s1', 's2'] }],
   })
@@ -2914,7 +2954,9 @@ test('workspace tab renames, creates and removes registrations', async () => {
   await settle()
   tui.renderNow(true)
   assert.deepEqual(workspaces.state.creates, [{ path: '/tmp/newdir' }])
-  const selected = screen().split('\n').find((line) => line.includes('❯'))
+  const selected = screen()
+    .split('\n')
+    .find((line) => line.includes('❯'))
   assert.ok(selected?.includes('newdir') ?? false, `new workspace selected: ${selected}`)
 
   // Remove the new registration (the current workspace is refused).
@@ -2945,7 +2987,9 @@ test('a workspace attach failure is a warning and the session still opens', asyn
   const entity = workspaces.entities[0] as unknown as {
     attachSession: (sessionId: string) => Promise<void>
   }
-  entity.attachSession = async () => { throw new Error('workspace write failed') }
+  entity.attachSession = async () => {
+    throw new Error('workspace write failed')
+  }
   const runtime = new DshRuntime({
     agents: registry,
     sessionQuery: fakeQuery(),
@@ -2995,11 +3039,7 @@ test('workspace sessions archive, pin and open, and new sessions use the workspa
       if (agent === undefined || records.some((row) => String(row.header.id) === String(agent.id))) {
         return records
       }
-      return [...records, sessionRecord(
-        String(agent.id),
-        registry.metas.at(-1)?.cwd ?? '/tmp/project',
-        99,
-      )]
+      return [...records, sessionRecord(String(agent.id), registry.metas.at(-1)?.cwd ?? '/tmp/project', 99)]
     },
     observeSession: async (id: string) => {
       observes.push(id)
@@ -3051,7 +3091,9 @@ test('workspace sessions archive, pin and open, and new sessions use the workspa
 
   // The confirmation is a simple modal: no search box, and cancelling returns
   // to the row that was selected.
-  const selectedBefore = screen().split('\n').find((line) => line.includes('❯'))
+  const selectedBefore = screen()
+    .split('\n')
+    .find((line) => line.includes('❯'))
   terminal.input('\u0004')
   await settle()
   tui.renderNow(true)
@@ -3061,7 +3103,12 @@ test('workspace sessions archive, pin and open, and new sessions use the workspa
   await settle()
   tui.renderNow(true)
   assert.deepEqual(workspaces.state.archivedCalls, [], 'cancelling archives nothing')
-  assert.equal(screen().split('\n').find((line) => line.includes('❯')), selectedBefore)
+  assert.equal(
+    screen()
+      .split('\n')
+      .find((line) => line.includes('❯')),
+    selectedBefore,
+  )
 
   // Archive the pinned session after confirming; the row disappears.
   terminal.input('\u0004')
@@ -3082,7 +3129,10 @@ test('workspace sessions archive, pin and open, and new sessions use the workspa
   const selectArchivedRow = async (): Promise<void> => {
     for (let step = 0; step < 10; step += 1) {
       tui.renderNow(true)
-      const selected = screen().split('\n').find((line) => line.includes('❯')) ?? ''
+      const selected =
+        screen()
+          .split('\n')
+          .find((line) => line.includes('❯')) ?? ''
       if (selected.includes('[archived]')) return
       terminal.input('\u001b[B')
       await settle()
@@ -3174,17 +3224,16 @@ test('workspace guards, cancelled confirmations and failures stay non-destructiv
   terminal.rows = 40
   const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
   const registry = new Registry()
-  const records = [
-    sessionRecord('session-test', '/tmp/project', 5),
-    sessionRecord('s1', '/tmp/project', 2),
-  ]
+  const records = [sessionRecord('session-test', '/tmp/project', 5), sessionRecord('s1', '/tmp/project', 2)]
   const workspaces = fakeWorkspaceRegistry({
-    workspaces: [{
-      id: 'w1',
-      path: '/tmp/project',
-      title: 'Project A',
-      sessionIds: ['session-test', 's1'],
-    }],
+    workspaces: [
+      {
+        id: 'w1',
+        path: '/tmp/project',
+        title: 'Project A',
+        sessionIds: ['session-test', 's1'],
+      },
+    ],
   })
   const runtime = new DshRuntime({
     agents: registry,
@@ -3272,10 +3321,7 @@ test('workspace guards, cancelled confirmations and failures stay non-destructiv
   tui.renderNow(true)
   assert.match(screen(), /Project A renamed/u)
   for (const line of tui.getScreenLines()) {
-    assert.ok(
-      visibleWidth(stripTerminalSequences(line)) <= 80,
-      `line exceeds 80: ${stripTerminalSequences(line)}`,
-    )
+    assert.ok(visibleWidth(stripTerminalSequences(line)) <= 80, `line exceeds 80: ${stripTerminalSequences(line)}`)
   }
 
   terminal.input('\u001b')
@@ -3360,7 +3406,10 @@ test('Ctrl+V falls back to clipboard text and reports clipboard failures', async
     const agent = registry.agent
     assert.ok(agent !== undefined)
     assert.match(
-      agent.followups[0]?.content.filter((block) => block.type === 'text').map((block) => block.text).join('') ?? '',
+      agent.followups[0]?.content
+        .filter((block) => block.type === 'text')
+        .map((block) => block.text)
+        .join('') ?? '',
       /from clipboard/,
     )
 
@@ -3411,9 +3460,11 @@ test('a read_image tool result paints a Kitty image row in the transcript', asyn
     await app.start()
     const agent = await startLive(terminal, registry)
     agent.emitSession(toolCall('call-image', 'read_image', '{"file_path":"/tmp/a.png"}'))
-    agent.emitSession(toolResult('call-image', 'Read image file [image/png]', {
-      images: [{ type: 'image', attachment: imageRef }],
-    }))
+    agent.emitSession(
+      toolResult('call-image', 'Read image file [image/png]', {
+        images: [{ type: 'image', attachment: imageRef }],
+      }),
+    )
     for (let step = 0; step < 10; step += 1) await tick()
     tui.renderNow(true)
     assert.match(terminal.output, /\u001b_G/u)
@@ -3435,20 +3486,21 @@ test('Ctrl+V attaches an image to the next message instead of inserting a path',
     cwd: '/tmp',
     attachments: {
       readImage: async (ref) => ({ ref, data: imageBytes }),
-      admitPromptContent: async (parts) => parts.map((part, index): AdmittedPromptContentPart => {
-        if (part.type !== 'image' || 'attachment' in part) return part
-        return {
-          type: 'image',
-          attachment: {
-            attachmentId: `image-${index}` as never,
-            mediaType: part.mediaType,
-            bytes: imageBytes.length,
-            width: 16,
-            height: 16,
-            ...(part.name === undefined ? {} : { name: part.name }),
-          },
-        }
-      }),
+      admitPromptContent: async (parts) =>
+        parts.map((part, index): AdmittedPromptContentPart => {
+          if (part.type !== 'image' || 'attachment' in part) return part
+          return {
+            type: 'image',
+            attachment: {
+              attachmentId: `image-${index}` as never,
+              mediaType: part.mediaType,
+              bytes: imageBytes.length,
+              width: 16,
+              height: 16,
+              ...(part.name === undefined ? {} : { name: part.name }),
+            },
+          }
+        }),
     },
   })
   const app = new App({

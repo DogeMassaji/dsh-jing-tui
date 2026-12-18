@@ -9,11 +9,7 @@ import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import type { ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import { DefaultsStore } from '../src/dsh/defaults.js'
 import { DshRuntime, type AgentRegistryLike } from '../src/dsh/runtime.js'
-import type {
-  AgentPresetsLike,
-  PermissionPresetsLike,
-  SessionTitleLike,
-} from '../src/dsh/services.js'
+import type { AgentPresetsLike, PermissionPresetsLike, SessionTitleLike } from '../src/dsh/services.js'
 import { I18n } from '../src/i18n/index.js'
 import { en } from '../src/i18n/en.js'
 import { App } from '../src/ui/app.js'
@@ -212,35 +208,50 @@ async function harness(options: HarnessOptions = {}): Promise<Harness> {
     },
   }
 
-  const runtime = new DshRuntime({
-    agents: registry,
-    sessionQuery: query.asQuery(),
-    sessionTitle,
-    agentPresets: presets,
-    permissionPresets,
-    defaults,
-    agentDefaultModel: {
-      currentSelection: () => ({ provider: 'fake', model: 'fake-model', reasoningEffort: 'low' as ReasoningEffortId }),
-      saveSelection: async () => {},
+  const runtime = new DshRuntime(
+    {
+      agents: registry,
+      sessionQuery: query.asQuery(),
+      sessionTitle,
+      agentPresets: presets,
+      permissionPresets,
+      defaults,
+      agentDefaultModel: {
+        currentSelection: () => ({
+          provider: 'fake',
+          model: 'fake-model',
+          reasoningEffort: 'low' as ReasoningEffortId,
+        }),
+        saveSelection: async () => {},
+      },
+      llm: {
+        listProviders: () => [{ id: 'fake', name: 'Fake' }],
+        listModels: async () => [{ provider: 'fake', id: 'fake-model', name: 'Fake model' }],
+        resolveModelInfo: async () => ({
+          provider: 'fake',
+          id: 'fake-model',
+          name: 'Fake model',
+          context: { contextWindow: 32_000 },
+          reasoning: {
+            efforts: [
+              { id: 'low', name: 'Low' },
+              { id: 'high', name: 'High' },
+            ],
+            defaultEffort: 'low',
+          },
+        }),
+      },
+      cwd: '/tmp/project',
     },
-    llm: {
-      listProviders: () => [{ id: 'fake', name: 'Fake' }],
-      listModels: async () => [{ provider: 'fake', id: 'fake-model', name: 'Fake model' }],
-      resolveModelInfo: async () => ({
-        provider: 'fake',
-        id: 'fake-model',
-        name: 'Fake model',
-        context: { contextWindow: 32_000 },
-        reasoning: { efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }], defaultEffort: 'low' },
-      }),
+    {
+      reclaim:
+        options.reclaim ??
+        (async (sessionId) => {
+          reclaimed.push(sessionId)
+          return { status: 'removed' }
+        }),
     },
-    cwd: '/tmp/project',
-  }, {
-    reclaim: options.reclaim ?? (async (sessionId) => {
-      reclaimed.push(sessionId)
-      return { status: 'removed' }
-    }),
-  })
+  )
 
   const app = new App({
     tui,
@@ -482,12 +493,15 @@ test('a failing release reports the error and keeps the old session bound', asyn
 test('the slash menu offers user-invocable skills once the session exists', async () => {
   const h = await harness({
     services: new Map([
-      ['skills', {
-        list: async () => [
-          { name: 'dev', description: 'Engineering workflow', invocation: { userInvocable: true } },
-          { name: 'internal', description: 'Model only', invocation: { userInvocable: false } },
-        ],
-      }],
+      [
+        'skills',
+        {
+          list: async () => [
+            { name: 'dev', description: 'Engineering workflow', invocation: { userInvocable: true } },
+            { name: 'internal', description: 'Model only', invocation: { userInvocable: false } },
+          ],
+        },
+      ],
     ]),
   })
   try {

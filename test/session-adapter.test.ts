@@ -5,13 +5,18 @@ import type { AdmittedPromptContentPart, ImageAttachmentRef } from '@deepseek-ai
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type { SendWhileRunning } from '../src/dsh/defaults.js'
 import type { AttachmentsLike } from '../src/dsh/services.js'
-import {
-  SessionAdapter,
-  type PendingSubmission,
-  type SessionAdapterOptions,
-} from '../src/dsh/session-adapter.js'
+import { SessionAdapter, type PendingSubmission, type SessionAdapterOptions } from '../src/dsh/session-adapter.js'
 import { FakeAgent, FakeSessionQuery } from './fake-dsh.js'
-import { compactionEnd, compactionStart, compactionSummary, event, resetFixtureSeq, toolCall, toolResult, userMessage } from './fixtures/events.js'
+import {
+  compactionEnd,
+  compactionStart,
+  compactionSummary,
+  event,
+  resetFixtureSeq,
+  toolCall,
+  toolResult,
+  userMessage,
+} from './fixtures/events.js'
 
 function atSeq(event: SessionEvent, seq: number): SessionEvent {
   return { ...event, seq } as unknown as SessionEvent
@@ -74,7 +79,11 @@ test('detach releases the UI without cancelling the agent', async () => {
   agent.status = 'running'
   let closed = 0
   const query = new FakeSessionQuery()
-  const { adapter } = createAdapter(agent, query, { close: () => { closed += 1 } })
+  const { adapter } = createAdapter(agent, query, {
+    close: () => {
+      closed += 1
+    },
+  })
   const loading = adapter.load()
   query.pending.get('session-test')?.([])
   await loading
@@ -201,7 +210,10 @@ test('routes running submissions by mode and projects inbox membership', async (
   assert.equal(agent.followups.length, 1)
   assert.deepEqual(
     snapshots.at(-1)?.map((pending) => [pending.text, pending.mode]),
-    [['steer me', 'interject'], ['queue me', 'queue']],
+    [
+      ['steer me', 'interject'],
+      ['queue me', 'queue'],
+    ],
   )
 
   agent.claimInbox(agent.steers[0]?.id ?? 'missing')
@@ -299,16 +311,8 @@ test('seeds cross-list order from durable inbox splices, not list order', async 
   const { adapter } = createAdapter(agent, query)
   const loading = adapter.load()
   query.pending.get('session-test')?.([
-    event(
-      'agent/inbox/spliced',
-      { target: 'next-turn', start: 0, inserted: [olderQueue] },
-      { seq: 1 },
-    ),
-    event(
-      'agent/inbox/spliced',
-      { target: 'next-step', start: 0, inserted: [newerInterject] },
-      { seq: 2 },
-    ),
+    event('agent/inbox/spliced', { target: 'next-turn', start: 0, inserted: [olderQueue] }, { seq: 1 }),
+    event('agent/inbox/spliced', { target: 'next-step', start: 0, inserted: [newerInterject] }, { seq: 2 }),
   ])
   await loading
 
@@ -420,18 +424,20 @@ test('refreshes context pressure on request/context and assistant/message before
   assert.equal(adapter.currentStatus.contextPercent, undefined)
 
   pressure = { pressureTokens: 9_000, contextWindow: 100_000 }
-  agent.emitSession(event('assistant/message', {
-    turn: 1,
-    step: 1,
-    message: {
-      id: 'assistant-1',
-      role: 'assistant',
-      content: [{ type: 'text', text: 'hi' }],
-      source: { kind: 'model' },
-    },
-    stream: [],
-    usage: { inputTokens: 100, outputTokens: 5, cacheReadTokens: 0, cacheWriteTokens: 0, totalTokens: 105 },
-  }))
+  agent.emitSession(
+    event('assistant/message', {
+      turn: 1,
+      step: 1,
+      message: {
+        id: 'assistant-1',
+        role: 'assistant',
+        content: [{ type: 'text', text: 'hi' }],
+        source: { kind: 'model' },
+      },
+      stream: [],
+      usage: { inputTokens: 100, outputTokens: 5, cacheReadTokens: 0, cacheWriteTokens: 0, totalTokens: 105 },
+    }),
+  )
   assert.equal(reads, 3)
   assert.equal(adapter.currentStatus.contextTokens, 9_000, 'the live meter wins over usage fallback')
   assert.equal(adapter.currentStatus.contextPercent, 9)
@@ -451,30 +457,44 @@ test('compaction events refresh occupancy from projected tokens before the next 
 
   pressure = { pressureTokens: 543_466, projectedTokens: 543_608, contextWindow: 1_048_576 }
   agent.emitSession(event('request/context', { provider: 'p', model: 'm', contextWindow: 1_048_576 }))
-  agent.emitSession(event('assistant/message', {
-    turn: 1,
-    step: 1,
-    message: {
-      id: 'assistant-1',
-      role: 'assistant',
-      content: [{ type: 'text', text: 'hi' }],
-      source: { kind: 'model' },
-    },
-    stream: [],
-    usage: { inputTokens: 100_000, outputTokens: 100, cacheReadTokens: 443_466, cacheWriteTokens: 0, totalTokens: 543_566 },
-  }))
+  agent.emitSession(
+    event('assistant/message', {
+      turn: 1,
+      step: 1,
+      message: {
+        id: 'assistant-1',
+        role: 'assistant',
+        content: [{ type: 'text', text: 'hi' }],
+        source: { kind: 'model' },
+      },
+      stream: [],
+      usage: {
+        inputTokens: 100_000,
+        outputTokens: 100,
+        cacheReadTokens: 443_466,
+        cacheWriteTokens: 0,
+        totalTokens: 543_566,
+      },
+    }),
+  )
   assert.equal(adapter.currentStatus.contextTokens, 543_608, 'the projection value wins before compaction')
   assert.equal(adapter.currentStatus.contextPercent, 52)
 
   pressure = { pressureTokens: 543_466, projectedTokens: 135_317, contextWindow: 1_048_576 }
   agent.emitSession(compactionStart('c1'))
   agent.emitSession(compactionSummary('c1', 410_411))
-  agent.emitSession(event('user/message', {
-    id: 'checkpoint-1',
-    role: 'user',
-    content: [{ type: 'text', text: 'condensed history' }],
-    source: { kind: 'compact-checkpoint', compactionId: 'c1' },
-  }, { surfaceOp: { op: 'replace', startSeq: 1, endSeq: 1 } }))
+  agent.emitSession(
+    event(
+      'user/message',
+      {
+        id: 'checkpoint-1',
+        role: 'user',
+        content: [{ type: 'text', text: 'condensed history' }],
+        source: { kind: 'compact-checkpoint', compactionId: 'c1' },
+      },
+      { surfaceOp: { op: 'replace', startSeq: 1, endSeq: 1 } },
+    ),
+  )
   assert.equal(adapter.currentStatus.contextTokens, 135_317, 'the replacement refreshes before compaction ends')
   assert.equal(adapter.currentStatus.contextPercent, 13)
 
@@ -509,18 +529,24 @@ test('a replaced tool result refreshes occupancy from projected tokens', async (
   agent.emitSession(original)
 
   pressure = { pressureTokens: 200_000, projectedTokens: 120_000, contextWindow: 1_048_576 }
-  agent.emitSession(event('tool/result', {
-    turn: 1,
-    step: 1,
-    message: {
-      id: 'tool-pruned',
-      role: 'tool',
-      toolCallId: 'call-1',
-      content: [{ type: 'text', text: 'pruned output' }],
-      source: { kind: 'tool' },
-      isError: false,
-    },
-  }, { surfaceOp: { op: 'replace', startSeq: original.seq, endSeq: original.seq } }))
+  agent.emitSession(
+    event(
+      'tool/result',
+      {
+        turn: 1,
+        step: 1,
+        message: {
+          id: 'tool-pruned',
+          role: 'tool',
+          toolCallId: 'call-1',
+          content: [{ type: 'text', text: 'pruned output' }],
+          source: { kind: 'tool' },
+          isError: false,
+        },
+      },
+      { surfaceOp: { op: 'replace', startSeq: original.seq, endSeq: original.seq } },
+    ),
+  )
   assert.equal(adapter.currentStatus.contextTokens, 120_000)
   assert.equal(adapter.currentStatus.contextPercent, 11)
 })
@@ -535,18 +561,20 @@ test('projects request context and usage without a token meter on the first turn
   await loading
 
   agent.emitSession(event('request/context', { provider: 'p', model: 'm', contextWindow: 64_000 }))
-  agent.emitSession(event('assistant/message', {
-    turn: 1,
-    step: 1,
-    message: {
-      id: 'assistant-1',
-      role: 'assistant',
-      content: [{ type: 'text', text: 'hi' }],
-      source: { kind: 'model' },
-    },
-    stream: [],
-    usage: { inputTokens: 1_000, outputTokens: 5, cacheReadTokens: 2_000, cacheWriteTokens: 0, totalTokens: 3_005 },
-  }))
+  agent.emitSession(
+    event('assistant/message', {
+      turn: 1,
+      step: 1,
+      message: {
+        id: 'assistant-1',
+        role: 'assistant',
+        content: [{ type: 'text', text: 'hi' }],
+        source: { kind: 'model' },
+      },
+      stream: [],
+      usage: { inputTokens: 1_000, outputTokens: 5, cacheReadTokens: 2_000, cacheWriteTokens: 0, totalTokens: 3_005 },
+    }),
+  )
   const status = adapter.currentStatus
   assert.equal(status.contextTokens, 3_000)
   assert.equal(status.contextWindow, 64_000)
@@ -571,7 +599,11 @@ test('cancel keeps inbox and marks the status as cancelling', async () => {
 test('degrades without session query and unsubscribes on shutdown', async () => {
   const agent = new FakeAgent()
   let closed = 0
-  const { adapter } = createAdapter(agent, undefined, { close: () => { closed += 1 } })
+  const { adapter } = createAdapter(agent, undefined, {
+    close: () => {
+      closed += 1
+    },
+  })
   await adapter.load()
   const notice = adapter.state.entries.find((entry) => entry.kind === 'notice')
   assert.ok(notice !== undefined)
@@ -735,7 +767,10 @@ test('folds durable job history from hydration and keeps folding live events', a
   )
   assert.deepEqual(
     adapter.jobHistoryRows.map((row) => [row.id, row.status]),
-    [['bash-1', 'completed'], ['bash-2', 'running']],
+    [
+      ['bash-1', 'completed'],
+      ['bash-2', 'running'],
+    ],
   )
 
   agent.emitSession(
@@ -758,7 +793,10 @@ test('folds durable job history from hydration and keeps folding live events', a
   )
   assert.deepEqual(
     adapter.jobHistoryRows.map((row) => [row.id, row.status, row.finishedAt]),
-    [['bash-1', 'completed', 250], ['bash-2', 'failed', 500]],
+    [
+      ['bash-1', 'completed', 250],
+      ['bash-2', 'failed', 500],
+    ],
   )
 })
 
@@ -833,7 +871,10 @@ test('classifies foreground bash from tool results and notifies the dock hook', 
   agent.emitSession(toolResult('call-bg', 'started background job bash-bg'))
   assert.equal(adapter.isJobVisible('bash-bg'), true)
   assert.equal(changes, 2)
-  assert.deepEqual(adapter.jobHistoryRows.map((row) => row.id), ['bash-bg'])
+  assert.deepEqual(
+    adapter.jobHistoryRows.map((row) => row.id),
+    ['bash-bg'],
+  )
 })
 
 test('the per-event fallback still collects job history without duplicates', async () => {
@@ -928,11 +969,13 @@ test('admits images and builds an image UserMessage', async () => {
   query.pending.get('session-test')?.([])
   await loading
 
-  await adapter.send('look', [{
-    data: new Uint8Array([1, 2, 3]),
-    mediaType: 'image/png',
-    name: 'a.png',
-  }])
+  await adapter.send('look', [
+    {
+      data: new Uint8Array([1, 2, 3]),
+      mediaType: 'image/png',
+      name: 'a.png',
+    },
+  ])
   assert.equal(admitted.length, 2)
   assert.deepEqual((admitted[0] as { type: string }).type, 'text')
   assert.deepEqual((admitted[1] as { type: string; mediaType: string }).type, 'image')
@@ -950,7 +993,7 @@ test('rejects images for a text-only model or a profile without attachments', as
   const agent = new FakeAgent()
   const query = new FakeSessionQuery()
   const image = { data: new Uint8Array([1]), mediaType: 'image/png' as const }
-  const { adapter } = createAdapter(agent, query, undefined, { llm: () => imageLLM(["text"]) })
+  const { adapter } = createAdapter(agent, query, undefined, { llm: () => imageLLM(['text']) })
   const loading = adapter.load()
   query.pending.get('session-test')?.([])
   await loading
@@ -966,7 +1009,9 @@ test('keeps image submissions in order when admission is slow', async () => {
   const agent = new FakeAgent()
   const query = new FakeSessionQuery()
   let release: (() => void) | undefined
-  const gate = new Promise<void>((resolve) => { release = resolve })
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
   const attachments: AttachmentsLike = {
     readImage: async (ref) => ({ ref, data: new Uint8Array([1]) }),
     admitPromptContent: async (parts) => {

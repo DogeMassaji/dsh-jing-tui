@@ -11,7 +11,10 @@ export interface SourceFile {
 export type Layer = 'ui' | 'dsh' | 'presets' | 'core' | 'app' | 'plugin' | 'other'
 
 export function layerOf(path: string): Layer {
-  const normalized = path.split(sep).join('/').replace(/^src\//u, '')
+  const normalized = path
+    .split(sep)
+    .join('/')
+    .replace(/^src\//u, '')
   if (normalized.startsWith('ui/')) return 'ui'
   if (normalized.startsWith('dsh/')) return 'dsh'
   if (normalized.startsWith('presets/')) return 'presets'
@@ -49,12 +52,21 @@ export function violationKind(path: string, specifier: string): string | undefin
     if (specifier.startsWith('@earendil-works/pi-tui')) return 'presets-ui-toolkit'
   }
   if (layer === 'core') {
-    if (isDsh(specifier) || isNodeIo(specifier) || /^(?:\.\.\/)+(ui|app|dsh|plugin|adapters|i18n)(?:\/|$)/u.test(specifier) || specifier.startsWith('@earendil-works/')) {
+    if (
+      isDsh(specifier) ||
+      isNodeIo(specifier) ||
+      /^(?:\.\.\/)+(ui|app|dsh|plugin|adapters|i18n)(?:\/|$)/u.test(specifier) ||
+      specifier.startsWith('@earendil-works/')
+    ) {
       return 'core-impure'
     }
   }
   if (layer === 'app') {
-    if (isDsh(specifier) || /^(?:\.\.\/)+(ui|adapters|plugin)(?:\/|$)/u.test(specifier) || specifier.startsWith('@earendil-works/pi-tui')) {
+    if (
+      isDsh(specifier) ||
+      /^(?:\.\.\/)+(ui|adapters|plugin)(?:\/|$)/u.test(specifier) ||
+      specifier.startsWith('@earendil-works/pi-tui')
+    ) {
       return 'app-layer'
     }
   }
@@ -68,140 +80,69 @@ function importedSpecifiers(file: SourceFile): string[] {
 
 /** Existing violations tolerated during P0; P3 and later remove them. */
 export const BASELINE: Readonly<Record<string, readonly string[]>> = {
-  "src/dsh/commands.ts": [
-    "../i18n/index.js"
+  'src/dsh/commands.ts': ['../i18n/index.js'],
+  'src/dsh/file-completion.ts': ['../i18n/index.js', '@earendil-works/pi-tui'],
+  'src/ui/app.ts': [
+    '../dsh/approval-broker.js',
+    '../dsh/background.js',
+    '../dsh/commands.js',
+    '../dsh/defaults.js',
+    '../dsh/dock-status.js',
+    '../dsh/file-completion.js',
+    '../dsh/git-branch.js',
+    '../dsh/image-attachments.js',
+    '../dsh/last-activity.js',
+    '../dsh/model-catalog.js',
+    '../dsh/provider-admin.js',
+    '../dsh/provider-auth.js',
+    '../dsh/provider-wizard.js',
+    '../dsh/question-broker.js',
+    '../dsh/runtime.js',
+    '../dsh/services.js',
+    '../dsh/session-adapter.js',
+    '../dsh/session-browser.js',
+    '../dsh/session-status.js',
+    '../dsh/session-title.js',
+    '../dsh/skill-catalog.js',
+    '../dsh/status-projector.js',
+    '../dsh/stream-draft.js',
+    '../dsh/transcript-fold.js',
+    '../dsh/types.js',
+    '../dsh/workspaces.js',
+    '@deepseek-ai/dsh-agent',
+    'node:os',
   ],
-  "src/dsh/file-completion.ts": [
-    "../i18n/index.js",
-    "@earendil-works/pi-tui"
+  'src/ui/attachment-strip.ts': ['../dsh/image-attachments.js'],
+  'src/ui/autocomplete.ts': ['../dsh/commands.js', '../dsh/file-completion.js'],
+  'src/ui/background-modal.ts': [
+    '../dsh/background.js',
+    '../dsh/job-history.js',
+    '../dsh/session-browser.js',
+    '../dsh/session-status.js',
+    '../dsh/workspaces.js',
   ],
-  "src/ui/app.ts": [
-    "../dsh/approval-broker.js",
-    "../dsh/background.js",
-    "../dsh/commands.js",
-    "../dsh/defaults.js",
-    "../dsh/dock-status.js",
-    "../dsh/file-completion.js",
-    "../dsh/git-branch.js",
-    "../dsh/image-attachments.js",
-    "../dsh/last-activity.js",
-    "../dsh/model-catalog.js",
-    "../dsh/provider-admin.js",
-    "../dsh/provider-auth.js",
-    "../dsh/provider-wizard.js",
-    "../dsh/question-broker.js",
-    "../dsh/runtime.js",
-    "../dsh/services.js",
-    "../dsh/session-adapter.js",
-    "../dsh/session-browser.js",
-    "../dsh/session-status.js",
-    "../dsh/session-title.js",
-    "../dsh/skill-catalog.js",
-    "../dsh/status-projector.js",
-    "../dsh/stream-draft.js",
-    "../dsh/transcript-fold.js",
-    "../dsh/types.js",
-    "../dsh/workspaces.js",
-    "@deepseek-ai/dsh-agent",
-    "node:os"
-  ],
-  "src/ui/attachment-strip.ts": [
-    "../dsh/image-attachments.js"
-  ],
-  "src/ui/autocomplete.ts": [
-    "../dsh/commands.js",
-    "../dsh/file-completion.js"
-  ],
-  "src/ui/background-modal.ts": [
-    "../dsh/background.js",
-    "../dsh/job-history.js",
-    "../dsh/session-browser.js",
-    "../dsh/session-status.js",
-    "../dsh/workspaces.js"
-  ],
-  "src/ui/clipboard-image.ts": [
-    "node:child_process",
-    "node:crypto",
-    "node:fs/promises",
-    "node:os",
-    "node:path"
-  ],
-  "src/ui/editor-pane.ts": [
-    "../dsh/commands.js"
-  ],
-  "src/ui/image-render.ts": [
-    "@deepseek-ai/dsh-attachment"
-  ],
-  "src/ui/message-view.ts": [
-    "../dsh/messages.js",
-    "../dsh/provider-admin.js",
-    "../dsh/types.js"
-  ],
-  "src/ui/modal.ts": [
-    "../dsh/approval-broker.js",
-    "../dsh/types.js"
-  ],
-  "src/ui/model-modal.ts": [
-    "../dsh/model-catalog.js"
-  ],
-  "src/ui/pending-image-preview.ts": [
-    "../dsh/image-attachments.js"
-  ],
-  "src/ui/provider-modal.ts": [
-    "../dsh/provider-admin.js",
-    "../dsh/provider-auth.js"
-  ],
-  "src/ui/resume-modal.ts": [
-    "../dsh/session-browser.js",
-    "../dsh/session-status.js",
-    "../dsh/workspaces.js"
-  ],
-  "src/ui/resume-view.ts": [
-    "../dsh/session-browser.js"
-  ],
-  "src/ui/sanitize.ts": [
-    "node:crypto"
-  ],
-  "src/ui/session-tree-modal.ts": [
-    "../dsh/types.js"
-  ],
-  "src/ui/session-tree.ts": [
-    "../dsh/types.js"
-  ],
-  "src/ui/settings-modal.ts": [
-    "../dsh/defaults.js"
-  ],
-  "src/ui/status-bar.ts": [
-    "../dsh/dock-status.js",
-    "../dsh/status-projector.js"
-  ],
-  "src/ui/status-dot.ts": [
-    "../dsh/session-status.js"
-  ],
-  "src/ui/status-groups.ts": [
-    "../dsh/dock-status.js"
-  ],
-  "src/ui/step-view.ts": [
-    "../dsh/defaults.js",
-    "../dsh/types.js"
-  ],
-  "src/ui/tool-card-view.ts": [
-    "../dsh/messages.js",
-    "../dsh/types.js",
-    "@deepseek-ai/dsh-attachment"
-  ],
-  "src/ui/transcript-interaction.ts": [
-    "../dsh/stream-draft.js",
-    "../dsh/types.js"
-  ],
-  "src/ui/transcript-view.ts": [
-    "../dsh/defaults.js",
-    "../dsh/stream-draft.js",
-    "../dsh/types.js"
-  ],
-  "src/ui/workspace-tree.ts": [
-    "../dsh/workspaces.js"
-  ]
+  'src/ui/clipboard-image.ts': ['node:child_process', 'node:crypto', 'node:fs/promises', 'node:os', 'node:path'],
+  'src/ui/editor-pane.ts': ['../dsh/commands.js'],
+  'src/ui/image-render.ts': ['@deepseek-ai/dsh-attachment'],
+  'src/ui/message-view.ts': ['../dsh/messages.js', '../dsh/provider-admin.js', '../dsh/types.js'],
+  'src/ui/modal.ts': ['../dsh/approval-broker.js', '../dsh/types.js'],
+  'src/ui/model-modal.ts': ['../dsh/model-catalog.js'],
+  'src/ui/pending-image-preview.ts': ['../dsh/image-attachments.js'],
+  'src/ui/provider-modal.ts': ['../dsh/provider-admin.js', '../dsh/provider-auth.js'],
+  'src/ui/resume-modal.ts': ['../dsh/session-browser.js', '../dsh/session-status.js', '../dsh/workspaces.js'],
+  'src/ui/resume-view.ts': ['../dsh/session-browser.js'],
+  'src/ui/sanitize.ts': ['node:crypto'],
+  'src/ui/session-tree-modal.ts': ['../dsh/types.js'],
+  'src/ui/session-tree.ts': ['../dsh/types.js'],
+  'src/ui/settings-modal.ts': ['../dsh/defaults.js'],
+  'src/ui/status-bar.ts': ['../dsh/dock-status.js', '../dsh/status-projector.js'],
+  'src/ui/status-dot.ts': ['../dsh/session-status.js'],
+  'src/ui/status-groups.ts': ['../dsh/dock-status.js'],
+  'src/ui/step-view.ts': ['../dsh/defaults.js', '../dsh/types.js'],
+  'src/ui/tool-card-view.ts': ['../dsh/messages.js', '../dsh/types.js', '@deepseek-ai/dsh-attachment'],
+  'src/ui/transcript-interaction.ts': ['../dsh/stream-draft.js', '../dsh/types.js'],
+  'src/ui/transcript-view.ts': ['../dsh/defaults.js', '../dsh/stream-draft.js', '../dsh/types.js'],
+  'src/ui/workspace-tree.ts': ['../dsh/workspaces.js'],
 }
 
 export function scanViolations(files: readonly SourceFile[]): Record<string, string[]> {
@@ -259,7 +200,9 @@ function main(): void {
     process.exitCode = 1
     return
   }
-  process.stdout.write(`arch check passed (${files.length} source files, baseline ${Object.keys(BASELINE).length} files)\n`)
+  process.stdout.write(
+    `arch check passed (${files.length} source files, baseline ${Object.keys(BASELINE).length} files)\n`,
+  )
 }
 
 const entry = process.argv[1]

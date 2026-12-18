@@ -55,22 +55,43 @@ function plain(lines: readonly string[]): string {
 test('provider row labels cover active, catalog, custom, current/default, env, signed-in, needs-key, error and no-auth states', () => {
   assert.match(providerRowLabel(route({ current: true, active: true }), i18n), /current.*active.*configured/u)
   assert.match(providerRowLabel(route({ default: true }), i18n), /default/u)
-  assert.match(providerRowLabel(route({ active: false, configured: false, auth: { source: 'unknown', configured: false } }), i18n), /catalog.*not configured/u)
-  assert.match(providerRowLabel(route({ declared: true, active: false, auth: { source: 'none', configured: false } }), i18n), /custom.*not configured/u)
-  assert.match(providerRowLabel(route({ auth: { source: 'env', configured: true, origin: 'env', envNames: ['OPENAI_API_KEY'] } }), i18n), /key: env/u)
-  assert.match(providerRowLabel(route({ auth: { source: 'env', configured: false, envNames: ['OPENAI_API_KEY'] } }), i18n), /env/u)
+  assert.match(
+    providerRowLabel(route({ active: false, configured: false, auth: { source: 'unknown', configured: false } }), i18n),
+    /catalog.*not configured/u,
+  )
+  assert.match(
+    providerRowLabel(route({ declared: true, active: false, auth: { source: 'none', configured: false } }), i18n),
+    /custom.*not configured/u,
+  )
+  assert.match(
+    providerRowLabel(
+      route({ auth: { source: 'env', configured: true, origin: 'env', envNames: ['OPENAI_API_KEY'] } }),
+      i18n,
+    ),
+    /key: env/u,
+  )
+  assert.match(
+    providerRowLabel(route({ auth: { source: 'env', configured: false, envNames: ['OPENAI_API_KEY'] } }), i18n),
+    /env/u,
+  )
   assert.match(providerRowLabel(route({ auth: { source: 'account', configured: true } }), i18n), /signed in/u)
   assert.match(providerRowLabel(route({ auth: { source: 'api-key', configured: false } }), i18n), /needs key/u)
   assert.match(providerRowLabel(route({ auth: { source: 'account', configured: false } }), i18n), /not configured/u)
   assert.match(providerRowLabel(route({ error: 'broken config' }), i18n), /error/u)
-  const envLabel = providerRowLabel(route({
-    auth: { source: 'env', configured: false, envNames: ['DEEPSEEK_API_KEY'] },
-  }), i18n)
+  const envLabel = providerRowLabel(
+    route({
+      auth: { source: 'env', configured: false, envNames: ['DEEPSEEK_API_KEY'] },
+    }),
+    i18n,
+  )
   assert.match(envLabel, /DEEPSEEK_API_KEY/u)
-  const redacted = providerRowLabel(route({
-    route: 'safe',
-    displayName: 'leak api_key=sk-secret-9999',
-  }), i18n)
+  const redacted = providerRowLabel(
+    route({
+      route: 'safe',
+      displayName: 'leak api_key=sk-secret-9999',
+    }),
+    i18n,
+  )
   assert.doesNotMatch(redacted, /sk-secret/u)
   assert.match(redacted, /\[redacted\]/u)
 })
@@ -80,14 +101,22 @@ test('provider modal shows add entry first, navigates routes and reports selecti
   let cancelled = 0
   const routes = [
     route({ route: 'openai', displayName: 'OpenAI', current: true }),
-    route({ route: 'anthropic', displayName: 'Anthropic', active: false, configured: false, auth: { source: 'unknown', configured: false } }),
+    route({
+      route: 'anthropic',
+      displayName: 'Anthropic',
+      active: false,
+      configured: false,
+      auth: { source: 'unknown', configured: false },
+    }),
   ]
   const modal = new ProviderModal({
     i18n,
     theme,
     snapshot: snapshot(routes),
     onSelect: (id) => selected.push(id),
-    onCancel: () => { cancelled += 1 },
+    onCancel: () => {
+      cancelled += 1
+    },
   })
   const text = (): string => plain(modal.render(80))
   assert.match(text(), /\+ Add provider…/u)
@@ -185,7 +214,12 @@ test('provider modal refreshes snapshot without losing the selected route and fi
   })
   modal.handleInput('\u001b[B') // move from openai to add? order add,openai; cursor at openai index1 -> down wraps add
   modal.handleInput('\u001b[A') // back to openai
-  const updated = route({ route: 'openai', displayName: 'OpenAI Updated', current: true, auth: { source: 'env', configured: true, envNames: ['OPENAI_API_KEY'] } })
+  const updated = route({
+    route: 'openai',
+    displayName: 'OpenAI Updated',
+    current: true,
+    auth: { source: 'env', configured: true, envNames: ['OPENAI_API_KEY'] },
+  })
   modal.setSnapshot(snapshot([updated, route({ route: 'extra', displayName: 'x'.repeat(120) })]))
   const text = plain(modal.render(80))
   assert.match(text, /OpenAI Updated/u)
@@ -198,10 +232,12 @@ test('provider modal refreshes snapshot without losing the selected route and fi
 })
 
 test('provider modal sanitizes control text, windows long lists and stays within row budgets', () => {
-  const routes = Array.from({ length: 20 }, (_, index) => route({
-    route: `route-${index}`,
-    displayName: `Provider\n${index}`,
-  }))
+  const routes = Array.from({ length: 20 }, (_, index) =>
+    route({
+      route: `route-${index}`,
+      displayName: `Provider\n${index}`,
+    }),
+  )
   const modal = new ProviderModal({
     i18n,
     theme,
@@ -251,7 +287,9 @@ function authModal(overrides: Partial<ConstructorParameters<typeof Authorization
     theme,
     label: 'ChatGPT (Codex)',
     onOpenUrl: (url) => opened.push(url),
-    onCancel: () => { cancelled += 1 },
+    onCancel: () => {
+      cancelled += 1
+    },
     ...overrides,
   })
   return { modal, opened, cancelled: () => cancelled }

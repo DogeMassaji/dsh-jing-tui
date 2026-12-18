@@ -1,25 +1,14 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { SessionRow } from '../src/dsh/session-browser.js'
-import {
-  flattenResumeGroups,
-  groupResumeRows,
-  resumeActivityAt,
-  resumeSessionRows,
-} from '../src/ui/resume-view.js'
+import { flattenResumeGroups, groupResumeRows, resumeActivityAt, resumeSessionRows } from '../src/ui/resume-view.js'
 
 function row(id: string, cwd: string): SessionRow {
   return { id, cwd, createdAt: 1, live: false }
 }
 
 test('groups follow the first session of each workspace and keep inner order', () => {
-  const rows = [
-    row('a1', '/w/a'),
-    row('b1', '/w/b'),
-    row('a2', '/w/a'),
-    row('c1', '/w/c'),
-    row('b2', '/w/b'),
-  ]
+  const rows = [row('a1', '/w/a'), row('b1', '/w/b'), row('a2', '/w/a'), row('c1', '/w/c'), row('b2', '/w/b')]
   const groups = groupResumeRows(rows)
   assert.deepEqual(
     groups.map((group) => [group.cwd, group.sessions.map((session) => session.id)]),
@@ -29,9 +18,10 @@ test('groups follow the first session of each workspace and keep inner order', (
       ['/w/c', ['c1']],
     ],
   )
-  assert.deepEqual(resumeSessionRows(groups).map((session) => session.id), [
-    'a1', 'a2', 'b1', 'b2', 'c1',
-  ])
+  assert.deepEqual(
+    resumeSessionRows(groups).map((session) => session.id),
+    ['a1', 'a2', 'b1', 'b2', 'c1'],
+  )
 })
 
 test('same directory names at different paths stay separate groups', () => {
@@ -56,17 +46,11 @@ test('an empty list has no groups or display rows', () => {
 })
 
 test('flattening emits a group heading before each workspace and numbers sessions globally', () => {
-  const groups = groupResumeRows([
-    row('a1', '/w/a'),
-    row('b1', '/w/b'),
-    row('a2', '/w/a'),
-  ])
+  const groups = groupResumeRows([row('a1', '/w/a'), row('b1', '/w/b'), row('a2', '/w/a')])
   const display = flattenResumeGroups(groups)
   assert.deepEqual(
     display.map((entry) =>
-      entry.kind === 'group'
-        ? ['group', entry.cwd]
-        : ['session', entry.row.id, entry.sessionIndex],
+      entry.kind === 'group' ? ['group', entry.cwd] : ['session', entry.row.id, entry.sessionIndex],
     ),
     [
       ['group', '/w/a'],

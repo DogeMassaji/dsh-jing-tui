@@ -1,9 +1,4 @@
-import {
-  Container,
-  VStack,
-  type Component,
-  type TuiMouseEvent,
-} from '@earendil-works/pi-tui'
+import { Container, VStack, type Component, type TuiMouseEvent } from '@earendil-works/pi-tui'
 import { JumpToLatestHintRow, TranscriptScrollView, type JumpToLatestHint } from './transcript-scroll.js'
 import type { Theme } from './theme.js'
 
@@ -76,10 +71,7 @@ export class AppLayout extends VStack {
       parts.onFollowChange,
     )
     const hint = parts.jumpToLatestHint
-    const jumpToLatestHint =
-      hint === undefined || hint.text === ''
-        ? undefined
-        : new JumpToLatestHintRow(hint)
+    const jumpToLatestHint = hint === undefined || hint.text === '' ? undefined : new JumpToLatestHintRow(hint)
     const composer = new VStack([
       {
         component: host,
@@ -91,15 +83,17 @@ export class AppLayout extends VStack {
       },
       ...(jumpToLatestHint === undefined
         ? []
-        : [{
-            component: jumpToLatestHint,
-            basis: 'auto' as const,
-            grow: 0,
-            shrink: 0,
-            // Showing the row shrinks the transcript viewport by one row, so the
-            // hint never covers a transcript line and never enters its cache.
-            visible: () => host.active === undefined && !transcript.isFollowingEnd,
-          }]),
+        : [
+            {
+              component: jumpToLatestHint,
+              basis: 'auto' as const,
+              grow: 0,
+              shrink: 0,
+              // Showing the row shrinks the transcript viewport by one row, so the
+              // hint never covers a transcript line and never enters its cache.
+              visible: () => host.active === undefined && !transcript.isFollowingEnd,
+            },
+          ]),
       {
         component: parts.working,
         basis: 'auto',
@@ -109,13 +103,15 @@ export class AppLayout extends VStack {
       },
       ...(parts.attachments === undefined
         ? []
-        : [{
-            component: parts.attachments,
-            basis: 'auto' as const,
-            grow: 0,
-            shrink: 0,
-            visible: () => host.active === undefined,
-          }]),
+        : [
+            {
+              component: parts.attachments,
+              basis: 'auto' as const,
+              grow: 0,
+              shrink: 0,
+              visible: () => host.active === undefined,
+            },
+          ]),
       {
         component: parts.editor,
         basis: 'auto',

@@ -13,8 +13,7 @@ import { loadPhoton, convertImageBytesToPng, ensurePngTranscoder } from '../src/
 const PNG = new Uint8Array(readFileSync(new URL('../docs/assets/Jing-logo.png', import.meta.url)))
 
 function isPng(bytes: Uint8Array): boolean {
-  return bytes.length >= 8
-    && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47
+  return bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47
 }
 
 test('converts JPEG bytes to PNG for Kitty terminals', async () => {
@@ -52,7 +51,9 @@ test('registers the Photon transcoder so pi-tui can draw a JPEG on Kitty', async
   setCapabilities({ images: 'kitty', trueColor: true, hyperlinks: true })
   try {
     let registered = false
-    ensurePngTranscoder(() => { registered = true })
+    ensurePngTranscoder(() => {
+      registered = true
+    })
     for (let step = 0; step < 20 && !registered; step += 1) {
       await new Promise((resolve) => setTimeout(resolve, 1))
     }

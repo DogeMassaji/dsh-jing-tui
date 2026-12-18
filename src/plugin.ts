@@ -18,11 +18,7 @@ import type { ContextPressure } from './dsh/status-projector.js'
 import { DshRuntime } from './dsh/runtime.js'
 import { reclaimUnusedSession } from './dsh/session-reclaim.js'
 import { SessionStatusStore } from './dsh/session-status.js'
-import {
-  gateStartup,
-  SERVICE_WAIT_MS,
-  type ServiceSource,
-} from './dsh/service-health.js'
+import { gateStartup, SERVICE_WAIT_MS, type ServiceSource } from './dsh/service-health.js'
 import { I18n } from './i18n/index.js'
 import { en } from './i18n/en.js'
 import { App } from './ui/app.js'
@@ -67,7 +63,6 @@ export function startupBanner(ctx: Context): StartupBannerData {
     ...(dshVersion === undefined ? {} : { dshVersion }),
   }
 }
-
 
 /** Diagnostic path used when the DSH agent services never become available. */
 export function diagnoseMissingServices(ctx: Context): void {
@@ -120,8 +115,7 @@ export function projectionCacheProbe(ctx: Context): SessionProjectionCacheLike {
  * check and the call, because a silent success would be a lie.
  */
 export function sessionTitleProbe(ctx: Context): SessionTitleLike {
-  const service = (): SessionTitleLike | undefined =>
-    ctx.get('sessionTitle') as SessionTitleLike | undefined
+  const service = (): SessionTitleLike | undefined => ctx.get('sessionTitle') as SessionTitleLike | undefined
   return {
     available: () => service() !== undefined,
     rename: (session, title) => {
@@ -158,8 +152,7 @@ function projectedPressure(value: unknown): ContextPressure {
  * next-request occupancy that accounts for surface replacements.
  */
 export function contextPressureProbe(ctx: Context): ContextPressureService {
-  const meter = (): ContextPressureService | undefined =>
-    ctx.get('tokenMeter') as ContextPressureService | undefined
+  const meter = (): ContextPressureService | undefined => ctx.get('tokenMeter') as ContextPressureService | undefined
   const projections = (): SessionProjectionsLike | undefined =>
     ctx.get('sessionProjections') as SessionProjectionsLike | undefined
   return {
@@ -194,11 +187,7 @@ export function contextPressureProbe(ctx: Context): ContextPressureService {
  * afterwards. The cache, title and permission probes keep their own
  * late-arrival shape.
  */
-export function runtimeServices(
-  ctx: Context,
-  cwd: string,
-  sessionStatus?: SessionStatusStore,
-): RuntimeServices {
+export function runtimeServices(ctx: Context, cwd: string, sessionStatus?: SessionStatusStore): RuntimeServices {
   const sessionTitle = sessionTitleProbe(ctx)
   const sessionProjectionCache = projectionCacheProbe(ctx)
   const permissionPresets = permissionPresetsProbe(ctx)
@@ -347,11 +336,7 @@ class Lifecycle {
 
     const status = new SessionStatusStore()
     installSessionStatusEvents(this.ctx, status)
-    const services = runtimeServices(
-      this.ctx,
-      this.config?.cwd ?? process.cwd(),
-      status,
-    )
+    const services = runtimeServices(this.ctx, this.config?.cwd ?? process.cwd(), status)
     const sessionsRoot = join(defaultDshHome(), 'sessions')
     const runtime = new DshRuntime(services, {
       reclaim: (sessionId) => reclaimUnusedSession(sessionId, { root: sessionsRoot }),
@@ -381,9 +366,7 @@ class Lifecycle {
         .flushPendingAttachments()
         .then((warning) => {
           if (warning !== undefined) {
-            console.warn(
-              `[dsh-jing-tui] could not attach a pending session to its workspace: ${warning}`,
-            )
+            console.warn(`[dsh-jing-tui] could not attach a pending session to its workspace: ${warning}`)
           }
         })
         .catch(() => {})
@@ -413,7 +396,6 @@ class Lifecycle {
     }
   }
 
-
   /**
    * DSH components log to stderr. During fullscreen ownership that would tear
    * the frame, so append host logs to a file and restore the stream on exit.
@@ -427,7 +409,11 @@ class Lifecycle {
       return
     }
     const original = process.stderr.write.bind(process.stderr)
-    const write = ((chunk: string | Uint8Array, encoding?: BufferEncoding | (() => void), callback?: () => void): boolean => {
+    const write = ((
+      chunk: string | Uint8Array,
+      encoding?: BufferEncoding | (() => void),
+      callback?: () => void,
+    ): boolean => {
       try {
         const text = sanitizeLog(typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8'))
         try {

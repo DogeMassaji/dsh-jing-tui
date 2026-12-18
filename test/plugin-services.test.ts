@@ -4,11 +4,7 @@ import { Context } from '@deepseek-ai/cordis'
 import type { SessionHeader } from '@deepseek-ai/dsh-session'
 import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import { SessionBrowser } from '../src/dsh/session-browser.js'
-import type {
-  ProjectionSnapshotLike,
-  SessionProjectionCacheLike,
-  SessionTitleLike,
-} from '../src/dsh/services.js'
+import type { ProjectionSnapshotLike, SessionProjectionCacheLike, SessionTitleLike } from '../src/dsh/services.js'
 import { runtimeServices } from '../src/plugin.js'
 import { DshRuntime } from '../src/dsh/runtime.js'
 
@@ -260,22 +256,25 @@ test('runtimeServices reads the documented injection names', () => {
   void services.workspaceRegistry
   void services.sessionPersistence
 
-  assert.deepEqual(new Set(requested), new Set([
-    'agents',
-    'sessionQuery',
-    'commands',
-    'tools',
-    'tokenMeter',
-    'agentDefaultModel',
-    'workspaceFiles',
-    'jobs',
-    'llm',
-    'jingTuiAgentPresets',
-    'agentTeams',
-    'subagents',
-    'workspaceRegistry',
-    'sessionPersistence',
-  ]))
+  assert.deepEqual(
+    new Set(requested),
+    new Set([
+      'agents',
+      'sessionQuery',
+      'commands',
+      'tools',
+      'tokenMeter',
+      'agentDefaultModel',
+      'workspaceFiles',
+      'jobs',
+      'llm',
+      'jingTuiAgentPresets',
+      'agentTeams',
+      'subagents',
+      'workspaceRegistry',
+      'sessionPersistence',
+    ]),
+  )
 })
 
 test('runtimeServices reads agents without an inject declaration on the warm path', async () => {
@@ -317,16 +316,21 @@ test('runtimeServices exposes a lazy provider admin host', async () => {
   }
   host.settings = {
     writable: true,
-    describe: () => [{
-      ns: 'llm-pi-ai',
-      value: { providers: { p1: {} } },
-      revision: 1,
-    }],
+    describe: () => [
+      {
+        ns: 'llm-pi-ai',
+        value: { providers: { p1: {} } },
+        revision: 1,
+      },
+    ],
     mutate: async () => {},
   }
   const after = await services.providerAdmin.describe()
   assert.equal(after.capabilities.llm, true)
   assert.equal(after.capabilities.settings, true)
   assert.equal(after.writable, true)
-  assert.deepEqual(after.routes.map((route) => route.route), ['p1'])
+  assert.deepEqual(
+    after.routes.map((route) => route.route),
+    ['p1'],
+  )
 })

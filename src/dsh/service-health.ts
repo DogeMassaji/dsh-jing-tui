@@ -48,9 +48,7 @@ export const SOFT_SERVICES = [
 
 /** Outcome of one readiness wait. */
 export type StartupReadiness =
-  | { readonly kind: 'ready' }
-  | { readonly kind: 'missing'; readonly missing: string[] }
-  | { readonly kind: 'cancelled' }
+  { readonly kind: 'ready' } | { readonly kind: 'missing'; readonly missing: string[] } | { readonly kind: 'cancelled' }
 
 /**
  * The slice of a Cordis context the health check needs.
@@ -61,10 +59,7 @@ export type StartupReadiness =
  */
 export interface ServiceSource {
   get(name: string): unknown
-  inject(
-    names: readonly string[],
-    callback: () => void,
-  ): { dispose(): unknown } | undefined
+  inject(names: readonly string[], callback: () => void): { dispose(): unknown } | undefined
 }
 
 export interface WaitForServicesOptions {

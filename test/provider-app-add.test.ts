@@ -12,11 +12,7 @@ import type {
   ProviderSnapshot,
   ProviderWriteOutcome,
 } from '../src/dsh/provider-admin.js'
-import type {
-  CredentialInfoLike,
-  LlmModelDiscoveryRequestLike,
-  ResolvedCredentialLike,
-} from '../src/dsh/services.js'
+import type { CredentialInfoLike, LlmModelDiscoveryRequestLike, ResolvedCredentialLike } from '../src/dsh/services.js'
 import { I18n } from '../src/i18n/index.js'
 import { en } from '../src/i18n/en.js'
 import { App } from '../src/ui/app.js'
@@ -114,7 +110,13 @@ class FakeProviderHost implements ProviderAdminHost {
   readonly resolved: Record<string, ResolvedCredentialLike | undefined>
   snapshot: ProviderSnapshot
   mutateOutcome: ProviderWriteOutcome = { kind: 'written' }
-  discoverOutcome: ProviderDiscoveryOutcome = { kind: 'found', models: [{ id: 'a', name: 'Model A' }, { id: 'b', name: 'Model B' }] }
+  discoverOutcome: ProviderDiscoveryOutcome = {
+    kind: 'found',
+    models: [
+      { id: 'a', name: 'Model A' },
+      { id: 'b', name: 'Model B' },
+    ],
+  }
   readonly listeners = new Set<(event: ProviderHostEvent) => void>()
 
   constructor(
@@ -239,10 +241,9 @@ async function openAdd(harness: Awaited<ReturnType<typeof createHarness>>): Prom
 }
 
 test('catalog add runs the full wizard, applies once and returns to the provider list', async () => {
-  const harness = await createHarness(
-    snapshot([route()]),
-    { credentialInfo: { OPENAI_API_KEY: { configured: true, source: 'env' } } },
-  )
+  const harness = await createHarness(snapshot([route()]), {
+    credentialInfo: { OPENAI_API_KEY: { configured: true, source: 'env' } },
+  })
   await openAdd(harness)
   assert.match(harness.render(), /Add provider/u)
   await harness.key('\r') // mode: catalog
@@ -269,11 +270,15 @@ test('catalog add runs the full wizard, applies once and returns to the provider
   assert.match(review, /b/u)
   assert.doesNotMatch(review, /OPENAI_API_KEY/u)
   await harness.key('\r') // confirm save
-  assert.deepEqual(harness.host.mutations, [{
-    ns: 'llm-pi-ai',
-    ops: [{ op: 'set', path: ['providers', 'openai'], value: { apiKeyEnv: 'OPENAI_API_KEY', models: [{ id: 'b' }] } }],
-    revision: 9,
-  }])
+  assert.deepEqual(harness.host.mutations, [
+    {
+      ns: 'llm-pi-ai',
+      ops: [
+        { op: 'set', path: ['providers', 'openai'], value: { apiKeyEnv: 'OPENAI_API_KEY', models: [{ id: 'b' }] } },
+      ],
+      revision: 9,
+    },
+  ])
   assert.equal(harness.host.sets.length, 0)
   assert.equal(harness.host.discoveryRequests[0]?.provider, 'openai')
   assert.match(harness.render(), /Provider/u)
@@ -282,7 +287,13 @@ test('catalog add runs the full wizard, applies once and returns to the provider
 })
 
 test('custom add validates fields, falls back to manual models and shows warnings in review', async () => {
-  const active = route({ active: true, configured: true, current: true, apiKeyEnv: 'OTHER_API_KEY', auth: { source: 'api-key', configured: true } })
+  const active = route({
+    active: true,
+    configured: true,
+    current: true,
+    apiKeyEnv: 'OTHER_API_KEY',
+    auth: { source: 'api-key', configured: true },
+  })
   const harness = await createHarness(snapshot([active]))
   harness.host.discoverOutcome = { kind: 'found', models: [] }
   await openAdd(harness)
@@ -317,29 +328,32 @@ test('custom add validates fields, falls back to manual models and shows warning
   assert.match(review, /My Gateway/u)
   assert.match(review, /Models: 2/u)
   await harness.key('\r')
-  assert.deepEqual(harness.host.mutations, [{
-    ns: 'llm-pi-ai',
-    ops: [{
-      op: 'set',
-      path: ['providers', 'my-gateway'],
-      value: {
-        displayName: 'My Gateway',
-        baseURL: 'http://gateway.example/v1',
-        api: 'openai-completions',
-        models: [{ id: 'm1' }, { id: 'm2' }],
-      },
-    }],
-    revision: 9,
-  }])
+  assert.deepEqual(harness.host.mutations, [
+    {
+      ns: 'llm-pi-ai',
+      ops: [
+        {
+          op: 'set',
+          path: ['providers', 'my-gateway'],
+          value: {
+            displayName: 'My Gateway',
+            baseURL: 'http://gateway.example/v1',
+            api: 'openai-completions',
+            models: [{ id: 'm1' }, { id: 'm2' }],
+          },
+        },
+      ],
+      revision: 9,
+    },
+  ])
   assert.equal(harness.host.sets.length, 0)
   await harness.app.quit(0)
 })
 
 test('discovery failure shows a redacted reason and allows manual model entry', async () => {
-  const harness = await createHarness(
-    snapshot([route()]),
-    { credentialInfo: { OPENAI_API_KEY: { configured: true, source: 'env' } } },
-  )
+  const harness = await createHarness(snapshot([route()]), {
+    credentialInfo: { OPENAI_API_KEY: { configured: true, source: 'env' } },
+  })
   harness.host.discoverOutcome = { kind: 'refused', message: 'upstream api_key=sk-secret-9999 failed' }
   await openAdd(harness)
   await harness.key('\r') // catalog
@@ -357,28 +371,32 @@ test('discovery failure shows a redacted reason and allows manual model entry', 
   await harness.type('m9')
   assert.match(harness.render(), /Review provider/u)
   await harness.key('\r')
-  assert.deepEqual(harness.host.mutations[0]?.ops, [{
-    op: 'set',
-    path: ['providers', 'openai'],
-    value: { apiKeyEnv: 'OPENAI_API_KEY', models: [{ id: 'm9' }] },
-  }])
+  assert.deepEqual(harness.host.mutations[0]?.ops, [
+    {
+      op: 'set',
+      path: ['providers', 'openai'],
+      value: { apiKeyEnv: 'OPENAI_API_KEY', models: [{ id: 'm9' }] },
+    },
+  ])
   await harness.app.quit(0)
 })
 
 test('discovery shows a cancellable busy modal and falls back to manual entry on cancel or timeout', async () => {
   const makeHarness = async (timeout?: number) => {
-    const harness = await createHarness(
-      snapshot([route()]),
-      {
-        credentialInfo: { OPENAI_API_KEY: { configured: true, source: 'env' } },
-        ...(timeout === undefined ? {} : { providerDiscoveryTimeoutMs: timeout }),
-      },
-    )
-    harness.host.discoverModels = async (_ns: string, _request: LlmModelDiscoveryRequestLike, signal?: AbortSignal): Promise<ProviderDiscoveryOutcome> => new Promise((resolve) => {
-      const abort = (): void => resolve({ kind: 'refused', message: 'aborted' })
-      if (signal?.aborted === true) abort()
-      else signal?.addEventListener('abort', abort, { once: true })
+    const harness = await createHarness(snapshot([route()]), {
+      credentialInfo: { OPENAI_API_KEY: { configured: true, source: 'env' } },
+      ...(timeout === undefined ? {} : { providerDiscoveryTimeoutMs: timeout }),
     })
+    harness.host.discoverModels = async (
+      _ns: string,
+      _request: LlmModelDiscoveryRequestLike,
+      signal?: AbortSignal,
+    ): Promise<ProviderDiscoveryOutcome> =>
+      new Promise((resolve) => {
+        const abort = (): void => resolve({ kind: 'refused', message: 'aborted' })
+        if (signal?.aborted === true) abort()
+        else signal?.addEventListener('abort', abort, { once: true })
+      })
     await openAdd(harness)
     await harness.key('\r') // catalog
     await harness.key('\r') // route
@@ -413,13 +431,10 @@ test('discovery shows a cancellable busy modal and falls back to manual entry on
 })
 
 test('cancelling any wizard step or the review writes nothing and keeps the session alive', async () => {
-  const harness = await createHarness(
-    snapshot([route()]),
-    {
-      credentialInfo: { OPENAI_API_KEY: { configured: false } },
-      resolved: { OPENAI_API_KEY: undefined },
-    },
-  )
+  const harness = await createHarness(snapshot([route()]), {
+    credentialInfo: { OPENAI_API_KEY: { configured: false } },
+    resolved: { OPENAI_API_KEY: undefined },
+  })
   await openAdd(harness)
   await harness.key('\r') // catalog
   await harness.key('\r') // route openai

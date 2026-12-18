@@ -44,11 +44,7 @@ export interface AgentRegistryLike {
     agentOptions?: AgentOptions
     setup?: AgentSetup
   }): Promise<AgentHandle>
-  resume(options: {
-    resumeSessionId: SessionId
-    agentOptions?: AgentOptions
-    setup?: AgentSetup
-  }): Promise<AgentHandle>
+  resume(options: { resumeSessionId: SessionId; agentOptions?: AgentOptions; setup?: AgentSetup }): Promise<AgentHandle>
   get(id: SessionId): Agent | undefined
   /** Available on the live DSH registry; used to decide whether a preset may switch. */
   turnBoundaryOf?(session: Agent['session']): { openTurnStartSeq: number | null; lastTurn: number }
@@ -326,7 +322,7 @@ export class DshRuntime {
       return { agent: handle.agent, owned: true, handle }
     }
 
-    const presetId = overrides.presetId ?? await this.defaultPresetId()
+    const presetId = overrides.presetId ?? (await this.defaultPresetId())
     const setup = this.presetSetup(presetId)
     const handle = await this.agents.create({
       sessionId: `session-${randomUUID()}` as SessionId,
@@ -380,9 +376,7 @@ export class DshRuntime {
         ...(seed === undefined ? {} : { isSeeded: true }),
         ...(presetId === undefined ? {} : { agentPreset: presetId }),
       },
-      ...(seed === undefined || boundary === null
-        ? {}
-        : { seed, inheritedEventCount: SessionLogOffset(boundary + 1) }),
+      ...(seed === undefined || boundary === null ? {} : { seed, inheritedEventCount: SessionLogOffset(boundary + 1) }),
       ...(agentOptions === undefined ? {} : { agentOptions }),
       ...(setup === undefined ? {} : { setup }),
     })
@@ -490,9 +484,7 @@ export class DshRuntime {
     const jobs = this.services.jobs
     if (jobs === undefined) return false
     try {
-      return jobs.list(sessionId).some(
-        (job) => job.owner === sessionId && isLiveJobStatus(job.status),
-      )
+      return jobs.list(sessionId).some((job) => job.owner === sessionId && isLiveJobStatus(job.status))
     } catch {
       return false
     }
@@ -523,9 +515,7 @@ export class DshRuntime {
       const status = this.services.sessionStatus
       return rows.some((row) => row.kind === 'child' && subagentIsLive(row, status))
     } catch (error) {
-      console.warn(
-        `[dsh-jing-tui] could not list subagents for session ${sessionId}: ${errorMessage(error)}`,
-      )
+      console.warn(`[dsh-jing-tui] could not list subagents for session ${sessionId}: ${errorMessage(error)}`)
       return true
     }
   }
@@ -548,9 +538,7 @@ export class DshRuntime {
     try {
       await this.drainSubagents(agent)
     } catch (error) {
-      console.warn(
-        `[dsh-jing-tui] could not drain subagents for session ${String(agent.id)}: ${errorMessage(error)}`,
-      )
+      console.warn(`[dsh-jing-tui] could not drain subagents for session ${String(agent.id)}: ${errorMessage(error)}`)
     }
   }
 
@@ -690,9 +678,7 @@ export class DshRuntime {
       try {
         await handle.dispose()
       } catch (error) {
-        console.warn(
-          `[dsh-jing-tui] could not release session ${String(handle.agent.id)}: ${errorMessage(error)}`,
-        )
+        console.warn(`[dsh-jing-tui] could not release session ${String(handle.agent.id)}: ${errorMessage(error)}`)
       }
       await this.reclaimUnused(String(handle.agent.id))
     }
@@ -760,9 +746,7 @@ export class DshRuntime {
     try {
       await workspace.detachSession(sessionId)
     } catch (error) {
-      console.warn(
-        `[dsh-jing-tui] could not detach reclaimed session ${sessionId}: ${errorMessage(error)}`,
-      )
+      console.warn(`[dsh-jing-tui] could not detach reclaimed session ${sessionId}: ${errorMessage(error)}`)
     }
   }
 
@@ -791,16 +775,12 @@ export class DshRuntime {
       // Kept or failed: the session still exists, so the membership is valid.
       this.attached.delete(sessionId)
       if (result.status === 'failed') {
-        console.warn(
-          `[dsh-jing-tui] could not reclaim unused session ${sessionId}: ${result.reason ?? 'failed'}`,
-        )
+        console.warn(`[dsh-jing-tui] could not reclaim unused session ${sessionId}: ${result.reason ?? 'failed'}`)
       }
     } catch (error) {
       // The log may remain; keep the accounting rather than risk a missing row.
       this.attached.delete(sessionId)
-      console.warn(
-        `[dsh-jing-tui] could not reclaim unused session ${sessionId}: ${errorMessage(error)}`,
-      )
+      console.warn(`[dsh-jing-tui] could not reclaim unused session ${sessionId}: ${errorMessage(error)}`)
     }
   }
 
@@ -830,9 +810,8 @@ export class DshRuntime {
     const presets = this.agentPresets
     if (presets === undefined) return undefined
     const sessionQuery = this.sessionQuery
-    const recorded =
-      sessionQuery === undefined ? undefined : await this.recordedPreset(sessionQuery, sessionId)
-    if (recorded !== undefined && await this.presetUsable(recorded)) return recorded
+    const recorded = sessionQuery === undefined ? undefined : await this.recordedPreset(sessionQuery, sessionId)
+    if (recorded !== undefined && (await this.presetUsable(recorded))) return recorded
     const fallback = await this.defaultPresetId()
     if (recorded !== undefined && fallback !== undefined) {
       this.presetWarning ??= { key: 'notice.preset.fallback', params: { id: recorded, fallback } }
@@ -846,10 +825,7 @@ export class DshRuntime {
    * value and advances on every `agent-preset/selected`, so a session that
    * never switched presets still resumes under the preset it was created with.
    */
-  private async recordedPreset(
-    sessionQuery: SessionQueryEngine,
-    sessionId: string,
-  ): Promise<string | undefined> {
+  private async recordedPreset(sessionQuery: SessionQueryEngine, sessionId: string): Promise<string | undefined> {
     let observation: SessionObservation
     try {
       observation = await sessionQuery.observeSession(sessionId as SessionId, { projectionMode: 'all' })

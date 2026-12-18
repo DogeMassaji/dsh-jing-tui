@@ -61,10 +61,7 @@ export function treeLabelWidth(rows: readonly TreeRow[], inner: number): number 
     const width = visibleWidth(`${treeIndent(row.depth)}${sanitizeLine(row.label)}`)
     if (width > widest) widest = width
   }
-  const bounded = Math.min(
-    TREE_LABEL_MAX_WIDTH,
-    Math.max(TREE_LABEL_MIN_WIDTH, widest),
-  )
+  const bounded = Math.min(TREE_LABEL_MAX_WIDTH, Math.max(TREE_LABEL_MIN_WIDTH, widest))
   const narrowLimit = Math.max(1, Math.floor(Math.max(1, inner) / 3))
   return Math.max(1, Math.min(bounded, narrowLimit))
 }

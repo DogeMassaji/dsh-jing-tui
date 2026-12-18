@@ -91,11 +91,18 @@ test('merges directory, active routes, profiles, credentials and flows without d
         value: {
           providers: {
             openai: { apiKeyEnv: 'OPENAI_API_KEY' },
-            custom: { displayName: 'Custom', apiKeyEnv: 'CUSTOM_API_KEY', baseURL: 'https://gateway.example/v1', api: 'openai-completions' },
+            custom: {
+              displayName: 'Custom',
+              apiKeyEnv: 'CUSTOM_API_KEY',
+              baseURL: 'https://gateway.example/v1',
+              api: 'openai-completions',
+            },
           },
         },
         base: { providers: { openai: { apiKeyEnv: 'OPENAI_API_KEY' } } },
-        user: { providers: { openai: { apiKeyEnv: 'OPENAI_API_KEY' }, custom: { baseURL: 'https://gateway.example/v1' } } },
+        user: {
+          providers: { openai: { apiKeyEnv: 'OPENAI_API_KEY' }, custom: { baseURL: 'https://gateway.example/v1' } },
+        },
         revision: 4,
       }),
     ],
@@ -114,7 +121,12 @@ test('merges directory, active routes, profiles, credentials and flows without d
       ACTIVE_ONLY_API_KEY: { configured: false },
     },
     flows: [
-      { key: 'llm-pi-ai/openai-codex', label: 'ChatGPT', methods: [{ id: 'oauth', label: 'Sign in' }], inFlight: false },
+      {
+        key: 'llm-pi-ai/openai-codex',
+        label: 'ChatGPT',
+        methods: [{ id: 'oauth', label: 'Sign in' }],
+        inFlight: false,
+      },
     ],
     recordInfo: { 'llm-pi-ai/openai-codex': { configured: true, kind: 'grant' } },
     account: { status: 'signed-out' },
@@ -122,7 +134,10 @@ test('merges directory, active routes, profiles, credentials and flows without d
     defaultRoute: 'custom',
   })
 
-  assert.deepEqual(snapshot.routes.map((route) => route.route), ['openai', 'anthropic', 'custom', 'active-only'])
+  assert.deepEqual(
+    snapshot.routes.map((route) => route.route),
+    ['openai', 'anthropic', 'custom', 'active-only'],
+  )
   const openai = snapshot.routes[0]
   assert.ok(openai)
   assert.equal(openai.active, true)
@@ -213,7 +228,12 @@ test('treats .env sources as environment credentials, falls back to native env f
     },
     flows: [
       { key: 'llm-pi-ai/codex', label: 'Codex', methods: [{ id: 'oauth', label: 'Sign in' }], inFlight: false },
-      { key: 'deepseek-account-platform/default', label: 'DeepSeek', methods: [{ id: 'browser', label: 'DeepSeek' }], inFlight: false },
+      {
+        key: 'deepseek-account-platform/default',
+        label: 'DeepSeek',
+        methods: [{ id: 'browser', label: 'DeepSeek' }],
+        inFlight: false,
+      },
     ],
     recordInfo: {
       'llm-pi-ai/codex': { configured: false },
@@ -267,7 +287,10 @@ test('projects signed-in accounts, missing keys, native env and custom no-auth r
       },
     ],
     namespaces: [
-      namespace({ ns: 'llm-pi-ai', value: { providers: { local: { api: 'openai-completions', baseURL: 'http://localhost:1234/v1' } } } }),
+      namespace({
+        ns: 'llm-pi-ai',
+        value: { providers: { local: { api: 'openai-completions', baseURL: 'http://localhost:1234/v1' } } },
+      }),
       namespace({ ns: 'llm-deepseek', value: {} }),
     ],
     writable: true,
@@ -350,8 +373,14 @@ test('shares credential references across routes without guessing secrets', () =
       discovery: false,
     },
   }
-  assert.deepEqual(sharedKeyRefRoutes(snapshot, 'SHARED_API_KEY', 'a').map((route) => route.route), ['b'])
-  assert.deepEqual(sharedKeyRefRoutes(snapshot, 'SHARED_API_KEY', 'b').map((route) => route.route), ['a'])
+  assert.deepEqual(
+    sharedKeyRefRoutes(snapshot, 'SHARED_API_KEY', 'a').map((route) => route.route),
+    ['b'],
+  )
+  assert.deepEqual(
+    sharedKeyRefRoutes(snapshot, 'SHARED_API_KEY', 'b').map((route) => route.route),
+    ['a'],
+  )
   assert.deepEqual(sharedKeyRefRoutes(snapshot, 'OTHER', 'a'), [])
 })
 
@@ -390,10 +419,15 @@ test('real host reports capabilities, absent services and late-initialized data'
   assert.equal((await admin.mutate('llm-pi-ai', [], 1)).kind, 'unavailable')
   assert.equal((await admin.setCredential('X_API_KEY', 'x')).kind, 'unavailable')
   assert.equal((await admin.discoverModels('llm-pi-ai', { baseURL: 'https://x' })).kind, 'unavailable')
-  assert.equal((await admin.beginAuthorization({
-    key: 'llm-pi-ai/x',
-    interaction: { notify: () => {}, prompt: async () => '' },
-  })).kind, 'unavailable')
+  assert.equal(
+    (
+      await admin.beginAuthorization({
+        key: 'llm-pi-ai/x',
+        interaction: { notify: () => {}, prompt: async () => '' },
+      })
+    ).kind,
+    'unavailable',
+  )
 
   host.llm = {
     listProviders: () => [{ id: 'p1', name: 'P1' }],
@@ -491,7 +525,9 @@ test('real host classifies writes, redacts errors and forwards authorization/acc
   assert.equal(before.flows[0]?.configured, true)
   assert.deepEqual(before.account, { status: 'credential-stored' })
 
-  assert.deepEqual(await admin.mutate('llm-pi-ai', [{ op: 'set', path: ['providers', 'p'], value: {} }], 1), { kind: 'written' })
+  assert.deepEqual(await admin.mutate('llm-pi-ai', [{ op: 'set', path: ['providers', 'p'], value: {} }], 1), {
+    kind: 'written',
+  })
   mutateError = Object.assign(new Error('conflict api_key=sk-secret-9999'), { code: 'SETTINGS_CONFLICT' })
   const conflict = await admin.mutate('llm-pi-ai', [], 1)
   assert.equal(conflict.kind, 'conflict')
@@ -520,12 +556,16 @@ test('real host classifies writes, redacts errors and forwards authorization/acc
   assert.deepEqual(recordsDeleted, ['llm-pi-ai/codex'])
 
   const interaction = { notify: () => {}, prompt: async () => '' }
-  assert.deepEqual(await admin.beginAuthorization({ key: 'llm-pi-ai/codex', method: 'oauth', interaction }), { kind: 'authorized' })
+  assert.deepEqual(await admin.beginAuthorization({ key: 'llm-pi-ai/codex', method: 'oauth', interaction }), {
+    kind: 'authorized',
+  })
   beginResult = 'cancelled'
   assert.deepEqual(await admin.beginAuthorization({ key: 'llm-pi-ai/codex', interaction }), { kind: 'cancelled' })
   admin.cancelAuthorization?.('llm-pi-ai/codex')
   assert.equal(authorizationCancel, 'llm-pi-ai/codex')
-  assert.deepEqual(await admin.deepSeekSignOut?.({ version: '1', locale: 'en', timezoneOffsetSeconds: 0 }), { kind: 'ok' })
+  assert.deepEqual(await admin.deepSeekSignOut?.({ version: '1', locale: 'en', timezoneOffsetSeconds: 0 }), {
+    kind: 'ok',
+  })
 })
 
 test('real host subscription forwards credential, authorization, settings and llm events', async () => {

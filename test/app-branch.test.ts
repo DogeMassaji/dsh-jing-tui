@@ -10,13 +10,7 @@ import { App } from '../src/ui/app.js'
 import { createTheme } from '../src/ui/theme.js'
 import { FakeAgent } from './fake-dsh.js'
 import { FakeTerminal } from './fake-terminal.js'
-import {
-  assistantMessage,
-  resetFixtureSeq,
-  turnEnd,
-  turnStart,
-  userMessage,
-} from './fixtures/events.js'
+import { assistantMessage, resetFixtureSeq, turnEnd, turnStart, userMessage } from './fixtures/events.js'
 
 const tick = (ms = 20): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -81,11 +75,7 @@ function conversation(agent: FakeAgent): void {
   agent.emitSession(at(turnEnd('completed'), 7))
 }
 
-async function harness(
-  columns = 120,
-  rows = 40,
-  options: { failRename?: boolean } = {},
-): Promise<Harness> {
+async function harness(columns = 120, rows = 40, options: { failRename?: boolean } = {}): Promise<Harness> {
   const terminal = new FakeTerminal()
   terminal.columns = columns
   terminal.rows = rows
@@ -377,7 +367,12 @@ test('a forked session is renamed Fork: parent title before the switch', async (
 test('the generated parent title wins over the first user line', async () => {
   const h = await harness()
   conversation(h.parent)
-  h.parent.emitSession({ type: 'session/title', seq: 8, time: 9_000, data: { title: 'Parent title', messageSeqs: [], source: { kind: 'user' } } } as never)
+  h.parent.emitSession({
+    type: 'session/title',
+    seq: 8,
+    time: 9_000,
+    data: { title: 'Parent title', messageSeqs: [], source: { kind: 'user' } },
+  } as never)
   await tick(10)
   await openBranch(h)
   h.terminal.input('\r')

@@ -99,7 +99,10 @@ class FakeRegistry implements PresetRegistryLike {
   readonly registered: Array<Record<string, unknown>> = []
   readonly rows: AgentPresetSummary[] = []
 
-  constructor(readonly ctx: FakeContext, readonly config: HostConfig) {
+  constructor(
+    readonly ctx: FakeContext,
+    readonly config: HostConfig,
+  ) {
     FakeRegistry.instances.push(this)
   }
 
@@ -211,12 +214,17 @@ test('mounts the registry on a child context anchored at the dsh installation', 
       seenDefinitions = options as unknown as Record<string, unknown>
       return {
         presets: [
-          { id: 'standard', name: 'Standard mode', order: 1, source: 'builtin', path: '/pkg/presets/standard/agent.cordis.yml', plugins: [] },
+          {
+            id: 'standard',
+            name: 'Standard mode',
+            order: 1,
+            source: 'builtin',
+            path: '/pkg/presets/standard/agent.cordis.yml',
+            plugins: [],
+          },
           { id: 'mine', source: 'user', path: '/home/u/.dsh/.agent-presets/mine/agent.cordis.yml', plugins: [] },
         ],
-        diagnostics: [
-          { id: 'broken', source: 'builtin', path: '/pkg/presets/broken', reason: 'bad yaml' },
-        ],
+        diagnostics: [{ id: 'broken', source: 'builtin', path: '/pkg/presets/broken', reason: 'bad yaml' }],
       }
     },
     home: '/home/u/.dsh',
@@ -235,21 +243,31 @@ test('mounts the registry on a child context anchored at the dsh installation', 
   assert.equal(registry.ctx, ctx.children[0])
   assert.equal(registry.ctx.baseUrl, 'file:///opt/dsh/node_modules/@deepseek-ai/dsh/')
   assert.deepEqual(registry.config, { default: 'ptc' })
-  assert.deepEqual(registry.registered.map((row) => row.id), ['standard', 'mine'])
+  assert.deepEqual(
+    registry.registered.map((row) => row.id),
+    ['standard', 'mine'],
+  )
   assert.equal(adapter.available, true)
   assert.equal(await adapter.defaultId(), 'ptc')
   assert.deepEqual(await adapter.diagnostics(), [{ id: 'broken', reason: 'bad yaml' }])
-  assert.deepEqual((await adapter.list()).map((row) => row.id), ['standard', 'mine'])
+  assert.deepEqual(
+    (await adapter.list()).map((row) => row.id),
+    ['standard', 'mine'],
+  )
 })
 
 test('an empty or missing default falls back to the standard preset', async () => {
   FakeRegistry.instances.length = 0
   const ctx = new FakeContext()
   ctx.services.set('profileContext', { installAnchor: '/opt/dsh/package.json' })
-  apply(ctx.asContext(), { default: '   ' }, {
-    resolveHostModules: async () => fakeModules(),
-    loadDefinitions: async () => ({ presets: [], diagnostics: [] }),
-  })
+  apply(
+    ctx.asContext(),
+    { default: '   ' },
+    {
+      resolveHostModules: async () => fakeModules(),
+      loadDefinitions: async () => ({ presets: [], diagnostics: [] }),
+    },
+  )
   await adapterOf(ctx).ready?.()
   assert.deepEqual(FakeRegistry.instances.at(-1)?.config, { default: DEFAULT_PRESET_ID })
 })

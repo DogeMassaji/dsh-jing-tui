@@ -166,10 +166,7 @@ test('long tool labels truncate with an ellipsis and keep the content column', (
   let state = emptyTranscriptState()
   state = applySessionEvent(state, userMessage('run'))
   state = applySessionEvent(state, turnStart(1_000))
-  state = applySessionEvent(
-    state,
-    toolCall('call-1', 'mcp__very_long_tool_name', '{"command":"echo hi"}'),
-  )
+  state = applySessionEvent(state, toolCall('call-1', 'mcp__very_long_tool_name', '{"command":"echo hi"}'))
   state = applySessionEvent(state, toolResult('call-1', 'ok'))
   state = applySessionEvent(state, assistantMessage('done'))
   state = applySessionEvent(state, turnEnd('completed', 2_000))
@@ -202,10 +199,7 @@ test('scrolling a windowed tree never shifts the content column', () => {
   })
   const column = (): number => {
     const lines = plain(modal.render(80)).split('\n')
-    return contentColumn(
-      lines.find((line) => line.includes('answer')) ?? '',
-      'answer',
-    )
+    return contentColumn(lines.find((line) => line.includes('answer')) ?? '', 'answer')
   }
   const first = column()
   for (let step = 0; step < 8; step += 1) modal.handleInput('\u001b[A')
@@ -258,10 +252,7 @@ test('tree keeps SGR from row content in selected and unselected rows', () => {
   const modal = create(state)
   assert.ok(modal.render(80).join('\n').includes('\u001b[31mred\u001b[0m'), 'selected row keeps SGR')
   modal.handleInput('\u001b[B')
-  assert.ok(
-    modal.render(80).join('\n').includes('\u001b[31mred\u001b[0m'),
-    'unselected row keeps SGR',
-  )
+  assert.ok(modal.render(80).join('\n').includes('\u001b[31mred\u001b[0m'), 'unselected row keeps SGR')
 })
 
 test('muted rows stay weak unless selected', () => {
@@ -409,9 +400,13 @@ test('branch mode renders the flat user and assistant list and branches on Enter
 
 test('branch mode empty state and cancel', () => {
   let cancelled = 0
-  const modal = createBranch(emptyTranscriptState(), () => {}, () => {
-    cancelled += 1
-  })
+  const modal = createBranch(
+    emptyTranscriptState(),
+    () => {},
+    () => {
+      cancelled += 1
+    },
+  )
   assert.match(plain(modal.render(80)), /No user or assistant messages/)
   assert.match(plain(modal.render(80)), /Branch session/)
   modal.handleInput('\u001b')

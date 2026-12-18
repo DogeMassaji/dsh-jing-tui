@@ -14,13 +14,7 @@ const plain = (lines: readonly string[]): string => lines.map((line) => stripTer
 const plainLines = (lines: readonly string[]): string[] => plain(lines).split('\n')
 const hasAnsi = (lines: readonly string[]): boolean => lines.some((line) => line.includes('\u001b'))
 
-function row(
-  id: string,
-  title: string | undefined,
-  cwd = '/w/a',
-  createdAt = 1,
-  lastActivityAt?: number,
-): SessionRow {
+function row(id: string, title: string | undefined, cwd = '/w/a', createdAt = 1, lastActivityAt?: number): SessionRow {
   return {
     id,
     cwd,
@@ -76,10 +70,7 @@ test('shows loading, then empty, then grouped cross-workspace rows without a sea
   modal.setRows([])
   assert.match(plain(modal.render(80)), /No recently visited sessions/)
 
-  modal.setRows([
-    row('a1', 'Alpha parser', '/w/a', 3),
-    row('a2', 'Beta resume', '/w/b', 2),
-  ])
+  modal.setRows([row('a1', 'Alpha parser', '/w/a', 3), row('a2', 'Beta resume', '/w/b', 2)])
   const lines = plainLines(modal.render(80))
   const text = lines.join('\n')
   assert.ok(lines.includes('   a · /w/a'), `workspace heading: ${text}`)
@@ -445,11 +436,7 @@ test('d and Delete remove the selected history row and land on a neighbour', () 
 test('deleting the first session of a multi-session group keeps the cursor on its neighbour after regroup', () => {
   const removed: string[] = []
   const modal = new ResumeModal({
-    rows: [
-      row('a1', 'Alpha', '/w/a'),
-      row('b1', 'Beta', '/w/b'),
-      row('a2', 'Gamma', '/w/a'),
-    ],
+    rows: [row('a1', 'Alpha', '/w/a'), row('b1', 'Beta', '/w/b'), row('a2', 'Gamma', '/w/a')],
     now: 0,
     i18n,
     theme,

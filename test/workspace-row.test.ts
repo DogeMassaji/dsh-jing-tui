@@ -1,12 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { visibleWidth } from '@earendil-works/pi-tui'
-import {
-  layoutSessionBody,
-  layoutWorkspaceBody,
-  rowSegmentsText,
-  type RowSegment,
-} from '../src/ui/workspace-row.js'
+import { layoutSessionBody, layoutWorkspaceBody, rowSegmentsText, type RowSegment } from '../src/ui/workspace-row.js'
 
 function text(segments: readonly RowSegment[]): string {
   return rowSegmentsText(segments)
@@ -84,10 +79,7 @@ test('when title and path compete the path gives up first and the count stays', 
 
 test('a path that cannot fit is dropped and the title keeps its columns', () => {
   const line = assertFits(
-    layoutWorkspaceBody(
-      { sessionsLabel: '1 session', title: 'project', tags: [], path: '~/workspace/project' },
-      20,
-    ),
+    layoutWorkspaceBody({ sessionsLabel: '1 session', title: 'project', tags: [], path: '~/workspace/project' }, 20),
     20,
   )
   assert.doesNotMatch(line, / · /u)
@@ -115,10 +107,7 @@ test('workspace tags survive while the title keeps one column', () => {
 
 test('the count label is dropped at an extreme width before the title', () => {
   const line = assertFits(
-    layoutWorkspaceBody(
-      { sessionsLabel: '3 sessions', title: 'project', tags: [], path: '~/p' },
-      5,
-    ),
+    layoutWorkspaceBody({ sessionsLabel: '3 sessions', title: 'project', tags: [], path: '~/p' }, 5),
     5,
   )
   assert.doesNotMatch(line, /sessions/u)
@@ -126,10 +115,7 @@ test('the count label is dropped at an extreme width before the title', () => {
 })
 
 test('a session body pins the time to the right edge', () => {
-  const segments = layoutSessionBody(
-    { pinned: true, title: 'Fix login', tags: ['[current]'], time: '5m' },
-    40,
-  )
+  const segments = layoutSessionBody({ pinned: true, title: 'Fix login', tags: ['[current]'], time: '5m' }, 40)
   const line = assertFits(segments, 40)
   assert.match(line, /^★ Fix login \[current\] +· 5m$/u)
   assert.equal(visibleWidth(line), 40, 'the time ends on the right edge')
@@ -151,10 +137,7 @@ test('a long session title truncates but keeps the time', () => {
 
 test('the time cell is dropped only when the row cannot hold a title', () => {
   const line = assertFits(
-    layoutSessionBody(
-      { pinned: false, title: 'Fix login', tags: [], time: '59 minutes ago' },
-      12,
-    ),
+    layoutSessionBody({ pinned: false, title: 'Fix login', tags: [], time: '59 minutes ago' }, 12),
     12,
   )
   assert.doesNotMatch(line, /minutes/u)
@@ -187,10 +170,7 @@ test('CJK titles are measured by display width', () => {
 })
 
 test('zero width yields no segments', () => {
-  assert.deepEqual(
-    layoutWorkspaceBody({ sessionsLabel: '1 session', title: 'x', tags: [], path: '~/x' }, 0),
-    [],
-  )
+  assert.deepEqual(layoutWorkspaceBody({ sessionsLabel: '1 session', title: 'x', tags: [], path: '~/x' }, 0), [])
   assert.deepEqual(layoutSessionBody({ pinned: false, title: 'x', tags: [], time: '5m' }, 0), [])
 })
 

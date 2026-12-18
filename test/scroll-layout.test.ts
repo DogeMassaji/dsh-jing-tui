@@ -127,7 +127,6 @@ test('cached wheel frames keep the hint pinned and hide it at the end', async ()
   tui.stop()
 })
 
-
 test('the transcript scrollbar appears only while content overflows', () => {
   const shortTheme = createTheme('256color', false)
   const shortWidths: number[] = []
@@ -141,7 +140,10 @@ test('the transcript scrollbar appears only while content overflows', () => {
   const short = makeTui(shortContent, shortTheme)
   short.tui.renderNow(true)
   assert.equal(short.layout.isTranscriptScrollbarVisible, false)
-  assert.equal(screenText(short.tui).some((line) => /[│┃]$/u.test(line)), false)
+  assert.equal(
+    screenText(short.tui).some((line) => /[│┃]$/u.test(line)),
+    false,
+  )
   short.tui.renderNow(true)
   assert.equal(shortWidths.at(-1), 80, 'fitted content gets the full width after layout settles')
   short.tui.stop()
@@ -149,7 +151,10 @@ test('the transcript scrollbar appears only while content overflows', () => {
   const long = makeTui(lines(120), shortTheme)
   long.tui.renderNow(true)
   assert.equal(long.layout.isTranscriptScrollbarVisible, true)
-  assert.equal(screenText(long.tui).some((line) => /[│┃]$/u.test(line)), true)
+  assert.equal(
+    screenText(long.tui).some((line) => /[│┃]$/u.test(line)),
+    true,
+  )
   // pi-tui emits reset/OSC8 bookkeeping around the bar cell; no colour/style SGR may survive.
   const bookkeeping = /\u001b\[0m|\u001b\]8;;\u0007/gu
   for (const line of long.tui.getScreenLines()) {
@@ -200,7 +205,10 @@ test('the scrollbar reserves one content column and coexists with jump hint, fol
 })
 
 test('the scrollbar stays inside 80x24 and 120x40 without breaking the jump hint row', () => {
-  for (const [columns, rows] of [[80, 24], [120, 40]] as const) {
+  for (const [columns, rows] of [
+    [80, 24],
+    [120, 40],
+  ] as const) {
     const { tui, layout } = makeTui(lines(120), createTheme('256color', false), columns, rows)
     tui.renderNow(true)
     assert.equal(layout.isTranscriptScrollbarVisible, true)

@@ -131,7 +131,9 @@ function printCandidates(io: PruneCliIo, candidates: readonly PruneCandidate[]):
   }
   io.out(`可删除的空会话：${candidates.length} 个`)
   for (const candidate of candidates) {
-    io.out(`  - ${safeText(candidate.id)}  ${safeText(candidate.cwd ?? '--')}  ${formatTime(candidate.createdAt)}  ${formatBytes(candidate.bytes)}`)
+    io.out(
+      `  - ${safeText(candidate.id)}  ${safeText(candidate.cwd ?? '--')}  ${formatTime(candidate.createdAt)}  ${formatBytes(candidate.bytes)}`,
+    )
   }
 }
 
@@ -145,10 +147,7 @@ function printSkips(io: PruneCliIo, skipped: readonly PruneSkip[]): void {
 }
 
 /** Run one CLI invocation; returns the process exit code. */
-export async function runPrune(
-  argv: readonly string[],
-  overrides: Partial<PruneCliIo> = {},
-): Promise<number> {
+export async function runPrune(argv: readonly string[], overrides: Partial<PruneCliIo> = {}): Promise<number> {
   const io: PruneCliIo = {
     out: (text) => console.log(text),
     err: (text) => console.error(text),

@@ -45,7 +45,10 @@ function parseJson(text: string): unknown {
   return JSON.parse(text)
 }
 
-function options(files: Readonly<Record<string, string>>, extra: Partial<LoadPresetDefinitionsOptions> = {}): LoadPresetDefinitionsOptions {
+function options(
+  files: Readonly<Record<string, string>>,
+  extra: Partial<LoadPresetDefinitionsOptions> = {},
+): LoadPresetDefinitionsOptions {
   return {
     packageRoot: '/pkg',
     home: '/home/user/.dsh',
@@ -120,10 +123,15 @@ test('skips unusable directories and reports one diagnostic each', async () => {
     }),
   )
 
-  assert.deepEqual(
-    result.diagnostics.map((diagnostic) => diagnostic.id).sort(),
-    ['Bad_Id', 'bad-order', 'broken-composition', 'broken-metadata', 'no-composition', 'no-metadata', 'not-a-list'],
-  )
+  assert.deepEqual(result.diagnostics.map((diagnostic) => diagnostic.id).sort(), [
+    'Bad_Id',
+    'bad-order',
+    'broken-composition',
+    'broken-metadata',
+    'no-composition',
+    'no-metadata',
+    'not-a-list',
+  ])
   const reasons = new Map(result.diagnostics.map((diagnostic) => [diagnostic.id, diagnostic.reason]))
   assert.match(String(reasons.get('no-metadata')), /missing preset\.yml/u)
   assert.match(String(reasons.get('broken-metadata')), /invalid preset\.yml/u)
@@ -137,7 +145,10 @@ test('skips unusable directories and reports one diagnostic each', async () => {
 
 test('an empty user directory is normal, a missing built-in directory is diagnosed', async () => {
   const empty = await loadPresetDefinitions(options({}))
-  assert.deepEqual(empty.diagnostics.map((diagnostic) => diagnostic.id), [BUILTIN_PRESETS_DIR])
+  assert.deepEqual(
+    empty.diagnostics.map((diagnostic) => diagnostic.id),
+    [BUILTIN_PRESETS_DIR],
+  )
 
   const builtinsOnly = await loadPresetDefinitions(
     options({

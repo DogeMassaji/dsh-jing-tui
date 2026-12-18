@@ -74,10 +74,7 @@ function isRemovalFailure(result: PruneRemoveResult): string | undefined {
  * session contains user content or a live writer, and `failed` when discovery
  * or deletion could not be completed; `reason` carries the diagnostic.
  */
-export async function reclaimUnusedSession(
-  sessionId: string,
-  options: ReclaimOptions,
-): Promise<ReclaimResult> {
+export async function reclaimUnusedSession(sessionId: string, options: ReclaimOptions): Promise<ReclaimResult> {
   const probeLock = options.probeLock ?? postDisposeProbe
   try {
     const scan = await (options.scan ?? findEmptySessions)({

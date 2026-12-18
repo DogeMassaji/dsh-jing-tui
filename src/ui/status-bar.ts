@@ -60,10 +60,7 @@ export class StatusBar implements Component {
   render(width: number): readonly string[] {
     if (width <= 0) return ['', '']
     const unknownText = this.i18n.t('status.unknown')
-    return [
-      this.environmentAndSessionLine(width, unknownText),
-      this.groupsAndModelLine(width, unknownText),
-    ]
+    return [this.environmentAndSessionLine(width, unknownText), this.groupsAndModelLine(width, unknownText)]
   }
 
   /**
@@ -78,9 +75,7 @@ export class StatusBar implements Component {
     const workspacePlain = this.data.workspace.trim() === '' ? unknownText : this.data.workspace
     const workspaceStyled = this.theme.text(workspacePlain)
     const rawName =
-      this.data.sessionName !== undefined && this.data.sessionName.trim() !== ''
-        ? this.data.sessionName
-        : undefined
+      this.data.sessionName !== undefined && this.data.sessionName.trim() !== '' ? this.data.sessionName : undefined
     const sessionStyled = rawName === undefined ? this.theme.muted(unknownText) : this.theme.text(rawName)
     const ctx = this.contextText()
     const rightFull = `${sessionStyled}${sep}${ctx}`
@@ -151,9 +146,7 @@ export class StatusBar implements Component {
   private permissionText(unknownText: string): string {
     const permission = this.data.permission
     if (permission === undefined) return this.theme.muted(unknownText)
-    return permission === FULL_ACCESS
-      ? this.theme.warning(permission)
-      : this.theme.muted(permission)
+    return permission === FULL_ACCESS ? this.theme.warning(permission) : this.theme.muted(permission)
   }
 
   private branchText(unknownText: string): string {
@@ -164,12 +157,8 @@ export class StatusBar implements Component {
   private modelFields(unknownText: string): string[] {
     const snapshot = this.data.snapshot
     const model = snapshot?.model
-    const modelPart =
-      model === undefined || model === '' ? this.theme.muted(unknownText) : this.theme.accent(model)
-    const pending =
-      snapshot?.modelPending === true
-        ? ` ${this.theme.warning(this.i18n.t('status.modelPending'))}`
-        : ''
+    const modelPart = model === undefined || model === '' ? this.theme.muted(unknownText) : this.theme.accent(model)
+    const pending = snapshot?.modelPending === true ? ` ${this.theme.warning(this.i18n.t('status.modelPending'))}` : ''
     const effort =
       this.data.effort === undefined || this.data.effort.trim() === ''
         ? this.theme.muted(unknownText)

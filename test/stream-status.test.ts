@@ -2,12 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { LlmAttemptId } from '@deepseek-ai/dsh-llm'
 import type { AssistantStreamFrame } from '@deepseek-ai/dsh-agent'
-import {
-  applyStreamFrame,
-  createStreamDraft,
-  draftSettled,
-  hasVisibleDraft,
-} from '../src/dsh/stream-draft.js'
+import { applyStreamFrame, createStreamDraft, draftSettled, hasVisibleDraft } from '../src/dsh/stream-draft.js'
 import {
   applyStatusEvent,
   createStatusState,
@@ -17,22 +12,33 @@ import {
   setModel,
   snapshotStatus,
 } from '../src/dsh/status-projector.js'
-import { assistantMessage, compactionEnd, compactionStart, event, resetFixtureSeq, turnEnd, turnStart } from './fixtures/events.js'
+import {
+  assistantMessage,
+  compactionEnd,
+  compactionStart,
+  event,
+  resetFixtureSeq,
+  turnEnd,
+  turnStart,
+} from './fixtures/events.js'
 
 function start(revision = 1): AssistantStreamFrame {
   return { type: 'start', attemptId: 'a1' as LlmAttemptId, revision, turn: 1, step: 1 }
 }
 
-function chunk(index: number, text: string, revision = 1, kind: 'text-delta' | 'reasoning-delta' = 'text-delta'): AssistantStreamFrame {
+function chunk(
+  index: number,
+  text: string,
+  revision = 1,
+  kind: 'text-delta' | 'reasoning-delta' = 'text-delta',
+): AssistantStreamFrame {
   return {
     type: 'chunk',
     attemptId: 'a1' as LlmAttemptId,
     revision,
     index,
     time: 1_000 + index,
-    chunk: kind === 'text-delta'
-      ? { type: 'text-delta', index, text }
-      : { type: 'reasoning-delta', index, text },
+    chunk: kind === 'text-delta' ? { type: 'text-delta', index, text } : { type: 'reasoning-delta', index, text },
   }
 }
 
@@ -145,23 +151,35 @@ test('setContext prefers projected tokens and falls back to the pressure sample'
 
 test('request/context supplies the context window before a turn ends', () => {
   let state = createStatusState()
-  state = applyStatusEvent(state, event('request/context', {
-    provider: 'p',
-    model: 'm',
-    contextWindow: 64_000,
-  }))
-  state = applyStatusEvent(state, event('assistant/message', {
-    turn: 1,
-    step: 1,
-    message: {
-      id: 'assistant-1',
-      role: 'assistant',
-      content: [{ type: 'text', text: 'hi' }],
-      source: { kind: 'model' },
-    },
-    stream: [],
-    usage: { inputTokens: 1_000, outputTokens: 12, cacheReadTokens: 2_000, cacheWriteTokens: 500, totalTokens: 3_512 },
-  }))
+  state = applyStatusEvent(
+    state,
+    event('request/context', {
+      provider: 'p',
+      model: 'm',
+      contextWindow: 64_000,
+    }),
+  )
+  state = applyStatusEvent(
+    state,
+    event('assistant/message', {
+      turn: 1,
+      step: 1,
+      message: {
+        id: 'assistant-1',
+        role: 'assistant',
+        content: [{ type: 'text', text: 'hi' }],
+        source: { kind: 'model' },
+      },
+      stream: [],
+      usage: {
+        inputTokens: 1_000,
+        outputTokens: 12,
+        cacheReadTokens: 2_000,
+        cacheWriteTokens: 500,
+        totalTokens: 3_512,
+      },
+    }),
+  )
   const snapshot = snapshotStatus(state, 1_000)
   assert.equal(snapshot.contextTokens, 3_500)
   assert.equal(snapshot.contextWindow, 64_000)
@@ -188,7 +206,6 @@ test('a late old start frame cannot clear a newer draft', () => {
   assert.equal(draft.revision, 4)
   assert.equal(draft.text, 'new')
 })
-
 
 test('a pending model selection survives the current turn and clears on the matching request', () => {
   let state = createStatusState()
@@ -257,12 +274,7 @@ test('a finished compaction clears the interrupted marker', () => {
 test('replaying a finished compaction drops the interrupted marker', () => {
   resetFixtureSeq()
   let state = createStatusState()
-  for (const historical of [
-    turnStart(1_000),
-    turnEnd('aborted', 2_000),
-    compactionStart('c1'),
-    compactionEnd('c1'),
-  ]) {
+  for (const historical of [turnStart(1_000), turnEnd('aborted', 2_000), compactionStart('c1'), compactionEnd('c1')]) {
     state = applyStatusEvent(state, historical)
   }
   const snapshot = snapshotStatus(state, 3_000)

@@ -29,28 +29,23 @@ import { DshRuntime, type PreparedSession } from '../dsh/runtime.js'
 import { SessionAdapter, type PendingSubmission } from '../dsh/session-adapter.js'
 import { statusFromTranscript } from '../dsh/session-status.js'
 import type { StreamDraft } from '../dsh/stream-draft.js'
-import { DEFAULT_SETTINGS, RESUME_HISTORY_LIMIT, type SendWhileRunning, type StepsViewSetting } from '../dsh/defaults.js'
+import {
+  DEFAULT_SETTINGS,
+  RESUME_HISTORY_LIMIT,
+  type SendWhileRunning,
+  type StepsViewSetting,
+} from '../dsh/defaults.js'
 import type { StatusSnapshot } from '../dsh/status-projector.js'
 import type { TranscriptEntry, TranscriptState } from '../dsh/types.js'
 import { orderByVisit, SessionBrowser, type SessionRow } from '../dsh/session-browser.js'
 import { FileCompletionProvider } from '../dsh/file-completion.js'
 import { LastActivityIndex } from '../dsh/last-activity.js'
-import {
-  loadBackgroundData,
-  type BackgroundTab,
-  type JobSummary,
-  type SubagentSummary,
-} from '../dsh/background.js'
+import { loadBackgroundData, type BackgroundTab, type JobSummary, type SubagentSummary } from '../dsh/background.js'
 import { buildDockGroups, type DockGroups } from '../dsh/dock-status.js'
 import { ModelCatalog, applyModelSelection, currentSelection } from '../dsh/model-catalog.js'
 import type { ModelChoice, ModelSelectionChoice } from '../dsh/model-catalog.js'
 import { redactSecretText } from '../dsh/provider-admin.js'
-import type {
-  ProviderAdminHost,
-  ProviderFlowView,
-  ProviderRouteView,
-  ProviderSnapshot,
-} from '../dsh/provider-admin.js'
+import type { ProviderAdminHost, ProviderFlowView, ProviderRouteView, ProviderSnapshot } from '../dsh/provider-admin.js'
 import {
   deepSeekClientMetadata,
   defaultOpenUrl,
@@ -78,11 +73,7 @@ import { validateSessionTitle } from '../dsh/session-title.js'
 import type { I18n } from '../i18n/index.js'
 import { SlashCommandProvider, TuiAutocompleteProvider } from './autocomplete.js'
 import { BackgroundModal } from './background-modal.js'
-import type {
-  BackgroundJobActions,
-  BackgroundSubagentActions,
-  BackgroundWorkspaceActions,
-} from './background-modal.js'
+import type { BackgroundJobActions, BackgroundSubagentActions, BackgroundWorkspaceActions } from './background-modal.js'
 import { ChoiceModal } from './choice-modal.js'
 import { AttachmentStrip } from './attachment-strip.js'
 import { createPendingImagePreview } from './pending-image-preview.js'
@@ -95,11 +86,7 @@ import {
 } from './clipboard-image.js'
 import { createSystemClipboardTextWriter, type ClipboardTextWriter } from './clipboard-text.js'
 import { EditorPane } from './editor-pane.js'
-import {
-  AttachmentImageCache,
-  createImageBlockRenderer,
-  type ImageBlockRenderer,
-} from './image-render.js'
+import { AttachmentImageCache, createImageBlockRenderer, type ImageBlockRenderer } from './image-render.js'
 import { createLayout } from './layout.js'
 import { ApprovalModal, QuestionModal } from './modal.js'
 import { ModelModal } from './model-modal.js'
@@ -615,10 +602,7 @@ export class App {
     }
   }
 
-  private async openSession(
-    sessionId?: string,
-    options: { cwd?: string } = {},
-  ): Promise<void> {
+  private async openSession(sessionId?: string, options: { cwd?: string } = {}): Promise<void> {
     const prepared = await this.options.runtime.prepare(sessionId, {
       ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
     })
@@ -645,14 +629,14 @@ export class App {
       created = new SessionAdapter({
         agent: prepared.agent,
         ...(this.options.runtime.tools === undefined ? {} : { tools: this.options.runtime.tools }),
-        ...(this.options.runtime.sessionQuery === undefined
-          ? {}
-          : { sessionQuery: this.options.runtime.sessionQuery }),
+        ...(this.options.runtime.sessionQuery === undefined ? {} : { sessionQuery: this.options.runtime.sessionQuery }),
         ...(this.options.runtime.tokenMeter === undefined ? {} : { tokenMeter: this.options.runtime.tokenMeter }),
         attachments: () => this.options.runtime.attachments,
         llm: () => this.options.runtime.llm,
         clock: this.clock,
-        ...(this.options.runtime.defaultModel === undefined ? {} : { defaultModel: this.options.runtime.defaultModel() }),
+        ...(this.options.runtime.defaultModel === undefined
+          ? {}
+          : { defaultModel: this.options.runtime.defaultModel() }),
         ...(this.options.loadChunkSize === undefined ? {} : { loadChunkSize: this.options.loadChunkSize }),
         ...(this.options.yieldToLoop === undefined ? {} : { yieldToLoop: this.options.yieldToLoop }),
         submissionMode: () => this.sendWhileRunning,
@@ -708,9 +692,9 @@ export class App {
       // Identity, not id: tests and a same-session no-op hand back the very
       // same Agent object, while a freshly created session is always new.
       const parkPrevious =
-        previousAdapter !== undefined
-        && previousAdapter.agent !== prepared.agent
-        && (await this.options.runtime.shouldParkCurrent())
+        previousAdapter !== undefined &&
+        previousAdapter.agent !== prepared.agent &&
+        (await this.options.runtime.shouldParkCurrent())
       await this.options.runtime.commit(prepared, { park: parkPrevious })
       committed = true
       if (this.quitting) {
@@ -922,12 +906,7 @@ export class App {
     this.attachmentStrip.setImages(images)
     // Removing the last image hides the focused strip; keep the keyboard on a
     // visible component instead of leaving focus on a zero-row attachment bar.
-    if (
-      images.length === 0
-      && this.attachmentStrip.focused
-      && !this.switching
-      && !this.quitting
-    ) {
+    if (images.length === 0 && this.attachmentStrip.focused && !this.switching && !this.quitting) {
       this.focusChat()
     }
     this.tui.requestRender()
@@ -985,12 +964,13 @@ export class App {
         text = paste.text
       }
       if (
-        generation !== this.pasteGeneration
-        || this.quitting
-        || this.switching
-        || this.activeDockModal !== undefined
-        || !this.editor.editor.focused
-      ) return
+        generation !== this.pasteGeneration ||
+        this.quitting ||
+        this.switching ||
+        this.activeDockModal !== undefined ||
+        !this.editor.editor.focused
+      )
+        return
       this.editor.insertText(text)
       this.tui.requestRender()
     } catch (error) {
@@ -1022,13 +1002,13 @@ export class App {
     if (!matchesKey(data, 'escape')) this.lastEscapeAt = undefined
 
     if (
-      this.activeDockModal === undefined
-      && this.started
-      && !this.quitting
-      && !this.switching
-      && this.editor.editor.focused
-      && this.pendingImages.length > 0
-      && matchesKey(data, 'shift+tab')
+      this.activeDockModal === undefined &&
+      this.started &&
+      !this.quitting &&
+      !this.switching &&
+      this.editor.editor.focused &&
+      this.pendingImages.length > 0 &&
+      matchesKey(data, 'shift+tab')
     ) {
       this.tui.setFocus(this.attachmentStrip)
       this.tui.requestRender()
@@ -1036,10 +1016,10 @@ export class App {
     }
 
     if (
-      this.activeDockModal === undefined
-      && this.started
-      && this.editor.editor.focused
-      && (matchesKey(data, 'ctrl+v') || (process.platform === 'win32' && matchesKey(data, 'alt+v')))
+      this.activeDockModal === undefined &&
+      this.started &&
+      this.editor.editor.focused &&
+      (matchesKey(data, 'ctrl+v') || (process.platform === 'win32' && matchesKey(data, 'alt+v')))
     ) {
       void this.pasteFromClipboard()
       return { consume: true }
@@ -1138,12 +1118,13 @@ export class App {
       // Leave the key to pi-tui's delete-char whenever the editor owns text or a
       // turn is running; only an idle, empty prompt turns it into an exit.
       if (
-        this.isRunning()
-        || this.switching
-        || this.quitting
-        || this.editor.text !== ''
-        || this.pendingImages.length > 0
-      ) return undefined
+        this.isRunning() ||
+        this.switching ||
+        this.quitting ||
+        this.editor.text !== '' ||
+        this.pendingImages.length > 0
+      )
+        return undefined
       void this.quit(0)
       return { consume: true }
     }
@@ -1320,9 +1301,7 @@ export class App {
     const state = this.transcriptState
     if (state === undefined) return
     if (this.mergedState === undefined) {
-      const locals = [...this.localEntries, ...this.pendingEntries.values()].sort(
-        (a, b) => a.afterSeq - b.afterSeq,
-      )
+      const locals = [...this.localEntries, ...this.pendingEntries.values()].sort((a, b) => a.afterSeq - b.afterSeq)
       const entries = mergeLocalEntries(state.entries, locals)
       if (locals.length > 0 && state.turnCount > 0) {
         const turnIndexByKey = new Map(state.turnIndexByKey)
@@ -1387,9 +1366,7 @@ export class App {
     const status = this.options.runtime.sessionStatus
     const adapter = this.adapter
     const subagents =
-      adapter !== undefined && this.dockSubagentsSessionId === adapter.sessionId
-        ? this.dockSubagents
-        : undefined
+      adapter !== undefined && this.dockSubagentsSessionId === adapter.sessionId ? this.dockSubagents : undefined
     const jobService = this.options.runtime.jobs
     let jobs: readonly JobLike[] | undefined
     if (adapter !== undefined && jobService !== undefined) {
@@ -1497,20 +1474,17 @@ export class App {
     try {
       const events = this.options.runtime.jobs?.events
       if (events === undefined) return
-      this.removeJobEventListener = events.subscribe(
-        { owner: adapter.sessionId },
-        (event) => {
-          if (this.quitting || this.dockGroupsStopped) return
-          if (
-            event.type === 'registered'
-            || event.type === 'stopping'
-            || event.type === 'settled'
-            || event.type === 'removed'
-          ) {
-            this.recomputeDockGroups()
-          }
-        },
-      )
+      this.removeJobEventListener = events.subscribe({ owner: adapter.sessionId }, (event) => {
+        if (this.quitting || this.dockGroupsStopped) return
+        if (
+          event.type === 'registered' ||
+          event.type === 'stopping' ||
+          event.type === 'settled' ||
+          event.type === 'removed'
+        ) {
+          this.recomputeDockGroups()
+        }
+      })
     } catch {
       this.removeJobEventListener = undefined
     }
@@ -1564,19 +1538,14 @@ export class App {
     // A session records an effort only when one was pinned. Otherwise the
     // adapter applies its own default, resolved for display but never saved.
     const defaults = attempt(() => this.options.runtime.agentDefaultModel?.currentSelection())
-    const effort =
-      selection?.reasoningEffort ?? this.effectiveEffort ?? defaults?.reasoningEffort
+    const effort = selection?.reasoningEffort ?? this.effectiveEffort ?? defaults?.reasoningEffort
     const sessionName = this.transcriptState?.title
     // Optional services: a deployment without permission presets or a preset
     // registry still renders, with `--` in the affected field.
     const permission =
-      agent === undefined
-        ? undefined
-        : attempt(() => this.options.runtime.permissionPresets?.current(agent.session))
+      agent === undefined ? undefined : attempt(() => this.options.runtime.permissionPresets?.current(agent.session))
     const preset =
-      agent === undefined
-        ? undefined
-        : attempt(() => this.options.runtime.agentPresets?.composedPreset?.(agent.ctx))
+      agent === undefined ? undefined : attempt(() => this.options.runtime.agentPresets?.composedPreset?.(agent.ctx))
     return {
       workspace: this.dockWorkspace(),
       ...(effort === undefined ? {} : { effort }),
@@ -1794,8 +1763,7 @@ export class App {
       const current = currentSelection(adapter.agent)
       // No default until the user has picked model+effort at least once.
       const global = this.defaultModelSelection()
-      const defaultSelection =
-        global?.reasoningEffort === undefined ? undefined : global
+      const defaultSelection = global?.reasoningEffort === undefined ? undefined : global
       const modal = new ModelModal({
         rows: [],
         ...(current === undefined ? {} : { current }),
@@ -1814,9 +1782,7 @@ export class App {
         .then((rows) => {
           if (done || this.quitting) return
           const visible =
-            options.provider === undefined
-              ? rows
-              : rows.filter((row) => row.provider === options.provider)
+            options.provider === undefined ? rows : rows.filter((row) => row.provider === options.provider)
           modal.setRows(visible)
           this.tui.requestRender()
         })
@@ -1885,10 +1851,7 @@ export class App {
     }
   }
 
-  private pickProviderRoute(
-    host: ProviderAdminHost,
-    snapshot: ProviderSnapshot,
-  ): Promise<string | undefined> {
+  private pickProviderRoute(host: ProviderAdminHost, snapshot: ProviderSnapshot): Promise<string | undefined> {
     return new Promise<string | undefined>((resolve) => {
       let done = false
       let entry: ActiveDockModal | undefined
@@ -1900,11 +1863,14 @@ export class App {
           reloadTimer = undefined
           if (done) return
           const current = ++generation
-          void host.describe(this.providerDescribeContext()).then((next) => {
-            if (done || this.quitting || current !== generation) return
-            modal.setSnapshot(next)
-            this.tui.requestRender()
-          }).catch(() => {})
+          void host
+            .describe(this.providerDescribeContext())
+            .then((next) => {
+              if (done || this.quitting || current !== generation) return
+              modal.setSnapshot(next)
+              this.tui.requestRender()
+            })
+            .catch(() => {})
         }, 0)
         reloadTimer.unref?.()
       }
@@ -1947,9 +1913,7 @@ export class App {
         description: this.i18n.t('provider.action.chooseModelDescription'),
       })
     }
-    const canManage = snapshot.writable
-      && snapshot.capabilities.settings
-      && snapshot.capabilities.credentials
+    const canManage = snapshot.writable && snapshot.capabilities.settings && snapshot.capabilities.credentials
     const edits = editMenuItems(route)
     if (edits.length > 0) {
       items.push({
@@ -2072,7 +2036,13 @@ export class App {
     result:
       | ProviderApplyResult
       | ProviderEditApplyResult
-      | { readonly kind: 'noop'; readonly warnings: readonly { readonly key: string; readonly params?: Readonly<Record<string, string | number>> }[] },
+      | {
+          readonly kind: 'noop'
+          readonly warnings: readonly {
+            readonly key: string
+            readonly params?: Readonly<Record<string, string | number>>
+          }[]
+        },
     successKey = 'notice.provider.added',
     routeFallback?: string,
   ): void {
@@ -2141,10 +2111,7 @@ export class App {
           clearTimeout(timeout)
           if (entry !== undefined) this.finishDockModal(entry)
         }
-        const timeout = setTimeout(
-          () => controller.abort(),
-          this.options.providerDiscoveryTimeoutMs ?? 15_000,
-        )
+        const timeout = setTimeout(() => controller.abort(), this.options.providerDiscoveryTimeoutMs ?? 15_000)
         timeout.unref?.()
         const cancelModal = new ChoiceModal(
           this.i18n,
@@ -2189,9 +2156,7 @@ export class App {
           title: this.wizardText(prompt.titleKey),
           hint: prompt.hintKey === undefined ? '' : this.wizardText(prompt.hintKey),
           ...(prompt.initialValue === undefined ? {} : { value: prompt.initialValue }),
-          ...(prompt.placeholderKey === undefined
-            ? {}
-            : { placeholder: this.wizardText(prompt.placeholderKey) }),
+          ...(prompt.placeholderKey === undefined ? {} : { placeholder: this.wizardText(prompt.placeholderKey) }),
           ...(prompt.allowEmpty === true ? { allowEmpty: true } : {}),
         })
         if (value === undefined) return cancelled()
@@ -2203,9 +2168,7 @@ export class App {
         const value = await this.askSecret({
           title: this.wizardText(prompt.titleKey),
           hint: prompt.hintKey === undefined ? '' : this.wizardText(prompt.hintKey),
-          ...(prompt.placeholderKey === undefined
-            ? {}
-            : { placeholder: this.wizardText(prompt.placeholderKey) }),
+          ...(prompt.placeholderKey === undefined ? {} : { placeholder: this.wizardText(prompt.placeholderKey) }),
         })
         if (value === undefined) return cancelled()
         const result = wizard.submit(value)
@@ -2233,9 +2196,7 @@ export class App {
     }
   }
 
-  private confirmWizardReview(
-    prompt: Extract<WizardPrompt, { kind: 'review' }>,
-  ): Promise<boolean> {
+  private confirmWizardReview(prompt: Extract<WizardPrompt, { kind: 'review' }>): Promise<boolean> {
     return new Promise<boolean>((resolve) => {
       let done = false
       let entry: ActiveDockModal | undefined
@@ -2250,9 +2211,7 @@ export class App {
         hint: this.i18n.t('provider.wizard.review.hint'),
         lines: prompt.lines.map((line) => ({
           label: this.wizardText(line.labelKey),
-          value: line.valueKey !== undefined
-            ? this.wizardText(line.valueKey, line.valueParams)
-            : line.value ?? '',
+          value: line.valueKey !== undefined ? this.wizardText(line.valueKey, line.valueParams) : (line.value ?? ''),
           ...(line.muted === true ? { muted: true } : {}),
         })),
         warnings: prompt.warnings.map((warning) => this.wizardText(warning.key, warning.params)),
@@ -2266,11 +2225,7 @@ export class App {
     })
   }
 
-  private askSecret(options: {
-    title: string
-    hint: string
-    placeholder?: string
-  }): Promise<string | undefined> {
+  private askSecret(options: { title: string; hint: string; placeholder?: string }): Promise<string | undefined> {
     return new Promise<string | undefined>((resolve) => {
       let entry: ActiveDockModal | undefined
       let done = false
@@ -2476,10 +2431,7 @@ export class App {
     await this.runAuthorizationAttempt(host, flow, method)
   }
 
-  private async logoutFlow(
-    host: ProviderAdminHost,
-    flow: ProviderSnapshot['flows'][number],
-  ): Promise<void> {
+  private async logoutFlow(host: ProviderAdminHost, flow: ProviderSnapshot['flows'][number]): Promise<void> {
     const currentRoute = this.currentProviderRoute()
     const result = await logoutProviderFlow(host, flow, {
       ...(currentRoute === undefined ? {} : { currentRoute }),
@@ -2545,9 +2497,10 @@ export class App {
     } else if (result.kind === 'authorized-needs-enable') {
       this.modelCatalog?.invalidate()
       this.refreshStatus()
-      const reason = result.reasonKey !== undefined
-        ? sanitizeLine(redactSecretText(this.i18n.t(result.reasonKey, result.reasonParams)))
-        : sanitizeLine(redactSecretText(result.message))
+      const reason =
+        result.reasonKey !== undefined
+          ? sanitizeLine(redactSecretText(this.i18n.t(result.reasonKey, result.reasonParams)))
+          : sanitizeLine(redactSecretText(result.message))
       if (reason === '') {
         this.pushNotice('warn', 'provider.error.profileNotEnabled')
       } else {
@@ -2576,10 +2529,7 @@ export class App {
     return sanitizeLine(redactSecretText(parts.join(' · ')))
   }
 
-  private askAuthText(
-    input: AuthorizationPromptInput,
-    hint: string,
-  ): Promise<string | undefined> {
+  private askAuthText(input: AuthorizationPromptInput, hint: string): Promise<string | undefined> {
     return new Promise<string | undefined>((resolve) => {
       if (input.signal.aborted) {
         resolve(undefined)
@@ -2610,10 +2560,7 @@ export class App {
     })
   }
 
-  private askAuthSecret(
-    input: AuthorizationPromptInput,
-    hint: string,
-  ): Promise<string | undefined> {
+  private askAuthSecret(input: AuthorizationPromptInput, hint: string): Promise<string | undefined> {
     return new Promise<string | undefined>((resolve) => {
       if (input.signal.aborted) {
         resolve(undefined)
@@ -2644,10 +2591,7 @@ export class App {
     })
   }
 
-  private askAuthSelect(
-    input: AuthorizationSelectPromptInput,
-    hint: string,
-  ): Promise<string | undefined> {
+  private askAuthSelect(input: AuthorizationSelectPromptInput, hint: string): Promise<string | undefined> {
     return new Promise<string | undefined>((resolve) => {
       if (input.signal.aborted) {
         resolve(undefined)
@@ -2732,9 +2676,12 @@ export class App {
     const state = await this.promptWizardSteps(wizard, host)
     if (state !== 'ready') return
     const result = await wizard.apply(host)
-    const successKey = action === 'delete'
-      ? current.baseConfigured ? 'notice.provider.reset' : 'notice.provider.removed'
-      : 'notice.provider.updated'
+    const successKey =
+      action === 'delete'
+        ? current.baseConfigured
+          ? 'notice.provider.reset'
+          : 'notice.provider.removed'
+        : 'notice.provider.updated'
     this.reportWizardApply(result, successKey, current.route)
   }
 
@@ -2755,7 +2702,9 @@ export class App {
         items: flows.map((candidate) => ({
           id: candidate.key,
           label: this.safeExternalText(candidate.label),
-          ...(candidate.methods.length === 0 ? {} : { description: candidate.methods.map((method) => this.safeExternalText(method.label)).join(' · ') }),
+          ...(candidate.methods.length === 0
+            ? {}
+            : { description: candidate.methods.map((method) => this.safeExternalText(method.label)).join(' · ') }),
         })),
       })
       if (chosen === undefined) return
@@ -2902,15 +2851,15 @@ export class App {
   private persistDefaultSelection(selection: ModelSelectionChoice): void {
     const defaults = this.options.runtime.agentDefaultModel
     if (defaults === undefined) return
-    void defaults.saveSelection({
-      provider: selection.provider,
-      model: selection.model,
-      ...(selection.reasoningEffort === undefined
-        ? {}
-        : { reasoningEffort: selection.reasoningEffort as never }),
-    }).catch((error: unknown) => {
-      this.pushNotice('warn', 'modal.model.saveFailed', { reason: errorMessage(error) })
-    })
+    void defaults
+      .saveSelection({
+        provider: selection.provider,
+        model: selection.model,
+        ...(selection.reasoningEffort === undefined ? {} : { reasoningEffort: selection.reasoningEffort as never }),
+      })
+      .catch((error: unknown) => {
+        this.pushNotice('warn', 'modal.model.saveFailed', { reason: errorMessage(error) })
+      })
   }
 
   /** Route the effort picker: the live session's route, else the default. */
@@ -2964,9 +2913,7 @@ export class App {
           tab: next,
           ...(signal === undefined ? {} : { signal }),
           ...(runtime.sessionQuery === undefined ? {} : { query: runtime.sessionQuery }),
-          ...(runtime.sessionProjectionCache === undefined
-            ? {}
-            : { cache: runtime.sessionProjectionCache }),
+          ...(runtime.sessionProjectionCache === undefined ? {} : { cache: runtime.sessionProjectionCache }),
           ...(runtime.jobs === undefined ? {} : { jobs: runtime.jobs }),
           ...(runtime.agentTeams === undefined ? {} : { agentTeams: runtime.agentTeams }),
           ...(runtime.subagents === undefined ? {} : { subagents: runtime.subagents }),
@@ -2983,9 +2930,7 @@ export class App {
                   isVisible: (id: string) => adapter.isJobVisible(id),
                 }),
               }),
-          ...(runtime.workspaceRegistry === undefined
-            ? {}
-            : { workspaceRegistry: runtime.workspaceRegistry }),
+          ...(runtime.workspaceRegistry === undefined ? {} : { workspaceRegistry: runtime.workspaceRegistry }),
           currentCwd: this.currentCwd,
           subagentOutcomeCache,
           lastActivity: (ids) => this.lastActivity.resolve(ids),
@@ -2993,18 +2938,14 @@ export class App {
         })
       },
       now: this.clock,
-      ...(this.options.runtime.sessionStatus === undefined
-        ? {}
-        : { status: this.options.runtime.sessionStatus }),
+      ...(this.options.runtime.sessionStatus === undefined ? {} : { status: this.options.runtime.sessionStatus }),
       hintsVisible: this.bgHintsVisible,
       onHintsVisibleChange: (visible) => {
         this.bgHintsVisible = visible
       },
       notify: (messageKey) => this.pushNotice('warn', messageKey),
       actions: this.backgroundActions(),
-      ...(typeof runtime.jobs?.kill === 'function'
-        ? { jobActions: this.backgroundJobActions() }
-        : {}),
+      ...(typeof runtime.jobs?.kill === 'function' ? { jobActions: this.backgroundJobActions() } : {}),
       ...(typeof runtime.subagents?.interrupt === 'function'
         ? { subagentActions: this.backgroundSubagentActions() }
         : {}),
@@ -3076,11 +3017,7 @@ export class App {
         failed += 1
       }
     }
-    this.pushNotice(
-      failed > 0 ? 'warn' : 'info',
-      'notice.bg.killAllJobs',
-      { stopped, total: rows.length, failed },
-    )
+    this.pushNotice(failed > 0 ? 'warn' : 'info', 'notice.bg.killAllJobs', { stopped, total: rows.length, failed })
     return true
   }
 
@@ -3108,18 +3045,13 @@ export class App {
     return true
   }
 
-  private async killAllBackgroundSubagents(
-    rows: readonly SubagentSummary[],
-  ): Promise<boolean> {
+  private async killAllBackgroundSubagents(rows: readonly SubagentSummary[]): Promise<boolean> {
     const service = this.options.runtime.subagents
     if (service === undefined || typeof service.interrupt !== 'function') {
       this.pushNotice('warn', 'command.bg.subagentControlUnavailable')
       return false
     }
-    if (!(await this.confirmBackground(
-      'command.bg.killAllSubagentsTitle',
-      'command.bg.killAllSubagentsHint',
-    ))) {
+    if (!(await this.confirmBackground('command.bg.killAllSubagentsTitle', 'command.bg.killAllSubagentsHint'))) {
       return false
     }
     const interrupt = service.interrupt.bind(service)
@@ -3133,11 +3065,7 @@ export class App {
         failed += 1
       }
     }
-    this.pushNotice(
-      failed > 0 ? 'warn' : 'info',
-      'notice.bg.killAllSubagents',
-      { stopped, total: rows.length, failed },
-    )
+    this.pushNotice(failed > 0 ? 'warn' : 'info', 'notice.bg.killAllSubagents', { stopped, total: rows.length, failed })
     return true
   }
 
@@ -3279,11 +3207,9 @@ export class App {
     try {
       if (row.pinned) await registry.unpinSession(row.id)
       else await registry.pinSession(row.id)
-      this.pushNotice(
-        'info',
-        row.pinned ? 'notice.session.unpinned' : 'notice.session.pinned',
-        { title: this.sessionRowTitle(row) },
-      )
+      this.pushNotice('info', row.pinned ? 'notice.session.unpinned' : 'notice.session.pinned', {
+        title: this.sessionRowTitle(row),
+      })
     } catch (error) {
       this.pushNotice('error', 'command.bg.failed', { reason: errorMessage(error) })
     }
@@ -3379,14 +3305,14 @@ export class App {
   /** Whether a branch may be started right now (no modal, idle, nothing unsent). */
   private canBranch(): boolean {
     return (
-      this.started
-      && !this.quitting
-      && !this.switching
-      && !this.branching
-      && this.activeDockModal === undefined
-      && !this.isRunning()
-      && this.pendingSubmissions.length === 0
-      && this.pendingImages.length === 0
+      this.started &&
+      !this.quitting &&
+      !this.switching &&
+      !this.branching &&
+      this.activeDockModal === undefined &&
+      !this.isRunning() &&
+      this.pendingSubmissions.length === 0 &&
+      this.pendingImages.length === 0
     )
   }
 
@@ -3598,9 +3524,7 @@ export class App {
       theme: this.theme,
       home: process.env.HOME,
       workspaceNameOf: (cwd) => this.workspaceNameOf(cwd),
-      ...(this.options.runtime.sessionStatus === undefined
-        ? {}
-        : { status: this.options.runtime.sessionStatus }),
+      ...(this.options.runtime.sessionStatus === undefined ? {} : { status: this.options.runtime.sessionStatus }),
       maxVisible: () => this.dockWindowSize(),
       onSelect: (row) => finish(row),
       onCancel: () => finish(undefined),
@@ -3612,17 +3536,14 @@ export class App {
       if (done || this.quitting) return
       modal.setRows(resumeRows(rows))
       modal.setError(
-        browser.hasError
-          ? this.i18n.t('modal.resume.failed', { reason: browser.error ?? 'unknown' })
-          : undefined,
+        browser.hasError ? this.i18n.t('modal.resume.failed', { reason: browser.error ?? 'unknown' }) : undefined,
       )
       this.tui.requestRender()
     })
     entry = this.openDockModal(modal, () => modal.handleInput('\u001b'), 'picker')
-    const wanted = [...new Set([
-      ...(this.adapter === undefined ? [] : [this.adapter.sessionId]),
-      ...this.visitedSessionIds,
-    ])].slice(0, RESUME_HISTORY_LIMIT)
+    const wanted = [
+      ...new Set([...(this.adapter === undefined ? [] : [this.adapter.sessionId]), ...this.visitedSessionIds]),
+    ].slice(0, RESUME_HISTORY_LIMIT)
     await browser.load(wanted)
     // A successful corpus read is the existence check: drop ids the session
     // service no longer lists so ghosts cannot occupy the 20-entry budget.

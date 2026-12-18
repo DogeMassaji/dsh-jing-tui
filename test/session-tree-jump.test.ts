@@ -52,9 +52,7 @@ test('reveals a folded tool and resolves its transcript line', () => {
 test('jumping to a user or assistant row does not open the step group', () => {
   const state = settled()
   const user = state.entries.find((entry) => entry.kind === 'user')
-  const assistant = state.entries.find(
-    (entry) => entry.kind === 'assistant' && entry.text.trim() !== '',
-  )
+  const assistant = state.entries.find((entry) => entry.kind === 'assistant' && entry.text.trim() !== '')
   assert.ok(user !== undefined && assistant !== undefined)
   const view = new TranscriptView(i18n, theme)
   view.setState(state, undefined)
@@ -68,12 +66,8 @@ test('jumping to a user or assistant row does not open the step group', () => {
 
 test('resolves thinking and assistant text parts separately', () => {
   const state = settled()
-  const thinkingAssistant = state.entries.find(
-    (entry) => entry.kind === 'assistant' && entry.thinking.trim() !== '',
-  )
-  const textAssistant = state.entries.find(
-    (entry) => entry.kind === 'assistant' && entry.text.trim() !== '',
-  )
+  const thinkingAssistant = state.entries.find((entry) => entry.kind === 'assistant' && entry.thinking.trim() !== '')
+  const textAssistant = state.entries.find((entry) => entry.kind === 'assistant' && entry.text.trim() !== '')
   assert.ok(thinkingAssistant !== undefined && textAssistant !== undefined)
   const view = new TranscriptView(i18n, theme)
   view.setState(state, undefined)

@@ -75,11 +75,7 @@ function unfilter(filter: number, line: Buffer, previous: Buffer, bpp: number): 
         break
       case 4: {
         const estimate = left + above - corner
-        const [pa, pb, pc] = [
-          Math.abs(estimate - left),
-          Math.abs(estimate - above),
-          Math.abs(estimate - corner),
-        ]
+        const [pa, pb, pc] = [Math.abs(estimate - left), Math.abs(estimate - above), Math.abs(estimate - corner)]
         const predictor = pa <= pb && pa <= pc ? left : pb <= pc ? above : corner
         line[i] = (line[i]! + predictor) & 0xff
         break

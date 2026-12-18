@@ -26,8 +26,6 @@ export class SystemClipboardTextWriter implements ClipboardTextWriter {
   }
 }
 
-export function createSystemClipboardTextWriter(
-  terminal: Pick<Terminal, 'write'>,
-): ClipboardTextWriter {
+export function createSystemClipboardTextWriter(terminal: Pick<Terminal, 'write'>): ClipboardTextWriter {
   return new SystemClipboardTextWriter(terminal)
 }

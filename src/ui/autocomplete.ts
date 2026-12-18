@@ -8,10 +8,7 @@ export class SlashCommandProvider implements AutocompleteProvider {
   private readonly commands: () => readonly CommandItem[]
   private readonly prepare: (() => Promise<void>) | undefined
 
-  constructor(
-    commands: () => readonly CommandItem[],
-    prepare?: () => Promise<void>,
-  ) {
+  constructor(commands: () => readonly CommandItem[], prepare?: () => Promise<void>) {
     this.commands = commands
     this.prepare = prepare
   }

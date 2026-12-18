@@ -98,12 +98,11 @@ export class AttachmentStrip implements Component {
     if (this.cached !== undefined && this.cached.width === width) return this.cached.lines
 
     const lines: string[] = []
-    const heading = this.images.length === 1
-      ? this.i18n.t('attachment.headingOne')
-      : this.i18n.t('attachment.headingMany', { count: this.images.length })
-    const header = this.focusedFlag
-      ? heading
-      : `${heading} · ${this.i18n.t('attachment.manageHint')}`
+    const heading =
+      this.images.length === 1
+        ? this.i18n.t('attachment.headingOne')
+        : this.i18n.t('attachment.headingMany', { count: this.images.length })
+    const header = this.focusedFlag ? heading : `${heading} · ${this.i18n.t('attachment.manageHint')}`
     lines.push(truncateToWidth(this.theme.muted(header), Math.max(1, width), '…'))
 
     for (const [index, image] of this.images.entries()) {

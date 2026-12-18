@@ -1,9 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {
-  FileCompletionProvider,
-  findFileToken,
-} from '../src/dsh/file-completion.js'
+import { FileCompletionProvider, findFileToken } from '../src/dsh/file-completion.js'
 import type {
   WorkspaceDirectoryListing,
   WorkspaceFileSearchRequest,
@@ -26,16 +23,16 @@ class FakeFiles implements WorkspaceFilesLike {
     private readonly directories: string[] = [],
   ) {}
 
-  async search(
-    _scope: unknown,
-    request: WorkspaceFileSearchRequest,
-  ): Promise<WorkspaceFileSearchResult> {
+  async search(_scope: unknown, request: WorkspaceFileSearchRequest): Promise<WorkspaceFileSearchResult> {
     if (this.fail) throw new Error('rg failed')
     // Match the host service: a blank query is a bad request.
     if (request.query.trim() === '') throw new Error('query must not be blank')
     this.searches.push(request)
     const query = request.query.toLocaleLowerCase()
-    const matches = [...this.directories.map((path) => ({ path, type: 'directory' as const })), ...this.files.map((path) => ({ path, type: 'file' as const }))]
+    const matches = [
+      ...this.directories.map((path) => ({ path, type: 'directory' as const })),
+      ...this.files.map((path) => ({ path, type: 'file' as const })),
+    ]
       .filter((entry) => entry.path.toLocaleLowerCase().includes(query))
       .filter((entry) => request.includeHidden || !entry.path.split('/').some((part) => part.startsWith('.')))
       .filter((entry) => !request.respectGitignore || !entry.path.startsWith('ignored/'))
@@ -75,7 +72,10 @@ class FakeFiles implements WorkspaceFilesLike {
   }
 }
 
-function provider(files: WorkspaceFilesLike | undefined, out: { level: string; key: string }[] = []): FileCompletionProvider {
+function provider(
+  files: WorkspaceFilesLike | undefined,
+  out: { level: string; key: string }[] = [],
+): FileCompletionProvider {
   return new FileCompletionProvider({
     ...(files === undefined ? {} : { files }),
     scope: { sessionId: 's', workspaceRoot: '/w' },
@@ -85,10 +85,16 @@ function provider(files: WorkspaceFilesLike | undefined, out: { level: string; k
 }
 
 test('lists the root and filters hidden entries by default', async () => {
-  const files = new FakeFiles(['README.md', 'src/main.ts', '.env', 'ignored/secret.ts', '我的 文件.md'], ['src', 'ignored'])
+  const files = new FakeFiles(
+    ['README.md', 'src/main.ts', '.env', 'ignored/secret.ts', '我的 文件.md'],
+    ['src', 'ignored'],
+  )
   const completion = provider(files)
   const result = await completion.getSuggestions(['@'], 0, 1, { signal: new AbortController().signal })
-  assert.deepEqual(result?.items.map((item) => item.value).sort(), ['README.md', 'ignored/', 'src/', '我的 文件.md'].sort())
+  assert.deepEqual(
+    result?.items.map((item) => item.value).sort(),
+    ['README.md', 'ignored/', 'src/', '我的 文件.md'].sort(),
+  )
   assert.deepEqual(files.listings, ['/w'])
 
   const ignoredBefore = await completion.getSuggestions(['@secret'], 0, 7, { signal: new AbortController().signal })
@@ -98,7 +104,10 @@ test('lists the root and filters hidden entries by default', async () => {
   const hidden = await completion.getSuggestions(['@'], 0, 1, { signal: new AbortController().signal })
   assert.ok(hidden?.items.some((item) => item.value === '.env'))
   const ignored = await completion.getSuggestions(['@secret'], 0, 7, { signal: new AbortController().signal })
-  assert.deepEqual(ignored?.items.map((item) => item.value), ['ignored/secret.ts'])
+  assert.deepEqual(
+    ignored?.items.map((item) => item.value),
+    ['ignored/secret.ts'],
+  )
 })
 
 test('lists the top level with the absolute workspace root', async () => {
@@ -116,7 +125,10 @@ test('lists the top level with the absolute workspace root', async () => {
   const completion = provider(files)
   const result = await completion.getSuggestions(['@'], 0, 1, { signal: new AbortController().signal })
   assert.deepEqual(paths, ['/w'])
-  assert.deepEqual(result?.items.map((item) => item.value), ['README.md'])
+  assert.deepEqual(
+    result?.items.map((item) => item.value),
+    ['README.md'],
+  )
 })
 
 test('lists a directory after a trailing slash and searches deeper paths', async () => {
@@ -128,14 +140,23 @@ test('lists a directory after a trailing slash and searches deeper paths', async
 
   const searched = await completion.getSuggestions(['@src/ma'], 0, 7, { signal: new AbortController().signal })
   assert.equal(files.searches.at(-1)?.query, 'src/ma')
-  assert.deepEqual(searched?.items.map((item) => item.value), ['src/main.ts'])
+  assert.deepEqual(
+    searched?.items.map((item) => item.value),
+    ['src/main.ts'],
+  )
 })
 
 test('ranks basename prefixes and applies file or directory completions', async () => {
   const files = new FakeFiles(['src/main.ts', 'docs/main.md', 'README.md'], ['src'])
   const completion = provider(files)
   const result = await completion.getSuggestions(['please @ma'], 0, 10, { signal: new AbortController().signal })
-  assert.deepEqual(result?.items.map((item) => item.value).slice(0, 2).sort(), ['docs/main.md', 'src/main.ts'])
+  assert.deepEqual(
+    result?.items
+      .map((item) => item.value)
+      .slice(0, 2)
+      .sort(),
+    ['docs/main.md', 'src/main.ts'],
+  )
 
   const file = completion.applyCompletion(['please @ma'], 0, 10, { value: 'src/main.ts', label: 'src/main.ts' }, '@ma')
   assert.equal(file.lines[0], 'please @src/main.ts ')
@@ -204,7 +225,10 @@ test('picks up a workspace file service that arrives after construction', async 
   // The DSH service finishes its async init after the App was constructed.
   files = new FakeFiles(['app.ts'])
   const result = await completion.getSuggestions(['@app'], 0, 4, { signal })
-  assert.deepEqual(result?.items.map((item) => item.value), ['app.ts'])
+  assert.deepEqual(
+    result?.items.map((item) => item.value),
+    ['app.ts'],
+  )
 })
 
 test('lists every directory entry, not only the visible rows', async () => {
@@ -239,7 +263,10 @@ test('router prefers file completion for @ and slash commands otherwise', async 
     fileProvider,
   )
   const slash = await router.getSuggestions(['/mo'], 0, 3, { signal: new AbortController().signal })
-  assert.deepEqual(slash?.items.map((item) => item.label), ['/model'])
+  assert.deepEqual(
+    slash?.items.map((item) => item.label),
+    ['/model'],
+  )
   const file = await router.getSuggestions(['@src'], 0, 4, { signal: new AbortController().signal })
   assert.ok(file?.items.some((item) => item.value === 'src/'))
   const applied = router.applyCompletion(['@src'], 0, 4, { value: 'src/', label: 'src/' }, '@src')
@@ -266,5 +293,8 @@ test('inserts Chinese, space and emoji paths as visible text and continues after
     signal: new AbortController().signal,
   })
   assert.equal(files.listings.at(-1), 'src')
-  assert.deepEqual(next?.items.map((item) => item.value), ['src/main.ts'])
+  assert.deepEqual(
+    next?.items.map((item) => item.value),
+    ['src/main.ts'],
+  )
 })

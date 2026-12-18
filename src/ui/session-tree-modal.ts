@@ -1,10 +1,4 @@
-import {
-  matchesKey,
-  truncateToWidth,
-  wrapTextWithAnsi,
-  type Component,
-  type Focusable,
-} from '@earendil-works/pi-tui'
+import { matchesKey, truncateToWidth, wrapTextWithAnsi, type Component, type Focusable } from '@earendil-works/pi-tui'
 import type { TranscriptState } from '../dsh/types.js'
 import type { I18n } from '../i18n/index.js'
 import { modalRows, MODAL_CHROME_ROWS } from './modal.js'
@@ -48,9 +42,10 @@ export class SessionTreeModal implements Component, Focusable {
     this.rebuild()
     const turns = this.rows.map((row) => row.turn).filter((turn): turn is number => turn !== undefined)
     const latestTurn = turns.length > 0 ? Math.max(...turns) : undefined
-    const latestUser = this.mode === 'tree' && latestTurn !== undefined
-      ? this.rows.find((row) => row.turn === latestTurn && row.kind === 'user')
-      : undefined
+    const latestUser =
+      this.mode === 'tree' && latestTurn !== undefined
+        ? this.rows.find((row) => row.turn === latestTurn && row.kind === 'user')
+        : undefined
     this.cursorId = (latestUser ?? this.rows.at(-1))?.id
   }
 
@@ -126,11 +121,7 @@ export class SessionTreeModal implements Component, Focusable {
       return modalRows(
         i18n.t(titleKey),
         [
-          theme.muted(truncateToWidth(
-            i18n.t(branch ? 'modal.branch.empty' : 'modal.tree.empty'),
-            inner,
-            '…',
-          )),
+          theme.muted(truncateToWidth(i18n.t(branch ? 'modal.branch.empty' : 'modal.tree.empty'), inner, '…')),
           '',
           ...hint.map((line) => theme.muted(line)),
         ],
@@ -157,7 +148,9 @@ export class SessionTreeModal implements Component, Focusable {
       body.push(this.rowLine(row, index === this.index(), inner, labelWidth))
     }
     if (windowed) {
-      body.push(theme.muted(`  ${i18n.t('modal.tree.position', { current: this.index() + 1, total: this.rows.length })}`))
+      body.push(
+        theme.muted(`  ${i18n.t('modal.tree.position', { current: this.index() + 1, total: this.rows.length })}`),
+      )
     }
     body.push('')
     if (this.message !== undefined) body.push(theme.muted(this.message))
@@ -239,9 +232,10 @@ export class SessionTreeModal implements Component, Focusable {
   }
 
   private rebuild(): void {
-    this.rows = this.mode === 'branch'
-      ? buildBranchRows(this.options.state, this.options.i18n)
-      : buildSessionTree(this.options.state, this.expandedTurns, this.options.i18n)
+    this.rows =
+      this.mode === 'branch'
+        ? buildBranchRows(this.options.state, this.options.i18n)
+        : buildSessionTree(this.options.state, this.expandedTurns, this.options.i18n)
     if (this.cursorId !== undefined && this.rows.some((row) => row.id === this.cursorId)) return
     this.cursorId = this.rows.at(-1)?.id
   }

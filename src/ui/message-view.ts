@@ -75,14 +75,18 @@ export function renderUserEntryDetailed(
   const textLines =
     entry.text.trim() === '' && attached.length > 0
       ? []
-      : [...markdown(cache, `u:${entry.key}`, entry.text, width, (text) =>
-          new Markdown(text, 1, 0, theme.markdown, { color: theme.text }, { renderLatex: false }),
-        ).render(width)]
+      : [
+          ...markdown(
+            cache,
+            `u:${entry.key}`,
+            entry.text,
+            width,
+            (text) => new Markdown(text, 1, 0, theme.markdown, { color: theme.text }, { renderLatex: false }),
+          ).render(width),
+        ]
   let imageLines: string[] = []
   if (attached.length > 0) {
-    imageLines = images === undefined
-      ? renderImageFallback(attached, width, theme)
-      : [...images(attached, width)]
+    imageLines = images === undefined ? renderImageFallback(attached, width, theme) : [...images(attached, width)]
   }
   const header = renderUserHeader(entry, width, theme, i18n, now, showCopy)
   const lines =
@@ -152,10 +156,7 @@ function renderUserHeader(
       shownTime = timeBudget > 0 ? truncateToWidth(timePart, timeBudget, '…') : ''
     }
   }
-  const beforeButton =
-    time === ''
-      ? prefix
-      : `${prefix}${shownTime}${shownTime === '' ? '' : ' '}`
+  const beforeButton = time === '' ? prefix : `${prefix}${shownTime}${shownTime === '' ? '' : ' '}`
   const start = visibleWidth(beforeButton)
   const end = start + button.width
   let line = `${beforeButton}${button.text}`
@@ -274,8 +275,13 @@ export function renderAssistantBlockDetailed(options: AssistantBlockOptions): As
     const icon = thinkingRunning ? thinkingFrame : '•'
     lines.push(` ${theme.thinking(icon)} ${theme.italic(theme.thinking(i18n.t('transcript.thinkingCollapsed')))}`)
     if (thinkingExpanded) {
-      const component = markdown(cache, `t:${key}`, reasoning, width, (value) =>
-        new Markdown(value, 1, 0, theme.markdown, { color: theme.thinking, italic: true }, { renderLatex: false }),
+      const component = markdown(
+        cache,
+        `t:${key}`,
+        reasoning,
+        width,
+        (value) =>
+          new Markdown(value, 1, 0, theme.markdown, { color: theme.thinking, italic: true }, { renderLatex: false }),
       )
       lines.push(...component.render(width))
     }
@@ -285,8 +291,12 @@ export function renderAssistantBlockDetailed(options: AssistantBlockOptions): As
   if (body !== '') {
     separate()
     textOffset = lines.length
-    const component = markdown(cache, `a:${key}`, body, width, (value) =>
-      new Markdown(value, 1, 0, theme.markdown, undefined, { renderLatex: false }),
+    const component = markdown(
+      cache,
+      `a:${key}`,
+      body,
+      width,
+      (value) => new Markdown(value, 1, 0, theme.markdown, undefined, { renderLatex: false }),
     )
     lines.push(...component.render(width))
   }

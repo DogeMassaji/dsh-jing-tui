@@ -84,18 +84,12 @@ export function collectLabelCopyCandidates(
     }
     if (entry.kind === 'assistant') {
       const visibleThinking =
-        (hiddenThinking === undefined || !hiddenThinking.has(entry.key))
-        && entry.thinking.trim() !== ''
+        (hiddenThinking === undefined || !hiddenThinking.has(entry.key)) && entry.thinking.trim() !== ''
       if (visibleThinking) activeAssistant = undefined
       const text = sanitizeCopyText(entry.text)
       if (text.trim() !== '') {
-        if (
-          continuations?.has(entry.key) === true
-          && activeAssistant !== undefined
-          && activeAssistant.turn === turn
-        ) {
-          activeAssistant.text =
-            activeAssistant.text === '' ? text : `${activeAssistant.text}\n\n${text}`
+        if (continuations?.has(entry.key) === true && activeAssistant !== undefined && activeAssistant.turn === turn) {
+          activeAssistant.text = activeAssistant.text === '' ? text : `${activeAssistant.text}\n\n${text}`
         } else {
           activeAssistant = { labelId: entry.key, turn, kind: 'assistant', text }
           candidates.push(activeAssistant)
@@ -143,8 +137,7 @@ export function resolveLabelCopyPayload(
       if (next === undefined) break
       if (next.kind === 'assistant') {
         const visibleThinking =
-          (hiddenThinking === undefined || !hiddenThinking.has(next.key))
-          && next.thinking.trim() !== ''
+          (hiddenThinking === undefined || !hiddenThinking.has(next.key)) && next.thinking.trim() !== ''
         if (visibleThinking) break
         const text = sanitizeCopyText(next.text)
         if (text.trim() !== '') {

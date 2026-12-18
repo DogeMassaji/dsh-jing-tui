@@ -1,10 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {
-  editMenuItems,
-  ProviderEditWizard,
-  type WizardPrompt,
-} from '../src/dsh/provider-wizard.js'
+import { editMenuItems, ProviderEditWizard, type WizardPrompt } from '../src/dsh/provider-wizard.js'
 import type {
   ProviderAdminHost,
   ProviderDiscoveryOutcome,
@@ -12,11 +8,7 @@ import type {
   ProviderSnapshot,
   ProviderWriteOutcome,
 } from '../src/dsh/provider-admin.js'
-import type {
-  CredentialInfoLike,
-  LlmModelDiscoveryRequestLike,
-  ResolvedCredentialLike,
-} from '../src/dsh/services.js'
+import type { CredentialInfoLike, LlmModelDiscoveryRequestLike, ResolvedCredentialLike } from '../src/dsh/services.js'
 
 function route(overrides: Partial<ProviderRouteView> = {}): ProviderRouteView {
   return {
@@ -42,29 +34,31 @@ function route(overrides: Partial<ProviderRouteView> = {}): ProviderRouteView {
 function snapshot(routes: ProviderRouteView[], overrides: Partial<ProviderSnapshot> = {}): ProviderSnapshot {
   return {
     routes,
-    namespaces: [{
-      ns: 'llm-pi-ai',
-      value: {
-        providers: {
-          openai: {
-            apiKeyEnv: 'OPENAI_API_KEY',
-            headers: { 'X-Custom': 'keep-me' },
-            timeoutMs: 12_345,
-            retryPolicy: { mode: 'normal', maxRetries: 3 },
-            imageOffloadCountQuantum: 7,
-            models: [{ id: 'a', contextWindow: 100, unknownField: true }, { id: 'b' }],
-          },
-          custom: {
-            displayName: 'Custom',
-            api: 'openai-completions',
-            baseURL: 'https://gateway.example/v1',
-            models: [{ id: 'm1', compat: { keep: true } }],
+    namespaces: [
+      {
+        ns: 'llm-pi-ai',
+        value: {
+          providers: {
+            openai: {
+              apiKeyEnv: 'OPENAI_API_KEY',
+              headers: { 'X-Custom': 'keep-me' },
+              timeoutMs: 12_345,
+              retryPolicy: { mode: 'normal', maxRetries: 3 },
+              imageOffloadCountQuantum: 7,
+              models: [{ id: 'a', contextWindow: 100, unknownField: true }, { id: 'b' }],
+            },
+            custom: {
+              displayName: 'Custom',
+              api: 'openai-completions',
+              baseURL: 'https://gateway.example/v1',
+              models: [{ id: 'm1', compat: { keep: true } }],
+            },
           },
         },
+        user: { providers: {} },
+        revision: 11,
       },
-      user: { providers: {} },
-      revision: 11,
-    }],
+    ],
     flows: [],
     writable: true,
     capabilities: {
@@ -197,8 +191,14 @@ test('keep and keepEnvironment are no-ops and never touch credentials or setting
   assert.deepEqual(await finish(keep, host, 'keep'), { kind: 'noop', warnings: [] })
   assert.deepEqual(host.calls, [])
 
-  const envHost = new FakeHost(snapshot([route({ auth: { source: 'env', configured: true, origin: 'env', envNames: ['OPENAI_API_KEY'] } })]))
-  const envWizard = new ProviderEditWizard(route({ auth: { source: 'env', configured: true, origin: 'env' } }), envHost.view, 'apiKey')
+  const envHost = new FakeHost(
+    snapshot([route({ auth: { source: 'env', configured: true, origin: 'env', envNames: ['OPENAI_API_KEY'] } })]),
+  )
+  const envWizard = new ProviderEditWizard(
+    route({ auth: { source: 'env', configured: true, origin: 'env' } }),
+    envHost.view,
+    'apiKey',
+  )
   const envPrompt = await promptOf(envWizard, envHost)
   if (envPrompt.kind === 'choice') assert.equal(envPrompt.initialId, 'keepEnvironment')
   assert.equal(envWizard.submit('keepEnvironment').ok, true)
@@ -261,10 +261,12 @@ test('replace on an env source warns and shared references require confirmation'
 })
 
 test('replace adds apiKeyEnv to the profile and rolls back the credential on profile failure', async () => {
-  const view = snapshot([route({
-    apiKeyEnv: undefined,
-    auth: { source: 'unknown', configured: false },
-  })])
+  const view = snapshot([
+    route({
+      apiKeyEnv: undefined,
+      auth: { source: 'unknown', configured: false },
+    }),
+  ])
   const host = new FakeHost(view, {
     credentialInfo: { OPENAI_API_KEY: { configured: false } },
   })
@@ -284,10 +286,12 @@ test('replace adds apiKeyEnv to the profile and rolls back the credential on pro
     revision: 11,
   })
 
-  const storedView = snapshot([route({
-    apiKeyEnv: undefined,
-    auth: { source: 'unknown', configured: false },
-  })])
+  const storedView = snapshot([
+    route({
+      apiKeyEnv: undefined,
+      auth: { source: 'unknown', configured: false },
+    }),
+  ])
   const storedHost = new FakeHost(storedView, {
     credentialInfo: { OPENAI_API_KEY: { configured: true, source: 'stored' } },
   })
@@ -306,12 +310,17 @@ test('replace adds apiKeyEnv to the profile and rolls back the credential on pro
   ])
   assert.deepEqual(storedHost.removes, [])
 
-  const successHost = new FakeHost(snapshot([route({
-    apiKeyEnv: undefined,
-    auth: { source: 'unknown', configured: false },
-  })]), {
-    credentialInfo: { OPENAI_API_KEY: { configured: false } },
-  })
+  const successHost = new FakeHost(
+    snapshot([
+      route({
+        apiKeyEnv: undefined,
+        auth: { source: 'unknown', configured: false },
+      }),
+    ]),
+    {
+      credentialInfo: { OPENAI_API_KEY: { configured: false } },
+    },
+  )
   const third = new ProviderEditWizard(successHost.view.routes[0]!, successHost.view, 'apiKey')
   await promptOf(third, successHost)
   third.submit('replace')
@@ -372,7 +381,19 @@ test('native route key edits use the explicit apiKeyEnv ref without touching pro
 })
 
 test('display name, base URL and protocol edits send targeted path operations only', async () => {
-  const view = snapshot([route(), route({ route: 'custom', displayName: 'Custom', declared: true, settingsPath: ['providers', 'custom'], api: 'openai-completions', baseURL: 'https://gateway.example/v1', apiKeyEnv: undefined, auth: { source: 'none', configured: true } })])
+  const view = snapshot([
+    route(),
+    route({
+      route: 'custom',
+      displayName: 'Custom',
+      declared: true,
+      settingsPath: ['providers', 'custom'],
+      api: 'openai-completions',
+      baseURL: 'https://gateway.example/v1',
+      apiKeyEnv: undefined,
+      auth: { source: 'none', configured: true },
+    }),
+  ])
   const host = new FakeHost(view)
   const rename = new ProviderEditWizard(view.routes[0]!, view, 'displayName')
   const text = await promptOf(rename, host)
@@ -392,9 +413,7 @@ test('display name, base URL and protocol edits send targeted path operations on
   clear.submit('')
   host.mutations.length = 0
   assert.equal((await clear.apply(host)).kind, 'applied')
-  assert.deepEqual(host.mutations[0]?.ops, [
-    { op: 'unset', path: ['providers', 'openai', 'displayName'] },
-  ])
+  assert.deepEqual(host.mutations[0]?.ops, [{ op: 'unset', path: ['providers', 'openai', 'displayName'] }])
 
   const custom = view.routes.find((item) => item.route === 'custom')!
   const baseURL = new ProviderEditWizard(custom, view, 'baseURL')
@@ -431,7 +450,18 @@ test('display name, base URL and protocol edits send targeted path operations on
 })
 
 test('models edit preserves unknown entry fields and unsets a full catalog selection', async () => {
-  const view = snapshot([route(), route({ route: 'custom', declared: true, settingsPath: ['providers', 'custom'], api: 'openai-completions', baseURL: 'https://gateway.example/v1', apiKeyEnv: undefined, auth: { source: 'none', configured: true } })])
+  const view = snapshot([
+    route(),
+    route({
+      route: 'custom',
+      declared: true,
+      settingsPath: ['providers', 'custom'],
+      api: 'openai-completions',
+      baseURL: 'https://gateway.example/v1',
+      apiKeyEnv: undefined,
+      auth: { source: 'none', configured: true },
+    }),
+  ])
   const host = new FakeHost(view)
   const wizard = new ProviderEditWizard(view.routes[0]!, view, 'models')
   assert.equal((await promptOf(wizard, host)).id, 'discovery')
@@ -445,11 +475,13 @@ test('models edit preserves unknown entry fields and unsets a full catalog selec
   assert.equal((await wizard.apply(host)).kind, 'applied')
   assert.deepEqual(host.mutations[0], {
     ns: 'llm-pi-ai',
-    ops: [{
-      op: 'set',
-      path: ['providers', 'openai', 'models'],
-      value: [{ id: 'a', contextWindow: 100, unknownField: true }, { id: 'c' }],
-    }],
+    ops: [
+      {
+        op: 'set',
+        path: ['providers', 'openai', 'models'],
+        value: [{ id: 'a', contextWindow: 100, unknownField: true }, { id: 'c' }],
+      },
+    ],
     revision: 11,
   })
   assert.equal(host.discoveryRequests[0]?.provider, 'openai')
@@ -465,9 +497,7 @@ test('models edit preserves unknown entry fields and unsets a full catalog selec
   assert.equal(fullSelect.kind, 'multiSelect')
   assert.equal(full.submit(['a', 'b', 'c']).ok, true)
   assert.equal((await full.apply(fullHost)).kind, 'applied')
-  assert.deepEqual(fullHost.mutations[0]?.ops, [
-    { op: 'unset', path: ['providers', 'openai', 'models'] },
-  ])
+  assert.deepEqual(fullHost.mutations[0]?.ops, [{ op: 'unset', path: ['providers', 'openai', 'models'] }])
 
   const custom = view.routes.find((item) => item.route === 'custom')!
   const customHost = new FakeHost(view)
@@ -495,15 +525,17 @@ test('models edit preserves unknown entry fields and unsets a full catalog selec
 
 test('delete asks for credential cleanup, defaults to keeping keys and writes profile first', async () => {
   const view = snapshot([route()], {
-    flows: [{
-      key: 'llm-pi-ai/openai',
-      label: 'OpenAI',
-      methods: [{ id: 'oauth', label: 'Sign in' }],
-      inFlight: false,
-      configured: true,
-      kind: 'grant',
-      route: 'openai',
-    }],
+    flows: [
+      {
+        key: 'llm-pi-ai/openai',
+        label: 'OpenAI',
+        methods: [{ id: 'oauth', label: 'Sign in' }],
+        inFlight: false,
+        configured: true,
+        kind: 'grant',
+        route: 'openai',
+      },
+    ],
   })
   const host = new FakeHost(view)
   const wizard = new ProviderEditWizard(view.routes[0]!, view, 'delete')
@@ -515,7 +547,10 @@ test('delete asks for credential cleanup, defaults to keeping keys and writes pr
   assert.equal(cleanup.kind, 'choice')
   if (cleanup.kind === 'choice') {
     assert.equal(cleanup.initialId, 'keep')
-    assert.deepEqual(cleanup.items.map((item) => item.id), ['keep', 'removeKey', 'removeRecord', 'removeKeyAndRecord'])
+    assert.deepEqual(
+      cleanup.items.map((item) => item.id),
+      ['keep', 'removeKey', 'removeRecord', 'removeKeyAndRecord'],
+    )
   }
   assert.equal(wizard.submit('keep').ok, true)
   const result = await wizard.apply(host)
@@ -536,11 +571,12 @@ test('delete asks for credential cleanup, defaults to keeping keys and writes pr
   removing.submit('removeKeyAndRecord')
   removeHost.mutations.length = 0
   assert.equal((await removing.apply(removeHost)).kind, 'applied')
-  assert.deepEqual(removeHost.calls.filter((call) => call === 'mutate' || call.startsWith('remove:') || call.startsWith('deleteRecord:')), [
-    'mutate',
-    'remove:OPENAI_API_KEY',
-    'deleteRecord:llm-pi-ai/openai',
-  ])
+  assert.deepEqual(
+    removeHost.calls.filter(
+      (call) => call === 'mutate' || call.startsWith('remove:') || call.startsWith('deleteRecord:'),
+    ),
+    ['mutate', 'remove:OPENAI_API_KEY', 'deleteRecord:llm-pi-ai/openai'],
+  )
 
   const failHost = new FakeHost(view)
   failHost.removeOutcome = { kind: 'refused', message: 'unset refused api_key=sk-secret-9999' }
@@ -553,7 +589,10 @@ test('delete asks for credential cleanup, defaults to keeping keys and writes pr
   const partial = await failing.apply(failHost)
   assert.equal(partial.kind, 'applied')
   if (partial.kind === 'applied') {
-    assert.equal(partial.warnings.filter((warning) => warning.key === 'provider.warning.credentialCleanupFailed').length, 2)
+    assert.equal(
+      partial.warnings.filter((warning) => warning.key === 'provider.warning.credentialCleanupFailed').length,
+      2,
+    )
     assert.equal(JSON.stringify(partial).includes('sk-secret'), false)
   }
 })
@@ -571,7 +610,10 @@ test('delete stops before credential cleanup when the profile write fails', asyn
   assert.equal(result.kind, 'conflict')
   assert.deepEqual(host.removes, [])
   assert.equal(host.calls.includes('mutate'), true)
-  assert.equal(host.calls.some((call) => call.startsWith('remove:')), false)
+  assert.equal(
+    host.calls.some((call) => call.startsWith('remove:')),
+    false,
+  )
 })
 
 test('shared references on delete require confirmation before any cleanup', async () => {
@@ -605,9 +647,7 @@ test('reset to inherited unsets the user layer, keeps base active and skips cred
   assert.equal(next, undefined)
   const result = await wizard.apply(host)
   assert.deepEqual(result, { kind: 'applied', warnings: [] })
-  assert.deepEqual(host.mutations[0]?.ops, [
-    { op: 'unset', path: ['providers', 'openai'] },
-  ])
+  assert.deepEqual(host.mutations[0]?.ops, [{ op: 'unset', path: ['providers', 'openai'] }])
   assert.deepEqual(host.removes, [])
 })
 
@@ -646,7 +686,10 @@ test('edit apply refuses read-only settings and invalid step answers', async () 
 })
 
 test('edit key failures and shared-confirm cancellation drop the secret draft', async () => {
-  const view = snapshot([route({ auth: { source: 'env', configured: true, origin: 'env' } }), route({ route: 'other', apiKeyEnv: 'OPENAI_API_KEY' })])
+  const view = snapshot([
+    route({ auth: { source: 'env', configured: true, origin: 'env' } }),
+    route({ route: 'other', apiKeyEnv: 'OPENAI_API_KEY' }),
+  ])
   const host = new FakeHost(view, {
     credentialInfo: { OPENAI_API_KEY: { configured: true, source: 'env' } },
     resolved: { OPENAI_API_KEY: { value: 'env-value', source: 'env' } },
@@ -661,9 +704,12 @@ test('edit key failures and shared-confirm cancellation drop the secret draft', 
   assert.equal(JSON.stringify(wizard).includes('sk-cancel-secret'), false)
   assert.deepEqual(host.sets, [])
 
-  const failingHost = new FakeHost(snapshot([route({ apiKeyEnv: undefined, auth: { source: 'unknown', configured: false } })]), {
-    credentialInfo: { OPENAI_API_KEY: { configured: false } },
-  })
+  const failingHost = new FakeHost(
+    snapshot([route({ apiKeyEnv: undefined, auth: { source: 'unknown', configured: false } })]),
+    {
+      credentialInfo: { OPENAI_API_KEY: { configured: false } },
+    },
+  )
   failingHost.setOutcome = { kind: 'refused', message: 'set rejected' }
   const failing = new ProviderEditWizard(failingHost.view.routes[0]!, failingHost.view, 'apiKey')
   await promptOf(failing, failingHost)
@@ -677,7 +723,9 @@ test('edit key failures and shared-confirm cancellation drop the secret draft', 
 })
 
 test('replacing an unreadable existing key on a profile without apiKeyEnv does not delete it', async () => {
-  const view = snapshot([route({ apiKeyEnv: undefined, auth: { source: 'api-key', configured: true, origin: 'stored' } })])
+  const view = snapshot([
+    route({ apiKeyEnv: undefined, auth: { source: 'api-key', configured: true, origin: 'stored' } }),
+  ])
   const host = new FakeHost(view, {
     credentialInfo: { OPENAI_API_KEY: { configured: true, source: 'stored' } },
   })

@@ -13,11 +13,7 @@ import type {
   ProviderSnapshot,
   ProviderWriteOutcome,
 } from '../src/dsh/provider-admin.js'
-import type {
-  CredentialInfoLike,
-  LlmModelDiscoveryRequestLike,
-  ResolvedCredentialLike,
-} from '../src/dsh/services.js'
+import type { CredentialInfoLike, LlmModelDiscoveryRequestLike, ResolvedCredentialLike } from '../src/dsh/services.js'
 import { I18n } from '../src/i18n/index.js'
 import { en } from '../src/i18n/en.js'
 import { App } from '../src/ui/app.js'
@@ -93,28 +89,30 @@ function route(overrides: Partial<ProviderRouteView> = {}): ProviderRouteView {
 function snapshot(routes: readonly ProviderRouteView[], overrides: Partial<ProviderSnapshot> = {}): ProviderSnapshot {
   return {
     routes,
-    namespaces: [{
-      ns: 'llm-pi-ai',
-      value: {
-        providers: {
-          openai: {
-            displayName: 'OpenAI',
-            apiKeyEnv: 'OPENAI_API_KEY',
-            headers: { 'X-Keep': 'yes' },
-            timeoutMs: 9000,
-            models: [{ id: 'm1', custom: true }],
-          },
-          custom: {
-            displayName: 'Custom',
-            api: 'openai-completions',
-            baseURL: 'https://gateway.example/v1',
-            models: [{ id: 'm1' }],
+    namespaces: [
+      {
+        ns: 'llm-pi-ai',
+        value: {
+          providers: {
+            openai: {
+              displayName: 'OpenAI',
+              apiKeyEnv: 'OPENAI_API_KEY',
+              headers: { 'X-Keep': 'yes' },
+              timeoutMs: 9000,
+              models: [{ id: 'm1', custom: true }],
+            },
+            custom: {
+              displayName: 'Custom',
+              api: 'openai-completions',
+              baseURL: 'https://gateway.example/v1',
+              models: [{ id: 'm1' }],
+            },
           },
         },
+        user: { providers: {} },
+        revision: 12,
       },
-      user: { providers: {} },
-      revision: 12,
-    }],
+    ],
     flows: [],
     writable: true,
     capabilities: {
@@ -185,7 +183,10 @@ class FakeProviderHost implements ProviderAdminHost {
     return this.deleteRecordOutcome
   }
 
-  async discoverModels(_ns: string, _request: LlmModelDiscoveryRequestLike): Promise<{ kind: 'unavailable'; message: string }> {
+  async discoverModels(
+    _ns: string,
+    _request: LlmModelDiscoveryRequestLike,
+  ): Promise<{ kind: 'unavailable'; message: string }> {
     return { kind: 'unavailable', message: 'unused' }
   }
 
@@ -279,11 +280,13 @@ test('edit menu lists target fields and a display-name edit sends a targeted pat
   assert.match(harness.render(), /Display name/u)
   await harness.clearInput(6)
   await harness.type('Renamed')
-  assert.deepEqual(harness.host.mutations, [{
-    ns: 'llm-pi-ai',
-    ops: [{ op: 'set', path: ['providers', 'openai', 'displayName'], value: 'Renamed' }],
-    revision: 12,
-  }])
+  assert.deepEqual(harness.host.mutations, [
+    {
+      ns: 'llm-pi-ai',
+      ops: [{ op: 'set', path: ['providers', 'openai', 'displayName'], value: 'Renamed' }],
+      revision: 12,
+    },
+  ])
   assert.match(harness.render(), /Provider “openai” updated/u)
   await harness.app.quit(0)
 })
@@ -310,22 +313,21 @@ test('declared custom routes expose Base URL and Protocol edits', async () => {
   assert.match(harness.render(), /Base URL/u)
   await harness.clearInput(custom.baseURL?.length ?? 0)
   await harness.type('https://gateway.example/v2')
-  assert.deepEqual(harness.host.mutations[0]?.ops, [{
-    op: 'set',
-    path: ['providers', 'custom', 'baseURL'],
-    value: 'https://gateway.example/v2',
-  }])
+  assert.deepEqual(harness.host.mutations[0]?.ops, [
+    {
+      op: 'set',
+      path: ['providers', 'custom', 'baseURL'],
+      value: 'https://gateway.example/v2',
+    },
+  ])
   await harness.app.quit(0)
 })
 
 test('replace API key goes through the masked modal and never echoes the secret', async () => {
-  const harness = await createHarness(
-    snapshot([route()]),
-    {
-      credentialInfo: { OPENAI_API_KEY: { configured: true, source: 'stored' } },
-      resolved: { OPENAI_API_KEY: { value: 'sk-old', source: 'stored' } },
-    },
-  )
+  const harness = await createHarness(snapshot([route()]), {
+    credentialInfo: { OPENAI_API_KEY: { configured: true, source: 'stored' } },
+    resolved: { OPENAI_API_KEY: { value: 'sk-old', source: 'stored' } },
+  })
   await openEditMenu(harness)
   await harness.key('\r') // API key
   assert.match(harness.render(), /API key action/u)
@@ -347,13 +349,10 @@ test('env-source key replacement warns in the notice and writes the managed cred
   const envRoute = route({
     auth: { source: 'env', configured: true, origin: 'env', envNames: ['OPENAI_API_KEY'] },
   })
-  const harness = await createHarness(
-    snapshot([envRoute]),
-    {
-      credentialInfo: { OPENAI_API_KEY: { configured: true, source: 'env' } },
-      resolved: { OPENAI_API_KEY: { value: 'env-value', source: 'env' } },
-    },
-  )
+  const harness = await createHarness(snapshot([envRoute]), {
+    credentialInfo: { OPENAI_API_KEY: { configured: true, source: 'env' } },
+    resolved: { OPENAI_API_KEY: { value: 'env-value', source: 'env' } },
+  })
   await openEditMenu(harness)
   await harness.key('\r')
   assert.match(harness.render(), /Keep environment credential/u)
@@ -391,11 +390,13 @@ test('delete flow confirms shared refs and removes the profile before credential
   assert.match(shared, /Shared credential reference/u)
   assert.match(shared, /other/u)
   await harness.key('\r') // confirm shared
-  assert.deepEqual(harness.host.mutations, [{
-    ns: 'llm-pi-ai',
-    ops: [{ op: 'unset', path: ['providers', 'openai'] }],
-    revision: 12,
-  }])
+  assert.deepEqual(harness.host.mutations, [
+    {
+      ns: 'llm-pi-ai',
+      ops: [{ op: 'unset', path: ['providers', 'openai'] }],
+      revision: 12,
+    },
+  ])
   assert.deepEqual(harness.host.removes, ['OPENAI_API_KEY'])
   assert.deepEqual(harness.host.deletedRecords, [])
   assert.match(harness.render(), /Provider “openai” removed/u)
@@ -415,9 +416,7 @@ test('base-only profiles show Reset to inherited and keep credentials untouched'
   await harness.key('\r') // reset entry
   assert.match(harness.render(), /Reset to inherited\?/u)
   await harness.key('\r')
-  assert.deepEqual(harness.host.mutations[0]?.ops, [
-    { op: 'unset', path: ['providers', 'openai'] },
-  ])
+  assert.deepEqual(harness.host.mutations[0]?.ops, [{ op: 'unset', path: ['providers', 'openai'] }])
   assert.deepEqual(harness.host.removes, [])
   assert.match(harness.render(), /reset to the inherited profile/u)
   await harness.app.quit(0)

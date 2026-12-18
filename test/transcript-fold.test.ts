@@ -76,19 +76,24 @@ test('keeps durable image blocks returned by a tool', () => {
   resetFixtureSeq()
   let state = emptyTranscriptState()
   state = applySessionEvent(state, toolCall('call-image', 'read_image', '{"file_path":"/tmp/a.png"}'))
-  state = applySessionEvent(state, toolResult('call-image', 'Read image file [image/png]', {
-    images: [{
-      type: 'image',
-      attachment: {
-        attachmentId: 'attachment-1',
-        mediaType: 'image/png',
-        bytes: 128,
-        width: 16,
-        height: 16,
-        name: 'a.png',
-      },
-    }],
-  }))
+  state = applySessionEvent(
+    state,
+    toolResult('call-image', 'Read image file [image/png]', {
+      images: [
+        {
+          type: 'image',
+          attachment: {
+            attachmentId: 'attachment-1',
+            mediaType: 'image/png',
+            bytes: 128,
+            width: 16,
+            height: 16,
+            name: 'a.png',
+          },
+        },
+      ],
+    }),
+  )
   const entry = state.entries[0]
   assert.equal(entry.kind, 'tool')
   if (entry.kind === 'tool') {
@@ -102,7 +107,10 @@ test('classifies rejected and aborted tool results', () => {
   resetFixtureSeq()
   let state = emptyTranscriptState()
   state = applySessionEvent(state, toolCall('call-2', 'bash', '{"command":"rm -rf build"}'))
-  state = applySessionEvent(state, toolResult('call-2', 'denied', { isError: true, code: 'SANDBOX_ESCALATION_REJECTED' }))
+  state = applySessionEvent(
+    state,
+    toolResult('call-2', 'denied', { isError: true, code: 'SANDBOX_ESCALATION_REJECTED' }),
+  )
   const entry = state.entries[0]
   assert.equal(entry.kind, 'tool')
   if (entry.kind === 'tool') assert.equal(entry.tool.status, 'rejected')
@@ -300,16 +308,12 @@ test('resolves presenters for PTC children and passes meta through', () => {
     call: () => ({ card: 'generic', title: 'Read a.ts' }),
   })
   let seenMeta: unknown
-  state = applySessionEvent(
-    state,
-    ptcDispatch('root', 'sub', 'read', { path: 'a.ts' }, 'x', { meta: { offset: 1 } }),
-    {
-      result: (_name, _args, result) => {
-        seenMeta = result.meta
-        return { card: 'read', path: 'a.ts', offset: 1, lines: [{ number: 1, text: 'x' }], totalLines: 1 }
-      },
+  state = applySessionEvent(state, ptcDispatch('root', 'sub', 'read', { path: 'a.ts' }, 'x', { meta: { offset: 1 } }), {
+    result: (_name, _args, result) => {
+      seenMeta = result.meta
+      return { card: 'read', path: 'a.ts', offset: 1, lines: [{ number: 1, text: 'x' }], totalLines: 1 }
     },
-  )
+  })
   const root = state.entries[0]
   assert.equal(root?.kind, 'tool')
   if (root?.kind !== 'tool') return
@@ -492,8 +496,14 @@ test('appends UI-owned rows pushed after the newest event and keeps their order'
   let state = emptyTranscriptState()
   state = applySessionEvent(state, userMessage('only'))
   const locals = [
-    { entry: { kind: 'notice', key: 'app-notice:1', seq: -1, level: 'info', text: 'one' } as const, afterSeq: state.lastSeq },
-    { entry: { kind: 'notice', key: 'app-notice:2', seq: -2, level: 'info', text: 'two' } as const, afterSeq: state.lastSeq },
+    {
+      entry: { kind: 'notice', key: 'app-notice:1', seq: -1, level: 'info', text: 'one' } as const,
+      afterSeq: state.lastSeq,
+    },
+    {
+      entry: { kind: 'notice', key: 'app-notice:2', seq: -2, level: 'info', text: 'two' } as const,
+      afterSeq: state.lastSeq,
+    },
   ]
   assert.deepEqual(mergeLocalEntries(state.entries, locals).map(label), ['user:only', 'notice:one', 'notice:two'])
   assert.deepEqual(mergeLocalEntries(state.entries, []).map(label), ['user:only'])
@@ -502,22 +512,27 @@ test('appends UI-owned rows pushed after the newest event and keeps their order'
 test('keeps user image blocks, including an image-only message', () => {
   resetFixtureSeq()
   let state = emptyTranscriptState()
-  state = applySessionEvent(state, event('user/message', {
-    id: 'user-image',
-    role: 'user',
-    content: [{
-      type: 'image',
-      attachment: {
-        attachmentId: 'attachment-user',
-        mediaType: 'image/png',
-        bytes: 128,
-        width: 16,
-        height: 16,
-        name: 'a.png',
-      },
-    }],
-    source: { kind: 'user' },
-  }))
+  state = applySessionEvent(
+    state,
+    event('user/message', {
+      id: 'user-image',
+      role: 'user',
+      content: [
+        {
+          type: 'image',
+          attachment: {
+            attachmentId: 'attachment-user',
+            mediaType: 'image/png',
+            bytes: 128,
+            width: 16,
+            height: 16,
+            name: 'a.png',
+          },
+        },
+      ],
+      source: { kind: 'user' },
+    }),
+  )
   assert.equal(state.entries.length, 1)
   const entry = state.entries[0]
   assert.equal(entry.kind, 'user')
