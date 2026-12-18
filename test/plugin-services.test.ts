@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import type { Context } from '@deepseek-ai/cordis'
+import { Context } from '@deepseek-ai/cordis'
 import type { SessionHeader } from '@deepseek-ai/dsh-session'
 import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import { SessionBrowser } from '../src/dsh/session-browser.js'
@@ -236,16 +236,16 @@ test('the context pressure probe prefers projected occupancy and falls back to t
 
 test('runtimeServices reads the documented injection names', () => {
   const requested: string[] = []
+  const agents = {}
   const ctx = {
-    agents: {},
     get: (name: string) => {
       requested.push(name)
-      return undefined
+      return name === 'agents' ? agents : undefined
     },
   } as unknown as Context
   const services = runtimeServices(ctx, '/w/a')
 
-  void services.agents
+  assert.equal(services.agents, agents as never)
   void services.sessionQuery
   void services.commands
   void services.tools
@@ -261,6 +261,7 @@ test('runtimeServices reads the documented injection names', () => {
   void services.sessionPersistence
 
   assert.deepEqual(new Set(requested), new Set([
+    'agents',
     'sessionQuery',
     'commands',
     'tools',
@@ -275,6 +276,28 @@ test('runtimeServices reads the documented injection names', () => {
     'workspaceRegistry',
     'sessionPersistence',
   ]))
+})
+
+test('runtimeServices reads agents without an inject declaration on the warm path', async () => {
+  const root = new Context()
+  const agents = {}
+  await root.plugin({
+    apply(provider) {
+      provider.provide('agents', agents)
+    },
+  })
+
+  let services: ReturnType<typeof runtimeServices> | undefined
+  await root.plugin({
+    apply(pluginCtx) {
+      // The warm-boot path in `apply` hands the plugin context itself to
+      // `startPlugin`; Cordis rejects a direct sibling-service read there.
+      assert.throws(() => (pluginCtx as unknown as Host).agents, /without inject/u)
+      services = runtimeServices(pluginCtx as unknown as Context, '/w/a')
+    },
+  })
+  assert.ok(services)
+  assert.equal(services.agents, agents as never)
 })
 
 test('runtimeServices exposes a lazy provider admin host', async () => {
