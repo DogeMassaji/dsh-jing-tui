@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 import { zstdCompressSync } from 'node:zlib'
 import { runPrune } from '../src/dsh/prune-cli.js'
@@ -35,11 +36,13 @@ function tempHome(): string {
   return mkdtempSync(join(tmpdir(), 'jing-prune-cli-'))
 }
 
+const PRUNE_SCRIPT = fileURLToPath(new URL('../scripts/prune-empty-sessions.ts', import.meta.url))
+
 test('npm run prune -- --help prints usage and exits cleanly', () => {
   const home = tempHome()
   try {
-    const result = spawnSync(process.execPath, ['--import', 'tsx', 'scripts/prune-empty-sessions.ts', '--help'], {
-      cwd: process.cwd(),
+    const result = spawnSync(process.execPath, ['--import', import.meta.resolve('tsx'), PRUNE_SCRIPT, '--help'], {
+      cwd: tmpdir(),
       env: { ...process.env, DSH_HOME: home },
       encoding: 'utf8',
     })

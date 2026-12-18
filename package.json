@@ -30,7 +30,7 @@
     "prepack": "npm run clean && npm run build",
     "pack:check": "npm run clean && npm run build && tsx scripts/pack-check.ts",
     "arch:check": "tsx scripts/check-arch.ts",
-    "test:live": "tsx --test test/live/*.test.ts",
+    "test:live": "tsx --test test/live/provider-live.test.ts",
     "lint": "biome lint .",
     "format": "biome format --write .",
     "format:check": "biome format ."

@@ -165,15 +165,54 @@ const SCENARIOS: Record<string, SessionEvent[]> = {
     ev('turn/start', 6, { turn: 2 }),
     ev('step/start', 7, { turn: 2, step: 1 }),
   ],
+  toolCallResultReplace: [
+    ev('turn/start', 0, { turn: 1 }),
+    ev('step/start', 1, { turn: 1, step: 1 }),
+    assistantWithCall('call-e', 2),
+    ev('tool/call', 3, { turn: 1, step: 1, callId: 'call-e', name: 'bash', arguments: '{}' }),
+    ev(
+      'tool/result',
+      4,
+      {
+        turn: 1,
+        step: 1,
+        message: { id: 'r-e', role: 'tool', source: { kind: 'tool', callId: 'call-e' } },
+      },
+      { surfaceOp: 'replace' },
+    ),
+  ],
 }
 
 test('local buildForkSeed matches the host implementation across boundary scenarios', () => {
   for (const [name, events] of Object.entries(SCENARIOS)) {
-    for (const boundary of [0, events.length - 1]) {
+    for (let boundary = 0; boundary < events.length; boundary += 1) {
       const local = buildForkSeed(events, SessionSeq(boundary))
       const host = dshBuildForkSeed(events, dshSeq(boundary))
       assert.deepEqual(local, host, `${name} at boundary ${boundary}`)
       assert.equal(new Set(local.map((event) => event.seq)).size, local.length, `${name} seq unique`)
     }
+  }
+})
+
+function errorMessage(run: () => unknown): string {
+  try {
+    run()
+    return ''
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error)
+  }
+}
+
+test('local buildForkSeed rejects empty and out-of-range boundaries like the host', () => {
+  const events = SCENARIOS.balanced ?? []
+  for (const [name, input, boundary] of [
+    ['empty', [], 0],
+    ['negative', events, -1],
+    ['past end', events, events.length],
+  ] as const) {
+    const local = errorMessage(() => buildForkSeed(input, boundary as never))
+    const host = errorMessage(() => dshBuildForkSeed(input, boundary as never))
+    assert.notEqual(local, '', `${name} throws locally`)
+    assert.equal(local, host, `${name} error message matches`)
   }
 })

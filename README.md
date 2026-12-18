@@ -17,7 +17,7 @@ DSH 的终端前端：把 DSH Agent 的对话、工具调用、审批与提问�
 - DSH `0.2.2-rc.5`（已验证版本；升级后需按本文步骤复核预设与宿主接口）
 - 可交互 TTY
 
-运行时只静态依赖 bundle 自身需要的包；DSH 运行时类型/辅助值不向 `dependencies` 追加第二份宿主包（`@deepseek-ai/dsh-session` 等保持在 `devDependencies`，TUI 所需的少量纯语义在仓库内实现）。
+运行时只静态依赖 bundle 自身需要的包；DSH 运行时类型/辅助值不向 `dependencies` 追加第二份宿主包（`@deepseek-ai/dsh-session`、`@deepseek-ai/dsh-attachment` 等 type-only 依赖保持在 `devDependencies`，TUI 所需的少量纯语义在仓库内实现）。`dependencies` 中的 DSH 包仅允许 `cordis.patch.yml` 插入的 `@deepseek-ai/dsh-workspace` 与 `@deepseek-ai/dsh-api-workspace-files`；`preset-host` 的宿主解析是唯一动态例外，由 `pack:check` 白名单校验。
 
 ## 构建
 
@@ -234,7 +234,7 @@ fenced code block 按语言高亮：TypeScript / JavaScript / JSON / Python / Go
 
 - 基线起点：初始 HEAD `ae8c2a2`（P0 实施前；SPEC 提交为 `7cb6d5a`）；验证环境 Node `v24.22.3`、npm `12.2.3`、DSH `0.2.2-rc.5`、pi-tui `1.6.1`。
 - P0 前：`npm run typecheck` 仅覆盖 `src`；`npm test` 1,106 用例（1,105 pass / 1 skip），带 7 条 YAML `!!js` 告警与 1 条 `MaxListenersExceededWarning`；测试/脚本严格类型检查 140 个错误（36 个测试文件）；`dist` 含陈旧 `ui/hint-bar`，且 `dist/dsh/runtime.js` 运行时依赖未声明的宿主包；lockfile 指向镜像源；无 lint/format/CI。
-- P0 后：`npm run typecheck` 覆盖 `src`、`test`、`scripts` 全绿；`npm test` 1,119 用例全绿（0 fail / 0 skip / 无未预期告警）；`npm run lint`、`npm run format:check`、`npm run arch:check`、`npm run pack:check` 全绿；`npm ci` 可从官方源复现；`dist/**/*.js` 无静态宿主包 import；支持矩阵统一为 Node `>=24.9.0` 与已验证 DSH `0.2.2-rc.5`。
+- P0 后：`npm run typecheck` 覆盖 `src`、`test`、`scripts` 全绿；`npm test` 1,119 用例全绿（0 fail / 0 skip / 无未预期告警）；`npm run lint`、`npm run format:check`、`npm run arch:check`、`npm run pack:check` 全绿（tarball 解包后最小依赖解析通过）；`npm ci` 可从官方源复现；`dist/**/*.js` 无静态宿主包 import；支持矩阵统一为 Node `>=24.9.0` 与已验证 DSH `0.2.2-rc.5`。
 - Biome 规则按范围豁免：`test/**` 关闭 `noNonNullAssertion`（存量测试断言）、`noAdjacentSpacesInRegex`（测试对对齐空格的断言）；`src/**` 与 `test/**` 关闭 `noControlCharactersInRegex`（终端控制序列解析与 ANSI 断言领域）；`scripts/**` 不受这些豁免影响。
 
 ## 手工验收清单
@@ -258,7 +258,7 @@ npm run arch:check
 npm run pack:check
 ```
 
-`npm run clean` 清空 `dist`；`npm run prepack` 在打包前自动 clean+build；`npm run pack:check` 校验 `dist` 外部 import 分类、打包文件列表与陈旧产物。`npm test` 默认离线且拒绝未预期的运行时告警（listener 泄漏、YAML 解析告警等）。
+`npm run clean` 清空 `dist`；`npm run prepack` 在打包前自动 clean+build；`npm run pack:check` 校验 `dist` 外部 import 分类、tarball 文件列表与陈旧产物，并解包 tarball 在最小依赖环境中解析全部运行时 import。`npm test` 默认离线且拒绝未预期的运行时告警（listener 泄漏、YAML 解析告警等）。
 
 测试使用 fake Terminal 与 fake DSH 服务，不需要真实终端、真实模型或网络。默认 `npm test` 不包含 live 用例；需要联网验证 Provider 端点时显式运行：
 
