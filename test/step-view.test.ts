@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import type { LlmAttemptId } from '@deepseek-ai/dsh-llm'
 import { stripTerminalSequences } from '@earendil-works/pi-tui'
 import { applySessionEvent, emptyTranscriptState } from '../src/dsh/transcript-fold.js'
 import { I18n } from '../src/i18n/index.js'
@@ -140,10 +141,10 @@ test('reports when a spinner or streaming thinking needs a repaint', () => {
   assert.equal(settled.needsAnimationTick, false)
 
   let draft = createStreamDraft()
-  draft = applyStreamFrame(draft, { type: 'start', attemptId: 'a', revision: 1, turn: 1, step: 1 })
+  draft = applyStreamFrame(draft, { type: 'start', attemptId: 'a' as LlmAttemptId, revision: 1, turn: 1, step: 1 })
   draft = applyStreamFrame(draft, {
     type: 'chunk',
-    attemptId: 'a',
+    attemptId: 'a' as LlmAttemptId,
     revision: 2,
     index: 0,
     time: 1,

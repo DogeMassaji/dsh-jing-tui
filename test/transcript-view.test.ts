@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import type { LlmAttemptId } from '@deepseek-ai/dsh-llm'
 import { stripTerminalSequences, visibleWidth } from '@earendil-works/pi-tui'
 import { applySessionEvent, emptyTranscriptState } from '../src/dsh/transcript-fold.js'
 import { createStreamDraft, applyStreamFrame } from '../src/dsh/stream-draft.js'
-import type { SessionEvent } from '../src/dsh/types.js'
 import { I18n } from '../src/i18n/index.js'
 import { en } from '../src/i18n/en.js'
 import {
@@ -146,7 +146,7 @@ test('renders queued pending images below the You header and keeps colourless ou
     seq: -2,
     text: '',
     time: MESSAGE_AT,
-    images: [{ id: 'img-1' }],
+    images: [{ attachmentId: 'img-1' as never, mediaType: 'image/png' as const, bytes: 1, width: 1, height: 1 }],
     pending: { mode: 'queue' as const },
   }
   const noColor = createTheme('256color', false)
@@ -450,10 +450,10 @@ test('an interrupted assistant turn keeps its localized marker', () => {
 
 test('renders the streaming draft at the tail', () => {
   let draft = createStreamDraft()
-  draft = applyStreamFrame(draft, { type: 'start', attemptId: 'a', revision: 1, turn: 1, step: 1 })
+  draft = applyStreamFrame(draft, { type: 'start', attemptId: 'a' as LlmAttemptId, revision: 1, turn: 1, step: 1 })
   draft = applyStreamFrame(draft, {
     type: 'chunk',
-    attemptId: 'a',
+    attemptId: 'a' as LlmAttemptId,
     revision: 2,
     index: 0,
     time: 1,

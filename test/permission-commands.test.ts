@@ -5,7 +5,6 @@ import type { CommandRuntime } from '@deepseek-ai/dsh-commands'
 import {
   CommandController,
   type CommandChoice,
-  type CommandDefaults,
   type CommandHost,
 } from '../src/dsh/commands.js'
 import type {
@@ -42,6 +41,9 @@ function host(): TestHost {
     chooseModel: async () => {},
     chooseProvider: async () => {},
     chooseEffort: async () => {},
+    background: async () => {},
+    tree: () => {},
+    fork: () => {},
     choose: async (choice) => {
       choices.push(choice)
       return answers.shift()
@@ -67,13 +69,13 @@ interface FakePermissions extends PermissionPresetsLike {
 }
 
 function permissions(
-  options: PermissionOption[],
+  options: Array<{ value: string; name?: string; description?: string }>,
   current = 'workspace-write',
 ): FakePermissions {
   const sets: string[] = []
   const fake: FakePermissions = {
     preset: current,
-    options,
+    options: options.map((option) => ({ ...option, name: option.name ?? option.value })),
     sets,
     current: () => fake.preset,
     catalog: (): PermissionCatalogLike => {
@@ -178,8 +180,8 @@ test('/permission calls set on the service instance so class methods keep this',
   class Service implements PermissionPresetsLike {
     preset = 'workspace-write'
     readonly options: PermissionOption[] = [
-      { value: 'workspace-write' },
-      { value: 'danger-full-access' },
+      { value: 'workspace-write', name: 'Workspace write' },
+      { value: 'danger-full-access', name: 'Danger full access' },
     ]
     readonly sets: string[] = []
 

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import type { LlmAttemptId } from '@deepseek-ai/dsh-llm'
 import type { AssistantStreamFrame } from '@deepseek-ai/dsh-agent'
 import {
   applyStreamFrame,
@@ -19,13 +20,13 @@ import {
 import { assistantMessage, compactionEnd, compactionStart, event, resetFixtureSeq, turnEnd, turnStart } from './fixtures/events.js'
 
 function start(revision = 1): AssistantStreamFrame {
-  return { type: 'start', attemptId: 'a1', revision, turn: 1, step: 1 }
+  return { type: 'start', attemptId: 'a1' as LlmAttemptId, revision, turn: 1, step: 1 }
 }
 
 function chunk(index: number, text: string, revision = 1, kind: 'text-delta' | 'reasoning-delta' = 'text-delta'): AssistantStreamFrame {
   return {
     type: 'chunk',
-    attemptId: 'a1',
+    attemptId: 'a1' as LlmAttemptId,
     revision,
     index,
     time: 1_000 + index,
@@ -36,11 +37,15 @@ function chunk(index: number, text: string, revision = 1, kind: 'text-delta' | '
 }
 
 function end(outcome: 'committed' | 'abandoned', revision = 1): AssistantStreamFrame {
+  if (outcome === 'abandoned') {
+    return { type: 'end', attemptId: 'a1' as LlmAttemptId, revision, index: 0, outcome: { kind: 'abandoned' } }
+  }
   return {
     type: 'end',
-    attemptId: 'a1',
+    attemptId: 'a1' as LlmAttemptId,
     revision,
-    outcome: outcome === 'committed' ? { kind: 'committed', eventType: 'assistant/message', seq: 10 as never } : { kind: 'abandoned' },
+    index: 0,
+    outcome: { kind: 'committed', eventType: 'assistant/message', seq: 10 as never },
   }
 }
 

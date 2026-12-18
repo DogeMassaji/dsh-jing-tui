@@ -136,7 +136,7 @@ test('image-only user entries omit the copy button and keep the empty payload', 
     seq: 1,
     text: '',
     time: undefined,
-    images: [{ id: 'img-1' }],
+    images: [{ attachmentId: 'img-1' as never, mediaType: 'image/png' as const, bytes: 1, width: 1, height: 1 }],
   }
   const rendered = renderUserEntryDetailed(entry, 80, theme, new Map(), 0, () => ['[image]'], i18n)
   assert.equal(rendered.copyButton, undefined)
