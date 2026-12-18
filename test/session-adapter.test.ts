@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { UserMessage } from '@deepseek-ai/dsh-llm'
+import type { AdmittedPromptContentPart, ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
+import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type { SendWhileRunning } from '../src/dsh/defaults.js'
+import type { AttachmentsLike } from '../src/dsh/services.js'
 import {
   SessionAdapter,
   type PendingSubmission,
@@ -9,6 +12,10 @@ import {
 } from '../src/dsh/session-adapter.js'
 import { FakeAgent, FakeSessionQuery } from './fake-dsh.js'
 import { compactionEnd, compactionStart, compactionSummary, event, resetFixtureSeq, toolCall, toolResult, userMessage } from './fixtures/events.js'
+
+function atSeq(event: SessionEvent, seq: number): SessionEvent {
+  return { ...event, seq } as unknown as SessionEvent
+}
 
 function fakeMessage(id: string, text: string): UserMessage {
   return {
@@ -51,9 +58,9 @@ test('subscribes before taking the live cut and replays the gap', async () => {
   const query = new FakeSessionQuery()
   const { adapter } = createAdapter(agent, query)
   const loading = adapter.load()
-  const live = { ...userMessage('live message'), seq: 2 }
+  const live = atSeq(userMessage('live message'), 2)
   agent.emitSession(live)
-  query.pending.get('session-test')?.([{ ...userMessage('snapshot message'), seq: 1 }])
+  query.pending.get('session-test')?.([atSeq(userMessage('snapshot message'), 1)])
   await loading
 
   assert.deepEqual(
@@ -79,7 +86,7 @@ test('detach releases the UI without cancelling the agent', async () => {
     assert.equal(agent.listeners.get(event)?.size ?? 0, 0, `${event} stays subscribed`)
   }
   const before = adapter.state
-  agent.emitSession({ ...userMessage('after detach'), seq: 2 })
+  agent.emitSession(atSeq(userMessage('after detach'), 2))
   assert.equal(adapter.state, before)
 
   adapter.shutdown()
@@ -93,7 +100,7 @@ test('hydrates from the live observation, releases it and never reads the log', 
   const query = new FakeSessionQuery()
   const { adapter } = createAdapter(agent, query)
   const loading = adapter.load()
-  query.pending.get('session-test')?.([{ ...userMessage('from the live cut'), seq: 1 }])
+  query.pending.get('session-test')?.([atSeq(userMessage('from the live cut'), 1)])
   await loading
 
   assert.deepEqual(query.calls, ['session-test'])
@@ -143,7 +150,7 @@ test('deduplicates repeated sequence numbers', async () => {
   const query = new FakeSessionQuery()
   const { adapter } = createAdapter(agent, query)
   const loading = adapter.load()
-  const message = { ...userMessage('once'), seq: 1 }
+  const message = atSeq(userMessage('once'), 1)
   agent.emitSession(message)
   query.pending.get('session-test')?.([])
   await loading
@@ -572,7 +579,7 @@ test('degrades without session query and unsubscribes on shutdown', async () => 
 
   const before = adapter.state
   adapter.shutdown()
-  agent.emitSession({ ...userMessage('after shutdown'), seq: 3 })
+  agent.emitSession(atSeq(userMessage('after shutdown'), 3))
   assert.equal(adapter.state, before)
   assert.equal(closed, 1)
 })
@@ -588,7 +595,7 @@ test('ignores a snapshot that resolves after shutdown and clears cancelling on i
   assert.equal(adapter.currentStatus.phase, 'idle')
 
   adapter.shutdown()
-  query.pending.get('session-test')?.([{ ...userMessage('too late'), seq: 1 }])
+  query.pending.get('session-test')?.([atSeq(userMessage('too late'), 1)])
   await loading
   assert.equal(adapter.state.entries.length, 0)
 })
@@ -632,11 +639,11 @@ test('hydrates in chunks so a long history does not block the first frames', asy
   })
   const loading = adapter.load()
   query.pending.get('session-test')?.([
-    { ...userMessage('one'), seq: 1 },
-    { ...userMessage('two'), seq: 2 },
-    { ...userMessage('three'), seq: 3 },
-    { ...userMessage('four'), seq: 4 },
-    { ...userMessage('five'), seq: 5 },
+    atSeq(userMessage('one'), 1),
+    atSeq(userMessage('two'), 2),
+    atSeq(userMessage('three'), 3),
+    atSeq(userMessage('four'), 4),
+    atSeq(userMessage('five'), 5),
   ])
   await loading
   assert.equal(yields, 2)
@@ -659,9 +666,9 @@ test('one malformed event is reported and skipped without poisoning the transcri
   }
   const loading = adapter.load()
   query.pending.get('session-test')?.([
-    { ...userMessage('before'), seq: 1 },
+    atSeq(userMessage('before'), 1),
     malformed as never,
-    { ...userMessage('after'), seq: 3 },
+    atSeq(userMessage('after'), 3),
   ])
   await loading
   assert.equal(adapter.state.entries.length, 3)
@@ -760,7 +767,7 @@ test('no session query leaves the job history empty', async () => {
   const { adapter } = createAdapter(agent)
   await adapter.load()
   assert.equal(adapter.isHydrated, true)
-  assert.deepEqual(adapter.jobHistoryRows, [])
+  assert.equal(adapter.jobHistoryRows.length, 0)
 
   agent.emitSession(
     event(
@@ -801,12 +808,12 @@ test('classifies foreground bash from tool results and notifies the dock hook', 
     ),
   )
   assert.equal(adapter.isJobVisible('bash-fg'), false)
-  assert.deepEqual(adapter.jobHistoryRows, [])
+  assert.equal(adapter.jobHistoryRows.length, 0)
 
   agent.emitSession(toolResult('call-fg', 'hi'))
   assert.equal(adapter.isJobVisible('bash-fg'), false)
   assert.equal(changes, 1, 'the live tool result notifies the dock once')
-  assert.deepEqual(adapter.jobHistoryRows, [])
+  assert.equal(adapter.jobHistoryRows.length, 0)
 
   agent.emitSession(
     event(
@@ -896,25 +903,23 @@ test('admits images and builds an image UserMessage', async () => {
   const agent = new FakeAgent()
   const query = new FakeSessionQuery()
   const admitted: unknown[] = []
-  const attachments = {
-    readImage: async (ref: { attachmentId: string }) => ({ ref, data: new Uint8Array([1]) }),
-    admitPromptContent: async (parts: readonly unknown[]) => {
+  const attachments: AttachmentsLike = {
+    readImage: async (ref) => ({ ref, data: new Uint8Array([1]) }),
+    admitPromptContent: async (parts) => {
       admitted.push(...parts)
-      return parts.map((part, index) => {
-        const value = part as { type: string; mediaType?: string; name?: string }
-        return value.type === 'image'
-          ? {
-              type: 'image',
-              attachment: {
-                attachmentId: `a-${index}`,
-                mediaType: value.mediaType,
-                bytes: 3,
-                width: 1,
-                height: 1,
-                name: value.name,
-              },
-            }
-          : part
+      return parts.map((part, index): AdmittedPromptContentPart => {
+        if (part.type !== 'image' || 'attachment' in part) return part
+        return {
+          type: 'image',
+          attachment: {
+            attachmentId: `a-${index}` as ImageAttachmentRef['attachmentId'],
+            mediaType: part.mediaType,
+            bytes: 3,
+            width: 1,
+            height: 1,
+            ...(part.name === undefined ? {} : { name: part.name }),
+          },
+        }
       })
     },
   }
@@ -962,11 +967,11 @@ test('keeps image submissions in order when admission is slow', async () => {
   const query = new FakeSessionQuery()
   let release: (() => void) | undefined
   const gate = new Promise<void>((resolve) => { release = resolve })
-  const attachments = {
-    readImage: async (ref: { attachmentId: string }) => ({ ref, data: new Uint8Array([1]) }),
-    admitPromptContent: async (parts: readonly unknown[]) => {
+  const attachments: AttachmentsLike = {
+    readImage: async (ref) => ({ ref, data: new Uint8Array([1]) }),
+    admitPromptContent: async (parts) => {
       await gate
-      return parts
+      return parts as unknown as AdmittedPromptContentPart[]
     },
   }
   const { adapter } = createAdapter(agent, query, undefined, { attachments: () => attachments, llm: () => imageLLM() })

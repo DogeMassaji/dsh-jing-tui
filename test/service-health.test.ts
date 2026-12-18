@@ -146,9 +146,9 @@ test('gateStartup mounts, then begins only when every service is ready', async (
 
   await gateStartup({
     source,
-    mount: () => calls.push('mount'),
-    begin: () => calls.push('begin'),
-    fail: () => calls.push('fail'),
+    mount: () => { calls.push('mount') },
+    begin: () => { calls.push('begin') },
+    fail: () => { calls.push('fail') },
     timeoutMs: 50,
   })
 
@@ -162,8 +162,8 @@ test('gateStartup never begins when the timeout expires and reports the missing 
 
   await gateStartup({
     source,
-    mount: () => calls.push('mount'),
-    begin: () => calls.push('begin'),
+    mount: () => { calls.push('mount') },
+    begin: () => { calls.push('begin') },
     fail: (missing) => {
       failures.push(missing)
       calls.push('fail')
@@ -182,9 +182,9 @@ test('a cancelled gate neither fails nor begins', async () => {
 
   const pending = gateStartup({
     source,
-    mount: () => calls.push('mount'),
-    begin: () => calls.push('begin'),
-    fail: () => calls.push('fail'),
+    mount: () => { calls.push('mount') },
+    begin: () => { calls.push('begin') },
+    fail: () => { calls.push('fail') },
     timeoutMs: 1_000,
     signal: controller.signal,
   })

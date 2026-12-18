@@ -6,6 +6,7 @@ import test from 'node:test'
 import { stripTerminalSequences, TuiAltScreen } from '@earendil-works/pi-tui'
 import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
 import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
+import type { ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import { DefaultsStore } from '../src/dsh/defaults.js'
 import { DshRuntime, type AgentRegistryLike } from '../src/dsh/runtime.js'
 import type {
@@ -23,7 +24,7 @@ import { FakeTerminal } from './fake-terminal.js'
 const tick = (ms = 20): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
 class Registry implements AgentRegistryLike {
-  readonly created: Array<{ setup?: (agentCtx: unknown, agent: Agent) => Promise<void> }> = []
+  readonly created: Array<Parameters<AgentRegistryLike['create']>[0]> = []
   readonly resumed: string[] = []
   readonly disposed: string[] = []
   agents: FakeAgent[] = []
@@ -39,10 +40,7 @@ class Registry implements AgentRegistryLike {
     return this.agents.at(-1)
   }
 
-  async create(options: {
-    sessionId: string
-    setup?: (agentCtx: unknown, agent: Agent) => Promise<void>
-  }): Promise<AgentHandle> {
+  async create(options: Parameters<AgentRegistryLike['create']>[0]): Promise<AgentHandle> {
     if (this.failCreate !== undefined) {
       const error = this.failCreate
       this.failCreate = undefined
@@ -57,7 +55,7 @@ class Registry implements AgentRegistryLike {
     for (const [name, service] of this.services) agent.services.set(name, service)
     this.agents.push(agent)
     this.created.push(options)
-    await options.setup?.(agent.ctx, agent.asAgent())
+    await options.setup?.(agent.ctx as never, agent.asAgent())
     return {
       agent: agent.asAgent(),
       dispose: async () => {
@@ -67,7 +65,7 @@ class Registry implements AgentRegistryLike {
     }
   }
 
-  async resume(options: { resumeSessionId: string }): Promise<AgentHandle> {
+  async resume(options: Parameters<AgentRegistryLike['resume']>[0]): Promise<AgentHandle> {
     const agent = new FakeAgent(String(options.resumeSessionId))
     for (const [name, service] of this.services) agent.services.set(name, service)
     this.agents.push(agent)
@@ -86,7 +84,7 @@ class Registry implements AgentRegistryLike {
   }
 }
 
-class Query implements SessionQueryEngine {
+class Query {
   readonly events = new Map<string, unknown[]>()
 
   async listSessions(): Promise<unknown[]> {
@@ -117,6 +115,10 @@ class Query implements SessionQueryEngine {
 
   async inspectSession(): Promise<undefined> {
     return undefined
+  }
+
+  asQuery(): SessionQueryEngine {
+    return this as unknown as SessionQueryEngine
   }
 }
 
@@ -212,13 +214,13 @@ async function harness(options: HarnessOptions = {}): Promise<Harness> {
 
   const runtime = new DshRuntime({
     agents: registry,
-    sessionQuery: query,
+    sessionQuery: query.asQuery(),
     sessionTitle,
     agentPresets: presets,
     permissionPresets,
     defaults,
     agentDefaultModel: {
-      currentSelection: () => ({ provider: 'fake', model: 'fake-model', reasoningEffort: 'low' }),
+      currentSelection: () => ({ provider: 'fake', model: 'fake-model', reasoningEffort: 'low' as ReasoningEffortId }),
       saveSelection: async () => {},
     },
     llm: {
