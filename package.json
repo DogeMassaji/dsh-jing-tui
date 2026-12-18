@@ -30,7 +30,10 @@
     "prepack": "npm run clean && npm run build",
     "pack:check": "npm run clean && npm run build && tsx scripts/pack-check.ts",
     "arch:check": "tsx scripts/check-arch.ts",
-    "test:live": "tsx --test test/live/*.test.ts"
+    "test:live": "tsx --test test/live/*.test.ts",
+    "lint": "biome lint .",
+    "format": "biome format --write .",
+    "format:check": "biome format ."
   },
   "dependencies": {
     "@deepseek-ai/dsh-api-workspace-files": "0.2.2-rc.5",
@@ -39,6 +42,7 @@
     "@silvia-odwyer/photon-node": "0.3.4"
   },
   "devDependencies": {
+    "@biomejs/biome": "2.6.11",
     "@deepseek-ai/cordis": "4.1.0",
     "@deepseek-ai/dsh-agent": "0.2.2-rc.5",
     "@deepseek-ai/dsh-agent-default-model": "0.2.2-rc.5",
