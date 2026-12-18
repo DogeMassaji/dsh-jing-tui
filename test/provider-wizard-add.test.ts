@@ -21,7 +21,6 @@ import type {
 } from '../src/dsh/provider-admin.js'
 import type {
   CredentialInfoLike,
-  LlmDiscoveredModelLike,
   LlmModelDiscoveryRequestLike,
   ResolvedCredentialLike,
 } from '../src/dsh/services.js'
@@ -36,7 +35,6 @@ function route(overrides: Partial<ProviderRouteView> = {}): ProviderRouteView {
     settingsNs: 'llm-pi-ai',
     settingsPath: ['providers', 'openai'],
     configured: false,
-    removable: false,
     userConfigured: false,
     baseConfigured: false,
     defaultBaseURL: 'https://api.openai.com/v1',
@@ -145,15 +143,6 @@ async function promptOf(wizard: ProviderWizard, host: FakeHost): Promise<WizardP
   const prompt = await wizard.prompt(host)
   assert.ok(prompt, 'expected a wizard prompt')
   return prompt
-}
-
-async function submit(
-  wizard: ProviderWizard,
-  host: FakeHost,
-  value: string | readonly string[],
-): Promise<{ prompt: WizardPrompt; result: ReturnType<ProviderWizard['submit']> }> {
-  const prompt = await promptOf(wizard, host)
-  return { prompt, result: wizard.submit(value) }
 }
 
 async function toCatalogReview(

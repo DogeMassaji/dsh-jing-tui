@@ -21,11 +21,9 @@ import type {
   ProviderWriteOutcome,
 } from '../src/dsh/provider-admin.js'
 import type {
-  AuthorizationInteractionLike,
   AuthorizationRequestLike,
   CredentialInfoLike,
   DeepSeekClientMetadataLike,
-  LlmDiscoveredModelLike,
 } from '../src/dsh/services.js'
 
 function flow(overrides: Partial<ProviderFlowView> = {}): ProviderFlowView {
@@ -50,7 +48,6 @@ function route(overrides: Partial<ProviderRouteView> = {}): ProviderRouteView {
     settingsNs: 'llm-pi-ai',
     settingsPath: ['providers', 'codex'],
     configured: false,
-    removable: false,
     userConfigured: false,
     baseConfigured: false,
     auth: { source: 'account', configured: false, recordKey: 'llm-pi-ai/codex' },
@@ -150,7 +147,7 @@ class FakeHost implements ProviderAdminHost {
       }
     : undefined
 
-  async deepSeekSignOut(metadata: DeepSeekClientMetadataLike): Promise<ProviderCredentialOutcome> {
+  deepSeekSignOut: ((metadata: DeepSeekClientMetadataLike) => Promise<ProviderCredentialOutcome>) | undefined = async (metadata) => {
     this.calls.push('deepSeekSignOut')
     this.deepSeekCalls.push(metadata)
     return this.deepSeekOutcome

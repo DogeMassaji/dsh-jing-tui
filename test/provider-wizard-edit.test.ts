@@ -14,7 +14,6 @@ import type {
 } from '../src/dsh/provider-admin.js'
 import type {
   CredentialInfoLike,
-  LlmDiscoveredModelLike,
   LlmModelDiscoveryRequestLike,
   ResolvedCredentialLike,
 } from '../src/dsh/services.js'
@@ -29,7 +28,6 @@ function route(overrides: Partial<ProviderRouteView> = {}): ProviderRouteView {
     settingsNs: 'llm-pi-ai',
     settingsPath: ['providers', 'openai'],
     configured: true,
-    removable: true,
     userConfigured: true,
     baseConfigured: false,
     baseURL: 'https://api.openai.com/v1',
@@ -166,7 +164,7 @@ async function finish(
   host: FakeHost,
   value: string | readonly string[],
 ): Promise<Awaited<ReturnType<ProviderEditWizard['apply']>>> {
-  const prompt = await promptOf(wizard, host)
+  await promptOf(wizard, host)
   assert.equal(wizard.submit(value).ok, true)
   return wizard.apply(host)
 }
@@ -239,7 +237,7 @@ test('replace on an env source warns and shared references require confirmation'
   assert.equal(confirm.kind, 'choice')
   if (confirm.kind === 'choice') {
     assert.equal(confirm.id, 'sharedConfirm')
-    assert.ok(confirm.items[0]?.descriptionParams?.routes.includes('other'))
+    assert.ok(String(confirm.items[0]?.descriptionParams?.routes).includes('other'))
   }
   assert.equal(wizard.submit('cancel').ok, true)
   assert.equal(wizard.isCancelled, true)
@@ -593,7 +591,7 @@ test('shared references on delete require confirmation before any cleanup', asyn
 })
 
 test('reset to inherited unsets the user layer, keeps base active and skips credential cleanup', async () => {
-  const baseRoute = route({ baseConfigured: true, userConfigured: false, removable: false })
+  const baseRoute = route({ baseConfigured: true, userConfigured: false })
   const view = snapshot([baseRoute])
   const host = new FakeHost(view)
   const wizard = new ProviderEditWizard(baseRoute, view, 'delete')

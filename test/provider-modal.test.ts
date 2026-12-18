@@ -21,7 +21,6 @@ function route(overrides: Partial<ProviderRouteView> = {}): ProviderRouteView {
     settingsNs: 'llm-pi-ai',
     settingsPath: ['providers', 'openai'],
     configured: true,
-    removable: true,
     userConfigured: true,
     baseConfigured: false,
     auth: { source: 'api-key', configured: true, origin: 'stored' },
@@ -153,7 +152,7 @@ test('provider modal disables add in read-only or missing-service snapshots with
   assert.match(text, /Read-only: provider management is unavailable\./u)
   readOnly.handleInput('\u001b[A')
   readOnly.handleInput('\r')
-  assert.deepEqual(selected, [])
+  assert.equal(selected.length, 0)
 
   const missing = new ProviderModal({
     i18n,
