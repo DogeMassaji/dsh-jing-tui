@@ -12,7 +12,7 @@ test('package exposes a DSH bundle and pi-tui runtime dependency', async () => {
   assert.deepEqual(manifest.exports, {
     '.': { types: './dist/index.d.ts', default: './dist/index.js' },
   })
-  assert.equal((manifest.engines as Record<string, string>).node, '>=22.19.0')
+  assert.equal((manifest.engines as Record<string, string>).node, '>=24.9.0')
   assert.equal((manifest.dependencies as Record<string, string>)['@earendil-works/pi-tui'], '1.6.1')
   assert.equal(
     (manifest.dependencies as Record<string, string>)['@deepseek-ai/dsh-api-workspace-files'],

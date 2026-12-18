@@ -3,7 +3,7 @@
 DSH 的终端前端：把 DSH Agent 的对话、工具调用、审批与提问收进一个 pi-tui 全屏界面。
 
 - 只接 DSH 后端，模型与会话来自 DSH profile
-- fullscreen 备用屏；退出、`SIGINT`、异常退出恢复终端
+- fullscreen 备用屏；正常退出与插件卸载时恢复终端（进程信号退出由宿主退出流程负责）
 - 工具卡状态前缀、步骤三档显示、`/tree` 会话树、跳转最新、审批 / 提问模态、会话工作台、`/model` 与推理强度、`/bg` 后台视图与实时状态点、`/resume` 最近会话、`@` 文件补全
 - 命令选择器、审批与提问都在底部 dock 区以模态展开，不再使用居中弹框；`Esc` / `Ctrl+C` 取消
 - Agent 预设切换：内置 Standard / PTC / Minimal / Creator，用户预设可同名覆盖
@@ -13,9 +13,11 @@ DSH 的终端前端：把 DSH Agent 的对话、工具调用、审批与提问�
 
 ## 环境
 
-- Node `>=22.19`
-- DSH `0.2.2-rc.5` 及以上
+- Node `>=24.9.0`（验证环境 `v24.22.3`）
+- DSH `0.2.2-rc.5`（已验证版本；升级后需按本文步骤复核预设与宿主接口）
 - 可交互 TTY
+
+运行时只静态依赖 bundle 自身需要的包；DSH 运行时类型/辅助值不向 `dependencies` 追加第二份宿主包（`@deepseek-ai/dsh-session` 等保持在 `devDependencies`，TUI 所需的少量纯语义在仓库内实现）。
 
 ## 构建
 
@@ -224,9 +226,9 @@ fenced code block 按语言高亮：TypeScript / JavaScript / JSON / Python / Go
 
 从 profile 的依赖里移除 `dsh-jing-tui`，并从 `dsh.profile.bundles` 删除同名条目，然后删除该 profile 的 lock / `node_modules` 中对应包。TUI 不修改 DSH 源码，不留下 patch。
 
-## 边界（v0.1.0-dev.1）
+## 边界
 
-不做 regular / inline 模式、多窗口、多根会话并行、图片 / Mermaid / LaTeX、语音、删除 / 归档 / fork / rewind / export、`!` shell、启动动画、第三方 TUI 插件 API、多后端登录。F14 运行态第二行、F15 `zh-CN`、F16 完成通知为 P1；F17 工具输出流式等待 DSH 进度契约。
+不做 regular / inline 模式、多窗口、多根会话并行、Mermaid / LaTeX、语音、物理删除会话与跨工作区移动会话、rewind / export、`!` shell、启动动画、第三方 TUI 插件 API、多后端登录。图片内联与附件、归档、会话树与 fork 已按功能目录实现；完整行为基线见 [`docs/01-项目概述/功能目录.md`](docs/01-项目概述/功能目录.md)。
 
 ## 手工验收清单
 
