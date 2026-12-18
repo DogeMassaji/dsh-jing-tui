@@ -76,7 +76,7 @@ test('host-layer tool rows the presets own are disabled', async () => {
   // otherwise turning it off would remove the capability for every mode.
   const standard = parse(await readFile(new URL('../presets/standard/agent.cordis.yml', import.meta.url), 'utf8'), jsYaml) as unknown
   const declared = new Set<string>()
-  JSON.stringify(standard, (key, value) => {
+  JSON.stringify(standard, (_key, value) => {
     if (value !== null && typeof value === 'object' && typeof (value as { id?: unknown }).id === 'string') {
       declared.add((value as { id: string }).id)
     }

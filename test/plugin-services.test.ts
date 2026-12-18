@@ -164,7 +164,7 @@ test('runtimeServices forwards every optional capability from the live context',
   // The late-arrival probes are stable wrappers, not the raw services.
   assert.equal(typeof services.sessionTitle?.rename, 'function')
   assert.equal(typeof services.sessionProjectionCache?.cachedSnapshot, 'function')
-  assert.equal(typeof services.permissionPresets.current, 'function')
+  assert.equal(typeof services.permissionPresets?.current, 'function')
 })
 
 test('the context pressure probe prefers projected occupancy and falls back to the meter', () => {

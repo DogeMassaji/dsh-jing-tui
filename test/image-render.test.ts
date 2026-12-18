@@ -14,7 +14,7 @@ import { AttachmentImageCache, createImageBlockRenderer } from '../src/ui/image-
 import { markImageLine, sanitizeLines } from '../src/ui/sanitize.js'
 import { createTheme } from '../src/ui/theme.js'
 import { TranscriptView } from '../src/ui/transcript-view.js'
-import { resetFixtureSeq, toolCall, toolResult } from './fixtures/events.js'
+import { toolCall, toolResult } from './fixtures/events.js'
 
 const PNG = new Uint8Array(readFileSync(new URL('../docs/assets/Jing-logo.png', import.meta.url)))
 const REF: ImageAttachmentRef = {

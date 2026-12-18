@@ -253,7 +253,7 @@ test('alignStatusRow caps the right at 55% then truncates the left', () => {
   assert.equal(alignStatusRow('', 'right', 8), '   right')
   const wide = alignStatusRow('L'.repeat(30), 'R'.repeat(30), 40)
   assert.equal(visibleWidth(wide), 40)
-  const [leftPart, rightPart] = plain(wide).split(/ (?=R)/u)
+  const [, rightPart] = plain(wide).split(/ (?=R)/u)
   assert.equal(visibleWidth(rightPart ?? ''), 22)
   assert.ok(plain(wide).endsWith('…'))
   for (const width of [1, 2, 3, 4, 5, 6]) {

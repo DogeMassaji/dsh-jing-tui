@@ -13,7 +13,6 @@ import {
 import type {
   AgentTeamsLike,
   JobsLike,
-  SessionProjectionCacheLike,
   SubagentDescendantLike,
   SubagentsLike,
   WorkspaceEntityLike,
@@ -33,16 +32,6 @@ function header(
 
 function record(headerValue: SessionHeader, live = false): SessionRecord {
   return { header: headerValue, live, persisted: true } as SessionRecord
-}
-
-function titleCache(titles: Readonly<Record<string, string>>): SessionProjectionCacheLike {
-  return {
-    cachedSnapshot: (value) => {
-      const title = titles[String(value.id)]
-      return title === undefined ? undefined : { asOfSeq: 0, values: { title } }
-    },
-    cachedPredecessorTitle: () => undefined,
-  }
 }
 
 function agent() {
