@@ -1,7 +1,20 @@
 import { spawnSync } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { join, relative, sep } from 'node:path'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import { createRequire, isBuiltin } from 'node:module'
+import { tmpdir } from 'node:os'
+import { dirname, join, relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { gunzipSync } from 'node:zlib'
 import * as ts from 'typescript'
 
 export interface PackageManifest {
@@ -13,35 +26,75 @@ export interface PackageManifest {
 export interface DistImports {
   readonly js: ReadonlyMap<string, readonly string[]>
   readonly dts: ReadonlyMap<string, readonly string[]>
+  readonly hostReferences: ReadonlyMap<string, readonly string[]>
 }
 
 export type RuntimeImportKind = 'internal' | 'builtin' | 'dependency' | 'forbidden-host' | 'missing-dependency'
 export type DeclarationImportKind = 'internal' | 'builtin' | 'declared' | 'undeclared'
 
-const BUILTIN = /^node:/u
 /** DSH packages the bundle's patch inserts; they must be installed in a TUI-only profile. */
-const PATCH_HOST_PACKAGES = new Set(['@deepseek-ai/dsh-workspace', '@deepseek-ai/dsh-api-workspace-files'])
-/** The only place host packages may be resolved dynamically at runtime. */
-const DYNAMIC_HOST_ENTRY = 'presets/host.js'
+export const ALLOWED_DSH_DEPENDENCIES: Readonly<Record<string, string>> = {
+  '@deepseek-ai/dsh-workspace': 'inserted workspace registry row shared with DSH profiles',
+  '@deepseek-ai/dsh-api-workspace-files': 'inserted workspace-files row behind @ completion',
+}
+
+/** The only emitted module allowed to resolve host packages dynamically, with its reason. */
+export const DYNAMIC_HOST_ALLOW: Readonly<Record<string, string>> = {
+  'presets/host.js':
+    'resolves the DSH preset registry, include YAML dialect and js-yaml from profileContext.installAnchor',
+}
+
+/** Package name for a module specifier (scoped packages keep `@scope/name`). */
+export function packageName(specifier: string): string {
+  const parts = specifier.split('/')
+  if (specifier.startsWith('@')) return `${parts[0] ?? ''}/${parts[1] ?? ''}`
+  return parts[0] ?? specifier
+}
 
 export function classifyRuntimeImport(specifier: string, manifest: PackageManifest): RuntimeImportKind {
   if (specifier.startsWith('.') || specifier.startsWith('/')) return 'internal'
-  if (BUILTIN.test(specifier)) return 'builtin'
+  if (isBuiltin(specifier)) return 'builtin'
   if (specifier.startsWith('@deepseek-ai/')) return 'forbidden-host'
-  return manifest.dependencies?.[specifier] === undefined ? 'missing-dependency' : 'dependency'
+  const name = packageName(specifier)
+  return manifest.dependencies?.[name] === undefined ? 'missing-dependency' : 'dependency'
 }
 
 export function classifyDeclarationImport(specifier: string, manifest: PackageManifest): DeclarationImportKind {
   if (specifier.startsWith('.') || specifier.startsWith('/')) return 'internal'
-  if (BUILTIN.test(specifier)) return 'builtin'
+  if (isBuiltin(specifier)) return 'builtin'
+  const name = packageName(specifier)
   if (specifier.startsWith('@deepseek-ai/')) {
-    return manifest.devDependencies?.[specifier] !== undefined || manifest.dependencies?.[specifier] !== undefined
+    return manifest.devDependencies?.[name] !== undefined || manifest.dependencies?.[name] !== undefined
       ? 'declared'
       : 'undeclared'
   }
-  return manifest.dependencies?.[specifier] !== undefined || manifest.devDependencies?.[specifier] !== undefined
+  return manifest.dependencies?.[name] !== undefined || manifest.devDependencies?.[name] !== undefined
     ? 'declared'
     : 'undeclared'
+}
+
+/** Module specifiers imported statically by a JS or declaration file. */
+function importsOf(text: string): readonly string[] {
+  const info = ts.preProcessFile(text, true, true)
+  return info.importedFiles.map((entry) => entry.fileName)
+}
+
+/** Non-static host package references (dynamic import/require/anchor.resolve). */
+export function dynamicHostReferences(text: string): string[] {
+  const source = ts.createSourceFile('module.js', text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS)
+  const found: string[] = []
+  const visit = (node: ts.Node): void => {
+    if (node.kind === ts.SyntaxKind.ImportDeclaration || node.kind === ts.SyntaxKind.ExportDeclaration) return
+    if (
+      (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) &&
+      node.text.startsWith('@deepseek-ai/')
+    ) {
+      found.push(node.text)
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(source)
+  return [...new Set(found)]
 }
 
 function walk(directory: string): string[] {
@@ -54,20 +107,23 @@ function walk(directory: string): string[] {
   return files
 }
 
-function importsOf(path: string): readonly string[] {
-  const info = ts.preProcessFile(readFileSync(path, 'utf8'), true, true)
-  return info.importedFiles.map((entry) => entry.fileName)
-}
-
-/** Scan emitted JS and declaration files for external module specifiers. */
+/** Scan emitted JS and declaration files for static and dynamic external references. */
 export function scanDistImports(distDirectory = 'dist'): DistImports {
   const js = new Map<string, readonly string[]>()
   const dts = new Map<string, readonly string[]>()
+  const hostReferences = new Map<string, readonly string[]>()
   for (const path of walk(distDirectory)) {
-    if (path.endsWith('.js')) js.set(relative(distDirectory, path), importsOf(path))
-    else if (path.endsWith('.d.ts')) dts.set(relative(distDirectory, path), importsOf(path))
+    const file = relative(distDirectory, path).split(sep).join('/')
+    const text = readFileSync(path, 'utf8')
+    if (path.endsWith('.js')) {
+      js.set(file, importsOf(text))
+      const refs = dynamicHostReferences(text)
+      if (refs.length > 0) hostReferences.set(file, refs)
+    } else if (path.endsWith('.d.ts')) {
+      dts.set(file, importsOf(text))
+    }
   }
-  return { js, dts }
+  return { js, dts, hostReferences }
 }
 
 export function validateDistImports(imports: DistImports, manifest: PackageManifest): string[] {
@@ -77,12 +133,19 @@ export function validateDistImports(imports: DistImports, manifest: PackageManif
       const kind = classifyRuntimeImport(specifier, manifest)
       if (kind === 'forbidden-host') {
         errors.push(
-          `${file}: runtime import of host package ${specifier} (implement locally or resolve dynamically in ${DYNAMIC_HOST_ENTRY})`,
+          `${file}: runtime import of host package ${specifier} (implement locally or resolve dynamically in presets/host.js)`,
         )
       } else if (kind === 'missing-dependency') {
         errors.push(`${file}: runtime import ${specifier} is not declared in dependencies`)
       }
     }
+  }
+  for (const [file, references] of imports.hostReferences) {
+    if (DYNAMIC_HOST_ALLOW[file] !== undefined) continue
+    const names = references.join(', ')
+    errors.push(
+      `${file}: dynamic host package reference ${names} outside ${Object.keys(DYNAMIC_HOST_ALLOW).join(', ')}`,
+    )
   }
   for (const [file, specifiers] of imports.dts) {
     for (const specifier of specifiers) {
@@ -97,13 +160,33 @@ export function validateDistImports(imports: DistImports, manifest: PackageManif
   return errors
 }
 
+export function validateHostDependencies(manifest: PackageManifest): string[] {
+  const errors: string[] = []
+  for (const name of Object.keys(manifest.dependencies ?? {})) {
+    if (!name.startsWith('@deepseek-ai/')) continue
+    if (ALLOWED_DSH_DEPENDENCIES[name] === undefined) {
+      errors.push(
+        `package.json: host package ${name} must not be duplicated in dependencies; keep it in devDependencies`,
+      )
+    }
+  }
+  for (const name of Object.keys(ALLOWED_DSH_DEPENDENCIES)) {
+    if (manifest.dependencies?.[name] === undefined) {
+      errors.push(`package.json: ${name} must stay a dependency for the inserted patch row`)
+    }
+  }
+  return errors
+}
+
 export function validatePatchDependencies(patchText: string, manifest: PackageManifest): string[] {
   const errors: string[] = []
   const names = [...patchText.matchAll(/^\s+name:\s*['"]?([^'"\s]+)['"]?\s*$/gmu)].map((match) => match[1] ?? '')
   for (const name of names) {
-    if (!name.startsWith('@')) continue
-    if (name === manifest.name) continue
-    if (PATCH_HOST_PACKAGES.has(name) && manifest.dependencies?.[name] === undefined) {
+    if (name.startsWith('.') || name.startsWith('/') || name === manifest.name) continue
+    if (name.startsWith('@deepseek-ai/') && ALLOWED_DSH_DEPENDENCIES[name] === undefined) {
+      errors.push(`cordis.patch.yml: inserted host package ${name} is not in the dependency allowlist`)
+    }
+    if (manifest.dependencies?.[name] === undefined) {
       errors.push(`cordis.patch.yml: inserted package ${name} is not declared in dependencies`)
     }
   }
@@ -142,50 +225,144 @@ export function validatePackFiles(files: readonly string[]): string[] {
     'dist/index.js',
     'dist/index.d.ts',
     'dist/presets/host.js',
+    ...['standard', 'ptc', 'minimal', 'cordis'].flatMap((id) => [
+      `presets/${id}/preset.yml`,
+      `presets/${id}/agent.cordis.yml`,
+    ]),
   ]) {
     if (!normalized.includes(required)) errors.push(`tarball is missing ${required}`)
   }
   return errors
 }
 
-function packFileList(): string[] {
-  const result = spawnSync('npm', ['pack', '--dry-run', '--json', '--ignore-scripts'], { encoding: 'utf8' })
+function readCString(header: Buffer, offset: number, length: number): string {
+  return header.toString('utf8', offset, offset + length).split('\0')[0] ?? ''
+}
+
+/** Extract a packaged `.tgz` (npm pack layout under `package/`) without native tar. */
+export function extractTarball(tarballPath: string, destination: string): void {
+  const archive = gunzipSync(readFileSync(tarballPath))
+  const rootResolved = resolve(destination)
+  let offset = 0
+  while (offset + 512 <= archive.length) {
+    const header = archive.subarray(offset, offset + 512)
+    const rawName = readCString(header, 0, 100)
+    if (rawName === '') break
+    const sizeText = readCString(header, 124, 12).trim()
+    const size = Number.parseInt(sizeText === '' ? '0' : sizeText, 8)
+    if (!Number.isSafeInteger(size) || size < 0) throw new Error(`invalid tar entry size for ${rawName}`)
+    const type = String.fromCharCode(header[156] ?? 0)
+    const prefix = readCString(header, 345, 155)
+    const fullName = prefix === '' ? rawName : `${prefix}/${rawName}`
+    const dataStart = offset + 512
+    if (type === '0' || type === '\0') {
+      const rel = fullName.startsWith('package/') ? fullName.slice('package/'.length) : fullName
+      const target = resolve(destination, rel)
+      if (target !== rootResolved && !target.startsWith(`${rootResolved}${sep}`)) {
+        throw new Error(`tar entry escapes destination: ${fullName}`)
+      }
+      mkdirSync(dirname(target), { recursive: true })
+      writeFileSync(target, archive.subarray(dataStart, dataStart + size))
+    }
+    offset = dataStart + Math.ceil(size / 512) * 512
+  }
+}
+
+function npmCommand(): string {
+  return process.platform === 'win32' ? 'npm.cmd' : 'npm'
+}
+
+interface PackedArchive {
+  readonly files: string[]
+  readonly tarball: string
+}
+
+function packArchive(tempDir: string): PackedArchive {
+  const result = spawnSync(npmCommand(), ['pack', '--json', '--ignore-scripts', '--pack-destination', tempDir], {
+    encoding: 'utf8',
+  })
   if (result.status !== 0) {
-    throw new Error(`npm pack --dry-run failed: ${result.stderr || result.stdout}`)
+    throw new Error(`npm pack failed: ${result.stderr || result.stdout}`)
   }
   const parsed = JSON.parse(result.stdout) as unknown
   const entries = Array.isArray(parsed)
-    ? (parsed as Array<{ files?: Array<{ path: string }> }>)
-    : Object.values(parsed as Record<string, { files?: Array<{ path: string }> }>)
-  const files = entries[0]?.files
-  if (files === undefined) throw new Error('npm pack --dry-run returned no file list')
-  return files.map((file) => file.path)
+    ? (parsed as Array<{ files?: Array<{ path: string }>; filename?: string }>)
+    : Object.values(parsed as Record<string, { files?: Array<{ path: string }>; filename?: string }>)
+  const entry = entries[0]
+  if (entry?.files === undefined || entry.filename === undefined) {
+    throw new Error('npm pack returned no file list')
+  }
+  return { files: entry.files.map((file) => file.path), tarball: join(tempDir, entry.filename) }
+}
+
+/** Link only declared runtime dependencies into the extracted package, like a minimal profile. */
+export function linkRuntimeDependencies(
+  extractedRoot: string,
+  manifest: PackageManifest,
+  sourceNodeModules = resolve('node_modules'),
+): void {
+  for (const name of Object.keys(manifest.dependencies ?? {})) {
+    const source = join(sourceNodeModules, ...name.split('/'))
+    if (!existsSync(source)) throw new Error(`dependency ${name} is not installed in ${sourceNodeModules}`)
+    const target = join(extractedRoot, 'node_modules', ...name.split('/'))
+    mkdirSync(dirname(target), { recursive: true })
+    symlinkSync(source, target, process.platform === 'win32' ? 'junction' : 'dir')
+  }
+}
+
+/** Resolve every runtime import from the extracted package with only declared dependencies present. */
+export function validateResolvedImports(
+  extractedRoot: string,
+  imports: DistImports,
+  manifest: PackageManifest,
+): string[] {
+  const errors: string[] = []
+  for (const [file, specifiers] of imports.js) {
+    const filePath = join(extractedRoot, 'dist', ...file.split('/'))
+    const requireFrom = createRequire(filePath)
+    for (const specifier of specifiers) {
+      if (specifier.startsWith('.') || specifier.startsWith('/')) {
+        const target = resolve(dirname(filePath), specifier)
+        if (!existsSync(target)) errors.push(`${file}: internal import ${specifier} is missing from the tarball`)
+        continue
+      }
+      if (isBuiltin(specifier)) continue
+      if (classifyRuntimeImport(specifier, manifest) !== 'dependency') continue
+      try {
+        requireFrom.resolve(specifier)
+      } catch {
+        errors.push(`${file}: runtime import ${specifier} cannot be resolved in a minimal profile`)
+      }
+    }
+  }
+  return errors
 }
 
 function main(): void {
   const manifest = JSON.parse(readFileSync('package.json', 'utf8')) as PackageManifest
   if (!existsSync('dist/index.js')) throw new Error('dist/index.js is missing; run npm run build first')
+  const tempDir = mkdtempSync(join(tmpdir(), 'jing-pack-check-'))
   const errors: string[] = []
-  errors.push(...validateDistImports(scanDistImports('dist'), manifest))
-  errors.push(...validatePatchDependencies(readFileSync('cordis.patch.yml', 'utf8'), manifest))
-  errors.push(...validatePackFiles(packFileList()))
-  for (const dependency of [...PATCH_HOST_PACKAGES, '@earendil-works/pi-tui', '@silvia-odwyer/photon-node']) {
-    if (manifest.dependencies?.[dependency] === undefined)
-      errors.push(`package.json: ${dependency} must stay a dependency`)
-  }
-  for (const hostPackage of [
-    ...Object.keys(manifest.devDependencies ?? {}).filter((name) => name.startsWith('@deepseek-ai/')),
-  ]) {
-    if (manifest.dependencies?.[hostPackage] !== undefined) {
-      errors.push(`package.json: host package ${hostPackage} must not be duplicated in dependencies`)
-    }
+  try {
+    const archive = packArchive(tempDir)
+    errors.push(...validatePackFiles(archive.files))
+    const extractedRoot = join(tempDir, 'package')
+    extractTarball(archive.tarball, extractedRoot)
+    linkRuntimeDependencies(extractedRoot, manifest)
+    const imports = scanDistImports(join(extractedRoot, 'dist'))
+    errors.push(...validateDistImports(imports, manifest))
+    errors.push(...validateResolvedImports(extractedRoot, imports, manifest))
+    errors.push(...validateHostDependencies(manifest))
+    errors.push(...validatePatchDependencies(readFileSync('cordis.patch.yml', 'utf8'), manifest))
+  } finally {
+    rmSync(tempDir, { recursive: true, force: true })
   }
   if (errors.length > 0) {
     for (const error of errors) process.stderr.write(`pack check: ${error}\n`)
     process.exitCode = 1
     return
   }
-  process.stdout.write('pack check passed: dist imports classified, tarball list clean\n')
+  process.stdout.write('pack check passed: dist imports resolved in minimal profile, tarball clean\n')
 }
 
 const entry = process.argv[1]
