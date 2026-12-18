@@ -63,6 +63,9 @@ function commandHost(): CommandHost & {
     chooseModel: async () => {},
     chooseProvider: async () => {},
     chooseEffort: async () => {},
+    background: async () => {},
+    tree: () => {},
+    fork: () => {},
     choose: async (choice) => {
       choices.push(choice)
       return answers.shift()
@@ -124,7 +127,7 @@ test('fake DSH walks /preset list, switch, lock and unknown id end to end', asyn
     ],
   )
   assert.equal(choice.items[0]?.default, true)
-  assert.deepEqual(presets.selects, [])
+  assert.equal(presets.selects.length, 0)
 
   // 2. Switch on the blank session.
   agents.blank = true

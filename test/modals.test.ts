@@ -543,11 +543,13 @@ test('question broker answers, aborts and closes', async () => {
   const aborted = agent.emitQuestion(questionRequest(agent, controller.signal))
   await tick()
   controller.abort()
+  assert.ok(aborted !== undefined)
   await assert.rejects(aborted, (error: unknown) => error instanceof Error && error.name === 'AbortError')
 
   const pending = agent.emitQuestion(questionRequest(agent))
   await tick()
   broker.close()
+  assert.ok(pending !== undefined)
   await assert.rejects(pending, (error: unknown) => error instanceof Error && error.message === 'ASK_ABORTED')
   assert.equal(closed, 1)
   assert.equal(abortedQuestion().name, 'AbortError')
@@ -592,7 +594,6 @@ test('dock modals render without a frame, background or overflow', () => {
     }),
     new ResumeModal({
       rows: [{ id: 's', cwd: '/w', title: 'Session', createdAt: 1, live: false } as SessionRow],
-      cwd: '/w',
       now: 1,
       i18n,
       theme,

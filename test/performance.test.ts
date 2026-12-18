@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import type { LlmAttemptId } from '@deepseek-ai/dsh-llm'
 import { visibleWidth } from '@earendil-works/pi-tui'
 import { applySessionEvent, applySessionEvents, emptyTranscriptState } from '../src/dsh/transcript-fold.js'
 import { applyStreamFrame, createStreamDraft } from '../src/dsh/stream-draft.js'
@@ -154,7 +155,7 @@ test('streaming draft appends only the tail block', () => {
   let state = emptyTranscriptState()
   for (let index = 0; index < 1_000; index += 1) state = applySessionEvent(state, userEvent(index))
   let draft = createStreamDraft()
-  draft = applyStreamFrame(draft, { type: 'start', attemptId: 'a', revision: 1, turn: 1, step: 1 })
+  draft = applyStreamFrame(draft, { type: 'start', attemptId: 'a' as LlmAttemptId, revision: 1, turn: 1, step: 1 })
   const view = new TranscriptView(i18n, theme)
   view.setState(state, undefined)
   view.render(100)
@@ -162,7 +163,7 @@ test('streaming draft appends only the tail block', () => {
   for (let index = 0; index < 100; index += 1) {
     draft = applyStreamFrame(draft, {
       type: 'chunk',
-      attemptId: 'a',
+      attemptId: 'a' as LlmAttemptId,
       revision: index + 2,
       index,
       time: index,

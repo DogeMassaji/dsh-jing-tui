@@ -41,7 +41,7 @@ function statusSource(
 } {
   const states = new Map(Object.entries(initial))
   const activity = new Map(Object.entries(times))
-  const listeners = new Set<() => void>()
+  const listeners = new Set<(sessionId: string) => void>()
   return {
     get: (id) => states.get(id),
     lastActivityAt: (id) => activity.get(id),
@@ -49,8 +49,8 @@ function statusSource(
       listeners.add(listener)
       return () => listeners.delete(listener)
     },
-    emit: () => {
-      for (const listener of listeners) listener()
+    emit: (id: string) => {
+      for (const listener of listeners) listener(id)
     },
     setTime: (id, time) => {
       activity.set(id, time)
@@ -581,7 +581,7 @@ test('Enter on the current session cancels like Esc; other rows still select', (
 })
 
 test('the cleanup hint fits 80 columns and leaks no ANSI without color', () => {
-  const plainTheme = createTheme('none', false)
+  const plainTheme = createTheme('256color', false)
   const modal = new ResumeModal({
     rows: [row('a', 'Alpha'), row('b', 'Beta')],
     now: 0,

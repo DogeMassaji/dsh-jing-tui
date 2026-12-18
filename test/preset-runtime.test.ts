@@ -111,7 +111,7 @@ function fakeQuery(
   }
   const recorded = (): string | null => {
     for (let index = events.length - 1; index >= 0; index -= 1) {
-      const event = events[index]
+      const event = events[index] as { type?: string; data?: unknown } | undefined
       if (event?.type !== 'agent-preset/selected') continue
       const value = (event.data as { agentPreset?: unknown }).agentPreset
       if (typeof value === 'string' && value !== '') return value
@@ -187,7 +187,10 @@ test('without a preset registry create keeps exactly the previous options', asyn
   const agents = new FakeAgents()
   const runtime = new DshRuntime({
     agents,
-    agentDefaultModel: { currentSelection: () => ({ provider: 'fake', model: 'fake-model' }) },
+    agentDefaultModel: {
+      currentSelection: () => ({ provider: 'fake', model: 'fake-model' }),
+      saveSelection: async () => {},
+    },
   })
   await runtime.open()
   const options = agents.created[0]
