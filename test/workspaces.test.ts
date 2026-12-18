@@ -2,8 +2,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { SessionHeader } from '@deepseek-ai/dsh-session'
 import type { SessionQueryEngine, SessionRecord } from '@deepseek-ai/dsh-session-query'
-import { dockWorkspaceName, loadWorkspaceBoard, workspaceKey, workspaceName } from '../src/dsh/workspaces.js'
 import type { SessionProjectionCacheLike, WorkspaceEntityLike, WorkspaceRegistryLike } from '../src/dsh/services.js'
+import { dockWorkspaceName, loadWorkspaceBoard, workspaceKey, workspaceName } from '../src/dsh/workspaces.js'
 
 function header(id: string, cwd: string | undefined, createdAt: number, origin = 'root'): SessionHeader {
   return { id, createdAt, cwd, origin } as unknown as SessionHeader

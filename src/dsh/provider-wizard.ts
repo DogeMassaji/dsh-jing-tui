@@ -8,8 +8,6 @@
 import {
   deriveKeyRef,
   isEnvironmentCredentialSource,
-  redactSecretText,
-  sharedKeyRefRoutes,
   PROVIDER_PROTOCOLS,
   type ProviderAdminHost,
   type ProviderDiscoveryOutcome,
@@ -19,6 +17,8 @@ import {
   type ProviderSettingsOp,
   type ProviderSnapshot,
   type ProviderWriteOutcome,
+  redactSecretText,
+  sharedKeyRefRoutes,
 } from './provider-admin.js'
 import type { CredentialInfoLike, LlmDiscoveredModelLike } from './services.js'
 
@@ -158,7 +158,7 @@ export function isLoopbackHost(hostname: string): boolean {
   const host = hostname.toLocaleLowerCase()
   if (host === 'localhost' || host === '::1' || host === '[::1]') return true
   const match = /^127\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/u.exec(host)
-  return match !== null && match.slice(1).every((part) => Number(part) <= 255)
+  return match?.slice(1).every((part) => Number(part) <= 255) ?? false
 }
 
 /** Display form of an endpoint URL: query and fragment never enter visible text. */

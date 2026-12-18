@@ -6,7 +6,7 @@ import {
   statusFromTranscript,
   statusFromTurnEnd,
 } from '../src/dsh/session-status.js'
-import { emptyTranscriptState, applySessionEvents } from '../src/dsh/transcript-fold.js'
+import { applySessionEvents, emptyTranscriptState } from '../src/dsh/transcript-fold.js'
 import { event, resetFixtureSeq, turnEnd, turnStart } from './fixtures/events.js'
 
 function reason(kind: string): { kind: string } {

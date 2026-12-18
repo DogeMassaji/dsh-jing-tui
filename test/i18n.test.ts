@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { I18n } from '../src/i18n/index.js'
 import { en } from '../src/i18n/en.js'
+import { I18n } from '../src/i18n/index.js'
 
 test('renders English messages and interpolates parameters', () => {
   const i18n = new I18n(en)

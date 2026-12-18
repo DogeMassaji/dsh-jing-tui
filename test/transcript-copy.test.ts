@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { stripTerminalSequences, type TuiMouseEvent } from '@earendil-works/pi-tui'
-import { applySessionEvent, emptyTranscriptState } from '../src/dsh/transcript-fold.js'
 import { createStreamDraft } from '../src/dsh/stream-draft.js'
-import { I18n } from '../src/i18n/index.js'
+import { applySessionEvent, emptyTranscriptState } from '../src/dsh/transcript-fold.js'
 import { en } from '../src/i18n/en.js'
+import { I18n } from '../src/i18n/index.js'
+import { renderUserEntryDetailed } from '../src/ui/message-view.js'
+import { createTheme } from '../src/ui/theme.js'
 import type { LabelCopyPayload } from '../src/ui/transcript-interaction.js'
 import { TranscriptView } from '../src/ui/transcript-view.js'
-import { createTheme } from '../src/ui/theme.js'
 import {
   assistantMessage,
   resetFixtureSeq,
@@ -17,7 +18,6 @@ import {
   turnStart,
   userMessage,
 } from './fixtures/events.js'
-import { renderUserEntryDetailed } from '../src/ui/message-view.js'
 
 const i18n = new I18n(en)
 const theme = createTheme('256color')

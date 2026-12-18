@@ -3,9 +3,11 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { stripTerminalSequences, TuiAltScreen } from '@earendil-works/pi-tui'
 import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
 import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
+import { stripTerminalSequences, TuiAltScreen } from '@earendil-works/pi-tui'
+import { DefaultsStore } from '../src/dsh/defaults.js'
+import { type AgentRegistryLike, DshRuntime } from '../src/dsh/runtime.js'
 import type {
   SessionProjectionCacheLike,
   SessionTitleLike,
@@ -13,16 +15,14 @@ import type {
   WorkspaceFilesLike,
   WorkspaceRegistryLike,
 } from '../src/dsh/services.js'
-import { DshRuntime, type AgentRegistryLike } from '../src/dsh/runtime.js'
-import { DefaultsStore } from '../src/dsh/defaults.js'
 import { SessionStatusStore } from '../src/dsh/session-status.js'
-import { I18n } from '../src/i18n/index.js'
 import { en } from '../src/i18n/en.js'
+import { I18n } from '../src/i18n/index.js'
 import { App } from '../src/ui/app.js'
 import { createTheme } from '../src/ui/theme.js'
 import { FakeAgent } from './fake-dsh.js'
-import { turnEnd, turnStart, userMessage } from './fixtures/events.js'
 import { FakeTerminal } from './fake-terminal.js'
+import { turnEnd, turnStart, userMessage } from './fixtures/events.js'
 
 const tick = (ms = 10): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 

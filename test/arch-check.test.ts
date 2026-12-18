@@ -4,9 +4,9 @@ import {
   findExplicitAny,
   layerOf,
   newViolations,
+  type SourceFile,
   scanViolations,
   violationKind,
-  type SourceFile,
 } from '../scripts/check-arch.js'
 
 function file(path: string, imports: readonly string[]): SourceFile {

@@ -8,8 +8,8 @@ import {
   DEFAULT_PERMISSION_PRESET,
   DEFAULT_SETTINGS,
   DefaultsStore,
-  RESUME_HISTORY_LIMIT,
   type GlobalSettings,
+  RESUME_HISTORY_LIMIT,
 } from '../src/dsh/defaults.js'
 
 function withStore(run: (store: DefaultsStore, dir: string) => void): void {

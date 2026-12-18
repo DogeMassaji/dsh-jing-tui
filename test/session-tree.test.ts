@@ -1,15 +1,15 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { applySessionEvent, emptyTranscriptState } from '../src/dsh/transcript-fold.js'
-import { I18n } from '../src/i18n/index.js'
 import { en } from '../src/i18n/en.js'
+import { I18n } from '../src/i18n/index.js'
 import { buildBranchRows, buildSessionTree } from '../src/ui/session-tree.js'
 import {
   assistantMessage,
   event,
-  resetFixtureSeq,
   ptcDispatch,
   ptcStart,
+  resetFixtureSeq,
   toolCall,
   toolResult,
   turnEnd,

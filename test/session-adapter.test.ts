@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import type { UserMessage } from '@deepseek-ai/dsh-llm'
 import type { AdmittedPromptContentPart, ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
+import type { UserMessage } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type { SendWhileRunning } from '../src/dsh/defaults.js'
 import type { AttachmentsLike } from '../src/dsh/services.js'
-import { SessionAdapter, type PendingSubmission, type SessionAdapterOptions } from '../src/dsh/session-adapter.js'
+import { type PendingSubmission, SessionAdapter, type SessionAdapterOptions } from '../src/dsh/session-adapter.js'
 import { FakeAgent, FakeSessionQuery } from './fake-dsh.js'
 import {
   compactionEnd,

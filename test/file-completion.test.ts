@@ -7,8 +7,8 @@ import type {
   WorkspaceFileSearchResult,
   WorkspaceFilesLike,
 } from '../src/dsh/services.js'
-import { I18n } from '../src/i18n/index.js'
 import { en } from '../src/i18n/en.js'
+import { I18n } from '../src/i18n/index.js'
 import { SlashCommandProvider, TuiAutocompleteProvider } from '../src/ui/autocomplete.js'
 
 const i18n = new I18n(en)

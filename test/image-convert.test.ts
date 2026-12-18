@@ -8,7 +8,7 @@ import {
   setCellDimensions,
   setImageTranscoder,
 } from '@earendil-works/pi-tui'
-import { loadPhoton, convertImageBytesToPng, ensurePngTranscoder } from '../src/ui/image-convert.js'
+import { convertImageBytesToPng, ensurePngTranscoder, loadPhoton } from '../src/ui/image-convert.js'
 
 const PNG = new Uint8Array(readFileSync(new URL('../docs/assets/Jing-logo.png', import.meta.url)))
 

@@ -70,25 +70,25 @@ class ForkToolCallRecovery {
         this.pendingCalls.clear()
         break
       case 'assistant/message': {
-        const message = data['message'] as { content?: readonly { type?: string; id?: string }[] } | undefined
+        const message = data.message as { content?: readonly { type?: string; id?: string }[] } | undefined
         for (const block of message?.content ?? []) {
           if (block.type !== 'tool-call' || typeof block.id !== 'string') continue
-          this.pendingCalls.set(block.id, { turn: Number(data['turn']), step: Number(data['step']) })
+          this.pendingCalls.set(block.id, { turn: Number(data.turn), step: Number(data.step) })
         }
         break
       }
       case 'tool/call': {
-        const callId = typeof data['callId'] === 'string' ? data['callId'] : undefined
+        const callId = typeof data.callId === 'string' ? data.callId : undefined
         const entry = callId === undefined ? undefined : this.pendingCalls.get(callId)
         if (entry !== undefined) entry.callSeq = raw.seq
         break
       }
       case 'tool/result': {
         if (raw.surfaceOp !== 'append') break
-        const message = data['message'] as { source?: { callId?: unknown } } | undefined
+        const message = data.message as { source?: { callId?: unknown } } | undefined
         const callId = message?.source?.callId
         const entry = typeof callId === 'string' ? this.pendingCalls.get(callId) : undefined
-        if (entry !== undefined && entry.turn === data['turn'] && entry.step === data['step']) {
+        if (entry !== undefined && entry.turn === data.turn && entry.step === data.step) {
           this.pendingCalls.delete(String(callId))
         }
         break
@@ -165,7 +165,7 @@ function openTurnClosers(events: readonly SessionEvent[]): SessionEvent[] {
     const data = event.data ?? {}
     switch (event.type) {
       case 'turn/start':
-        openTurn = Number(data['turn'])
+        openTurn = Number(data.turn)
         openStep = null
         break
       case 'turn/end':
@@ -173,7 +173,7 @@ function openTurnClosers(events: readonly SessionEvent[]): SessionEvent[] {
         openStep = null
         break
       case 'step/start':
-        openStep = Number(data['step'])
+        openStep = Number(data.step)
         break
       case 'step/end':
         openStep = null

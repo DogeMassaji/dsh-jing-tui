@@ -1,10 +1,10 @@
 import {
-  ScrollView,
-  truncateToWidth,
-  visibleWidth,
   type Component,
+  ScrollView,
   type ScrollViewOptions,
   type ScrollViewScrollToOptions,
+  truncateToWidth,
+  visibleWidth,
 } from '@earendil-works/pi-tui'
 import type { I18n } from '../i18n/index.js'
 import type { Theme } from './theme.js'

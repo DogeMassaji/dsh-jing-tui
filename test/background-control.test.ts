@@ -1,18 +1,18 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { stripTerminalSequences, TuiAltScreen, visibleWidth } from '@earendil-works/pi-tui'
 import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
 import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
+import { stripTerminalSequences, TuiAltScreen, visibleWidth } from '@earendil-works/pi-tui'
 import type { BackgroundData, BackgroundTab, SubagentSummary } from '../src/dsh/background.js'
+import { type AgentRegistryLike, DshRuntime } from '../src/dsh/runtime.js'
 import type { JobEventLike, JobLike, JobsLike, SubagentDescendantLike, SubagentsLike } from '../src/dsh/services.js'
-import { DshRuntime, type AgentRegistryLike } from '../src/dsh/runtime.js'
 import { SessionStatusStore } from '../src/dsh/session-status.js'
-import { I18n } from '../src/i18n/index.js'
 import { en } from '../src/i18n/en.js'
+import { I18n } from '../src/i18n/index.js'
 import { App } from '../src/ui/app.js'
 import {
-  BackgroundModal,
   type BackgroundJobActions,
+  BackgroundModal,
   type BackgroundSubagentActions,
 } from '../src/ui/background-modal.js'
 import { createTheme } from '../src/ui/theme.js'

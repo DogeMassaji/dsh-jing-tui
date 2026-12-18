@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import type { WorkspaceBoard, WorkspaceRow, WorkspaceSessionRow } from '../src/dsh/workspaces.js'
 import {
   buildWorkspaceTree,
   sessionTreeNodeId,
-  workspaceTreeNodeId,
   type WorkspaceTreeRow,
+  workspaceTreeNodeId,
 } from '../src/ui/workspace-tree.js'
-import type { WorkspaceBoard, WorkspaceRow, WorkspaceSessionRow } from '../src/dsh/workspaces.js'
 
 function workspace(
   path: string,

@@ -1,16 +1,16 @@
 import {
-  Editor,
-  stripTerminalSequences,
-  truncateToWidth,
-  visibleWidth,
   type AutocompleteProvider,
+  Editor,
   type EditorOptions,
   type EditorTheme,
   type SelectListLayoutOptions,
+  stripTerminalSequences,
   type TUI,
+  truncateToWidth,
+  visibleWidth,
 } from '@earendil-works/pi-tui'
-import type { I18n } from '../i18n/index.js'
 import type { CommandItem } from '../dsh/commands.js'
+import type { I18n } from '../i18n/index.js'
 import { SlashCommandProvider } from './autocomplete.js'
 import { sanitizeLine } from './sanitize.js'
 import type { Theme } from './theme.js'

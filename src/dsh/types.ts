@@ -1,6 +1,10 @@
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
-import type { ContentBlock, AssistantMessage, ToolResultMessage } from '@deepseek-ai/dsh-llm'
+import type {} from '@deepseek-ai/dsh-commands'
+import type { AssistantMessage, ContentBlock, ToolResultMessage } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent, TurnEndReason } from '@deepseek-ai/dsh-session'
+import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
+// Load the event-map augmentations this adapter folds.
+import type {} from '@deepseek-ai/dsh-session-title'
 import type { ToolCallView, ToolResultView } from '@deepseek-ai/dsh-tools'
 import type { ApprovalOutcome } from '@deepseek-ai/dsh-user-approval'
 import type {
@@ -8,13 +12,7 @@ import type {
   AskUserQuestionItem,
   AskUserQuestionRequest,
 } from '@deepseek-ai/dsh-user-questions'
-import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import type { SendWhileRunning } from './defaults.js'
-
-// Load the event-map augmentations this adapter folds.
-import type {} from '@deepseek-ai/dsh-session-title'
-import type {} from '@deepseek-ai/dsh-user-approval'
-import type {} from '@deepseek-ai/dsh-commands'
 
 export type ToolStatus = 'running' | 'ok' | 'failed' | 'rejected' | 'cancelled'
 
@@ -133,14 +131,16 @@ export interface ToolResolvers {
   ) => ToolResultView | undefined
 }
 
-export type { SessionEvent, AssistantMessage, ToolResultMessage }
+export type { FileDiff, ReadResultView, SearchResultView, WebResultView } from '@deepseek-ai/dsh-tools'
 export type {
   ApprovalOutcome,
   AskUserQuestionAnswer,
   AskUserQuestionItem,
   AskUserQuestionRequest,
+  AssistantMessage,
+  SessionEvent,
   SessionQueryEngine,
   ToolCallView,
+  ToolResultMessage,
   ToolResultView,
 }
-export type { FileDiff, ReadResultView, SearchResultView, WebResultView } from '@deepseek-ai/dsh-tools'

@@ -1,16 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import type { Agent, AgentHandle, AgentOptions, AgentSetup } from '@deepseek-ai/dsh-agent'
-import type { SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
-import { buildForkSeed, SessionLogOffset, SessionSeq } from './fork-seed.js'
-import type { SessionObservation, SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import type { CommandRuntime } from '@deepseek-ai/dsh-commands'
-import type { ProviderAdminHost } from './provider-admin.js'
+import type { SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
+import type { SessionObservation, SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import type { DefaultsStore } from './defaults.js'
+import { buildForkSeed, SessionLogOffset, SessionSeq } from './fork-seed.js'
 import { isLiveJobStatus } from './job-history.js'
-import { subagentIsLive } from './subagent-status.js'
-import type { ReclaimResult } from './session-reclaim.js'
-import type { SessionStatusStore } from './session-status.js'
-import type { ContextPressureService } from './session-adapter.js'
+import type { ProviderAdminHost } from './provider-admin.js'
 import type {
   AgentPresetsLike,
   AgentTeamsLike,
@@ -18,14 +14,18 @@ import type {
   JobsLike,
   LlmLike,
   PermissionPresetsLike,
-  SessionProjectionCacheLike,
   SessionPersistenceLike,
+  SessionProjectionCacheLike,
   SessionTitleLike,
   SubagentsLike,
   WorkspaceEntityLike,
   WorkspaceFilesLike,
   WorkspaceRegistryLike,
 } from './services.js'
+import type { ContextPressureService } from './session-adapter.js'
+import type { ReclaimResult } from './session-reclaim.js'
+import type { SessionStatusStore } from './session-status.js'
+import { subagentIsLive } from './subagent-status.js'
 import type { ToolRegistryLike } from './tool-presenters.js'
 
 export interface AgentRegistryLike {
@@ -835,7 +835,7 @@ export class DshRuntime {
     }
     try {
       const values = observation.projections?.values as Record<string, unknown> | undefined
-      const value = values?.['agentPreset']
+      const value = values?.agentPreset
       return typeof value === 'string' && value !== '' ? value : undefined
     } finally {
       observation[Symbol.dispose]()

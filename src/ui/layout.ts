@@ -1,6 +1,6 @@
-import { Container, VStack, type Component, type TuiMouseEvent } from '@earendil-works/pi-tui'
-import { JumpToLatestHintRow, TranscriptScrollView, type JumpToLatestHint } from './transcript-scroll.js'
+import { type Component, Container, type TuiMouseEvent, VStack } from '@earendil-works/pi-tui'
 import type { Theme } from './theme.js'
+import { type JumpToLatestHint, JumpToLatestHintRow, TranscriptScrollView } from './transcript-scroll.js'
 
 export interface LayoutParts {
   transcript: Component

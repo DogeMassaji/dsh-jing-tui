@@ -68,6 +68,10 @@ export function admittedContent(parts: readonly AdmittedPromptContentPart[]): Co
         return { type: 'image', attachment: part.attachment }
       case 'file':
         return { type: 'file', attachment: part.attachment }
+      default: {
+        const unreachable: never = part
+        throw new Error(`unknown admitted content part: ${String(unreachable)}`)
+      }
     }
   })
 }

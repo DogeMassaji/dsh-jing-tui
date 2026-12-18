@@ -12,11 +12,13 @@ import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import {
   findEmptySessions,
-  probeWriterLock,
-  removeEmptySessions,
   type PruneCandidate,
+  type PruneRemoveResult,
+  type PruneScanResult,
   type PruneSkip,
   type PruneSkipReason,
+  probeWriterLock,
+  removeEmptySessions,
 } from './session-prune.js'
 
 /** Process seams for the script and for tests. */
@@ -176,7 +178,7 @@ export async function runPrune(argv: readonly string[], overrides: Partial<Prune
   io.out(`会话根目录：${safeText(root)}`)
   io.out(args.all ? '范围：全部 workspace' : `范围：${safeText(cwd)}`)
 
-  let scan
+  let scan: PruneScanResult
   try {
     scan = await findEmptySessions({
       root,
@@ -203,7 +205,7 @@ export async function runPrune(argv: readonly string[], overrides: Partial<Prune
   }
   if (scan.candidates.length === 0) return 0
 
-  let result
+  let result: PruneRemoveResult
   try {
     result = await removeEmptySessions(scan.candidates, { root, probeLock: io.probeLock })
   } catch (error) {

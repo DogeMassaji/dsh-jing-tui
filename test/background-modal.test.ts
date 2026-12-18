@@ -4,8 +4,8 @@ import { stripTerminalSequences, visibleWidth } from '@earendil-works/pi-tui'
 import type { BackgroundData, BackgroundTab } from '../src/dsh/background.js'
 import type { SessionStatusSource } from '../src/dsh/session-status.js'
 import { SessionStatusStore } from '../src/dsh/session-status.js'
-import { I18n } from '../src/i18n/index.js'
 import { en } from '../src/i18n/en.js'
+import { I18n } from '../src/i18n/index.js'
 import { BackgroundModal, type BackgroundWorkspaceActions } from '../src/ui/background-modal.js'
 import { createTheme } from '../src/ui/theme.js'
 
@@ -143,6 +143,7 @@ function harness(
       },
       createWorkspace: () => {
         log('createWorkspace')
+        return undefined
       },
       deleteWorkspace: (row) => {
         log(`deleteWorkspace:${row.title}`)

@@ -6,11 +6,11 @@ import {
   deriveKeyRef,
   flowRouteId,
   mergeProviderSnapshot,
+  type ProviderAdminHost,
+  type ProviderSnapshot,
   providerCapabilities,
   redactSecretText,
   sharedKeyRefRoutes,
-  type ProviderAdminHost,
-  type ProviderSnapshot,
 } from '../src/dsh/provider-admin.js'
 import type {
   AuthorizationFlowLike,
@@ -470,7 +470,7 @@ test('real host classifies writes, redacts errors and forwards authorization/acc
   const host: Record<string, unknown> = {}
   const guard = new Error('api_key=sk-secret-9999')
   let writable = true
-  let mutateError: unknown = undefined
+  let mutateError: unknown
   host.settings = {
     get writable() {
       return writable
@@ -483,7 +483,7 @@ test('real host classifies writes, redacts errors and forwards authorization/acc
   const values: Array<{ ref: string; value: string }> = []
   const removed: string[] = []
   const recordsDeleted: string[] = []
-  let credentialError: unknown = undefined
+  let credentialError: unknown
   host.credentials = {
     describe: async () => ({ configured: false }),
     set: async (ref: string, value: string) => {

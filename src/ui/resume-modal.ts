@@ -1,17 +1,17 @@
-import { matchesKey, truncateToWidth, visibleWidth, type Component, type Focusable } from '@earendil-works/pi-tui'
-import type { I18n } from '../i18n/index.js'
+import { type Component, type Focusable, matchesKey, truncateToWidth, visibleWidth } from '@earendil-works/pi-tui'
 import type { SessionRow } from '../dsh/session-browser.js'
 import { sessionLabel, workspaceLabel } from '../dsh/session-browser.js'
 import type { SessionStatusSource } from '../dsh/session-status.js'
 import { workspaceName } from '../dsh/workspaces.js'
+import type { I18n } from '../i18n/index.js'
 import { formatRelativeTime } from './format.js'
 import { modalRows } from './modal.js'
 import {
   flattenResumeGroups,
   groupResumeRows,
+  type ResumeDisplayRow,
   resumeActivityAt,
   resumeSessionRows,
-  type ResumeDisplayRow,
 } from './resume-view.js'
 import { sanitizeLine } from './sanitize.js'
 import { statusDot } from './status-dot.js'

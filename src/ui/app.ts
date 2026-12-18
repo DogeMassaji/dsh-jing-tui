@@ -1,20 +1,27 @@
 import { tmpdir } from 'node:os'
+import type { Agent } from '@deepseek-ai/dsh-agent'
 import {
+  type Component,
   isKeyRelease,
   matchesKey,
-  type Component,
   type Terminal,
+  type TuiAltScreen,
   type TuiInputListenerResult,
-  TuiAltScreen,
 } from '@earendil-works/pi-tui'
-import type { Agent } from '@deepseek-ai/dsh-agent'
-import type { ApprovalOutcome, AskUserQuestionAnswer } from '../dsh/types.js'
-import type { ApprovalPrompt, ApprovalHost } from '../dsh/approval-broker.js'
+import type { ApprovalHost, ApprovalPrompt } from '../dsh/approval-broker.js'
 import { ApprovalBroker } from '../dsh/approval-broker.js'
-import type { QuestionHost, QuestionPrompt } from '../dsh/question-broker.js'
-import { QuestionBroker } from '../dsh/question-broker.js'
-import { CommandController } from '../dsh/commands.js'
+import { type BackgroundTab, type JobSummary, loadBackgroundData, type SubagentSummary } from '../dsh/background.js'
 import type { CommandChoice, CommandChoiceItem } from '../dsh/commands.js'
+import { CommandController } from '../dsh/commands.js'
+import {
+  DEFAULT_SETTINGS,
+  RESUME_HISTORY_LIMIT,
+  type SendWhileRunning,
+  type StepsViewSetting,
+} from '../dsh/defaults.js'
+import { buildDockGroups, type DockGroups } from '../dsh/dock-status.js'
+import { FileCompletionProvider } from '../dsh/file-completion.js'
+import { readGitBranch } from '../dsh/git-branch.js'
 import {
   ImageAttachmentsUnavailableError,
   ImageRejectedError,
@@ -22,93 +29,84 @@ import {
   MAX_PENDING_IMAGES,
   type PendingImage,
 } from '../dsh/image-attachments.js'
-import { mergeLocalEntries, type LocalTranscriptEntry } from '../dsh/transcript-fold.js'
-import { readGitBranch } from '../dsh/git-branch.js'
-import { skillCatalogForAgent } from '../dsh/skill-catalog.js'
-import { DshRuntime, type PreparedSession } from '../dsh/runtime.js'
-import { SessionAdapter, type PendingSubmission } from '../dsh/session-adapter.js'
-import { statusFromTranscript } from '../dsh/session-status.js'
-import type { StreamDraft } from '../dsh/stream-draft.js'
-import {
-  DEFAULT_SETTINGS,
-  RESUME_HISTORY_LIMIT,
-  type SendWhileRunning,
-  type StepsViewSetting,
-} from '../dsh/defaults.js'
-import type { StatusSnapshot } from '../dsh/status-projector.js'
-import type { TranscriptEntry, TranscriptState } from '../dsh/types.js'
-import { orderByVisit, SessionBrowser, type SessionRow } from '../dsh/session-browser.js'
-import { FileCompletionProvider } from '../dsh/file-completion.js'
 import { LastActivityIndex } from '../dsh/last-activity.js'
-import { loadBackgroundData, type BackgroundTab, type JobSummary, type SubagentSummary } from '../dsh/background.js'
-import { buildDockGroups, type DockGroups } from '../dsh/dock-status.js'
-import { ModelCatalog, applyModelSelection, currentSelection } from '../dsh/model-catalog.js'
 import type { ModelChoice, ModelSelectionChoice } from '../dsh/model-catalog.js'
-import { redactSecretText } from '../dsh/provider-admin.js'
+import { applyModelSelection, currentSelection, ModelCatalog } from '../dsh/model-catalog.js'
 import type { ProviderAdminHost, ProviderFlowView, ProviderRouteView, ProviderSnapshot } from '../dsh/provider-admin.js'
+import { redactSecretText } from '../dsh/provider-admin.js'
 import {
+  type AuthorizationPromptInput,
+  type AuthorizationSelectPromptInput,
+  type AuthorizationSurface,
   deepSeekClientMetadata,
   defaultOpenUrl,
   logoutDeepSeekAccount,
   logoutProviderFlow,
   ProviderAuthorizationAttempt,
-  type AuthorizationPromptInput,
-  type AuthorizationSelectPromptInput,
-  type AuthorizationSurface,
   type SanitizedNotice,
 } from '../dsh/provider-auth.js'
-import { ownPackageVersion } from '../version.js'
 import {
   editMenuItems,
-  ProviderEditWizard,
-  ProviderWizard,
   type ProviderApplyResult,
   type ProviderEditAction,
   type ProviderEditApplyResult,
+  ProviderEditWizard,
+  ProviderWizard,
   type WizardPrompt,
   type WizardSubmitResult,
 } from '../dsh/provider-wizard.js'
+import type { QuestionHost, QuestionPrompt } from '../dsh/question-broker.js'
+import { QuestionBroker } from '../dsh/question-broker.js'
+import type { DshRuntime, PreparedSession } from '../dsh/runtime.js'
 import type { JobLike, LlmReasoningEffortLike } from '../dsh/services.js'
-import { validateSessionTitle } from '../dsh/session-title.js'
+import { type PendingSubmission, SessionAdapter } from '../dsh/session-adapter.js'
+import { orderByVisit, SessionBrowser, type SessionRow } from '../dsh/session-browser.js'
+import { statusFromTranscript } from '../dsh/session-status.js'
+import { forkSessionTitle, validateSessionTitle } from '../dsh/session-title.js'
+import { skillCatalogForAgent } from '../dsh/skill-catalog.js'
+import type { StatusSnapshot } from '../dsh/status-projector.js'
+import type { StreamDraft } from '../dsh/stream-draft.js'
+import { type LocalTranscriptEntry, mergeLocalEntries } from '../dsh/transcript-fold.js'
+import type { ApprovalOutcome, AskUserQuestionAnswer, TranscriptEntry, TranscriptState } from '../dsh/types.js'
+import { dockWorkspaceName, type WorkspaceRow, type WorkspaceSessionRow, workspaceKey } from '../dsh/workspaces.js'
 import type { I18n } from '../i18n/index.js'
-import { SlashCommandProvider, TuiAutocompleteProvider } from './autocomplete.js'
-import { BackgroundModal } from './background-modal.js'
-import type { BackgroundJobActions, BackgroundSubagentActions, BackgroundWorkspaceActions } from './background-modal.js'
-import { ChoiceModal } from './choice-modal.js'
+import { ownPackageVersion } from '../version.js'
 import { AttachmentStrip } from './attachment-strip.js'
-import { createPendingImagePreview } from './pending-image-preview.js'
+import { SlashCommandProvider, TuiAutocompleteProvider } from './autocomplete.js'
+import type { BackgroundJobActions, BackgroundSubagentActions, BackgroundWorkspaceActions } from './background-modal.js'
+import { BackgroundModal } from './background-modal.js'
+import { ChoiceModal } from './choice-modal.js'
 import {
+  type ClipboardPasteSource,
   createSystemClipboardPaste,
   extensionForImageMimeType,
   hasUnsafePathCharacters,
   writeClipboardImage,
-  type ClipboardPasteSource,
 } from './clipboard-image.js'
-import { createSystemClipboardTextWriter, type ClipboardTextWriter } from './clipboard-text.js'
+import { type ClipboardTextWriter, createSystemClipboardTextWriter } from './clipboard-text.js'
 import { EditorPane } from './editor-pane.js'
 import { AttachmentImageCache, createImageBlockRenderer, type ImageBlockRenderer } from './image-render.js'
 import { createLayout } from './layout.js'
 import { ApprovalModal, QuestionModal } from './modal.js'
 import { ModelModal } from './model-modal.js'
+import { defaultCopyButtonMode } from './mouse-mode.js'
 import { MultiSelectModal } from './multi-select-modal.js'
+import { createPendingImagePreview } from './pending-image-preview.js'
 import { AuthorizationModal, PROVIDER_ADD_ID, ProviderModal, ProviderReviewModal } from './provider-modal.js'
 import { ResumeModal } from './resume-modal.js'
-import { SecretPromptModal } from './secret-prompt-modal.js'
-import { SettingsModal } from './settings-modal.js'
-import { SessionTreeModal } from './session-tree-modal.js'
-import type { TreeRow, TreeTarget } from './session-tree.js'
-import { forkSessionTitle } from '../dsh/session-title.js'
 import { sanitizeLine } from './sanitize.js'
+import { SecretPromptModal } from './secret-prompt-modal.js'
+import type { TreeRow, TreeTarget } from './session-tree.js'
+import { SessionTreeModal } from './session-tree-modal.js'
+import { SettingsModal } from './settings-modal.js'
+import type { StartupBannerData } from './startup-banner.js'
 import { StatusBar, type StatusBarData } from './status-bar.js'
 import { TextPromptModal } from './text-prompt-modal.js'
-import { dockWorkspaceName, workspaceKey, type WorkspaceRow, type WorkspaceSessionRow } from '../dsh/workspaces.js'
-import type { StartupBannerData } from './startup-banner.js'
 import type { Theme } from './theme.js'
 import { SPINNER_FRAME_MS } from './tool-card-view.js'
-import { TranscriptView, type CopyButtonMode } from './transcript-view.js'
-import { renderJumpToLatestHint } from './transcript-scroll.js'
-import { defaultCopyButtonMode } from './mouse-mode.js'
 import type { LabelCopyPayload } from './transcript-interaction.js'
+import { renderJumpToLatestHint } from './transcript-scroll.js'
+import { type CopyButtonMode, TranscriptView } from './transcript-view.js'
 import { WorkingLabel } from './working-label.js'
 
 export interface AppOptions {
@@ -2191,7 +2189,6 @@ export class App {
         if (selected === undefined) return cancelled()
         const result = wizard.submit(selected)
         if (!result.ok) this.pushNotice('warn', result.error.key, result.error.params)
-        continue
       }
     }
   }

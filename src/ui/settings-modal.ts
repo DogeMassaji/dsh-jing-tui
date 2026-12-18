@@ -1,16 +1,16 @@
 import {
+  type Component,
+  type Focusable,
   Input,
   matchesKey,
   truncateToWidth,
   visibleWidth,
   wrapTextWithAnsi,
-  type Component,
-  type Focusable,
 } from '@earendil-works/pi-tui'
 import type { GlobalSettings, SettingsKey, StepsViewSetting, ToggleSetting } from '../dsh/defaults.js'
 import { DEFAULT_SETTINGS } from '../dsh/defaults.js'
 import type { I18n } from '../i18n/index.js'
-import { modalRows, MODAL_CHROME_ROWS } from './modal.js'
+import { MODAL_CHROME_ROWS, modalRows } from './modal.js'
 import type { Theme } from './theme.js'
 
 /** Group-level step display first, then the two body-level view toggles and submission. */

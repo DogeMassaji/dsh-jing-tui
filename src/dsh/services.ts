@@ -8,13 +8,13 @@
  * a build or runtime failure.
  */
 
+import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {
   AdmittedPromptContentPart,
   AttachmentAdmissionPart,
   ImageAttachmentRef,
   StoredImageAttachment,
 } from '@deepseek-ai/dsh-attachment'
-import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { SessionHeader } from '@deepseek-ai/dsh-session'
 
 /** Metadata an agent preset publishes to the TUI. */

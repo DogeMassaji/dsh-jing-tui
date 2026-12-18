@@ -1,12 +1,13 @@
 import {
+  type Component,
+  type Focusable,
   Input,
   matchesKey,
   truncateToWidth,
   visibleWidth,
   wrapTextWithAnsi,
-  type Component,
-  type Focusable,
 } from '@earendil-works/pi-tui'
+import type { ApprovalPrompt } from '../dsh/approval-broker.js'
 import type {
   ApprovalOutcome,
   AskUserQuestionAnswer,
@@ -14,7 +15,6 @@ import type {
   AskUserQuestionRequest,
 } from '../dsh/types.js'
 import type { I18n } from '../i18n/index.js'
-import type { ApprovalPrompt } from '../dsh/approval-broker.js'
 import type { Theme } from './theme.js'
 
 function fit(value: string, width: number): string {

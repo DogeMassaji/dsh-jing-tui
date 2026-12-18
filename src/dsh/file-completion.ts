@@ -1,4 +1,4 @@
-import { fuzzyMatch, type AutocompleteItem, type AutocompleteSuggestions } from '@earendil-works/pi-tui'
+import { type AutocompleteItem, type AutocompleteSuggestions, fuzzyMatch } from '@earendil-works/pi-tui'
 import type { I18n } from '../i18n/index.js'
 import type { WorkspaceEntryType, WorkspaceFileScope, WorkspaceFilesLike } from './services.js'
 

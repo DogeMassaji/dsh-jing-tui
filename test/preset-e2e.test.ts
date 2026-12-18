@@ -3,10 +3,10 @@ import test from 'node:test'
 import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
-import { CommandController, type CommandChoice, type CommandHost } from '../src/dsh/commands.js'
-import { DshRuntime, type AgentRegistryLike } from '../src/dsh/runtime.js'
-import { I18n } from '../src/i18n/index.js'
+import { type CommandChoice, CommandController, type CommandHost } from '../src/dsh/commands.js'
+import { type AgentRegistryLike, DshRuntime } from '../src/dsh/runtime.js'
 import { en } from '../src/i18n/en.js'
+import { I18n } from '../src/i18n/index.js'
 import { FakeAgent, FakePresetRegistry } from './fake-dsh.js'
 
 const i18n = new I18n(en)

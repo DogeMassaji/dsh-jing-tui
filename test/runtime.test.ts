@@ -6,8 +6,7 @@ import test from 'node:test'
 import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import { DefaultsStore } from '../src/dsh/defaults.js'
-import { DshRuntime, type AgentRegistryLike, type RuntimeServices } from '../src/dsh/runtime.js'
-import { SessionStatusStore } from '../src/dsh/session-status.js'
+import { type AgentRegistryLike, DshRuntime, type RuntimeServices } from '../src/dsh/runtime.js'
 import type {
   AgentPresetsLike,
   JobLike,
@@ -18,6 +17,7 @@ import type {
   WorkspaceEntityLike,
   WorkspaceRegistryLike,
 } from '../src/dsh/services.js'
+import { SessionStatusStore } from '../src/dsh/session-status.js'
 import { FakeTerminal } from './fake-terminal.js'
 
 function fakeAgent(
@@ -1091,10 +1091,10 @@ test('forks at an inclusive boundary with lineage and the parent preset', async 
   assert.equal(options.seed[2]?.seq, 2)
   assert.equal(options.seed[3]?.type, 'session/end-seed')
   assert.equal(options.inheritedEventCount, 3)
-  assert.equal(options.meta['parentSession'], 'parent')
-  assert.equal(options.meta['isSeeded'], true)
-  assert.equal(options.meta['agentPreset'], 'ptc')
-  assert.equal(options.meta['cwd'], '/tmp/project')
+  assert.equal(options.meta.parentSession, 'parent')
+  assert.equal(options.meta.isSeeded, true)
+  assert.equal(options.meta.agentPreset, 'ptc')
+  assert.equal(options.meta.cwd, '/tmp/project')
   assert.deepEqual(
     events.map((event) => event.seq),
     [0, 1, 2, 3, 4],
@@ -1110,10 +1110,10 @@ test('an empty-history fork keeps lineage without a seed', async () => {
   const options = registry.created[0] as Record<string, unknown>
   assert.equal('seed' in options, false)
   assert.equal('inheritedEventCount' in options, false)
-  const meta = options['meta'] as Record<string, unknown>
-  assert.equal(meta['parentSession'], 'parent')
+  const meta = options.meta as Record<string, unknown>
+  assert.equal(meta.parentSession, 'parent')
   assert.equal('isSeeded' in meta, false)
-  assert.equal(meta['agentPreset'], 'standard')
+  assert.equal(meta.agentPreset, 'standard')
   await runtime.rollback(prepared)
 })
 
@@ -1133,7 +1133,8 @@ test('fork seed closes an open turn with a forked ending', async () => {
   const options = registry.created[0] as { seed: SessionEvent[] }
   const last = options.seed.at(-1)
   assert.equal(last?.type, 'turn/end')
-  assert.deepEqual((last?.data as { reason?: { kind?: string } }).reason, { kind: 'forked' })
+  const lastData = last?.data as { reason?: { kind?: string } } | undefined
+  assert.deepEqual(lastData?.reason, { kind: 'forked' })
   await runtime.rollback(prepared)
 })
 

@@ -14,11 +14,11 @@
  */
 import {
   findEmptySessions,
-  probeWriterLock,
-  removeEmptySessions,
   type PruneRemoveResult,
   type PruneScanOptions,
   type PruneSkipReason,
+  probeWriterLock,
+  removeEmptySessions,
 } from './session-prune.js'
 
 /** What happened to one reclaim attempt. */

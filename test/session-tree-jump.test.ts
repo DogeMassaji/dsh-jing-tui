@@ -2,10 +2,10 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { stripTerminalSequences } from '@earendil-works/pi-tui'
 import { applySessionEvent, emptyTranscriptState } from '../src/dsh/transcript-fold.js'
-import { I18n } from '../src/i18n/index.js'
 import { en } from '../src/i18n/en.js'
-import { TranscriptView } from '../src/ui/transcript-view.js'
+import { I18n } from '../src/i18n/index.js'
 import { createTheme } from '../src/ui/theme.js'
+import { TranscriptView } from '../src/ui/transcript-view.js'
 import {
   assistantMessage,
   resetFixtureSeq,

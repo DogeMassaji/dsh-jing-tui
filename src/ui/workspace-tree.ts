@@ -7,7 +7,7 @@
  *
  * @module ui/workspace-tree
  */
-import { workspaceKey, type WorkspaceBoard, type WorkspaceRow, type WorkspaceSessionRow } from '../dsh/workspaces.js'
+import { type WorkspaceBoard, type WorkspaceRow, type WorkspaceSessionRow, workspaceKey } from '../dsh/workspaces.js'
 
 /** One workspace parent row. */
 export interface WorkspaceTreeWorkspaceRow {

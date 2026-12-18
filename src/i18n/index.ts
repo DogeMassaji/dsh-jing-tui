@@ -20,7 +20,7 @@ export class I18n {
   }
 
   has(key: string): boolean {
-    return Object.prototype.hasOwnProperty.call(this.catalog, key)
+    return Object.hasOwn(this.catalog, key)
   }
 
   t(key: string, params?: Readonly<Record<string, string | number>>): string {

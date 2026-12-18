@@ -8,13 +8,13 @@ import { zstdCompressSync } from 'node:zlib'
 import {
   emptinessOf,
   findEmptySessions,
+  type PruneCandidate,
   probeWriterLock,
   readSessionLog,
   removeEmptySessions,
   SESSION_LOCK,
   SESSION_LOG_PLAIN,
   SESSION_LOG_ZSTD,
-  type PruneCandidate,
 } from '../src/dsh/session-prune.js'
 import { reclaimUnusedSession } from '../src/dsh/session-reclaim.js'
 
@@ -42,7 +42,7 @@ function writeSession(root: string, workspace: string, id: string, spec: Session
     ...(spec.origin === undefined ? {} : { origin: spec.origin }),
   }
   const events = (spec.events ?? []).map((type, index) => ({ type, seq: index, time: 1, data: {} }))
-  const body = [JSON.stringify(header), ...events.map((event) => JSON.stringify(event))].join('\n') + '\n'
+  const body = `${[JSON.stringify(header), ...events.map((event) => JSON.stringify(event))].join('\n')}\n`
   if (spec.malformed === true) {
     writeFileSync(join(dir, SESSION_LOG_PLAIN), 'not json\n')
   } else {

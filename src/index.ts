@@ -1,5 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
-import { diagnoseMissingServices, SERVICE_WAIT_MS, startPlugin, type Config } from './plugin.js'
+import { type Config, diagnoseMissingServices, SERVICE_WAIT_MS, startPlugin } from './plugin.js'
 
 export const name = 'dsh-jing-tui'
 export type { Config }

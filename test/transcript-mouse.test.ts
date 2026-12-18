@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { stripTerminalSequences, type TuiMouseEvent } from '@earendil-works/pi-tui'
-import { applySessionEvent, emptyTranscriptState } from '../src/dsh/transcript-fold.js'
 import { createStreamDraft } from '../src/dsh/stream-draft.js'
-import { I18n } from '../src/i18n/index.js'
+import { applySessionEvent, emptyTranscriptState } from '../src/dsh/transcript-fold.js'
 import { en } from '../src/i18n/en.js'
-import { TranscriptView } from '../src/ui/transcript-view.js'
+import { I18n } from '../src/i18n/index.js'
 import { createTheme } from '../src/ui/theme.js'
+import { TranscriptView } from '../src/ui/transcript-view.js'
 import {
   assistantMessage,
   resetFixtureSeq,
@@ -160,7 +160,7 @@ test('a draft thinking override stays on its own attempt and never leaks to the 
     indexes: new Set([0]),
   }
   view.setState(emptyTranscriptState(), draftA)
-  let lines = view.render(80)
+  const lines = view.render(80)
   assert.match(plain(lines), /first thought/)
   const titleRow = rowOf(lines, 'Thinking...')
   assert.deepEqual(view.handleMouse(mouse('click', 1, titleRow)), { handled: true })

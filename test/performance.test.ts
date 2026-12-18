@@ -2,9 +2,13 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { LlmAttemptId } from '@deepseek-ai/dsh-llm'
 import { visibleWidth } from '@earendil-works/pi-tui'
-import { applySessionEvent, applySessionEvents, emptyTranscriptState } from '../src/dsh/transcript-fold.js'
 import { applyStreamFrame, createStreamDraft } from '../src/dsh/stream-draft.js'
+import { applySessionEvent, applySessionEvents, emptyTranscriptState } from '../src/dsh/transcript-fold.js'
 import type { SessionEvent } from '../src/dsh/types.js'
+import { en } from '../src/i18n/en.js'
+import { I18n } from '../src/i18n/index.js'
+import { createTheme } from '../src/ui/theme.js'
+import { TranscriptView } from '../src/ui/transcript-view.js'
 import {
   assistantMessage,
   resetFixtureSeq,
@@ -14,10 +18,6 @@ import {
   turnStart,
   userMessage,
 } from './fixtures/events.js'
-import { I18n } from '../src/i18n/index.js'
-import { en } from '../src/i18n/en.js'
-import { TranscriptView } from '../src/ui/transcript-view.js'
-import { createTheme } from '../src/ui/theme.js'
 
 const i18n = new I18n(en)
 const theme = createTheme('256color')

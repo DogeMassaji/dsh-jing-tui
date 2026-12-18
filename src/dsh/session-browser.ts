@@ -83,7 +83,7 @@ export class SessionBrowser {
 
   async load(onlySessionIds?: readonly string[]): Promise<readonly SessionRow[]> {
     const generation = ++this.generation
-    let records
+    let records: Awaited<ReturnType<SessionQueryEngine['listSessions']>>
     try {
       records = await this.options.query.listSessions()
     } catch (error) {
@@ -203,7 +203,7 @@ export function cachedTitleOf(
 }
 
 function readTitle(values: Readonly<Record<string, unknown>> | undefined): string | undefined {
-  const value = values?.['title']
+  const value = values?.title
   if (typeof value !== 'string') return undefined
   const text = value.trim()
   return text === '' ? undefined : text

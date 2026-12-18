@@ -1,18 +1,18 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { stripTerminalSequences, TuiAltScreen, visibleWidth } from '@earendil-works/pi-tui'
 import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
 import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
-import { DshRuntime, type AgentRegistryLike } from '../src/dsh/runtime.js'
+import { stripTerminalSequences, TuiAltScreen, visibleWidth } from '@earendil-works/pi-tui'
 import type {
   ProviderAdminHost,
+  ProviderHostEvent,
   ProviderRouteView,
   ProviderSnapshot,
-  ProviderHostEvent,
 } from '../src/dsh/provider-admin.js'
+import { type AgentRegistryLike, DshRuntime } from '../src/dsh/runtime.js'
 import type { LlmLike } from '../src/dsh/services.js'
-import { I18n } from '../src/i18n/index.js'
 import { en } from '../src/i18n/en.js'
+import { I18n } from '../src/i18n/index.js'
 import { App } from '../src/ui/app.js'
 import { createTheme } from '../src/ui/theme.js'
 import { FakeAgent } from './fake-dsh.js'

@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { stripTerminalSequences, TuiAltScreen, visibleWidth, type Component } from '@earendil-works/pi-tui'
-import { I18n } from '../src/i18n/index.js'
+import { type Component, stripTerminalSequences, TuiAltScreen, visibleWidth } from '@earendil-works/pi-tui'
 import { en } from '../src/i18n/en.js'
+import { I18n } from '../src/i18n/index.js'
 import { createLayout } from '../src/ui/layout.js'
-import { renderJumpToLatestHint } from '../src/ui/transcript-scroll.js'
 import { createTheme } from '../src/ui/theme.js'
+import { renderJumpToLatestHint } from '../src/ui/transcript-scroll.js'
 import { FakeTerminal } from './fake-terminal.js'
 
 const i18n = new I18n(en)

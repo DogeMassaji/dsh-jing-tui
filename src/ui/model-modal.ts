@@ -1,14 +1,14 @@
 import {
+  type Component,
+  type Focusable,
   Input,
   matchesKey,
   truncateToWidth,
   visibleWidth,
-  type Component,
-  type Focusable,
 } from '@earendil-works/pi-tui'
-import type { I18n } from '../i18n/index.js'
 import type { ModelChoice, ModelSelectionChoice } from '../dsh/model-catalog.js'
 import { sameSelection } from '../dsh/model-catalog.js'
+import type { I18n } from '../i18n/index.js'
 import { modalRows } from './modal.js'
 import type { Theme } from './theme.js'
 

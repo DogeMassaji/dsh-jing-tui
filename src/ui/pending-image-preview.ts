@@ -1,4 +1,4 @@
-import { Image, getCapabilities, getPngDimensions } from '@earendil-works/pi-tui'
+import { getCapabilities, getPngDimensions, Image } from '@earendil-works/pi-tui'
 import type { PendingImage } from '../dsh/image-attachments.js'
 import { ensurePngTranscoder } from './image-convert.js'
 import { isImageLine } from './image-line.js'

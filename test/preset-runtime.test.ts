@@ -3,9 +3,9 @@ import test from 'node:test'
 import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
-import { DshRuntime, type AgentRegistryLike } from '../src/dsh/runtime.js'
-import { selectedAgentPreset } from '../src/dsh/session-adapter.js'
+import { type AgentRegistryLike, DshRuntime } from '../src/dsh/runtime.js'
 import type { AgentPresetSummary, AgentPresetsLike } from '../src/dsh/services.js'
+import { selectedAgentPreset } from '../src/dsh/session-adapter.js'
 
 function fakeAgent(id: string): Agent {
   return {

@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { stripTerminalSequences, visibleWidth } from '@earendil-works/pi-tui'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
-import { I18n } from '../src/i18n/index.js'
-import { en } from '../src/i18n/en.js'
+import { stripTerminalSequences, visibleWidth } from '@earendil-works/pi-tui'
 import { createToolResolvers } from '../src/dsh/tool-presenters.js'
 import type { ToolCardData } from '../src/dsh/types.js'
-import { renderToolCard, toolCardSummary } from '../src/ui/tool-card-view.js'
+import { en } from '../src/i18n/en.js'
+import { I18n } from '../src/i18n/index.js'
 import { createTheme } from '../src/ui/theme.js'
+import { renderToolCard, toolCardSummary } from '../src/ui/tool-card-view.js'
 
 const i18n = new I18n(en)
 const theme = createTheme('256color')

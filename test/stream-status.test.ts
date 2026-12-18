@@ -1,17 +1,17 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import type { LlmAttemptId } from '@deepseek-ai/dsh-llm'
 import type { AssistantStreamFrame } from '@deepseek-ai/dsh-agent'
-import { applyStreamFrame, createStreamDraft, draftSettled, hasVisibleDraft } from '../src/dsh/stream-draft.js'
+import type { LlmAttemptId } from '@deepseek-ai/dsh-llm'
 import {
   applyStatusEvent,
   createStatusState,
-  markModelPending,
   markCancelling,
+  markModelPending,
   setContext,
   setModel,
   snapshotStatus,
 } from '../src/dsh/status-projector.js'
+import { applyStreamFrame, createStreamDraft, draftSettled, hasVisibleDraft } from '../src/dsh/stream-draft.js'
 import {
   assistantMessage,
   compactionEnd,

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { visibleWidth } from '@earendil-works/pi-tui'
-import { layoutSessionBody, layoutWorkspaceBody, rowSegmentsText, type RowSegment } from '../src/ui/workspace-row.js'
+import { layoutSessionBody, layoutWorkspaceBody, type RowSegment, rowSegmentsText } from '../src/ui/workspace-row.js'
 
 function text(segments: readonly RowSegment[]): string {
   return rowSegmentsText(segments)

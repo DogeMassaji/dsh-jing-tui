@@ -9,11 +9,11 @@
 import { spawn } from 'node:child_process'
 import {
   flowRouteId,
-  redactSecretText,
   type ProviderAdminHost,
   type ProviderCredentialOutcome,
   type ProviderFlowView,
   type ProviderSnapshot,
+  redactSecretText,
 } from './provider-admin.js'
 import type {
   AuthorizationInteractionLike,

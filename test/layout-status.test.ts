@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { stripTerminalSequences, visibleWidth, type Component } from '@earendil-works/pi-tui'
-import { I18n } from '../src/i18n/index.js'
+import { type Component, stripTerminalSequences, visibleWidth } from '@earendil-works/pi-tui'
 import { en } from '../src/i18n/en.js'
+import { I18n } from '../src/i18n/index.js'
 import { createLayout } from '../src/ui/layout.js'
 import { alignStatusRow, StatusBar, truncateHead } from '../src/ui/status-bar.js'
 import { createTheme } from '../src/ui/theme.js'
@@ -149,7 +149,7 @@ test('status bar sanitizes external fields before rendering', () => {
     assert.equal(visibleWidth(line), 120)
     assert.doesNotMatch(line, /\n|\r/) // no row break
     // Only SGR sequences survive; cursor/erase/OSC must be stripped.
-    for (const escape of line.match(/\u001b[^m]*?m|\u001b[^m]/gu) ?? []) assert.match(escape, /^\u001b\[[0-9;]*m$/)
+    for (const sequence of line.match(/\u001b[^m]*?m|\u001b[^m]/gu) ?? []) assert.match(sequence, /^\u001b\[[0-9;]*m$/)
   }
   assert.match(stripTerminalSequences(lines.join('\n')), /main second/)
 })

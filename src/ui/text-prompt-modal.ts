@@ -1,10 +1,10 @@
 import {
+  type Component,
+  type Focusable,
   Input,
   matchesKey,
   truncateToWidth,
   wrapTextWithAnsi,
-  type Component,
-  type Focusable,
 } from '@earendil-works/pi-tui'
 import type { I18n } from '../i18n/index.js'
 import { modalRows } from './modal.js'

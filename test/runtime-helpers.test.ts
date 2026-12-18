@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { isAttachmentError as dshIsAttachmentError } from '@deepseek-ai/dsh-attachment'
+import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import {
   buildForkSeed as dshBuildForkSeed,
   SessionLogOffset as dshLogOffset,
   SessionSeq as dshSeq,
 } from '@deepseek-ai/dsh-session'
-import { isAttachmentError as dshIsAttachmentError } from '@deepseek-ai/dsh-attachment'
-import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import { isAttachmentError } from '../src/dsh/attachment-error.js'
 import { buildForkSeed, SessionLogOffset, SessionSeq } from '../src/dsh/fork-seed.js'
 

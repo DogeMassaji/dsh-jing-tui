@@ -1,15 +1,15 @@
 import assert from 'node:assert/strict'
-import { fileURLToPath } from 'node:url'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
 import type { AgentPresetSummary, AgentPresetsLike } from '../src/dsh/services.js'
 import {
-  DEFAULT_PRESET_ID,
   apply,
+  DEFAULT_PRESET_ID,
   defaultPackageRoot,
-  hostBaseUrl,
   type HostConfig,
   type HostModules,
+  hostBaseUrl,
   type PresetHostDeps,
   type PresetRegistryLike,
 } from '../src/presets/host.js'
@@ -55,8 +55,8 @@ class FakeContext {
   }
 
   plugin(plugin: unknown, config: unknown): void {
-    const constructor = plugin as new (ctx: FakeContext, config: unknown) => PresetRegistryLike
-    const instance = new constructor(this, config)
+    const PluginConstructor = plugin as new (ctx: FakeContext, config: unknown) => PresetRegistryLike
+    const instance = new PluginConstructor(this, config)
     this.plugins.push({ plugin, config, ctx: this })
     this.services.set('agentPresets', instance)
     this.flush()

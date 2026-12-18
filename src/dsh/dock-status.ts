@@ -9,8 +9,8 @@
  * @module dsh/dock-status
  */
 import { jobRunState, type SubagentSummary } from './background.js'
-import type { SessionRunState, SessionStatusSource } from './session-status.js'
 import type { JobLike } from './services.js'
+import type { SessionRunState, SessionStatusSource } from './session-status.js'
 
 /** The three dock groups, in render order. */
 export type DockGroupKey = 'sessions' | 'subagents' | 'jobs'

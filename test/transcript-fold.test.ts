@@ -4,11 +4,11 @@ import { applySessionEvent, emptyTranscriptState, mergeLocalEntries } from '../s
 import type { ToolCardData, TranscriptEntry } from '../src/dsh/types.js'
 import {
   assistantMessage,
+  compactCheckpoint,
   compactionEnd,
   compactionPrune,
   compactionStart,
   compactionSummary,
-  compactCheckpoint,
   event,
   ptcDispatch,
   ptcStart,

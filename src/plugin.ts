@@ -1,12 +1,13 @@
 import { appendFileSync, chmodSync, mkdirSync, renameSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { ProcessTerminal, TuiAltScreen } from '@earendil-works/pi-tui'
 import type { Context } from '@deepseek-ai/cordis'
+import { ProcessTerminal, TuiAltScreen } from '@earendil-works/pi-tui'
 import { DefaultsStore } from './dsh/defaults.js'
 import { createDshProviderAdminHost, redactSecretText } from './dsh/provider-admin.js'
 import type { RuntimeServices } from './dsh/runtime.js'
-import type { ContextPressureService } from './dsh/session-adapter.js'
+import { DshRuntime } from './dsh/runtime.js'
+import { gateStartup, SERVICE_WAIT_MS, type ServiceSource } from './dsh/service-health.js'
 import type {
   PermissionPresetsLike,
   SessionPersistenceLike,
@@ -14,21 +15,21 @@ import type {
   SessionProjectionsLike,
   SessionTitleLike,
 } from './dsh/services.js'
-import type { ContextPressure } from './dsh/status-projector.js'
-import { DshRuntime } from './dsh/runtime.js'
+import type { ContextPressureService } from './dsh/session-adapter.js'
 import { reclaimUnusedSession } from './dsh/session-reclaim.js'
 import { SessionStatusStore } from './dsh/session-status.js'
-import { gateStartup, SERVICE_WAIT_MS, type ServiceSource } from './dsh/service-health.js'
-import { I18n } from './i18n/index.js'
+import type { ContextPressure } from './dsh/status-projector.js'
 import { en } from './i18n/en.js'
+import { I18n } from './i18n/index.js'
+import { defaultDshHome } from './presets/definitions.js'
 import { App } from './ui/app.js'
 import { createSystemClipboardTextWriter } from './ui/clipboard-text.js'
 import type { StartupBannerData } from './ui/startup-banner.js'
 import { createTheme } from './ui/theme.js'
-import { defaultDshHome } from './presets/definitions.js'
 import { hostDshVersion, ownPackageVersion } from './version.js'
 
 export { SERVICE_WAIT_MS } from './dsh/service-health.js'
+
 const MAX_LOG_BYTES = 5 * 1024 * 1024
 
 export interface Config {
@@ -159,7 +160,7 @@ export function contextPressureProbe(ctx: Context): ContextPressureService {
     contextPressure: (session) => {
       let projected: ContextPressure = {}
       try {
-        const view = projections()?.snapshot(session, ['contextPressure']).values['contextPressure']
+        const view = projections()?.snapshot(session, ['contextPressure']).values.contextPressure
         projected = projectedPressure(view)
       } catch {
         // A broken projection read falls back to the provider sample.

@@ -1,16 +1,19 @@
 import {
-  truncateToWidth,
-  visibleWidth,
   type Component,
   type TuiMouseEvent,
   type TuiMouseEventResult,
+  truncateToWidth,
+  visibleWidth,
 } from '@earendil-works/pi-tui'
 import type { StepsViewSetting } from '../dsh/defaults.js'
-import type { I18n } from '../i18n/index.js'
 import type { StreamDraft } from '../dsh/stream-draft.js'
 import { hasVisibleDraft } from '../dsh/stream-draft.js'
 import type { TranscriptEntry, TranscriptState } from '../dsh/types.js'
+import type { I18n } from '../i18n/index.js'
+import type { ImageBlockRenderer } from './image-render.js'
 import {
+  type CachedMarkdown,
+  type CopyButtonSpan,
   renderAssistantBlockDetailed,
   renderCopyButton,
   renderNoticeEntry,
@@ -18,21 +21,18 @@ import {
   renderTurnDivider,
   renderTurnEntry,
   renderUserEntryDetailed,
-  type CachedMarkdown,
-  type CopyButtonSpan,
 } from './message-view.js'
-import type { ImageBlockRenderer } from './image-render.js'
-import { SPINNER_FRAME_MS, renderToolCard, spinnerFrame } from './tool-card-view.js'
 import { sanitizeLines } from './sanitize.js'
 import { renderStartupBanner, type StartupBannerData } from './startup-banner.js'
 import { buildStepPlan, type StepPlan } from './step-view.js'
 import type { Theme } from './theme.js'
+import { renderToolCard, SPINNER_FRAME_MS, spinnerFrame } from './tool-card-view.js'
 import {
   DRAFT_LABEL_ID,
   hitTestTranscriptMouse,
+  type LabelCopyPayload,
   resolveDraftLabelCopyPayload,
   resolveLabelCopyPayload,
-  type LabelCopyPayload,
   type TranscriptHitRegion,
 } from './transcript-interaction.js'
 

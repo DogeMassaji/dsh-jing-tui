@@ -3,9 +3,9 @@ import test from 'node:test'
 import {
   classifyDeclarationImport,
   classifyRuntimeImport,
+  type PackageManifest,
   validatePackFiles,
   validatePatchDependencies,
-  type PackageManifest,
 } from '../scripts/pack-check.js'
 
 const manifest: PackageManifest = {

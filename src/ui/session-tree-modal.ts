@@ -1,7 +1,7 @@
-import { matchesKey, truncateToWidth, wrapTextWithAnsi, type Component, type Focusable } from '@earendil-works/pi-tui'
+import { type Component, type Focusable, matchesKey, truncateToWidth, wrapTextWithAnsi } from '@earendil-works/pi-tui'
 import type { TranscriptState } from '../dsh/types.js'
 import type { I18n } from '../i18n/index.js'
-import { modalRows, MODAL_CHROME_ROWS } from './modal.js'
+import { MODAL_CHROME_ROWS, modalRows } from './modal.js'
 import { buildBranchRows, buildSessionTree, type TreeRow, type TreeTarget } from './session-tree.js'
 import { formatTreeRow, treeLabelWidth } from './session-tree-layout.js'
 import type { Theme } from './theme.js'
@@ -185,7 +185,7 @@ export class SessionTreeModal implements Component, Focusable {
 
   private index(): number {
     const found = this.rows.findIndex((row) => row.id === this.cursorId)
-    return found < 0 ? 0 : found
+    return Math.max(0, found)
   }
 
   private move(delta: number): void {

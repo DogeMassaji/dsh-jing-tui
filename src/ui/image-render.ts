@@ -1,5 +1,5 @@
-import { Image, getCapabilities, imageFallback, truncateToWidth } from '@earendil-works/pi-tui'
 import type { ImageAttachmentRef, StoredImageAttachment } from '@deepseek-ai/dsh-attachment'
+import { getCapabilities, Image, imageFallback, truncateToWidth } from '@earendil-works/pi-tui'
 import { ensurePngTranscoder } from './image-convert.js'
 import { isImageLine } from './image-line.js'
 import { markImageLine } from './sanitize.js'

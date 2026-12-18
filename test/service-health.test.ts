@@ -6,10 +6,10 @@ import {
   HARD_SERVICES,
   missingServices,
   SERVICE_WAIT_MS,
-  SOFT_SERVICES,
-  waitForServices,
   type ServiceSource,
+  SOFT_SERVICES,
   type StartupReadiness,
+  waitForServices,
 } from '../src/dsh/service-health.js'
 
 /** A context slice whose services appear only when the test says so. */

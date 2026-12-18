@@ -1,7 +1,6 @@
-import type { ToolCallView } from '@deepseek-ai/dsh-tools'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
+import type { ToolCallView } from '@deepseek-ai/dsh-tools'
 import { contentImages, contentText, parseToolArguments, reasoningText } from './messages.js'
-import { MAX_SUB_CALL_DEPTH } from './types.js'
 import type {
   SessionEvent,
   SubCallSlot,
@@ -12,6 +11,7 @@ import type {
   TranscriptEntry,
   TranscriptState,
 } from './types.js'
+import { MAX_SUB_CALL_DEPTH } from './types.js'
 
 export function emptyTranscriptState(): TranscriptState {
   return {
@@ -237,7 +237,7 @@ function settleRunningTool(tool: ToolCardData, time: number, cancelled: boolean)
   const status = tool.status === 'running' ? (cancelled ? 'cancelled' : 'failed') : tool.status
   const subCalls = tool.subCalls?.map((child) => settleRunningTool(child, time, cancelled))
   const statusChanged = status !== tool.status
-  const subCallsChanged = subCalls !== undefined && subCalls.some((child, index) => child !== tool.subCalls?.[index])
+  const subCallsChanged = subCalls?.some((child, index) => child !== tool.subCalls?.[index]) ?? false
   if (!statusChanged && !subCallsChanged) return tool
   return {
     ...tool,

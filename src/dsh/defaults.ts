@@ -148,21 +148,21 @@ export class DefaultsStore {
   }
 
   private readResumeHistory(parsed: unknown): { resumeHistory?: string[] } {
-    const raw = (parsed as Record<string, unknown> | null)?.['resumeHistory']
+    const raw = (parsed as Record<string, unknown> | null)?.resumeHistory
     if (!Array.isArray(raw)) return {}
     return { resumeHistory: normalizeResumeHistory(raw) }
   }
 
   private readSettings(parsed: unknown): { settings?: GlobalSettings } {
-    const raw = (parsed as Record<string, unknown> | null)?.['settings']
+    const raw = (parsed as Record<string, unknown> | null)?.settings
     if (raw === null || typeof raw !== 'object') return {}
     const record = raw as Record<string, unknown>
     return {
       settings: {
-        stepsView: readStepsView(record['stepsView']) ?? DEFAULT_SETTINGS.stepsView,
-        thinkingView: readToggle(record['thinkingView']) ?? DEFAULT_SETTINGS.thinkingView,
-        toolsView: readToggle(record['toolsView']) ?? DEFAULT_SETTINGS.toolsView,
-        sendWhileRunning: readSendWhileRunning(record['sendWhileRunning']) ?? DEFAULT_SETTINGS.sendWhileRunning,
+        stepsView: readStepsView(record.stepsView) ?? DEFAULT_SETTINGS.stepsView,
+        thinkingView: readToggle(record.thinkingView) ?? DEFAULT_SETTINGS.thinkingView,
+        toolsView: readToggle(record.toolsView) ?? DEFAULT_SETTINGS.toolsView,
+        sendWhileRunning: readSendWhileRunning(record.sendWhileRunning) ?? DEFAULT_SETTINGS.sendWhileRunning,
       },
     }
   }

@@ -1,15 +1,15 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { visibleWidth } from '@earendil-works/pi-tui'
+import type { TreeRow } from '../src/ui/session-tree.js'
 import {
   formatTreeRow,
   TREE_LABEL_GAP,
   TREE_LABEL_MAX_WIDTH,
   TREE_LABEL_MIN_WIDTH,
-  treeLabelWidth,
   type TreeRowLayout,
+  treeLabelWidth,
 } from '../src/ui/session-tree-layout.js'
-import type { TreeRow } from '../src/ui/session-tree.js'
 
 function row(overrides: Partial<TreeRow> = {}): TreeRow {
   return {

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { stripTerminalSequences, visibleWidth, type TUI } from '@earendil-works/pi-tui'
-import { I18n } from '../src/i18n/index.js'
+import { stripTerminalSequences, type TUI, visibleWidth } from '@earendil-works/pi-tui'
 import { en } from '../src/i18n/en.js'
+import { I18n } from '../src/i18n/index.js'
 import { applyArgumentHint, EditorPane, swapAutocompletePointer } from '../src/ui/editor-pane.js'
 import { createTheme } from '../src/ui/theme.js'
 

@@ -1,12 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
-import { isAttachmentError } from './attachment-error.js'
+import type { AdmittedPromptContentPart, ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type { ContentBlock, MessageId, UserMessage } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
-import type { SessionQueryEngine, SessionObservation } from '@deepseek-ai/dsh-session-query'
+import type { SessionObservation, SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
+import { isAttachmentError } from './attachment-error.js'
 import type { SendWhileRunning } from './defaults.js'
-import { contentImages, contentText } from './messages.js'
 import {
   admittedContent,
   buildPromptParts,
@@ -15,26 +14,27 @@ import {
   ImageUnsupportedError,
   type OutgoingImage,
 } from './image-attachments.js'
-import type { AttachmentsLike, LlmLike } from './services.js'
 import { JobHistory, type JobHistoryRow } from './job-history.js'
-import { applySessionEvent, applySessionEvents, emptyTranscriptState } from './transcript-fold.js'
-import { createToolResolvers, type ToolRegistryLike } from './tool-presenters.js'
-import { applyStreamFrame, createStreamDraft, draftSettled, hasVisibleDraft, type StreamDraft } from './stream-draft.js'
+import { contentImages, contentText } from './messages.js'
+import type { AttachmentsLike, LlmLike } from './services.js'
 import {
   applyStatusEvent,
-  createStatusState,
+  type ContextPressure,
   clearModelPending,
+  createStatusState,
   markCancelling,
   markIdle,
   markModelPending,
   markRunning,
+  type StatusSnapshot,
+  type StatusState,
   setContext,
   setModel,
   snapshotStatus,
-  type ContextPressure,
-  type StatusSnapshot,
-  type StatusState,
 } from './status-projector.js'
+import { applyStreamFrame, createStreamDraft, draftSettled, hasVisibleDraft, type StreamDraft } from './stream-draft.js'
+import { createToolResolvers, type ToolRegistryLike } from './tool-presenters.js'
+import { applySessionEvent, applySessionEvents, emptyTranscriptState } from './transcript-fold.js'
 import type { TranscriptState } from './types.js'
 
 export interface ContextPressureService {
@@ -300,7 +300,7 @@ export class SessionAdapter {
     await this.assertImageSupport(images)
     const attachments = this.options.attachments?.()
     if (attachments === undefined) throw new ImageAttachmentsUnavailableError()
-    let admitted
+    let admitted: readonly AdmittedPromptContentPart[]
     try {
       admitted = await attachments.admitPromptContent(buildPromptParts(text, images))
     } catch (error) {

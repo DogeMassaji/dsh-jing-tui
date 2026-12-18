@@ -1,5 +1,11 @@
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import type { LlmLike, LlmModelLike, LlmReasoningEffortLike, LlmResolvedModelLike } from './services.js'
+import type {
+  LlmLike,
+  LlmModelLike,
+  LlmProviderLike,
+  LlmReasoningEffortLike,
+  LlmResolvedModelLike,
+} from './services.js'
 
 export interface ModelChoice {
   provider: string
@@ -63,7 +69,7 @@ export class ModelCatalog {
     const llm = this.options.llm
     if (llm === undefined) return []
 
-    let providers
+    let providers: readonly LlmProviderLike[]
     try {
       providers = llm.listProviders()
     } catch {

@@ -1,10 +1,10 @@
 import { Markdown, truncateToWidth, visibleWidth, wrapTextWithAnsi } from '@earendil-works/pi-tui'
-import type { I18n } from '../i18n/index.js'
-import type { TranscriptEntry } from '../dsh/types.js'
 import { formatDuration } from '../dsh/messages.js'
 import { redactSecretText } from '../dsh/provider-admin.js'
+import type { TranscriptEntry } from '../dsh/types.js'
+import type { I18n } from '../i18n/index.js'
 import { formatMessageTime } from './format.js'
-import { renderImageFallback, type ImageBlockRenderer } from './image-render.js'
+import { type ImageBlockRenderer, renderImageFallback } from './image-render.js'
 import { sanitizeLine } from './sanitize.js'
 import type { Theme } from './theme.js'
 

@@ -1,4 +1,4 @@
-import { matchesKey, truncateToWidth, wrapTextWithAnsi, type Component, type Focusable } from '@earendil-works/pi-tui'
+import { type Component, type Focusable, matchesKey, truncateToWidth, wrapTextWithAnsi } from '@earendil-works/pi-tui'
 import type { ProviderRouteView, ProviderSnapshot } from '../dsh/provider-admin.js'
 import { redactSecretText } from '../dsh/provider-admin.js'
 import type { SanitizedNotice } from '../dsh/provider-auth.js'

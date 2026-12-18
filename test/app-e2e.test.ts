@@ -3,6 +3,12 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
+import type { AdmittedPromptContentPart } from '@deepseek-ai/dsh-attachment'
+import type { CommandRuntime } from '@deepseek-ai/dsh-commands'
+import type { LlmAttemptId, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
+import type { SessionQueryEngine, SessionRecord } from '@deepseek-ai/dsh-session-query'
+import type { ApprovalRequest } from '@deepseek-ai/dsh-user-approval'
 import {
   resetCapabilitiesCache,
   setCapabilities,
@@ -11,13 +17,9 @@ import {
   TuiAltScreen,
   visibleWidth,
 } from '@earendil-works/pi-tui'
-import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
-import type { CommandRuntime } from '@deepseek-ai/dsh-commands'
 import type { CommandChoice } from '../src/dsh/commands.js'
-import type { SessionQueryEngine, SessionRecord } from '@deepseek-ai/dsh-session-query'
-import type { LlmAttemptId, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
-import type { AdmittedPromptContentPart } from '@deepseek-ai/dsh-attachment'
-import type { ApprovalRequest } from '@deepseek-ai/dsh-user-approval'
+import { DefaultsStore } from '../src/dsh/defaults.js'
+import { type AgentRegistryLike, DshRuntime } from '../src/dsh/runtime.js'
 import type {
   AgentPresetsLike,
   SubagentDescendantLike,
@@ -25,24 +27,23 @@ import type {
   WorkspaceFilesLike,
   WorkspaceRegistryLike,
 } from '../src/dsh/services.js'
-import { DefaultsStore } from '../src/dsh/defaults.js'
-import { DshRuntime, type AgentRegistryLike } from '../src/dsh/runtime.js'
 import { SessionStatusStore } from '../src/dsh/session-status.js'
-import { I18n } from '../src/i18n/index.js'
 import { en } from '../src/i18n/en.js'
+import { I18n } from '../src/i18n/index.js'
 import { App } from '../src/ui/app.js'
 import { createTheme } from '../src/ui/theme.js'
 import { FakeAgent } from './fake-dsh.js'
 import { FakeTerminal } from './fake-terminal.js'
 
 const LOGO_URL = new URL('../docs/assets/Jing-logo.png', import.meta.url)
+
 import {
   assistantMessage,
-  event,
-  resetFixtureSeq,
   compactionEnd,
   compactionStart,
   compactionSummary,
+  event,
+  resetFixtureSeq,
   toolCall,
   toolResult,
   turnEnd,

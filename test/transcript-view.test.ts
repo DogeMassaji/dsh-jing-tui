@@ -2,21 +2,21 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { LlmAttemptId } from '@deepseek-ai/dsh-llm'
 import { stripTerminalSequences, visibleWidth } from '@earendil-works/pi-tui'
+import { applyStreamFrame, createStreamDraft } from '../src/dsh/stream-draft.js'
 import { applySessionEvent, emptyTranscriptState } from '../src/dsh/transcript-fold.js'
-import { createStreamDraft, applyStreamFrame } from '../src/dsh/stream-draft.js'
-import { I18n } from '../src/i18n/index.js'
 import { en } from '../src/i18n/en.js'
+import { I18n } from '../src/i18n/index.js'
 import {
+  type CachedMarkdown,
   renderAssistantBlock,
   renderAssistantBlockDetailed,
   renderStepSummary,
   renderTurnDivider,
   renderTurnEntry,
   renderUserEntry,
-  type CachedMarkdown,
 } from '../src/ui/message-view.js'
-import { TranscriptView } from '../src/ui/transcript-view.js'
 import { createTheme } from '../src/ui/theme.js'
+import { TranscriptView } from '../src/ui/transcript-view.js'
 import {
   assistantMessage,
   event,

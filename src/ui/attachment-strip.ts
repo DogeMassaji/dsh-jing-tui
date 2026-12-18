@@ -1,4 +1,4 @@
-import { matchesKey, truncateToWidth, type Component } from '@earendil-works/pi-tui'
+import { type Component, matchesKey, truncateToWidth } from '@earendil-works/pi-tui'
 import type { PendingImage } from '../dsh/image-attachments.js'
 import type { I18n } from '../i18n/index.js'
 import type { PendingImagePreviewRenderer } from './pending-image-preview.js'

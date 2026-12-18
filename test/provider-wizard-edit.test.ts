@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { editMenuItems, ProviderEditWizard, type WizardPrompt } from '../src/dsh/provider-wizard.js'
 import type {
   ProviderAdminHost,
   ProviderDiscoveryOutcome,
@@ -8,6 +7,7 @@ import type {
   ProviderSnapshot,
   ProviderWriteOutcome,
 } from '../src/dsh/provider-admin.js'
+import { editMenuItems, ProviderEditWizard, type WizardPrompt } from '../src/dsh/provider-wizard.js'
 import type { CredentialInfoLike, LlmModelDiscoveryRequestLike, ResolvedCredentialLike } from '../src/dsh/services.js'
 
 function route(overrides: Partial<ProviderRouteView> = {}): ProviderRouteView {

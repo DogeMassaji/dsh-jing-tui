@@ -1,16 +1,5 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {
-  deepSeekClientMetadata,
-  logoutDeepSeekAccount,
-  logoutProviderFlow,
-  ProviderAuthorizationAttempt,
-  sanitizeAuthorizationNotice,
-  type AuthorizationPromptInput,
-  type AuthorizationSelectPromptInput,
-  type AuthorizationSurface,
-  type SanitizedNotice,
-} from '../src/dsh/provider-auth.js'
 import type {
   ProviderAdminHost,
   ProviderAuthorizationOutcome,
@@ -20,6 +9,17 @@ import type {
   ProviderSnapshot,
   ProviderWriteOutcome,
 } from '../src/dsh/provider-admin.js'
+import {
+  type AuthorizationPromptInput,
+  type AuthorizationSelectPromptInput,
+  type AuthorizationSurface,
+  deepSeekClientMetadata,
+  logoutDeepSeekAccount,
+  logoutProviderFlow,
+  ProviderAuthorizationAttempt,
+  type SanitizedNotice,
+  sanitizeAuthorizationNotice,
+} from '../src/dsh/provider-auth.js'
 import type { AuthorizationRequestLike, CredentialInfoLike, DeepSeekClientMetadataLike } from '../src/dsh/services.js'
 
 function flow(overrides: Partial<ProviderFlowView> = {}): ProviderFlowView {

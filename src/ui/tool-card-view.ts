@@ -1,18 +1,19 @@
-import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from '@earendil-works/pi-tui'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
+import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from '@earendil-works/pi-tui'
+import { formatDuration } from '../dsh/messages.js'
 import type {
   FileDiff,
   ReadResultView,
   SearchResultView,
   ToolCallView,
+  ToolCardData,
   ToolResultView,
+  ToolStatus,
   WebResultView,
 } from '../dsh/types.js'
-import type { I18n } from '../i18n/index.js'
-import { formatDuration } from '../dsh/messages.js'
 import { MAX_SUB_CALL_DEPTH } from '../dsh/types.js'
-import type { ToolCardData, ToolStatus } from '../dsh/types.js'
-import { renderImageFallback, type ImageBlockRenderer } from './image-render.js'
+import type { I18n } from '../i18n/index.js'
+import { type ImageBlockRenderer, renderImageFallback } from './image-render.js'
 import { isMarkedImageLine, sanitizeLine } from './sanitize.js'
 import type { Theme } from './theme.js'
 

@@ -3,10 +3,10 @@ import test from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
 import type { SessionHeader } from '@deepseek-ai/dsh-session'
 import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
-import { SessionBrowser } from '../src/dsh/session-browser.js'
-import type { ProjectionSnapshotLike, SessionProjectionCacheLike, SessionTitleLike } from '../src/dsh/services.js'
-import { runtimeServices } from '../src/plugin.js'
 import { DshRuntime } from '../src/dsh/runtime.js'
+import type { ProjectionSnapshotLike, SessionProjectionCacheLike, SessionTitleLike } from '../src/dsh/services.js'
+import { SessionBrowser } from '../src/dsh/session-browser.js'
+import { runtimeServices } from '../src/plugin.js'
 
 interface Host {
   [name: string]: unknown

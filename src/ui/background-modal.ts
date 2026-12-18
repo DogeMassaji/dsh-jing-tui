@@ -1,34 +1,34 @@
 import {
+  type Component,
+  type Focusable,
   Input,
   matchesKey,
   stripTerminalSequences,
   truncateToWidth,
   visibleWidth,
-  type Component,
-  type Focusable,
 } from '@earendil-works/pi-tui'
 import {
   BACKGROUND_TABS,
-  jobRunState,
-  taskRunState,
   type BackgroundData,
   type BackgroundTab,
   type JobSummary,
+  jobRunState,
   type SubagentSummary,
   type TaskSummary,
+  taskRunState,
 } from '../dsh/background.js'
-import { workspaceLabel } from '../dsh/session-browser.js'
 import { isLiveJobStatus } from '../dsh/job-history.js'
+import { workspaceLabel } from '../dsh/session-browser.js'
 import { aggregateStatus, type SessionStatusSource } from '../dsh/session-status.js'
-import { workspaceKey, type WorkspaceBoard, type WorkspaceRow, type WorkspaceSessionRow } from '../dsh/workspaces.js'
+import { type WorkspaceBoard, type WorkspaceRow, type WorkspaceSessionRow, workspaceKey } from '../dsh/workspaces.js'
 import type { I18n } from '../i18n/index.js'
 import { formatJobClock, formatJobElapsed, formatRelativeTime } from './format.js'
-import { modalRows, MODAL_CHROME_ROWS } from './modal.js'
+import { MODAL_CHROME_ROWS, modalRows } from './modal.js'
 import { sanitizeLine } from './sanitize.js'
-import { statusDot, type StatusDotState } from './status-dot.js'
+import { type StatusDotState, statusDot } from './status-dot.js'
 import type { Theme } from './theme.js'
 import { layoutSessionBody, layoutWorkspaceBody } from './workspace-row.js'
-import { buildWorkspaceTree, workspaceTreeNodeId, type WorkspaceTreeRow } from './workspace-tree.js'
+import { buildWorkspaceTree, type WorkspaceTreeRow, workspaceTreeNodeId } from './workspace-tree.js'
 
 /** Search box row plus its blank separator. */
 const SEARCH_BLOCK_ROWS = 2
@@ -62,7 +62,7 @@ interface TabState {
 export interface BackgroundWorkspaceActions {
   renameWorkspace(row: WorkspaceRow): Promise<void> | void
   /** Returns the new workspace key so the reload can select it. */
-  createWorkspace(): Promise<string | undefined> | string | void
+  createWorkspace(): Promise<string | undefined> | string | undefined
   deleteWorkspace(row: WorkspaceRow): Promise<void> | void
   newSession(path: string): Promise<void> | void
   openSession(row: WorkspaceSessionRow): Promise<void> | void
@@ -636,7 +636,7 @@ export class BackgroundModal implements Component, Focusable {
 
   private workspaceCursorIndex(): number {
     const index = this.workspaceRows.findIndex((row) => row.id === this.workspaceCursorId)
-    return index < 0 ? 0 : index
+    return Math.max(0, index)
   }
 
   private moveWorkspace(delta: number): void {

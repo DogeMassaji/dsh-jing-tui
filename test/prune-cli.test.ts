@@ -25,7 +25,7 @@ function writeSession(home: string, workspace: string, id: string, options: Fixt
     cwd: options.cwd ?? '/tmp/project',
   }
   const events = (options.events ?? []).map((type, index) => ({ type, seq: index, time: 1, data: {} }))
-  const body = [JSON.stringify(header), ...events.map((event) => JSON.stringify(event))].join('\n') + '\n'
+  const body = `${[JSON.stringify(header), ...events.map((event) => JSON.stringify(event))].join('\n')}\n`
   writeFileSync(join(dir, SESSION_LOG_ZSTD), zstdCompressSync(Buffer.from(body)))
   writeFileSync(join(dir, SESSION_LOCK), '')
   return dir

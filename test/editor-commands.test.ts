@@ -3,15 +3,15 @@ import test from 'node:test'
 import type { CommandDescriptor, CommandExecution, CommandRuntime } from '@deepseek-ai/dsh-commands'
 import { stripTerminalSequences, type TUI } from '@earendil-works/pi-tui'
 import {
-  CommandController,
-  parseSlashCommand,
   type CommandChoice,
+  CommandController,
   type CommandDefaults,
   type CommandHost,
+  parseSlashCommand,
 } from '../src/dsh/commands.js'
 import type { AgentPresetSummary, AgentPresetsLike } from '../src/dsh/services.js'
-import { I18n } from '../src/i18n/index.js'
 import { en } from '../src/i18n/en.js'
+import { I18n } from '../src/i18n/index.js'
 import { SlashCommandProvider } from '../src/ui/autocomplete.js'
 import { EditorPane } from '../src/ui/editor-pane.js'
 import { createTheme } from '../src/ui/theme.js'
@@ -260,7 +260,7 @@ test('delegates remote commands and lets unknown slash lines fall through as pro
 test('the slash menu adds user-invocable skills while /help stays commands-only', async () => {
   const host = createHost()
   const agent = new FakeAgent()
-  let rows = [
+  const rows = [
     { name: 'dev', description: 'Engineering workflow', invocation: { userInvocable: true } },
     { name: 'system-only', description: 'Model only', invocation: { userInvocable: false } },
     { name: 'model', description: 'Shadowed by a command', invocation: { userInvocable: true } },

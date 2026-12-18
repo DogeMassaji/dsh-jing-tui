@@ -10,8 +10,9 @@
  *
  * @module dsh/job-history
  */
-import type { SessionEvent } from './types.js'
+
 import type { JobLike } from './services.js'
+import type { SessionEvent } from './types.js'
 
 /** A durable job lifecycle state; `interrupted` is synthesized by the TUI. */
 export type JobHistoryStatus = 'running' | 'completed' | 'killed' | 'failed'

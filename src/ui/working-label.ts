@@ -1,8 +1,8 @@
-import { truncateToWidth, type Component } from '@earendil-works/pi-tui'
+import { type Component, truncateToWidth } from '@earendil-works/pi-tui'
 import type { I18n } from '../i18n/index.js'
 import { alignStatusRow } from './status-bar.js'
-import { spinnerFrame } from './tool-card-view.js'
 import type { Theme } from './theme.js'
+import { spinnerFrame } from './tool-card-view.js'
 
 /** Which row the dock shows: busy with a spinner, settled, or idle hints. */
 export type WorkingIndicator = 'idle' | 'working' | 'compacting' | 'interrupted'

@@ -9,6 +9,7 @@
  */
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import { type JobHistoryRow, type JobSummary, mergeJobRows } from './job-history.js'
 import type {
   AgentTeamsLike,
   JobLike,
@@ -21,7 +22,6 @@ import type {
 } from './services.js'
 import type { SessionRunState } from './session-status.js'
 import type { SessionQueryEngine } from './types.js'
-import { mergeJobRows, type JobHistoryRow, type JobSummary } from './job-history.js'
 import { loadWorkspaceBoard, type WorkspaceBoard } from './workspaces.js'
 
 export type { JobSummary } from './job-history.js'

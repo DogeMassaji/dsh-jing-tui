@@ -12,9 +12,9 @@ import type {
   AuthorizationInteractionLike,
   AuthorizationLike,
   AuthorizationOutcomeLike,
-  CredentialsLike,
   CredentialInfoLike,
   CredentialRecordInfoLike,
+  CredentialsLike,
   DeepSeekAccountLike,
   DeepSeekClientMetadataLike,
   LlmConfigurableProviderLike,
@@ -294,7 +294,7 @@ function hasPath(value: unknown, path: readonly string[]): boolean {
   for (let index = 0; index < path.length; index += 1) {
     if (!isRecord(current)) return false
     const segment = path[index]
-    if (segment === undefined || !Object.prototype.hasOwnProperty.call(current, segment)) return false
+    if (segment === undefined || !Object.hasOwn(current, segment)) return false
     current = current[segment]
   }
   return true

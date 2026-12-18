@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process'
+import type { Dirent } from 'node:fs'
 import { readdir, readFile, realpath, rm, stat } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import { zstdDecompressSync } from 'node:zlib'
@@ -134,7 +135,7 @@ export async function findEmptySessions(options: PruneScanOptions): Promise<Prun
   const candidates: PruneCandidate[] = []
   const skipped: PruneSkip[] = []
 
-  let workspaces
+  let workspaces: Dirent[]
   try {
     workspaces = await readdir(root, { withFileTypes: true })
   } catch (error) {

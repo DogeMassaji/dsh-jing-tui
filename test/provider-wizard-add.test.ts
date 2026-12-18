@@ -1,17 +1,5 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {
-  buildAddProfile,
-  buildModelsValue,
-  parseManualModelIds,
-  ProviderWizard,
-  validateApiKey,
-  validateBaseURL,
-  validateDisplayName,
-  validateProtocol,
-  validateRouteId,
-  type WizardPrompt,
-} from '../src/dsh/provider-wizard.js'
 import type {
   ProviderAdminHost,
   ProviderDiscoveryOutcome,
@@ -19,6 +7,18 @@ import type {
   ProviderSnapshot,
   ProviderWriteOutcome,
 } from '../src/dsh/provider-admin.js'
+import {
+  buildAddProfile,
+  buildModelsValue,
+  ProviderWizard,
+  parseManualModelIds,
+  validateApiKey,
+  validateBaseURL,
+  validateDisplayName,
+  validateProtocol,
+  validateRouteId,
+  type WizardPrompt,
+} from '../src/dsh/provider-wizard.js'
 import type { CredentialInfoLike, LlmModelDiscoveryRequestLike, ResolvedCredentialLike } from '../src/dsh/services.js'
 
 function route(overrides: Partial<ProviderRouteView> = {}): ProviderRouteView {

@@ -2,10 +2,10 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { CommandRuntime } from '@deepseek-ai/dsh-commands'
-import { CommandController, type CommandChoice, type CommandHost } from '../src/dsh/commands.js'
+import { type CommandChoice, CommandController, type CommandHost } from '../src/dsh/commands.js'
 import type { PermissionCatalogLike, PermissionOption, PermissionPresetsLike } from '../src/dsh/services.js'
-import { I18n } from '../src/i18n/index.js'
 import { en } from '../src/i18n/en.js'
+import { I18n } from '../src/i18n/index.js'
 import { FakeAgent } from './fake-dsh.js'
 
 const i18n = new I18n(en)

@@ -1,12 +1,12 @@
 import {
-  getTerminalColorMode,
-  okhslColor,
-  parseColor,
-  styleText,
   type Color,
   type EditorTheme,
+  getTerminalColorMode,
   type MarkdownTheme,
+  okhslColor,
+  parseColor,
   type SelectListTheme,
+  styleText,
   type TerminalColorMode,
   type TextAttributes,
 } from '@earendil-works/pi-tui'

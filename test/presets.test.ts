@@ -4,8 +4,8 @@ import test from 'node:test'
 import {
   BUILTIN_PRESETS_DIR,
   defaultDshHome,
-  loadPresetDefinitions,
   type LoadPresetDefinitionsOptions,
+  loadPresetDefinitions,
 } from '../src/presets/definitions.js'
 import type { PresetFileSystem } from '../src/presets/types.js'
 
