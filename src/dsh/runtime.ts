@@ -1,12 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Agent, AgentHandle, AgentOptions, AgentSetup } from '@deepseek-ai/dsh-agent'
-import {
-  buildForkSeed,
-  SessionLogOffset,
-  SessionSeq,
-  type SessionEvent,
-  type SessionId,
-} from '@deepseek-ai/dsh-session'
+import type { SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
+import { buildForkSeed, SessionLogOffset, SessionSeq } from './fork-seed.js'
 import type { SessionObservation, SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import type { CommandRuntime } from '@deepseek-ai/dsh-commands'
 import type { ProviderAdminHost } from './provider-admin.js'
