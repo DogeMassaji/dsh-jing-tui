@@ -65,5 +65,8 @@
     "bundle": {
       "patch": "./cordis.patch.yml"
     }
+  },
+  "overrides": {
+    "undici": "8.14.1"
   }
 }

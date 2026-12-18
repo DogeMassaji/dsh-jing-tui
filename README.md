@@ -17,7 +17,7 @@ DSH 的终端前端：把 DSH Agent 的对话、工具调用、审批与提问�
 - DSH `0.2.2-rc.5`（已验证版本；升级后需按本文步骤复核预设与宿主接口）
 - 可交互 TTY
 
-运行时只静态依赖 bundle 自身需要的包；DSH 运行时类型/辅助值不向 `dependencies` 追加第二份宿主包（`@deepseek-ai/dsh-session`、`@deepseek-ai/dsh-attachment` 等 type-only 依赖保持在 `devDependencies`，TUI 所需的少量纯语义在仓库内实现）。`dependencies` 中的 DSH 包仅允许 `cordis.patch.yml` 插入的 `@deepseek-ai/dsh-workspace` 与 `@deepseek-ai/dsh-api-workspace-files`；`preset-host` 的宿主解析是唯一动态例外，由 `pack:check` 白名单校验。
+运行时只静态依赖 bundle 自身需要的包；DSH 运行时类型/辅助值不向 `dependencies` 追加第二份宿主包（`@deepseek-ai/dsh-session`、`@deepseek-ai/dsh-attachment` 等 type-only 依赖保持在 `devDependencies`，TUI 所需的少量纯语义在仓库内实现）。`dependencies` 中的 DSH 包仅允许 `cordis.patch.yml` 插入的 `@deepseek-ai/dsh-workspace` 与 `@deepseek-ai/dsh-api-workspace-files`；`preset-host` 的宿主解析是唯一动态例外，由 `pack:check` 白名单校验。`.npmrc` 同时用 `allow-scripts=esbuild` 批准 tsx 依赖的 esbuild postinstall（npm 12 默认阻止依赖安装脚本）；`overrides.undici=8.14.1` 修复 DSH `0.2.2-rc.5` 传递锁定的 `undici@8.11.2` 审计漏洞，不改变 DSH 包版本。
 
 ## 构建
 
