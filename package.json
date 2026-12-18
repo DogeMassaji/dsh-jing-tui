@@ -29,7 +29,8 @@
     "clean": "tsx scripts/clean.ts",
     "prepack": "npm run clean && npm run build",
     "pack:check": "npm run clean && npm run build && tsx scripts/pack-check.ts",
-    "arch:check": "tsx scripts/check-arch.ts"
+    "arch:check": "tsx scripts/check-arch.ts",
+    "test:live": "tsx --test test/live/*.test.ts"
   },
   "dependencies": {
     "@deepseek-ai/dsh-api-workspace-files": "0.2.2-rc.5",

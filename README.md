@@ -245,7 +245,13 @@ npm run build
 npm test
 ```
 
-测试使用 fake Terminal 与 fake DSH 服务，不需要真实终端、真实模型或网络。
+测试使用 fake Terminal 与 fake DSH 服务，不需要真实终端、真实模型或网络。默认 `npm test` 不包含 live 用例；需要联网验证 Provider 端点时显式运行：
+
+```sh
+DSH_TUI_PROVIDER_LIVE=1 DEEPSEEK_API_KEY=... npm run test:live
+```
+
+live 入口带 30 秒超时，opt-in 未开启或 key 为空时不会发起请求。
 
 ### 清理历史空会话
 
