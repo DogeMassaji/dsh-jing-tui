@@ -214,7 +214,11 @@ function joinWorkspaceSessions(
   for (const id of extras) push(id)
 
   // `push` only admits ids present in the corpus map.
-  return ordered.map((id) => sessionRow(context.byId.get(id)!, id, context))
+  return ordered.map((id) => {
+    const record = context.byId.get(id)
+    if (record === undefined) throw new Error(`corpus missing session ${id}`)
+    return sessionRow(record, id, context)
+  })
 }
 
 function createdAtOf(context: JoinContext, id: string): number {
