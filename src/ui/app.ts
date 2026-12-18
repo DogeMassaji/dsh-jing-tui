@@ -870,7 +870,9 @@ export class App {
   }
 
   private async requestNewSession(): Promise<void> {
-    void this.switchSession()
+    // /new inherits the live session's workspace, not the process cwd, so a
+    // session resumed from another workspace stays in that workspace.
+    void this.switchSession(undefined, this.currentCwd)
   }
 
   private async submit(text: string): Promise<void> {

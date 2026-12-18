@@ -1402,3 +1402,40 @@ test('an idle session is still disposed on switch', async () => {
   assert.deepEqual(registry.disposed, ['session-test'])
   await app.quit(0)
 })
+
+test('/new after resuming a session in another workspace uses that workspace', async () => {
+  const { app, registry, terminal, tui } = await harness(120, 40, 0, {}, {
+    sessions: [
+      { id: 'session-test', createdAt: 1, cwd: '/tmp/project' },
+      { id: 'other-ws', createdAt: 2, cwd: '/tmp/other' },
+    ],
+  })
+  const createdCwds: Array<string | undefined> = []
+  const originalCreate = registry.create.bind(registry)
+  registry.create = async (options?: { meta?: { cwd?: string } }) => {
+    createdCwds.push(options?.meta?.cwd)
+    return originalCreate()
+  }
+  registry.resume = async (options: { resumeSessionId: string }) => {
+    const agent = new FakeAgent(String(options.resumeSessionId))
+    // Real resumed sessions carry their recorded workspace in the header.
+    agent.session.header.cwd = '/tmp/other'
+    registry.agent = agent
+    registry.resumed.push(String(options.resumeSessionId))
+    return {
+      agent: agent.asAgent(),
+      dispose: async () => {
+        registry.disposed.push(agent.id)
+      },
+    }
+  }
+
+  await switchTo(app, 'other-ws')
+  terminal.input('/new')
+  terminal.input('\r')
+  await tick(50)
+  tui.renderNow(true)
+
+  assert.equal(createdCwds.at(-1), '/tmp/other')
+  await app.quit(0)
+})
