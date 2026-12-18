@@ -25,6 +25,7 @@ test('layer detection maps source paths', () => {
 
 test('forbidden imports are classified per layer', () => {
   assert.equal(violationKind('src/ui/a.ts', 'node:fs'), 'ui-node-io')
+  assert.equal(violationKind('src/ui/a.ts', 'fs'), 'ui-node-io')
   assert.equal(violationKind('src/ui/a.ts', '../dsh/types.js'), 'ui-dsh')
   assert.equal(violationKind('src/ui/a.ts', '@deepseek-ai/dsh-agent'), 'ui-dsh')
   assert.equal(violationKind('src/ui/a.ts', '../plugin.js'), 'ui-app-layer')
@@ -32,6 +33,9 @@ test('forbidden imports are classified per layer', () => {
   assert.equal(violationKind('src/dsh/a.ts', '../i18n/index.js'), 'dsh-i18n')
   assert.equal(violationKind('src/dsh/a.ts', '../ui/app.js'), 'dsh-ui')
   assert.equal(violationKind('src/core/a.ts', 'node:crypto'), 'core-impure')
+  assert.equal(violationKind('src/core/a.ts', 'fs'), 'core-impure')
+  assert.equal(violationKind('src/presets/host.ts', '../dsh/services.js'), 'presets-dsh')
+  assert.equal(violationKind('src/presets/host.ts', '@deepseek-ai/cordis'), 'presets-dsh')
   assert.equal(violationKind('src/core/a.ts', '@deepseek-ai/dsh-llm'), 'core-impure')
   assert.equal(violationKind('src/ui/a.ts', '@earendil-works/pi-tui'), undefined)
   assert.equal(violationKind('src/dsh/a.ts', 'node:fs'), undefined)

@@ -1,4 +1,5 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { isBuiltin } from 'node:module'
 import { join, relative, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import * as ts from 'typescript'
@@ -29,7 +30,7 @@ function isDsh(specifier: string): boolean {
 }
 
 function isNodeIo(specifier: string): boolean {
-  return specifier.startsWith('node:')
+  return specifier.startsWith('node:') || isBuiltin(specifier)
 }
 
 /** Return the boundary rule id when one import crosses the target layering. */
@@ -50,6 +51,7 @@ export function violationKind(path: string, specifier: string): string | undefin
   if (layer === 'presets') {
     if (/^(?:\.\.\/)+ui(?:\/|$)/u.test(specifier)) return 'presets-ui'
     if (specifier.startsWith('@earendil-works/pi-tui')) return 'presets-ui-toolkit'
+    if (isDsh(specifier)) return 'presets-dsh'
   }
   if (layer === 'core') {
     if (
@@ -143,6 +145,7 @@ export const BASELINE: Readonly<Record<string, readonly string[]>> = {
   'src/ui/transcript-interaction.ts': ['../dsh/stream-draft.js', '../dsh/types.js'],
   'src/ui/transcript-view.ts': ['../dsh/defaults.js', '../dsh/stream-draft.js', '../dsh/types.js'],
   'src/ui/workspace-tree.ts': ['../dsh/workspaces.js'],
+  'src/presets/host.ts': ['../dsh/services.js', '@deepseek-ai/cordis'],
 }
 
 export function scanViolations(files: readonly SourceFile[]): Record<string, string[]> {
@@ -181,7 +184,7 @@ export function findExplicitAny(files: readonly SourceFile[]): string[] {
   return found
 }
 
-function sourceFiles(directory = 'src'): SourceFile[] {
+function sourceFiles(directory: string): SourceFile[] {
   const files: SourceFile[] = []
   for (const entry of readdirSync(directory)) {
     const path = join(directory, entry)
@@ -192,16 +195,17 @@ function sourceFiles(directory = 'src'): SourceFile[] {
 }
 
 function main(): void {
-  const files = sourceFiles('src')
-  const errors = newViolations(scanViolations(files))
-  errors.push(...findExplicitAny(files).map((where) => `${where}: explicit any is forbidden in src`))
+  const source = sourceFiles('src')
+  const allFiles = [...source, ...sourceFiles('test'), ...sourceFiles('scripts')]
+  const errors = newViolations(scanViolations(source))
+  errors.push(...findExplicitAny(allFiles).map((where) => `${where}: explicit any is forbidden in src/test/scripts`))
   if (errors.length > 0) {
     for (const error of errors) process.stderr.write(`arch check: ${error}\n`)
     process.exitCode = 1
     return
   }
   process.stdout.write(
-    `arch check passed (${files.length} source files, baseline ${Object.keys(BASELINE).length} files)\n`,
+    `arch check passed (${source.length} source files, ${allFiles.length} total files, baseline ${Object.keys(BASELINE).length} files)\n`,
   )
 }
 
