@@ -188,7 +188,7 @@ export class DefaultsStore {
     try {
       // Re-read inside the lock: another process may have written other fields
       // after this store last loaded, and a stale in-memory copy would drop them.
-      const raw = this.readRaw()
+      const raw = this.readRaw(true)
       const payload = update(raw)
       const temporary = `${this.path}.${this.pid}.${randomUUID()}.tmp`
       try {
@@ -207,9 +207,17 @@ export class DefaultsStore {
     }
   }
 
-  private readRaw(): Record<string, unknown> {
+  private readRaw(strict = false): Record<string, unknown> {
+    let text: string
     try {
-      const parsed: unknown = JSON.parse(readFileSync(this.path, 'utf8'))
+      text = readFileSync(this.path, 'utf8')
+    } catch (error) {
+      if (isEnoent(error)) return {}
+      if (strict) throw error
+      return {}
+    }
+    try {
+      const parsed: unknown = JSON.parse(text)
       return isRecord(parsed) ? parsed : {}
     } catch {
       return {}
@@ -220,22 +228,37 @@ export class DefaultsStore {
     const deadline = this.now() + this.lockTimeoutMs
     for (;;) {
       const token = `${this.pid}:${randomUUID()}`
+      let fd: number | undefined
       try {
-        const fd = openSync(this.lockPath, 'wx', 0o600)
-        try {
-          writeFileSync(fd, token, 'utf8')
-        } finally {
-          closeSync(fd)
-        }
-        return () => {
-          try {
-            if (readFileSync(this.lockPath, 'utf8') === token) unlinkSync(this.lockPath)
-          } catch {
-            // A stale takeover or crash may already have removed the lock.
-          }
-        }
+        fd = openSync(this.lockPath, 'wx', 0o600)
       } catch (error) {
         if (!isEexist(error)) throw error
+      }
+      if (fd !== undefined) {
+        try {
+          try {
+            writeFileSync(fd, token, 'utf8')
+          } finally {
+            closeSync(fd)
+          }
+        } catch (error) {
+          // A partial lock file would block writers until it goes stale.
+          try {
+            unlinkSync(this.lockPath)
+          } catch {
+            // Best effort cleanup of the just-created lock.
+          }
+          throw error
+        }
+        return () => {
+          this.withLockGuard(() => {
+            try {
+              if (readFileSync(this.lockPath, 'utf8') === token) unlinkSync(this.lockPath)
+            } catch {
+              // A stale takeover or crash may already have removed the lock.
+            }
+          })
+        }
       }
       if (this.breakStaleLock()) continue
       const remaining = deadline - this.now()
@@ -246,25 +269,78 @@ export class DefaultsStore {
     }
   }
 
+  /**
+   * Serialize every mutation of `<path>.lock` (release / stale takeover) with a
+   * short-lived guard lock, so verifying a lock's token and removing or
+   * replacing it is atomic relative to other processes' lock maintenance.
+   */
+  private withLockGuard(action: () => void): boolean {
+    const guardPath = `${this.lockPath}.guard`
+    const deadline = Date.now() + Math.min(this.lockTimeoutMs, 200)
+    for (;;) {
+      try {
+        const fd = openSync(guardPath, 'wx', 0o600)
+        closeSync(fd)
+      } catch (error) {
+        if (!isEexist(error)) return false
+        try {
+          if (this.now() - statSync(guardPath).mtimeMs > this.staleLockMs) {
+            try {
+              unlinkSync(guardPath)
+            } catch {
+              // Another cleaner removed the stale guard.
+            }
+            continue
+          }
+        } catch (statError) {
+          if (isEnoent(statError)) continue
+          return false
+        }
+        if (Date.now() > deadline) return false
+        this.wait(1)
+        continue
+      }
+      try {
+        action()
+        return true
+      } finally {
+        try {
+          unlinkSync(guardPath)
+        } catch {
+          // The guard is already gone.
+        }
+      }
+    }
+  }
+
   /** Remove an abandoned lock whose owner died; return true to retry at once. */
   private breakStaleLock(): boolean {
+    const removed = this.withLockGuard(() => {
+      try {
+        if (this.now() - statSync(this.lockPath).mtimeMs <= this.staleLockMs) return
+      } catch (error) {
+        if (isEnoent(error)) return
+        throw error
+      }
+      const stalePath = `${this.lockPath}.stale.${this.pid}.${randomUUID()}`
+      try {
+        renameSync(this.lockPath, stalePath)
+      } catch (error) {
+        if (isEnoent(error)) return
+        throw error
+      }
+      try {
+        unlinkSync(stalePath)
+      } catch {
+        // The stale copy is already removed.
+      }
+    })
+    if (!removed) return false
     try {
-      if (this.now() - statSync(this.lockPath).mtimeMs <= this.staleLockMs) return false
+      return statSync(this.lockPath) === undefined
     } catch (error) {
       return isEnoent(error)
     }
-    const stalePath = `${this.lockPath}.stale.${this.pid}.${randomUUID()}`
-    try {
-      renameSync(this.lockPath, stalePath)
-    } catch (error) {
-      return isEnoent(error)
-    }
-    try {
-      unlinkSync(stalePath)
-    } catch {
-      // The stale copy is already removed by a concurrent cleaner.
-    }
-    return true
   }
 }
 

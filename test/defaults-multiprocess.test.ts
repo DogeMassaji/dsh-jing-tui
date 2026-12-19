@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -110,5 +110,37 @@ test('two real processes writing the same field converge to one complete winner'
     assert.ok(written.preset === 'ptc' || written.preset === 'minimal')
     assert.equal(written.permission, 'workspace-write')
     assert.equal(written.futureFlag, true)
+  })
+})
+
+test('concurrent writers recover from a stale lock without losing fields', { timeout: 20_000 }, async () => {
+  await withTempDir(async (dir) => {
+    const path = join(dir, 'defaults.json')
+    writeFileSync(path, JSON.stringify({ futureFlag: true }), 'utf8')
+    const lockPath = `${path}.lock`
+    writeFileSync(lockPath, 'dead-process:stale-token', 'utf8')
+    const old = new Date(Date.now() - 60_000)
+    utimesSync(lockPath, old, old)
+    const bodies = [
+      "store.setPreset('minimal')",
+      "store.setPermission('read-only')",
+      "store.setSettings({ thinkingView: 'expand' })",
+      "store.setResumeHistory(['session-a'])",
+    ]
+    await Promise.all(
+      bodies.map((body, index) =>
+        runChild(barrierScript(body), {
+          DEFAULTS_DIR: dir,
+          WORKER_ID: String(index),
+          WORKER_COUNT: String(bodies.length),
+        }),
+      ),
+    )
+    const written = JSON.parse(readFileSync(path, 'utf8'))
+    assert.equal(written.preset, 'minimal')
+    assert.equal(written.permission, 'read-only')
+    assert.equal(written.settings.thinkingView, 'expand')
+    assert.equal(written.futureFlag, true)
+    assert.deepEqual(written.resumeHistory, ['session-a'])
   })
 })

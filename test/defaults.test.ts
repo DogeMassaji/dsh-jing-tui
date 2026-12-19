@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -296,5 +296,37 @@ test('writes use unique temporary files and leave no temp residue', () => {
     store.setResumeHistory(['a'])
     const leftovers = readdirSync(dir).filter((name) => name !== 'defaults.json')
     assert.deepEqual(leftovers, [])
+  })
+})
+
+test('a read error while mutating throws without replacing the existing path', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'jing-defaults-dir-'))
+  try {
+    const path = join(dir, 'defaults.json')
+    mkdirSync(path)
+    const store = new DefaultsStore({ path })
+    assert.deepEqual(store.load(), { preset: 'standard', permission: 'workspace-write' })
+    assert.throws(() => store.setPreset('minimal'))
+    assert.equal(statSync(path).isDirectory(), true)
+    assert.equal(
+      readdirSync(dir).some((name) => name.endsWith('.tmp') || name.endsWith('.lock')),
+      false,
+    )
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('a stale lock guard from a crashed process is cleaned up', () => {
+  withStore((store, dir) => {
+    store.setPreset('minimal')
+    const guardPath = `${store.path}.lock.guard`
+    writeFileSync(guardPath, '', 'utf8')
+    const old = new Date(Date.now() - 60_000)
+    utimesSync(guardPath, old, old)
+    const recovered = new DefaultsStore({ path: store.path, lockTimeoutMs: 200, staleLockMs: 1_000 })
+    recovered.setPreset('ptc')
+    assert.equal(new DefaultsStore({ path: store.path }).preset(), 'ptc')
+    assert.equal(readdirSync(dir).includes('defaults.json.lock.guard'), false)
   })
 })
