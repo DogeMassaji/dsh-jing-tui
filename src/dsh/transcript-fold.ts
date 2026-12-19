@@ -309,7 +309,8 @@ function foldOne(state: TranscriptState, event: SessionEvent, resolvers: ToolRes
   let lastTurnDurationMs = state.lastTurnDurationMs
   let turnCount = state.turnCount
   let turnOpen = state.turnOpen
-  const turnIndexByKey = new Map(state.turnIndexByKey)
+  // `applySessionEvents` already cloned the map for this batch; fold directly.
+  const turnIndexByKey = state.turnIndexByKey as Map<string, number>
   const ensureTurn = (): number => {
     if (!turnOpen) {
       turnCount += 1

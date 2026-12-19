@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { applySessionEvent, emptyTranscriptState, mergeLocalEntries } from '../src/dsh/transcript-fold.js'
+import {
+  applySessionEvent,
+  applySessionEvents,
+  emptyTranscriptState,
+  mergeLocalEntries,
+} from '../src/dsh/transcript-fold.js'
 import type { ToolCardData, TranscriptEntry } from '../src/dsh/types.js'
 import {
   assistantMessage,
@@ -541,4 +546,13 @@ test('keeps user image blocks, including an image-only message', () => {
     assert.equal(entry.images?.length, 1)
     assert.equal(entry.images?.[0]?.attachmentId, 'attachment-user')
   }
+})
+
+test('batch folding does not mutate the previous state turn index', () => {
+  const previous = applySessionEvents(emptyTranscriptState(), [userMessage('first'), assistantMessage('answer')])
+  const indexBefore = new Map(previous.turnIndexByKey)
+  const next = applySessionEvents(previous, [userMessage('second')])
+  assert.deepEqual([...previous.turnIndexByKey.entries()], [...indexBefore.entries()])
+  assert.notEqual(next.turnIndexByKey, previous.turnIndexByKey)
+  assert.ok(next.turnIndexByKey.size > previous.turnIndexByKey.size)
 })
