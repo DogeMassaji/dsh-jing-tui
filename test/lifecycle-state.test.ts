@@ -255,3 +255,66 @@ test('a newer activation supersedes the old one into disposed while reaching rea
     h.restore()
   }
 })
+
+test('dispose then start again gives the new generation fresh resources', async () => {
+  const h = setup()
+  const originalWrite = process.stderr.write
+  try {
+    provideServices(h.ctx, h.registry)
+    const first = new Lifecycle(h.ctx, {}, h.lifecycleDeps)
+    await first.start()
+    assert.equal(first.state, 'ready')
+    await first.dispose()
+    assert.equal(first.state, 'disposed')
+    assert.equal(h.tuis[0]?.stops, 1)
+
+    const second = new Lifecycle(h.ctx, {}, h.lifecycleDeps)
+    await second.start()
+    assert.equal(second.state, 'ready')
+    assert.equal(second.generation > first.generation, true)
+    assert.equal(h.tuis[1]?.starts, 1)
+    await second.dispose()
+    assert.equal(second.state, 'disposed')
+    assert.equal(process.stderr.write, originalWrite)
+    assert.equal(h.tuis[0]?.stops, 1)
+    assert.equal(h.tuis[1]?.stops, 1)
+  } finally {
+    h.restore()
+  }
+})
+
+test('an old generation cannot begin or restore the new generation stderr and terminal', async () => {
+  const h = setup()
+  const originalWrite = process.stderr.write
+  try {
+    const first = new Lifecycle(h.ctx, {}, h.lifecycleDeps)
+    const firstStart = first.start().catch(() => {})
+    await tick(20)
+    assert.equal(first.state, 'waitingCore')
+    assert.equal(h.tuis[0]?.starts, 1)
+    const firstWrapper = process.stderr.write
+    assert.notEqual(firstWrapper, originalWrite)
+
+    const second = new Lifecycle(h.ctx, {}, h.lifecycleDeps)
+    const secondStart = second.start()
+    provideServices(h.ctx, h.registry)
+    await secondStart
+    assert.equal(first.state, 'disposed')
+    assert.equal(second.state, 'ready')
+    const secondWrapper = process.stderr.write
+    assert.notEqual(secondWrapper, originalWrite)
+    assert.notEqual(secondWrapper, firstWrapper)
+    assert.equal(h.registry.created.length, 1, 'only the newer generation opens a session')
+
+    await first.dispose()
+    assert.equal(process.stderr.write, secondWrapper, 'the old generation cannot restore stderr')
+    assert.equal(h.tuis[0]?.stops, 0, 'the old generation cannot stop the new terminal')
+    await firstStart
+    await second.dispose()
+    assert.equal(second.state, 'disposed')
+    assert.equal(process.stderr.write, originalWrite)
+    assert.equal(h.tuis[1]?.stops, 1)
+  } finally {
+    h.restore()
+  }
+})
