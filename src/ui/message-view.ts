@@ -91,10 +91,10 @@ export function renderUserEntryDetailed(
   const header = renderUserHeader(entry, width, theme, i18n, now, showCopy)
   const lines =
     imageLines.length === 0
-      ? [header.line, ...textLines]
+      ? [header.line, '', ...textLines]
       : textLines.length === 0
-        ? [header.line, ...imageLines]
-        : [header.line, ...textLines, '', ...imageLines]
+        ? [header.line, '', ...imageLines]
+        : [header.line, '', ...textLines, '', ...imageLines]
   return {
     lines,
     ...(header.copyButton === undefined ? {} : { copyButton: header.copyButton }),

@@ -74,13 +74,14 @@ test('renders a You header and a one-column-indented user body without a bar', (
   const view = new TranscriptView(i18n, theme, () => NOW)
   view.setState(state, undefined)
   const lines = view.render(40)
-  assert.equal(lines.length, 3, 'divider + You header + one body row')
+  assert.equal(lines.length, 4, 'divider + You header + blank row + one body row')
   assert.match(stripTerminalSequences(lines[0] ?? ''), /turn 1/u)
   assert.equal(plainText(lines[1]), '  You  20:26:01 [copy]', 'You aligns with the body text column')
-  assert.equal(plainText(lines[2]), ' Read the project structure')
+  assert.equal(plainText(lines[2]), '')
+  assert.equal(plainText(lines[3]), ' Read the project structure')
   assert.doesNotMatch(lines.join('\n'), /▌/)
   assert.ok(hasBand(lines[1] ?? ''), 'the You badge keeps the theme blue')
-  assert.doesNotMatch(lines[2] ?? '', /48;/, 'the body no longer paints a background band')
+  assert.doesNotMatch(lines[3] ?? '', /48;/, 'the body no longer paints a background band')
 })
 
 test('keeps one-column left padding on every wrapped user body row at 80 and 120 columns', () => {
@@ -94,7 +95,8 @@ test('keeps one-column left padding on every wrapped user body row at 80 and 120
     assert.ok(lines.length > 4)
     assert.match(stripTerminalSequences(lines[0] ?? ''), /turn 1/u)
     assert.match(plainText(lines[1]).trim(), /^You  20:26:01 \[copy\]$/)
-    const body = lines.slice(2)
+    assert.equal(plainText(lines[2]), '')
+    const body = lines.slice(3)
     assert.ok(body.length > 2)
     for (const line of body) {
       assert.ok(visibleWidth(line) <= width, `${visibleWidth(line)} > ${width}`)
@@ -136,7 +138,8 @@ test('renders pending metadata on the You header', () => {
     assert.equal(plain(lines)[0]?.trim(), 'You  20:26:01 [copy] · Interjection · pending · Ctrl+Z undo')
     assert.ok(visibleWidth(lines[0] ?? '') <= width)
     assert.match(lines[0] ?? '', /\u001b\[48;/, 'the You badge has a background')
-    assert.equal(plain(lines)[1], ' hold on a moment')
+    assert.equal(plain(lines)[1], '')
+    assert.equal(plain(lines)[2], ' hold on a moment')
   }
 })
 
@@ -153,7 +156,7 @@ test('renders queued pending images below the You header and keeps colourless ou
   const noColor = createTheme('256color', false)
   const lines = renderUserEntry(entry, 80, noColor, new Map(), NOW, () => ['[image]'], i18n)
   assert.equal(plain(lines)[0]?.trim(), 'You  20:26:01 · Queued · pending · Ctrl+Z undo')
-  assert.deepEqual(plain(lines).slice(1), ['[image]'])
+  assert.deepEqual(plain(lines).slice(1), ['', '[image]'])
   for (const line of lines) assert.doesNotMatch(line, /\u001b/u)
 })
 
@@ -175,7 +178,8 @@ test('separates a pending You header from the block above with one blank row', (
   const header = lines.findIndex((line) => line.includes('Interjection'))
   assert.ok(header > 0)
   assert.equal(lines[header - 1], '')
-  assert.equal(lines[header + 1], ' hold on')
+  assert.equal(lines[header + 1], '')
+  assert.equal(lines[header + 2], ' hold on')
 })
 
 test('the assistant body has no background band; only its badge does', () => {
@@ -241,9 +245,9 @@ test('expanded steps give every assistant output its own badge', () => {
   const lines = view.render(100)
   assert.equal(assistantBadgeCount(lines), 3)
   const text = plain(lines).join('\n')
-  assert.match(text, /Assistant[^\n]*\n step one/)
-  assert.match(text, /Assistant[^\n]*\n step two/)
-  assert.match(text, /Assistant[^\n]*\n step three/)
+  assert.match(text, /Assistant[^\n]*\n\n step one/)
+  assert.match(text, /Assistant[^\n]*\n\n step two/)
+  assert.match(text, /Assistant[^\n]*\n\n step three/)
 })
 
 test('a visible notice splits the collapsed assistant badge group', () => {
@@ -320,14 +324,13 @@ test('separates thinking from the Assistant badge with exactly one blank line', 
     const textIndex = lines.indexOf(' visible text')
     assert.ok(textIndex > headerIndex)
     assert.equal(
-      lines[textIndex - 1].trim(),
+      lines[textIndex - 2].trim(),
       'Assistant [copy]',
-      `Assistant badge sits directly above the text when expanded=${expanded}`,
+      `Assistant badge sits above the text when expanded=${expanded}`,
     )
-    if (expanded) {
-      assert.equal(lines[textIndex - 2], '', `one blank line between thinking and the badge when expanded=${expanded}`)
-      assert.equal(lines.filter((line) => line === '').length, 1, `one blank line when expanded=${expanded}`)
-    }
+    assert.equal(lines[textIndex - 1], '', `one blank line under the Assistant badge when expanded=${expanded}`)
+    assert.equal(lines[textIndex - 3], '', `one blank line between thinking and the badge when expanded=${expanded}`)
+    assert.equal(lines.filter((line) => line === '').length, 2, `two blank lines when expanded=${expanded}`)
   }
 })
 
@@ -346,7 +349,8 @@ test('thinking stays outside the Assistant badge when steps and thinking are exp
   const answer = lines.findIndex((line) => line.trim() === 'answer')
   assert.ok(thinking >= 0)
   assert.ok(badge > thinking, 'the Assistant badge comes after thinking')
-  assert.equal(answer, badge + 1)
+  assert.equal(lines[badge + 1], '')
+  assert.equal(answer, badge + 2)
   assert.equal(assistantBadgeCount(raw), 1)
 })
 
@@ -561,9 +565,10 @@ test('separates a user header from the previous block with one blank row', () =>
   const textIndex = lines.findIndex((line) => plainText(line).includes('next question'))
   assert.ok(textIndex >= 3, 'user block is present')
   assert.equal(plainText(lines[textIndex] ?? ''), ' next question')
-  assert.match(plainText(lines[textIndex - 1] ?? ''), /You  20:26:01 \[copy\]/)
-  assert.equal(plainText(lines[textIndex - 2] ?? ''), '', 'one blank row separates the header')
-  assert.match(plainText(lines[textIndex - 3] ?? ''), /answer/)
+  assert.equal(plainText(lines[textIndex - 1] ?? ''), '')
+  assert.match(plainText(lines[textIndex - 2] ?? ''), /You  20:26:01 \[copy\]/)
+  assert.equal(plainText(lines[textIndex - 3] ?? ''), '', 'one blank row separates the header')
+  assert.match(plainText(lines[textIndex - 4] ?? ''), /answer/)
   assert.doesNotMatch(lines[textIndex] ?? '', /48;/, 'the body has no background band')
 })
 
@@ -596,10 +601,12 @@ test('separates a tool card from the assistant text after it', () => {
   const lines = view.render(80)
   const header = lines.findIndex((line) => plainText(line).includes('bash command'))
   const answer = lines.findIndex((line) => plainText(line).includes('answer'))
-  assert.ok(header >= 0 && answer > header)
-  const between = lines.slice(header + 1, answer)
-  const uncolouredBlanks = between.filter((line) => plainText(line).trim() === '' && !hasBand(line))
-  assert.equal(uncolouredBlanks.length, 1)
+  const assistant = lines.findIndex((line) => plainText(line).trim() === 'Assistant [copy]')
+  assert.ok(header >= 0 && assistant > header && answer > assistant)
+  const betweenHeaderAndBadge = lines.slice(header + 1, assistant)
+  assert.equal(betweenHeaderAndBadge.filter((line) => plainText(line).trim() === '' && !hasBand(line)).length, 1)
+  assert.equal(plainText(lines[assistant + 1] ?? ''), '')
+  assert.equal(answer, assistant + 2)
 })
 
 test('keeps a blank separator between blocks that are not bands', () => {
@@ -610,7 +617,12 @@ test('keeps a blank separator between blocks that are not bands', () => {
   const view = new TranscriptView(i18n, theme)
   view.setState(state, undefined)
   const lines = plain(view.render(80))
-  assert.equal(lines.filter((line) => line === '').length, 1)
+  const badge = lines.findIndex((line) => line.trim() === 'Assistant [copy]')
+  const answer = lines.findIndex((line) => line.trim() === 'answer')
+  const notice = lines.findIndex((line) => line.includes('Assistant attempt ended'))
+  assert.ok(badge >= 0 && answer === badge + 2 && notice > answer)
+  assert.equal(lines[badge + 1], '')
+  assert.equal(lines.slice(answer + 1, notice).filter((line) => line === '').length, 1)
 })
 
 test('never lets a rendered row emit cursor-moving bytes', () => {

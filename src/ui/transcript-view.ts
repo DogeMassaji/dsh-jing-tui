@@ -1104,7 +1104,7 @@ export class TranscriptView implements Component {
       const label = insertLabel ? renderAssistantLabel(this.i18n, this.theme, width, copyShown) : undefined
       const labelLines = label === undefined ? [] : [label.line]
       const thinkingHeight = divider.length
-      const textShift = divider.length + (insertLabel ? 1 : 0)
+      const textShift = divider.length + (insertLabel ? 2 : 0)
       thinkingOffset = detailed.thinkingOffset === undefined ? undefined : detailed.thinkingOffset + thinkingHeight
       textOffset = detailed.textOffset === undefined ? undefined : detailed.textOffset + textShift
       if (insertLabel && detailed.textOffset !== undefined) {
@@ -1119,6 +1119,7 @@ export class TranscriptView implements Component {
           ...divider,
           ...detailed.lines.slice(0, detailed.textOffset),
           ...labelLines,
+          '',
           ...detailed.lines.slice(detailed.textOffset),
         ]
       } else {
@@ -1231,12 +1232,13 @@ export class TranscriptView implements Component {
         : [
             ...detailed.lines.slice(0, detailed.textOffset),
             ...labelLines,
+            '',
             ...detailed.lines.slice(detailed.textOffset),
           ],
     )
     const thinkingOffset = detailed.thinkingOffset
     const textOffset =
-      detailed.textOffset === undefined ? undefined : detailed.textOffset + (labelLines.length > 0 ? 1 : 0)
+      detailed.textOffset === undefined ? undefined : detailed.textOffset + (labelLines.length > 0 ? 2 : 0)
     const labelOffset = detailed.textOffset
     const copyButton: CopyButtonBox | undefined =
       label?.copyButton !== undefined && detailed.textOffset !== undefined
