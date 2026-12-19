@@ -137,6 +137,8 @@ export const BASELINE: Readonly<Record<string, readonly string[]>> = {
     '../dsh/question-broker.js',
     '../dsh/types.js',
   ],
+  // P2 transition: router will move to app/core command ports in P3.
+  'src/ui/command-router.ts': ['../dsh/command-gateway.js', '../dsh/commands.js'],
   'src/ui/model-modal.ts': ['../dsh/model-catalog.js'],
   'src/ui/pending-image-preview.ts': ['../dsh/image-attachments.js'],
   'src/ui/provider-modal.ts': ['../dsh/provider-admin.js', '../dsh/provider-auth.js'],
