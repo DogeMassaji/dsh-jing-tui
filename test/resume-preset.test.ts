@@ -201,7 +201,7 @@ test('resume uses the cached agentPreset without observing the full log', async 
   await h.runtime.dispose()
 })
 
-test('resume falls back to the persistence header when the projection cache is absent or throws', async () => {
+test('resume observes the exact log when the projection cache is absent or throws', async () => {
   for (const variant of [
     { snapshot: snapshotOf({ id: 's1', version: 4, agentPreset: 'header-preset' }, 10), cached: undefined },
     {
@@ -210,12 +210,26 @@ test('resume falls back to the persistence header when the projection cache is a
     },
   ] satisfies Setup[]) {
     const h = await openWith(variant)
+    h.query.projectedPreset = 'observed-preset'
     await h.runtime.open('s1')
     await mountResumed(h.registry)
-    assert.deepEqual(h.fakes.mounted, ['header-preset'])
-    assert.equal(h.query.modes.length, 0)
+    assert.deepEqual(h.fakes.mounted, ['observed-preset'])
+    assert.deepEqual(h.query.modes, ['all'])
     await h.runtime.dispose()
   }
+})
+
+test('resume observes the exact log when the backend cannot prove cache freshness', async () => {
+  const h = await openWith({
+    snapshot: snapshotOf({ id: 's1', version: 4, agentPreset: 'header-preset' }),
+    cached: { asOfSeq: 9, values: { agentPreset: 'cached-preset' } },
+  })
+  h.query.projectedPreset = 'observed-preset'
+  await h.runtime.open('s1')
+  await mountResumed(h.registry)
+  assert.deepEqual(h.fakes.mounted, ['observed-preset'])
+  assert.deepEqual(h.query.modes, ['all'])
+  await h.runtime.dispose()
 })
 
 test('a stale cached preset defers to the exact full-log observation', async () => {

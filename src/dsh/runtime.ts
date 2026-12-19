@@ -903,9 +903,12 @@ export class DshRuntime {
   }
 
   /**
-   * Resolve the recorded preset from the lightweight persistence header and
-   * projection cache without reading the full event log. A cached row older
-   * than the stored event count defers to the exact observation fallback.
+   * Resolve the recorded preset from the projection cache only when the
+   * backend proves the row covers the whole stored log. The cache is a fold
+   * shortcut, never an authority: without a comparable event count (or when
+   * the row is absent, stale, or unreadable) the exact observation fallback
+   * runs. The creation-time header preset is never used as an answer because
+   * later `agent-preset/selected` events can change it.
    */
   private async cachedPreset(sessionId: string): Promise<string | undefined> {
     const persistence = this.sessionPersistence
@@ -917,31 +920,20 @@ export class DshRuntime {
       return undefined
     }
     if (snapshot === undefined) return undefined
-    const headerPreset = presetValue(snapshot.header.agentPreset)
+    const eventCount = snapshot.eventCount
+    if (typeof eventCount !== 'number' || !Number.isInteger(eventCount) || eventCount < 0) return undefined
     const cache = this.sessionProjectionCache
+    if (cache === undefined) return undefined
     let block: ProjectionSnapshotLike | undefined
-    if (cache !== undefined) {
-      try {
-        block = cache.cachedSnapshot(snapshot.header as unknown as SessionHeader)
-      } catch {
-        block = undefined
-      }
+    try {
+      block = cache.cachedSnapshot(snapshot.header as unknown as SessionHeader)
+    } catch {
+      return undefined
     }
     const cached = presetValue(block?.values.agentPreset)
-    if (cached !== undefined) {
-      const eventCount = snapshot.eventCount
-      if (
-        typeof eventCount === 'number' &&
-        Number.isInteger(eventCount) &&
-        eventCount >= 0 &&
-        typeof block?.asOfSeq === 'number' &&
-        block.asOfSeq < eventCount - 1
-      ) {
-        return undefined
-      }
-      return cached
-    }
-    return headerPreset
+    if (cached === undefined || typeof block?.asOfSeq !== 'number') return undefined
+    if (block.asOfSeq < eventCount - 1) return undefined
+    return cached
   }
 
   /** A recorded preset only resumes when it is still defined and composable. */
