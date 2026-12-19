@@ -4,12 +4,17 @@ import type { ApprovalRequest } from '@deepseek-ai/dsh-user-approval'
 import type { AskUserQuestionRequest } from '@deepseek-ai/dsh-user-questions'
 import { stripTerminalSequences, visibleWidth } from '@earendil-works/pi-tui'
 import type { ModelChoice } from '../src/dsh/model-catalog.js'
+import type { ProviderRouteView, ProviderSnapshot } from '../src/dsh/provider-admin.js'
+import { applySessionEvent, emptyTranscriptState } from '../src/dsh/transcript-fold.js'
 import { en } from '../src/i18n/en.js'
 import { I18n } from '../src/i18n/index.js'
 import { ChoiceModal } from '../src/ui/choice-modal.js'
 import { ApprovalModal, modalRows, QuestionModal } from '../src/ui/modal.js'
 import { ModelModal } from '../src/ui/model-modal.js'
+import { ProviderModal } from '../src/ui/provider-modal.js'
+import { SessionTreeModal } from '../src/ui/session-tree-modal.js'
 import { createTheme } from '../src/ui/theme.js'
+import { resetFixtureSeq, userMessage } from './fixtures/events.js'
 
 const i18n = new I18n(en)
 const theme = createTheme('256color')
@@ -167,4 +172,59 @@ test('modalRows preserves pi-tui trusted cursor markers for inputs', () => {
   assert.ok(body.includes('\u001b_pi:fc\u0007'), 'fake cursor start marker survives')
   assert.ok(body.includes('\u001b_pi:/fc\u0007'), 'fake cursor end marker survives')
   assertSafeLines(lines, 48)
+})
+
+test('provider modal and other modal views sanitize hostile external text within the row budget', () => {
+  const route: ProviderRouteView = {
+    route: `bad\n${hostile}`,
+    displayName: `Name\t${hostile}`,
+    active: true,
+    configurable: true,
+    declared: false,
+    settingsNs: 'llm-pi-ai',
+    settingsPath: ['providers', 'bad'],
+    configured: false,
+    userConfigured: false,
+    baseConfigured: false,
+    auth: { source: 'api-key', configured: false },
+    current: false,
+    default: false,
+    error: `broken\n${hostile}`,
+  }
+  const snapshot: ProviderSnapshot = {
+    routes: [route],
+    namespaces: [],
+    flows: [],
+    writable: true,
+    capabilities: {
+      llm: true,
+      settings: true,
+      credentials: true,
+      authorization: true,
+      deepseekAccount: false,
+      discovery: true,
+    },
+  }
+  const provider = new ProviderModal({
+    i18n,
+    theme,
+    snapshot,
+    maxRows: () => 18,
+    onSelect: () => {},
+    onCancel: () => {},
+  })
+  assertSafeLines(provider.render(64), 64)
+
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, userMessage(`message\n${hostile}`))
+  const tree = new SessionTreeModal({
+    state,
+    i18n,
+    theme,
+    maxRows: () => 16,
+    onJump: () => {},
+    onCancel: () => {},
+  })
+  assertSafeLines(tree.render(64), 64)
 })

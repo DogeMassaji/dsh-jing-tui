@@ -5,12 +5,12 @@ import {
   matchesKey,
   truncateToWidth,
   visibleWidth,
-  wrapTextWithAnsi,
 } from '@earendil-works/pi-tui'
 import type { GlobalSettings, SettingsKey, StepsViewSetting, ToggleSetting } from '../dsh/defaults.js'
 import { DEFAULT_SETTINGS } from '../dsh/defaults.js'
 import type { I18n } from '../i18n/index.js'
 import { MODAL_CHROME_ROWS, modalRows } from './modal.js'
+import { capLines, wrapHintLines } from './modal-primitives.js'
 import type { Theme } from './theme.js'
 
 /** Group-level step display first, then the two body-level view toggles and submission. */
@@ -220,15 +220,5 @@ function nextStepsView(value: StepsViewSetting): StepsViewSetting {
 }
 
 function wrap(value: string, width: number): string[] {
-  return wrapTextWithAnsi(value, Math.max(1, width)).map((line) => line.replace(/\s+$/u, ''))
-}
-
-/** Keep at most `max` lines, marking a cut with a trailing ellipsis. */
-function capLines(lines: readonly string[], max: number, inner: number): string[] {
-  if (max <= 0) return []
-  if (lines.length <= max) return [...lines]
-  const kept = lines.slice(0, max)
-  const last = kept[max - 1] ?? ''
-  kept[max - 1] = truncateToWidth(`${last}…`, Math.max(1, inner - 1), '…')
-  return kept
+  return wrapHintLines(value, width)
 }

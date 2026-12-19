@@ -1,16 +1,25 @@
 import { type Component, type Focusable, matchesKey, truncateToWidth, wrapTextWithAnsi } from '@earendil-works/pi-tui'
 import type { ProviderRouteView, ProviderSnapshot } from '../dsh/provider-admin.js'
-import { redactSecretText } from '../dsh/provider-admin.js'
 import type { SanitizedNotice } from '../dsh/provider-auth.js'
 import type { I18n } from '../i18n/index.js'
 import { modalRows } from './modal.js'
+import {
+  BracketedPasteParser,
+  type PasteSegment,
+  capLines,
+  isPrintableInput,
+  listWindow,
+  resolveRowBudget,
+  resolveRowWindow,
+  sanitizeExternalText,
+} from './modal-primitives.js'
 import { sanitizeLine } from './sanitize.js'
 import type { Theme } from './theme.js'
 
 export const PROVIDER_ADD_ID = '__add_provider__'
 
 export function safeExternalText(value: string): string {
-  return sanitizeLine(redactSecretText(value))
+  return sanitizeExternalText(value)
 }
 
 function statusTags(view: ProviderRouteView): string[] {
@@ -73,18 +82,12 @@ interface ProviderListItem {
   readonly view?: ProviderRouteView
 }
 
-const PRINTABLE = (value: string): boolean =>
-  [...value].every((char) => {
-    const code = char.charCodeAt(0)
-    return code >= 32 && code !== 127 && !(code >= 0x80 && code <= 0x9f)
-  })
-
 /** Dynamically refreshable provider list with add entry and status tags. */
 export class ProviderModal implements Component, Focusable {
   private _focused = false
   private snapshot: ProviderSnapshot
   private query = ''
-  private pasteBuffer: string | undefined
+  private readonly paste = new BracketedPasteParser()
   private items: ProviderListItem[] = []
   private cursor = 0
   private readonly maxVisible: number | (() => number)
@@ -165,13 +168,11 @@ export class ProviderModal implements Component, Focusable {
   }
 
   private rowWindow(): number {
-    const value = typeof this.maxVisible === 'function' ? this.maxVisible() : this.maxVisible
-    return Math.max(1, Math.floor(value))
+    return resolveRowWindow(this.maxVisible)
   }
 
   private rowBudget(): number {
-    const value = this.options.maxRows?.() ?? Number.POSITIVE_INFINITY
-    return Number.isFinite(value) ? Math.max(1, Math.floor(value)) : Number.POSITIVE_INFINITY
+    return resolveRowBudget(this.options.maxRows)
   }
 
   private move(delta: number): void {
@@ -180,6 +181,20 @@ export class ProviderModal implements Component, Focusable {
   }
 
   handleInput(data: string): void {
+    for (const segment of this.paste.feed(data)) this.handlePiece(segment)
+  }
+
+  private handlePiece(segment: PasteSegment): void {
+    if (segment.kind === 'paste') {
+      this.appendQuery(
+        segment.data
+          .replace(/\r\n/g, '')
+          .replace(/[\r\n]/g, '')
+          .replace(/\t/g, '    '),
+      )
+      return
+    }
+    const data = segment.data
     if (matchesKey(data, 'escape')) {
       this.options.onCancel()
       return
@@ -207,31 +222,6 @@ export class ProviderModal implements Component, Focusable {
       this.options.onSelect(item.id)
       return
     }
-    if (this.pasteBuffer !== undefined) {
-      this.pasteBuffer += data
-      const end = this.pasteBuffer.indexOf('\u001b[201~')
-      if (end === -1) return
-      const content = this.pasteBuffer.slice(0, end)
-      const rest = this.pasteBuffer.slice(end + 6)
-      this.pasteBuffer = undefined
-      this.appendQuery(
-        content
-          .replace(/\r\n/g, '')
-          .replace(/[\r\n]/g, '')
-          .replace(/\t/g, '    '),
-      )
-      if (rest !== '') this.handleInput(rest)
-      return
-    }
-    const start = data.indexOf('\u001b[200~')
-    if (start !== -1) {
-      const before = data.slice(0, start)
-      if (before !== '') this.handleInput(before)
-      this.pasteBuffer = ''
-      const rest = data.slice(start + 6)
-      if (rest !== '') this.handleInput(rest)
-      return
-    }
     if (matchesKey(data, 'backspace')) {
       this.query = [...this.query].slice(0, -1).join('')
       this.recompute(undefined)
@@ -242,7 +232,7 @@ export class ProviderModal implements Component, Focusable {
       this.recompute(this.defaultSelection())
       return
     }
-    if (data !== '' && PRINTABLE(data)) this.appendQuery(data)
+    if (isPrintableInput(data)) this.appendQuery(data)
   }
 
   private appendQuery(text: string): void {
@@ -259,14 +249,14 @@ export class ProviderModal implements Component, Focusable {
     const search =
       this.query === ''
         ? theme.muted(truncateToWidth(i18n.t('modal.provider.search'), inner, '…'))
-        : sanitizeLine(this.query)
+        : sanitizeExternalText(this.query)
     body.push(truncateToWidth(`> ${search}`, inner, '…'))
     body.push('')
 
     const maxRows = this.rowBudget()
     const focused = this.items[this.cursor]
     const descriptions: string[] = []
-    if (focused?.description !== undefined) descriptions.push(sanitizeLine(redactSecretText(focused.description)))
+    if (focused?.description !== undefined) descriptions.push(sanitizeExternalText(focused.description))
     if (!this.canAdd() && focused?.id !== PROVIDER_ADD_ID) {
       descriptions.push(i18n.t('modal.provider.readOnly'))
     }
@@ -288,8 +278,7 @@ export class ProviderModal implements Component, Focusable {
 
     const available = Number.isFinite(maxRows) ? Math.max(1, maxRows - 7 - hints.length) : this.rowWindow()
     const windowSize = Math.min(this.rowWindow(), available)
-    const start = Math.max(0, Math.min(this.cursor - Math.floor(windowSize / 2), this.items.length - windowSize))
-    const end = Math.min(start + windowSize, this.items.length)
+    const { start, end } = listWindow(this.items.length, this.cursor, windowSize)
     for (let index = start; index < end; index += 1) {
       const item = this.items[index]
       if (item === undefined) continue
@@ -326,11 +315,7 @@ export class ProviderModal implements Component, Focusable {
         line.replace(/\s+$/u, ''),
       ),
     )
-    if (lines.length <= allowed) return lines
-    const kept = lines.slice(0, allowed)
-    const last = kept[allowed - 1] ?? ''
-    kept[allowed - 1] = truncateToWidth(`${last}…`, inner, '…')
-    return kept
+    return capLines(lines, allowed, inner)
   }
 }
 
@@ -349,7 +334,7 @@ export interface AuthorizationModalOptions {
 }
 
 function cleanNotice(notice: SanitizedNotice): SanitizedNotice {
-  const clean = (value: string): string => sanitizeLine(redactSecretText(value))
+  const clean = (value: string): string => sanitizeExternalText(value)
   return {
     message: clean(notice.message),
     ...(notice.url === undefined ? {} : { url: clean(notice.url) }),
@@ -482,15 +467,15 @@ export class ProviderReviewModal implements Component, Focusable {
     const { theme, i18n } = this.options
     const body: string[] = []
     for (const line of this.options.lines) {
-      const label = sanitizeLine(redactSecretText(line.label))
-      const value = sanitizeLine(redactSecretText(line.value))
+      const label = sanitizeExternalText(line.label)
+      const value = sanitizeExternalText(line.value)
       const text = fit(`${label}: ${value}`, inner)
       body.push(line.muted === true ? theme.muted(text) : text)
     }
     if (this.options.warnings.length > 0) {
       body.push('')
       for (const warning of this.options.warnings) {
-        const clean = sanitizeLine(redactSecretText(warning))
+        const clean = sanitizeExternalText(warning)
         body.push(...wrapTextWithAnsi(theme.warning(clean), inner).map(fitLine))
       }
     }
@@ -499,7 +484,7 @@ export class ProviderReviewModal implements Component, Focusable {
     const maxRows = this.options.maxRows?.() ?? Number.POSITIVE_INFINITY
     const fitted = Number.isFinite(maxRows) ? body.slice(0, Math.max(1, maxRows - 3)) : body
     return modalRows(
-      sanitizeLine(redactSecretText(this.options.title)),
+      sanitizeExternalText(this.options.title),
       fitted.map((line) => fit(line, inner)),
       width,
       theme,

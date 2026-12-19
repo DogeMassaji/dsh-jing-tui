@@ -1,7 +1,8 @@
-import { type Component, type Focusable, matchesKey, truncateToWidth, wrapTextWithAnsi } from '@earendil-works/pi-tui'
+import { type Component, type Focusable, matchesKey, truncateToWidth } from '@earendil-works/pi-tui'
 import type { TranscriptState } from '../dsh/types.js'
 import type { I18n } from '../i18n/index.js'
 import { MODAL_CHROME_ROWS, modalRows } from './modal.js'
+import { listWindow, resolveRowBudget, wrapHintLines } from './modal-primitives.js'
 import { buildBranchRows, buildSessionTree, type TreeRow, type TreeTarget } from './session-tree.js'
 import { formatTreeRow, treeLabelWidth } from './session-tree-layout.js'
 import type { Theme } from './theme.js'
@@ -116,7 +117,7 @@ export class SessionTreeModal implements Component, Focusable {
     const branch = this.mode === 'branch'
     const titleKey = branch ? 'modal.branch.title' : 'modal.tree.title'
     const hintKey = branch ? 'modal.branch.hint' : 'modal.tree.hint'
-    const hint = wrap(i18n.t(hintKey), inner).slice(0, 2)
+    const hint = wrapHintLines(i18n.t(hintKey), inner).slice(0, 2)
     if (this.rows.length === 0) {
       return modalRows(
         i18n.t(titleKey),
@@ -136,8 +137,7 @@ export class SessionTreeModal implements Component, Focusable {
       : this.rows.length
     const windowed = this.rows.length > base
     const available = Math.max(1, base - (windowed ? 1 : 0))
-    const start = Math.max(0, Math.min(this.index() - Math.floor(available / 2), this.rows.length - available))
-    const end = Math.min(this.rows.length, start + available)
+    const { start, end } = listWindow(this.rows.length, this.index(), available)
     const body: string[] = []
     // Measure columns over the complete unwindowed row set so scrolling never
     // shifts the content column; expanding a longer label grows it once.
@@ -173,8 +173,7 @@ export class SessionTreeModal implements Component, Focusable {
   }
 
   private maxRows(): number {
-    const value = this.options.maxRows?.() ?? Number.POSITIVE_INFINITY
-    return Number.isFinite(value) ? Math.max(1, Math.floor(value)) : Number.POSITIVE_INFINITY
+    return resolveRowBudget(this.options.maxRows)
   }
 
   private pageSize(): number {
@@ -239,8 +238,4 @@ export class SessionTreeModal implements Component, Focusable {
     if (this.cursorId !== undefined && this.rows.some((row) => row.id === this.cursorId)) return
     this.cursorId = this.rows.at(-1)?.id
   }
-}
-
-function wrap(value: string, width: number): string[] {
-  return wrapTextWithAnsi(value, Math.max(1, width)).map((line) => line.replace(/\s+$/u, ''))
 }
