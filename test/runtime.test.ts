@@ -336,7 +336,8 @@ test('shouldPark keeps a session whose owned job is still live', async () => {
   assert.ok(calls.includes('s1'), 'the roster is read for the agent session id')
 })
 
-test('a missing or broken job roster falls back to the other park conditions', async () => {
+test('a missing job roster falls back while a broken one conservatively parks', async (t) => {
+  const warn = t.mock.method(console, 'warn')
   const agents = new FakeRegistry()
   const missing = new DshRuntime({ agents })
   assert.equal(await missing.shouldPark(fakeAgent('s1')), false)
@@ -349,7 +350,8 @@ test('a missing or broken job roster falls back to the other park conditions', a
       },
     },
   })
-  assert.equal(await broken.shouldPark(fakeAgent('s1')), false)
+  assert.equal(await broken.shouldPark(fakeAgent('s1')), true)
+  assert.match(String(warn.mock.calls.at(-1)?.arguments[0]), /could not list jobs.*roster offline/u)
   assert.equal(await broken.shouldPark(fakeAgent('busy', { status: 'running' })), true)
   assert.equal(await broken.shouldPark(fakeAgent('queued', { inbox: { nextStep: [{}] } })), true)
 })

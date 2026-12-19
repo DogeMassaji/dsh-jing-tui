@@ -5,7 +5,7 @@ import type { SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionObservation, SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import type { DefaultsStore } from './defaults.js'
 import { buildForkSeed, SessionLogOffset, SessionSeq } from './fork-seed.js'
-import { isLiveJobStatus } from './job-history.js'
+import { decidePark, type JobsFact, type OpenTurnFact, type SubagentsFact } from './park-decision.js'
 import type { ProviderAdminHost } from './provider-admin.js'
 import type {
   AgentPresetsLike,
@@ -25,7 +25,6 @@ import type {
 import type { ContextPressureService } from './session-adapter.js'
 import type { ReclaimResult } from './session-reclaim.js'
 import type { SessionStatusStore } from './session-status.js'
-import { subagentIsLive } from './subagent-status.js'
 import type { ToolRegistryLike } from './tool-presenters.js'
 
 export interface AgentRegistryLike {
@@ -460,63 +459,66 @@ export class DshRuntime {
    * per switch; nothing observes later transitions.
    */
   async shouldPark(agent: Agent): Promise<boolean> {
-    if (agent.status === 'running') return true
-    const turnBoundaryOf = this.agents.turnBoundaryOf
-    if (turnBoundaryOf !== undefined) {
-      try {
-        if (turnBoundaryOf.call(this.agents, agent.session).openTurnStartSeq !== null) return true
-      } catch {
-        // Fall through: a broken projection must not keep a dead session alive.
-      }
+    const sessionId = String(agent.id)
+    const openTurn = this.openTurnFact(agent)
+    const jobs = this.jobsFact(sessionId)
+    const subagents = await this.subagentsFact(sessionId)
+    const decision = decidePark({
+      agentStatus: agent.status,
+      openTurn,
+      queuedNextTurn: agent.inbox.nextTurn.length,
+      queuedNextStep: agent.inbox.nextStep.length,
+      jobs,
+      subagents,
+    })
+    for (const diagnostic of decision.diagnostics) {
+      console.warn(`[dsh-jing-tui] ${diagnostic}`)
     }
-    if (agent.inbox.nextTurn.length > 0 || agent.inbox.nextStep.length > 0) return true
-    if (this.hasLiveOwnedJob(String(agent.id))) return true
-    return this.hasLiveSubagent(String(agent.id))
+    return decision.park
+  }
+
+  private openTurnFact(agent: Agent): OpenTurnFact {
+    const turnBoundaryOf = this.agents.turnBoundaryOf
+    if (turnBoundaryOf === undefined) return 'unknown'
+    try {
+      return turnBoundaryOf.call(this.agents, agent.session).openTurnStartSeq !== null ? 'open' : 'closed'
+    } catch {
+      // A broken projection must not keep a dead session alive on its own.
+      return 'unknown'
+    }
   }
 
   /**
    * A live job keeps its owner's agent alive: disposing the owner settles the
    * job as killed. `stopping` still holds producer resources, so it counts as
-   * live. Unowned jobs are not tied to this session's lifecycle and never park
-   * it; a missing or broken roster falls back to the other conditions.
+   * live. Unowned jobs are not tied to this session's lifecycle; a broken
+   * roster is uncertain and therefore keeps the session parked.
    */
-  private hasLiveOwnedJob(sessionId: string): boolean {
+  private jobsFact(sessionId: string): JobsFact {
     const jobs = this.services.jobs
-    if (jobs === undefined) return false
+    if (jobs === undefined) return { kind: 'missing' }
     try {
-      return jobs.list(sessionId).some((job) => job.owner === sessionId && isLiveJobStatus(job.status))
-    } catch {
-      return false
+      return { kind: 'ok', sessionId, jobs: jobs.list(sessionId) }
+    } catch (error) {
+      return { kind: 'error', sessionId, message: errorMessage(error) }
     }
   }
 
   /**
    * A running child keeps its parent resident so the child's completion notice
    * has somewhere to land. The durable catalog covers descendants whose
-   * intermediate creators already left. An unreadable branch is treated as
-   * possibly running, and a failed catalog read keeps the parent: disposing it
-   * could lose work we cannot see.
+   * intermediate creators already left; unreadable branches or a failed read
+   * keep the parent parked.
    */
-  private async hasLiveSubagent(sessionId: string): Promise<boolean> {
+  private async subagentsFact(sessionId: string): Promise<SubagentsFact> {
     const subagents = this.services.subagents
-    if (subagents === undefined) return false
+    if (subagents === undefined) return { kind: 'missing' }
     try {
       const rows = await subagents.listDescendants(sessionId)
-      const diagnostic = rows.find((row) => row.kind === 'diagnostic')
-      if (diagnostic !== undefined) {
-        // DSH reports a diagnostic for one unreadable branch while the rest of
-        // the catalog is still readable. A running grandchild may live below
-        // it, so park instead of guessing that the branch is idle.
-        console.warn(
-          `[dsh-jing-tui] unreadable subagent branch ${diagnostic.id} for session ${sessionId}; keeping the session parked`,
-        )
-        return true
-      }
       const status = this.services.sessionStatus
-      return rows.some((row) => row.kind === 'child' && subagentIsLive(row, status))
+      return { kind: 'ok', sessionId, rows, ...(status === undefined ? {} : { status }) }
     } catch (error) {
-      console.warn(`[dsh-jing-tui] could not list subagents for session ${sessionId}: ${errorMessage(error)}`)
-      return true
+      return { kind: 'error', sessionId, message: errorMessage(error) }
     }
   }
 
