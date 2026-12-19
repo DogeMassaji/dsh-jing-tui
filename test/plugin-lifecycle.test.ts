@@ -320,3 +320,31 @@ test('startup timeout cleans up, restores terminal/stderr and writes the missing
     h.restore()
   }
 })
+
+test('fail concurrent with an in-progress dispose never writes an exit error', async () => {
+  const h = setup()
+  const originalWrite = process.stderr.write
+  const exitCodes: number[] = []
+  let captured = ''
+  const captureWrite = ((chunk: string | Uint8Array) => {
+    captured += typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8')
+    return true
+  }) as typeof process.stderr.write
+  ;(h.ctx as unknown as { appExit?: (code: number) => void }).appExit = (code) => exitCodes.push(code)
+  process.stderr.write = captureWrite
+  try {
+    const lifecycle = new Lifecycle(h.ctx, {}, h.lifecycleDeps)
+    const starting = lifecycle.start()
+    await tick(20)
+    const disposing = lifecycle.dispose()
+    const failing = lifecycle.fail(new Error('concurrent failure'))
+    await Promise.all([disposing, failing, starting])
+    await tick(10)
+    assert.deepEqual(exitCodes, [])
+    assert.equal(captured, '')
+    assert.equal(process.stderr.write, captureWrite)
+  } finally {
+    process.stderr.write = originalWrite
+    h.restore()
+  }
+})

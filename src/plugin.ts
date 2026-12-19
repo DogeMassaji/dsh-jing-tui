@@ -471,6 +471,7 @@ export class Lifecycle {
   private shutdownPromise: Promise<void> | undefined
   private started = false
   private disposed = false
+  private disposeRequested = false
   private superseded = false
   private failed = false
   private exited = false
@@ -583,11 +584,16 @@ export class Lifecycle {
     if (this.superseded) return
     this.superseded = true
     this.startupAbort.abort()
-    void this.dispose()
+    void this.beginShutdown()
   }
 
   /** Stop this activation; concurrent callers await the same cleanup promise. */
   dispose(): Promise<void> {
+    this.disposeRequested = true
+    return this.beginShutdown()
+  }
+
+  private beginShutdown(): Promise<void> {
     this.shutdownPromise ??= this.runShutdown()
     return this.shutdownPromise
   }
@@ -655,11 +661,11 @@ export class Lifecycle {
 
   /** Clean up and report a fatal startup failure only if this generation owns the UI. */
   async fail(error: unknown, withStack = true): Promise<void> {
-    if (this.exited || this.failed) return
+    if (this.exited || this.failed || this.disposed || this.disposeRequested) return
     this.failed = true
     const wasOwner = !this.superseded && activeLifecycle === this
-    await this.dispose()
-    if (!wasOwner || this.exited) return
+    await this.beginShutdown()
+    if (!wasOwner || this.exited || this.disposeRequested || this.superseded) return
     this.exited = true
     this.writeExitError(error, withStack)
   }
