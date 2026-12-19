@@ -130,6 +130,13 @@ export const BASELINE: Readonly<Record<string, readonly string[]>> = {
   'src/ui/modal.ts': ['../dsh/approval-broker.js', '../dsh/types.js'],
   // P2 transition: shared modal sanitization delegates secret redaction; P3 moves it behind a core port.
   'src/ui/modal-primitives.ts': ['../dsh/provider-admin.js'],
+  // P2 transition: prompt service coordinates existing ui modals and dsh prompt DTOs; P3 moves it to app/core ports.
+  'src/ui/prompt-service.ts': [
+    '../dsh/approval-broker.js',
+    '../dsh/commands.js',
+    '../dsh/question-broker.js',
+    '../dsh/types.js',
+  ],
   'src/ui/model-modal.ts': ['../dsh/model-catalog.js'],
   'src/ui/pending-image-preview.ts': ['../dsh/image-attachments.js'],
   'src/ui/provider-modal.ts': ['../dsh/provider-admin.js', '../dsh/provider-auth.js'],
