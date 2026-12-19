@@ -330,6 +330,7 @@ export async function startAppWithGate(options: {
   deadlineAt?: number
   now?: () => number
   signal?: AbortSignal
+  onPhase?: (phase: 'waitingCore' | 'opening') => void
 }): Promise<void> {
   await gateStartup({
     mount: () => options.app.mount(),
@@ -340,6 +341,7 @@ export async function startAppWithGate(options: {
     ...(options.deadlineAt === undefined ? {} : { deadlineAt: options.deadlineAt }),
     ...(options.now === undefined ? {} : { now: options.now }),
     ...(options.signal === undefined ? {} : { signal: options.signal }),
+    ...(options.onPhase === undefined ? {} : { onPhase: options.onPhase }),
   })
 }
 
@@ -449,6 +451,18 @@ function acquireTerminalLease(token: symbol, stop: () => void): TerminalLease {
   }
 }
 
+export type LifecycleState = 'mounting' | 'waitingCore' | 'opening' | 'ready' | 'stopping' | 'disposed' | 'failed'
+
+const NEXT_LIFECYCLE_STATE: Readonly<Record<LifecycleState, readonly LifecycleState[]>> = {
+  mounting: ['waitingCore', 'opening', 'stopping', 'disposed', 'failed'],
+  waitingCore: ['opening', 'stopping', 'disposed', 'failed'],
+  opening: ['ready', 'stopping', 'disposed', 'failed'],
+  ready: ['stopping', 'disposed', 'failed'],
+  stopping: ['disposed', 'failed'],
+  disposed: [],
+  failed: [],
+}
+
 /**
  * One plugin activation: owns the terminal, stderr redirection, runtime and
  * App. Every activation gets a generation/token; a superseded or disposed
@@ -474,6 +488,8 @@ export class Lifecycle {
   private superseded = false
   private failed = false
   private exited = false
+  private phase: LifecycleState = 'mounting'
+  private shutdownOutcome: 'disposed' | 'failed' = 'disposed'
 
   constructor(ctx: Context, config: Config | undefined, deps: LifecycleDeps = {}) {
     this.ctx = ctx
@@ -481,6 +497,17 @@ export class Lifecycle {
     this.deps = deps
     this.generation = ++activationCounter
     this.deadlineAt = (deps.now ?? Date.now)() + SERVICE_WAIT_MS
+  }
+
+  /** Explicit process lifecycle state; never owns session switching. */
+  get state(): LifecycleState {
+    return this.phase
+  }
+
+  private enter(next: LifecycleState): void {
+    if (this.phase === next) return
+    if (!NEXT_LIFECYCLE_STATE[this.phase].includes(next)) return
+    this.phase = next
   }
 
   isCurrent(): boolean {
@@ -575,7 +602,9 @@ export class Lifecycle {
       deadlineAt: this.deadlineAt,
       ...(this.deps.now === undefined ? {} : { now: this.deps.now }),
       signal: this.startupAbort.signal,
+      onPhase: (phase) => this.enter(phase),
     })
+    if (this.isCurrent() && this.phase === 'opening') this.enter('ready')
   }
 
   /** Supersede this activation when a newer one starts in the same process. */
@@ -592,8 +621,12 @@ export class Lifecycle {
     return this.beginShutdown()
   }
 
-  private beginShutdown(): Promise<void> {
-    this.shutdownPromise ??= this.runShutdown()
+  private beginShutdown(outcome: 'disposed' | 'failed' = 'disposed'): Promise<void> {
+    if (this.shutdownPromise === undefined) {
+      this.shutdownOutcome = outcome
+      this.enter('stopping')
+      this.shutdownPromise = this.runShutdown()
+    }
     return this.shutdownPromise
   }
 
@@ -618,6 +651,8 @@ export class Lifecycle {
     this.stderrLease?.release()
     this.stderrLease = undefined
     if (activeLifecycle === this) activeLifecycle = undefined
+    this.enter('stopping')
+    this.enter(this.shutdownOutcome)
   }
 
   private handleExit(code: number): void {
@@ -636,6 +671,7 @@ export class Lifecycle {
     }
     this.cleanup = []
     if (activeLifecycle === this) activeLifecycle = undefined
+    this.enter(this.phase === 'failed' ? 'failed' : 'disposed')
     const exit = (this.ctx as AppExitContext).appExit
     if (exit !== undefined) exit(code)
     else process.exitCode = code
@@ -645,6 +681,7 @@ export class Lifecycle {
     if (this.exited || this.failed) return
     this.failed = true
     this.exited = true
+    this.enter('failed')
     this.writeExitError(error, false)
   }
 
@@ -663,7 +700,7 @@ export class Lifecycle {
     if (this.exited || this.failed || this.disposed || this.disposeRequested) return
     this.failed = true
     const wasOwner = !this.superseded && activeLifecycle === this
-    await this.beginShutdown()
+    await this.beginShutdown('failed')
     if (!wasOwner || this.exited || this.disposeRequested || this.superseded) return
     this.exited = true
     this.writeExitError(error, withStack)

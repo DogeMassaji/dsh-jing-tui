@@ -180,6 +180,8 @@ export interface StartupGate {
   now?: () => number
   /** Cancels the gate when the plugin unloads or the UI quits. */
   signal?: AbortSignal
+  /** Observable startup phase (`waitingCore` after mount, `opening` before begin). */
+  onPhase?: (phase: 'waitingCore' | 'opening') => void
 }
 
 /**
@@ -194,6 +196,7 @@ export interface StartupGate {
 export async function gateStartup(gate: StartupGate): Promise<void> {
   await gate.mount()
   if (gate.signal?.aborted === true) return
+  gate.onPhase?.('waitingCore')
   const now = gate.now ?? Date.now
   const timeoutMs = gate.deadlineAt === undefined ? gate.timeoutMs : Math.max(0, gate.deadlineAt - now())
   const readiness = await waitForServices(gate.source, {
@@ -205,5 +208,6 @@ export async function gateStartup(gate: StartupGate): Promise<void> {
     await gate.fail(readiness.missing)
     return
   }
+  gate.onPhase?.('opening')
   await gate.begin()
 }
