@@ -21,7 +21,9 @@ import { isLiveJobStatus } from '../dsh/job-history.js'
 import { workspaceLabel } from '../dsh/session-browser.js'
 import { aggregateStatus, type SessionStatusSource } from '../dsh/session-status.js'
 import { type WorkspaceBoard, type WorkspaceRow, type WorkspaceSessionRow, workspaceKey } from '../dsh/workspaces.js'
+import type { Scheduler } from '../shared/scheduler.js'
 import type { I18n } from '../i18n/index.js'
+import { BackgroundController, type BackgroundTabState } from './background-controller.js'
 import { formatJobClock, formatJobElapsed, formatRelativeTime } from './format.js'
 import { MODAL_CHROME_ROWS, modalRows } from './modal.js'
 import { sanitizeLine } from './sanitize.js'
@@ -48,11 +50,7 @@ interface Row {
   subagent?: SubagentSummary
 }
 
-interface TabState {
-  phase: 'loading' | 'ready' | 'failed'
-  data?: BackgroundData
-  error?: string
-}
+type TabState = BackgroundTabState
 
 /**
  * Workspace actions the dock delegates to the App: prompts, confirmations,
@@ -95,6 +93,10 @@ export interface BackgroundSubagentActions {
 export interface BackgroundModalOptions {
   /** Tab shown first; `/jobs`, `/team` and `/subagents` land on their own tab. */
   tab: BackgroundTab
+  /** Optional pre-built controller; otherwise one is created from these options. */
+  controller?: BackgroundController
+  /** Timer source used when this modal creates its own controller. */
+  scheduler?: Scheduler
   i18n: I18n
   theme: Theme
   /** Home directory used to shorten workspace paths; defaults to `$HOME`. */
@@ -143,20 +145,13 @@ export class BackgroundModal implements Component, Focusable {
   readonly capturesViewportInput = true
 
   private _focused = false
-  private tab: BackgroundTab
-  private readonly states = new Map<BackgroundTab, TabState>()
+  private readonly controller: BackgroundController
   private readonly input: Input
   private readonly maxVisible: number | (() => number)
   private readonly maxRows: (() => number) | undefined
   private rows: Row[] = []
   private readonly filtered: Row[] = []
   private selected = 0
-  private generation = 0
-  /** Controller of the in-flight read; aborted on switch and on close. */
-  private inflight: AbortController | undefined
-  /** Whether a read is still pending; the refresh timer must not overlap it. */
-  private loadPending = false
-  private closed = false
 
   private board: WorkspaceBoard | undefined
   /** Flat visible rows of the workspace tab. */
@@ -172,31 +167,46 @@ export class BackgroundModal implements Component, Focusable {
   private lastQuery = ''
   private selectAfterReload: string | undefined
   private showArchived = false
-  private hintsVisible: boolean
-  /** Re-read timer for jobs / team / subagents while a working dot is shown. */
-  private refreshTimer: NodeJS.Timeout | undefined
-  private readonly refreshIntervalMs: number
-  private readonly unsubscribeStatus: () => void
 
   constructor(private readonly options: BackgroundModalOptions) {
-    this.tab = options.tab
     this.maxVisible = options.maxVisible ?? 8
     this.maxRows = options.maxRows
-    this.hintsVisible = options.hintsVisible ?? true
-    this.refreshIntervalMs = options.refreshIntervalMs ?? 1_000
+    this.controller =
+      options.controller ??
+      new BackgroundController({
+        tab: options.tab,
+        load: options.load,
+        ...(options.scheduler === undefined ? {} : { scheduler: options.scheduler }),
+        ...(options.status === undefined ? {} : { status: options.status }),
+        ...(options.refreshIntervalMs === undefined ? {} : { refreshIntervalMs: options.refreshIntervalMs }),
+        ...(options.hintsVisible === undefined ? {} : { hintsVisible: options.hintsVisible }),
+        ...(options.onHintsVisibleChange === undefined ? {} : { onHintsVisibleChange: options.onHintsVisibleChange }),
+        ...(options.onChange === undefined ? {} : { onChange: options.onChange }),
+        onCancel: options.onCancel,
+      })
     this.input = new Input({
       placeholder: options.i18n.t('modal.bg.search'),
       placeholderStyle: options.theme.muted,
     })
     this.input.focused = true
-    this.unsubscribeStatus =
-      options.status?.subscribe(() => {
-        if (this.closed) return
-        if (this.tab === 'workspace' && this.board !== undefined) this.rebuildWorkspaceRows()
-        this.syncRefreshTimer()
-        this.options.onChange?.()
-      }) ?? (() => {})
-    this.request(this.tab)
+    this.controller.subscribe(() => {
+      if (this.closed) return
+      this.syncRows()
+    })
+    this.controller.setRunningCheck(() => this.hasRunning())
+    this.syncRows()
+  }
+
+  private get tab(): BackgroundTab {
+    return this.controller.activeTab
+  }
+
+  private get closed(): boolean {
+    return this.controller.closedState
+  }
+
+  private get hintsVisible(): boolean {
+    return this.controller.hintsVisible
   }
 
   get focused(): boolean {
@@ -219,11 +229,11 @@ export class BackgroundModal implements Component, Focusable {
    */
   private hasRunning(): boolean {
     if (this.closed) return false
-    const state = this.states.get(this.tab)
+    const state = this.controller.state(this.tab)
     const data = state?.phase === 'ready' ? state.data : undefined
     if (data === undefined) return false
     if (data.kind === 'workspace') {
-      const status = this.options.status
+      const status = this.controller.status
       if (status === undefined) return false
       // Only rows the user can actually see justify a repaint: a hidden child
       // still colors its visible workspace dot, but a filtered-out workspace
@@ -245,11 +255,11 @@ export class BackgroundModal implements Component, Focusable {
 
   handleInput(data: string): void {
     if (matchesKey(data, 'f1')) {
-      this.toggleHints()
+      this.controller.toggleHints()
       return
     }
     if (matchesKey(data, 'escape')) {
-      this.cancel()
+      this.controller.close()
       return
     }
     if (matchesKey(data, 'tab')) {
@@ -311,7 +321,7 @@ export class BackgroundModal implements Component, Focusable {
 
   render(width: number): readonly string[] {
     const inner = Math.max(1, width - 2)
-    const now = this.options.now?.() ?? Date.now()
+    const now = this.options.now?.() ?? this.controller.scheduler.now()
     const body: string[] = []
     if (this.searchEnabled()) {
       body.push(this.options.theme.muted(fit(this.input.render(inner).join(' '), inner)))
@@ -321,7 +331,7 @@ export class BackgroundModal implements Component, Focusable {
     if (this.tab === 'workspace') {
       body.push(...this.renderWorkspace(inner, now))
     } else {
-      const state = this.states.get(this.tab)
+      const state = this.controller.state(this.tab)
       const hints = this.hintLines(inner)
       body.push(...this.stateLines(state, inner, hintBlockRows(hints)))
       if (hints.length > 0) {
@@ -458,7 +468,7 @@ export class BackgroundModal implements Component, Focusable {
   private renderWorkspace(inner: number, now: number): string[] {
     const i18n = this.options.i18n
     const theme = this.options.theme
-    const state = this.states.get('workspace')
+    const state = this.controller.state('workspace')
     if (state === undefined || state.phase === 'loading') {
       return [theme.muted(fit(i18n.t('modal.bg.loading'), inner))]
     }
@@ -520,7 +530,7 @@ export class BackgroundModal implements Component, Focusable {
     const marker = row.kind === 'workspace' ? (row.foldable ? (row.expanded ? '▾ ' : '▸ ') : '  ') : '  '
     const prefix = `${indent}${cursor}${marker}`
     const state =
-      row.kind === 'workspace' ? this.workspaceStatus(row.workspace) : this.options.status?.get(row.session.id)
+      row.kind === 'workspace' ? this.workspaceStatus(row.workspace) : this.controller.status?.get(row.session.id)
     const dot = statusDot(state, theme)
     const bodyWidth = Math.max(1, inner - visibleWidth(prefix) - 2)
     const segments =
@@ -559,7 +569,7 @@ export class BackgroundModal implements Component, Focusable {
 
   /** Worst live child status; undefined when no child was observed this run. */
   private workspaceStatus(row: WorkspaceRow): ReturnType<typeof aggregateStatus> {
-    const status = this.options.status
+    const status = this.controller.status
     if (status === undefined || this.board === undefined) return undefined
     const children = this.board.sessions.get(workspaceKey(row)) ?? []
     return aggregateStatus(children.map((session) => status.get(session.id)))
@@ -592,7 +602,7 @@ export class BackgroundModal implements Component, Focusable {
    * live store overrides it once this process has observed a newer event.
    */
   private sessionTime(row: WorkspaceSessionRow, now: number): string {
-    const candidate = this.options.status?.lastActivityAt?.(row.id) ?? row.lastActivityAt ?? row.createdAt
+    const candidate = this.controller.status?.lastActivityAt?.(row.id) ?? row.lastActivityAt ?? row.createdAt
     if (!Number.isFinite(candidate)) {
       return Number.isFinite(row.createdAt) ? formatRelativeTime(row.createdAt, now, this.options.i18n) : ''
     }
@@ -668,7 +678,7 @@ export class BackgroundModal implements Component, Focusable {
     }
     // Visibility changes (search, fold, archived) can hide or reveal the only
     // running row; the repaint timer follows the visible set, not the board.
-    this.syncRefreshTimer()
+    this.controller.syncRefreshTimer()
   }
 
   /** Keep the live session in view first, then the current workspace, then the first row. */
@@ -699,7 +709,7 @@ export class BackgroundModal implements Component, Focusable {
         // The App turns failures into notices; never surface them as rejections.
       })
       .then(() => {
-        if (!this.closed && this.tab === tab) this.request(tab, true)
+        if (!this.closed && this.tab === tab) this.controller.reload(tab, true)
       })
   }
 
@@ -724,7 +734,7 @@ export class BackgroundModal implements Component, Focusable {
   private killAllJobs(): void {
     const actions = this.options.jobActions
     if (actions === undefined) return
-    const state = this.states.get(this.tab)
+    const state = this.controller.state(this.tab)
     const items = state?.phase === 'ready' && state.data?.kind === 'jobs' ? state.data.items : []
     const live = items.filter((item) => isLiveJobStatus(item.status))
     if (live.length === 0) {
@@ -753,7 +763,7 @@ export class BackgroundModal implements Component, Focusable {
   private killAllSubagents(): void {
     const actions = this.options.subagentActions
     if (actions === undefined) return
-    const state = this.states.get(this.tab)
+    const state = this.controller.state(this.tab)
     const items = state?.phase === 'ready' && state.data?.kind === 'subagents' ? state.data.items : []
     const live = items.filter((item) => item.kind === 'child' && item.activity === 'running')
     if (live.length === 0) {
@@ -773,7 +783,7 @@ export class BackgroundModal implements Component, Focusable {
       .then(() => action())
       .then((refresh) => {
         if (refresh === false) return
-        if (!this.closed && this.tab === tab) this.request(tab, true)
+        if (!this.closed && this.tab === tab) this.controller.reload(tab, true)
       })
       .catch(() => {
         // The App owns notices; a rejected callback must not escape the modal.
@@ -804,74 +814,20 @@ export class BackgroundModal implements Component, Focusable {
     return Math.max(1, Math.floor(value))
   }
 
-  /**
-   * Start one tab read. The generation makes stale responses harmless; the
-   * controller also cancels the previous read (a subagent catalog walk must not
-   * keep running after the user moved on or closed the view).
-   */
-  private request(tab: BackgroundTab, keepData = false): void {
-    const generation = ++this.generation
-    this.inflight?.abort()
-    const controller = new AbortController()
-    this.inflight = controller
-    this.loadPending = true
-    const ready = this.states.get(tab)?.phase === 'ready'
-    if (!keepData || !ready) {
-      this.states.set(tab, { phase: 'loading' })
-      this.syncRows()
-    }
-    void this.options
-      .load(tab, controller.signal)
-      .then((data) => {
-        if (this.closed || generation !== this.generation || this.tab !== tab) return
-        this.states.set(tab, { phase: 'ready', data })
-        this.syncRows()
-      })
-      .catch((error: unknown) => {
-        if (this.closed || generation !== this.generation || this.tab !== tab) return
-        this.states.set(tab, {
-          phase: 'failed',
-          error: error instanceof Error ? error.message : String(error),
-        })
-        this.syncRows()
-      })
-      .finally(() => {
-        if (this.inflight === controller) this.loadPending = false
-        this.syncRefreshTimer()
-      })
-  }
-
-  /** Close from any state: cancel the in-flight read, then hand off to the dock. */
-  private cancel(): void {
-    if (this.closed) return
-    this.closed = true
-    this.inflight?.abort()
-    this.unsubscribeStatus()
-    this.stopRefreshTimer()
-    this.options.onCancel()
-  }
-
-  /** `F1`: hide every hint block and give its rows back to the list. */
-  private toggleHints(): void {
-    this.hintsVisible = !this.hintsVisible
-    this.options.onHintsVisibleChange?.(this.hintsVisible)
-    this.options.onChange?.()
-  }
-
   /** Rebuild the formatted rows of the active tab and notify the dock. */
   private syncRows(): void {
-    const state = this.states.get(this.tab)
+    const state = this.controller.state(this.tab)
     const data = state?.phase === 'ready' ? state.data : undefined
     // A refresh must not move the cursor when the same job is still listed,
     // even if its status change reordered the row.
     const previousId = this.filtered[this.selected]?.id
     this.board = data?.kind === 'workspace' ? data.board : undefined
     this.rows =
-      data !== undefined && data.kind !== 'workspace' ? this.formatRows(data, this.options.now?.() ?? Date.now()) : []
+      data !== undefined && data.kind !== 'workspace'
+        ? this.formatRows(data, this.options.now?.() ?? this.controller.scheduler.now())
+        : []
     if (this.tab === 'workspace') this.refreshWorkspace()
     this.recompute(previousId)
-    this.syncRefreshTimer()
-    this.options.onChange?.()
   }
 
   /**
@@ -918,7 +874,7 @@ export class BackgroundModal implements Component, Focusable {
   private switchTab(direction: number): void {
     const index = BACKGROUND_TABS.indexOf(this.tab)
     const count = BACKGROUND_TABS.length
-    this.tab = BACKGROUND_TABS[(index + direction + count) % count] ?? this.tab
+    const next = BACKGROUND_TABS[(index + direction + count) % count] ?? this.tab
     this.selected = 0
     this.showArchived = false
     this.workspaceRows = []
@@ -929,7 +885,8 @@ export class BackgroundModal implements Component, Focusable {
     this.expandedWorkspaces.clear()
     this.selectAfterReload = undefined
     this.input.setValue('')
-    this.request(this.tab)
+    this.controller.activateTab(next)
+    this.controller.syncRefreshTimer()
   }
 
   private tabBar(): string {
@@ -1015,42 +972,6 @@ export class BackgroundModal implements Component, Focusable {
     const text = this.options.i18n.t(this.hintKey())
     const lines = wrap(text, inner)
     return capLines(lines, Math.min(2, allowed), inner)
-  }
-
-  /**
-   * Keep a low-frequency timer alive only while the active tab shows a working
-   * row. Workspace rows follow the live status subscription, but their relative
-   * time still needs a repaint each second, so that tab repaints without
-   * re-reading the board. Jobs, Team tasks and subagent activity are snapshots,
-   * so they re-read; without either, the dot (and the App's repaint loop) would
-   * stop on stale data.
-   */
-  private syncRefreshTimer(): void {
-    const shouldRefresh = !this.closed && this.refreshIntervalMs > 0 && this.hasRunning()
-    if (!shouldRefresh) {
-      this.stopRefreshTimer()
-      return
-    }
-    if (this.refreshTimer !== undefined) return
-    const timer = setInterval(() => {
-      if (this.closed || !this.hasRunning()) {
-        this.stopRefreshTimer()
-        return
-      }
-      if (this.tab === 'workspace') {
-        this.options.onChange?.()
-        return
-      }
-      if (!this.loadPending) this.request(this.tab, true)
-    }, this.refreshIntervalMs)
-    timer.unref?.()
-    this.refreshTimer = timer
-  }
-
-  private stopRefreshTimer(): void {
-    if (this.refreshTimer === undefined) return
-    clearInterval(this.refreshTimer)
-    this.refreshTimer = undefined
   }
 
   /**
