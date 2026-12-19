@@ -201,3 +201,19 @@ test('turn end rebuilds only the affected tail, not the whole transcript', () =>
   assert.ok(view.renderStats.reusedBlocks > 0, `reused ${view.renderStats.reusedBlocks}`)
   assert.ok(view.renderStats.renderedBlocks < 30, `rendered ${view.renderStats.renderedBlocks}`)
 })
+
+test('chunked folding keeps prior entry references for progressive cache reuse', () => {
+  const events = Array.from({ length: 2_000 }, (_, index) =>
+    index % 2 === 1 ? assistantEvent(index) : userEvent(index),
+  )
+  let state = emptyTranscriptState()
+  for (let offset = 0; offset < events.length; offset += 200) {
+    const previous = state.entries
+    state = applySessionEvents(state, events.slice(offset, offset + 200))
+    for (let index = 0; index < previous.length; index += 1) {
+      assert.equal(state.entries[index], previous[index], `entry ${index} kept its identity`)
+    }
+    assert.ok(state.entries.length >= previous.length)
+  }
+  assert.equal(state.entries.length, 2_000)
+})
