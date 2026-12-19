@@ -5,7 +5,7 @@ import type { SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionObservation, SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import type { DefaultsStore } from './defaults.js'
 import { buildForkSeed, SessionLogOffset, SessionSeq } from './fork-seed.js'
-import { resolveNewSessionContext } from './new-session-context.js'
+import { resolveNewSessionContext } from '../shared/new-session-context.js'
 import { decidePark, type JobsFact, type OpenTurnFact, type SubagentsFact } from './park-decision.js'
 import type { ProviderAdminHost } from './provider-admin.js'
 import type {

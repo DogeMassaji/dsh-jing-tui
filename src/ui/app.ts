@@ -30,7 +30,7 @@ import {
   type PendingImage,
 } from '../dsh/image-attachments.js'
 import { LastActivityIndex } from '../dsh/last-activity.js'
-import { resolveNewSessionContext } from '../dsh/new-session-context.js'
+import { resolveNewSessionContext } from '../shared/new-session-context.js'
 import type { ModelChoice, ModelSelectionChoice } from '../dsh/model-catalog.js'
 import { applyModelSelection, currentSelection, ModelCatalog } from '../dsh/model-catalog.js'
 import type { ProviderAdminHost, ProviderFlowView, ProviderRouteView, ProviderSnapshot } from '../dsh/provider-admin.js'
