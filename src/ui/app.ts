@@ -11,8 +11,7 @@ import {
 import type { ApprovalHost } from '../dsh/approval-broker.js'
 import { ApprovalBroker } from '../dsh/approval-broker.js'
 import type { SubagentSummary } from '../dsh/background.js'
-import type { CommandChoice } from '../dsh/commands.js'
-import { CommandController } from '../dsh/commands.js'
+import { CommandGateway } from '../dsh/command-gateway.js'
 import {
   DEFAULT_SETTINGS,
   RESUME_HISTORY_LIMIT,
@@ -66,13 +65,14 @@ import { AttachmentImageCache, createImageBlockRenderer, type ImageBlockRenderer
 import { createLayout } from './layout.js'
 import { defaultCopyButtonMode } from './mouse-mode.js'
 import { createPendingImagePreview } from './pending-image-preview.js'
+import { CommandRouter } from './command-router.js'
+import { PreferencesController } from './preferences-controller.js'
 import { PromptService } from './prompt-service.js'
 import { ProviderController } from './provider-controller.js'
 import { ResumeModal } from './resume-modal.js'
 import { sanitizeLine } from './sanitize.js'
 import type { TreeRow, TreeTarget } from './session-tree.js'
 import { SessionTreeModal } from './session-tree-modal.js'
-import { SettingsModal } from './settings-modal.js'
 import type { StartupBannerData } from './startup-banner.js'
 import { StatusBar, type StatusBarData } from './status-bar.js'
 import type { Theme } from './theme.js'
@@ -148,6 +148,7 @@ export class App {
   private readonly prompts: PromptService
   private readonly providerController: ProviderController
   readonly backgroundController: BackgroundController
+  private readonly preferencesController: PreferencesController
   private readonly removeInputListener: () => void
   private pasteGeneration = 0
   private pasteAbort: AbortController | undefined
@@ -167,7 +168,7 @@ export class App {
   private staging: StagedOpen | undefined
   private approvalBroker: ApprovalBroker | undefined
   private questionBroker: QuestionBroker | undefined
-  private commands: CommandController | undefined
+  private commands: CommandRouter | undefined
   private transcriptState: TranscriptState | undefined
   private mergedState: TranscriptState | undefined
   private localEntries: LocalTranscriptEntry[] = []
@@ -343,6 +344,44 @@ export class App {
     this.transcriptView.setStepsView(this.stepsView)
     this.transcriptView.setThinkingExpanded(persistedSettings?.thinkingView === 'expand')
     this.transcriptView.setToolsExpanded(persistedSettings?.toolsView === 'expand')
+    this.preferencesController = new PreferencesController({
+      dialogs: this.dialogs,
+      prompts: this.prompts,
+      notices: this.notices,
+      i18n: this.i18n,
+      theme: this.theme,
+      modalMaxRows: () => this.modalMaxRows(),
+      requestRender: (force) => this.tui.requestRender(force),
+      currentAgent: () => this.adapter?.agent,
+      presets: () => this.options.runtime.agentPresets,
+      permissions: () => this.options.runtime.permissionPresets,
+      defaults: () => this.options.runtime.defaults,
+      isBlankSession: (agent) => this.options.runtime.isBlankSession(agent),
+      remote: (line, signal) => this.commands?.runRemote(line, signal) ?? Promise.resolve(false),
+      viewSettings: {
+        read: () => ({
+          stepsView: this.stepsView,
+          thinkingView: this.transcriptView.isThinkingExpanded ? 'expand' : 'fold',
+          toolsView: this.transcriptView.isToolsExpanded ? 'expand' : 'fold',
+          sendWhileRunning: this.sendWhileRunning,
+        }),
+        apply: (next) => {
+          if (next.stepsView !== undefined) {
+            this.stepsView = next.stepsView
+            this.transcriptView.setStepsView(next.stepsView)
+          }
+          if (next.thinkingView !== undefined) {
+            this.transcriptView.setThinkingExpanded(next.thinkingView === 'expand')
+          }
+          if (next.toolsView !== undefined) {
+            this.transcriptView.setToolsExpanded(next.toolsView === 'expand')
+          }
+          if (next.sendWhileRunning !== undefined) {
+            this.sendWhileRunning = next.sendWhileRunning
+          }
+        },
+      },
+    })
     // The switch that recorded each entry already wrote the file; seed the
     // in-memory MRU order before the first picker opens.
     this.visitedSessionIds.push(...(this.options.runtime.defaults?.resumeHistory() ?? []))
@@ -906,49 +945,48 @@ export class App {
   }
 
   /** Build the command surface for the live session. */
-  private buildCommands(agent: Agent): CommandController {
+  private buildCommands(agent: Agent): CommandRouter {
     const runtime = this.options.runtime
-    const defaults = runtime.defaults
     const skills = skillCatalogForAgent(agent, runtime.cwd)
-    return new CommandController({
+    const gateway = new CommandGateway({
       agent,
       ...(runtime.commands === undefined ? {} : { commands: runtime.commands }),
-      ...(runtime.agentPresets === undefined ? {} : { presets: runtime.agentPresets }),
-      ...(runtime.permissionPresets === undefined ? {} : { permissions: runtime.permissionPresets }),
       ...(skills === undefined ? {} : { skills }),
-      ...(defaults === undefined
-        ? {}
-        : {
-            defaults: {
-              preset: () => defaults.preset(),
-              permission: () => defaults.permission(),
-              setPreset: (id) => defaults.setPreset(id),
-              setPermission: (id) => defaults.setPermission(id),
-            },
-          }),
-      isBlankSession: () => runtime.isBlankSession(agent),
+    })
+    return new CommandRouter({
       i18n: this.i18n,
-      host: {
-        newSession: () => this.requestNewSession(),
-        resumeSession: () => this.showResume(),
-        chooseModel: () => this.providerController.showModel(),
-        chooseProvider: () => this.providerController.showProvider(),
+      notice: this.notices,
+      gateway,
+      handlers: {
+        new: () => this.requestNewSession(),
+        resume: () => this.showResume(),
+        model: () => this.providerController.showModel(),
+        effort: () => this.providerController.showEffort(),
+        provider: () => this.providerController.showProvider(),
         login: () => this.providerController.showLogin(),
         logout: () => this.providerController.showLogout(),
-        chooseEffort: () => this.providerController.showEffort(),
-        background: async (tab) => {
-          await this.backgroundController.show(tab)
+        permission: ({ line, rawInput, signal }) =>
+          this.preferencesController.executePermission(line, rawInput, signal),
+        preset: ({ rawInput }) => this.preferencesController.executePreset(rawInput),
+        settings: () => this.preferencesController.showSettings(),
+        bg: () => {
+          void this.backgroundController.show('workspace')
         },
-        settings: async () => this.showSettings(),
+        jobs: () => {
+          void this.backgroundController.show('jobs')
+        },
+        team: () => {
+          void this.backgroundController.show('team')
+        },
+        subagents: () => {
+          void this.backgroundController.show('subagents')
+        },
         tree: () => this.showTree(),
         fork: () => this.showBranch(),
-        choose: (choice) => this.choose(choice),
-        renameSession: (title) => this.renameSession(title),
+        rename: ({ rawInput }) => this.renameSession(rawInput),
         quit: () => {
           void this.quit(0)
         },
-        notice: (level, messageKey, params) => this.notices.notice(level, messageKey, params),
-        output: (text) => this.notices.output(text),
       },
     })
   }
@@ -1214,15 +1252,13 @@ export class App {
     }
     if (matchesKey(data, 'ctrl+t')) {
       const expanded = !this.transcriptView.isThinkingExpanded
-      this.transcriptView.setThinkingExpanded(expanded)
-      this.persistViewSetting('thinkingView', expanded)
+      this.preferencesController.setViewSetting('thinkingView', expanded)
       this.tui.requestRender()
       return { consume: true }
     }
     if (matchesKey(data, 'ctrl+o')) {
       const expanded = !this.transcriptView.isToolsExpanded
-      this.transcriptView.setToolsExpanded(expanded)
-      this.persistViewSetting('toolsView', expanded)
+      this.preferencesController.setViewSetting('toolsView', expanded)
       this.tui.requestRender()
       return { consume: true }
     }
@@ -1667,29 +1703,6 @@ export class App {
     this.tui.requestRender()
   }
 
-  /**
-   * Render a command's picker in the dock. The command awaits the chosen id;
-   * Esc, ctrl+c on the modal and session teardown all resolve undefined.
-   */
-  private choose(request: CommandChoice): Promise<string | undefined> {
-    return this.prompts.choose(request)
-  }
-
-  /** Ctrl+T / Ctrl+O also persist: the keyboard toggle and `/settings` share one store. */
-  private persistViewSetting(key: 'thinkingView' | 'toolsView', expanded: boolean): void {
-    const defaults = this.options.runtime.defaults
-    if (defaults === undefined) return
-    try {
-      defaults.setSettings(
-        key === 'thinkingView'
-          ? { thinkingView: expanded ? 'expand' : 'fold' }
-          : { toolsView: expanded ? 'expand' : 'fold' },
-      )
-    } catch (error) {
-      this.pushNotice('warn', 'command.settings.failed', { reason: errorMessage(error) })
-    }
-  }
-
   /** `/tree`: snapshot the current transcript as a collapsible tree. */
   private showTree(): void {
     const state = this.mergedState ?? this.transcriptState
@@ -1836,50 +1849,6 @@ export class App {
     const line = this.transcriptView.lineOf(target)
     if (line !== undefined) this.root.scrollTranscriptToLine(line)
     this.tui.requestRender()
-  }
-
-  /** `/settings`: persisted view settings, applied and saved on change. */
-  private showSettings(): void {
-    const defaults = this.options.runtime.defaults
-    void this.dialogs.open<undefined>({
-      id: 'settings',
-      priority: 'picker',
-      createView: (handlers) =>
-        new SettingsModal({
-          values: {
-            stepsView: this.stepsView,
-            thinkingView: this.transcriptView.isThinkingExpanded ? 'expand' : 'fold',
-            toolsView: this.transcriptView.isToolsExpanded ? 'expand' : 'fold',
-            sendWhileRunning: this.sendWhileRunning,
-          },
-          i18n: this.i18n,
-          theme: this.theme,
-          maxRows: () => this.modalMaxRows(),
-          onChange: (next) => {
-            if (next.stepsView !== undefined) {
-              this.stepsView = next.stepsView
-              this.transcriptView.setStepsView(next.stepsView)
-            }
-            if (next.thinkingView !== undefined) {
-              this.transcriptView.setThinkingExpanded(next.thinkingView === 'expand')
-            }
-            if (next.toolsView !== undefined) {
-              this.transcriptView.setToolsExpanded(next.toolsView === 'expand')
-            }
-            if (next.sendWhileRunning !== undefined) {
-              this.sendWhileRunning = next.sendWhileRunning
-            }
-            try {
-              defaults?.setSettings(next)
-            } catch (error) {
-              this.pushNotice('warn', 'command.settings.failed', { reason: errorMessage(error) })
-            }
-            this.tui.requestRender(true)
-          },
-          onCancel: () => handlers.resolve(undefined),
-        }),
-      cancel: () => ({ ok: true, value: undefined }),
-    })
   }
 
   private async renameSession(rawTitle: string): Promise<void> {
