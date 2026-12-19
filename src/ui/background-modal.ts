@@ -26,7 +26,7 @@ import type { I18n } from '../i18n/index.js'
 import { BackgroundController, type BackgroundTabState } from './background-controller.js'
 import { formatJobClock, formatJobElapsed, formatRelativeTime } from './format.js'
 import { MODAL_CHROME_ROWS, modalRows } from './modal.js'
-import { sanitizeLine } from './sanitize.js'
+import { capLines, listWindow, resolveRowBudget, resolveRowWindow, sanitizeModalLine } from './modal-primitives.js'
 import { type StatusDotState, statusDot } from './status-dot.js'
 import type { Theme } from './theme.js'
 import { layoutSessionBody, layoutWorkspaceBody } from './workspace-row.js'
@@ -500,7 +500,7 @@ export class BackgroundModal implements Component, Focusable {
       return [theme.muted(fit(i18n.t('modal.bg.loading'), inner))]
     }
     if (state.phase === 'failed') {
-      const text = sanitizeLine(i18n.t('modal.bg.failed', { reason: state.error ?? '' }))
+      const text = sanitizeModalLine(i18n.t('modal.bg.failed', { reason: state.error ?? '' }))
       return [theme.error(fit(text, inner))]
     }
     const board = this.board
@@ -565,16 +565,16 @@ export class BackgroundModal implements Component, Focusable {
         ? layoutWorkspaceBody(
             {
               sessionsLabel: this.workspaceSessionsLabel(row.workspace.sessionCount),
-              title: sanitizeLine(row.workspace.title),
+              title: sanitizeModalLine(row.workspace.title),
               tags: this.workspaceTags(row.workspace),
-              path: sanitizeLine(workspaceLabel(row.workspace.path, this.options.home ?? process.env.HOME)),
+              path: sanitizeModalLine(workspaceLabel(row.workspace.path, this.options.home ?? process.env.HOME)),
             },
             bodyWidth,
           )
         : layoutSessionBody(
             {
               pinned: row.session.pinned,
-              title: sanitizeLine(row.session.title ?? i18n.t('modal.bg.workspace.untitled')),
+              title: sanitizeModalLine(row.session.title ?? i18n.t('modal.bg.workspace.untitled')),
               tags: this.sessionTags(row.session),
               time: this.sessionTime(row.session, now),
             },
@@ -831,14 +831,12 @@ export class BackgroundModal implements Component, Focusable {
 
   /** Dock rows available to the whole modal; Infinity when unconstrained. */
   private rowBudget(): number {
-    const value = this.maxRows?.() ?? Number.POSITIVE_INFINITY
-    return Number.isFinite(value) ? Math.max(1, Math.floor(value)) : Number.POSITIVE_INFINITY
+    return resolveRowBudget(this.maxRows)
   }
 
   /** Evaluated on every render so a dock resize never keeps a stale window. */
   private rowWindow(): number {
-    const value = typeof this.maxVisible === 'function' ? this.maxVisible() : this.maxVisible
-    return Math.max(1, Math.floor(value))
+    return resolveRowWindow(this.maxVisible)
   }
 
   /** Rebuild the formatted rows of the active tab and notify the dock. */
@@ -935,7 +933,7 @@ export class BackgroundModal implements Component, Focusable {
       // The error text is the only external string this view does not build
       // from a summary row; a raw newline or erase sequence would break the
       // row budget and clear the screen, so it is sanitized like every row.
-      const text = sanitizeLine(i18n.t('modal.bg.failed', { reason: state.error ?? '' }))
+      const text = sanitizeModalLine(i18n.t('modal.bg.failed', { reason: state.error ?? '' }))
       return [theme.error(fit(text, inner))]
     }
     const data = state.data
@@ -953,7 +951,7 @@ export class BackgroundModal implements Component, Focusable {
     const budget = Number.isFinite(this.rowBudget())
       ? Math.max(1, this.rowBudget() - this.fixedRows() - hintRows - 1)
       : windowLimit
-    const { start, end } = this.window(Math.min(windowLimit, budget))
+    const { start, end } = listWindow(this.filtered.length, this.selected, Math.min(windowLimit, budget))
     const lines: string[] = []
     for (let index = start; index < end; index += 1) {
       const row = this.filtered[index]
@@ -998,7 +996,7 @@ export class BackgroundModal implements Component, Focusable {
     if (allowed <= 0) return []
     const text = this.options.i18n.t(this.hintKey())
     const lines = wrap(text, inner)
-    return capLines(lines, Math.min(2, allowed), inner)
+    return capLines(lines, Math.min(2, allowed), inner, { stripAnsi: true })
   }
 
   /**
@@ -1059,7 +1057,7 @@ export class BackgroundModal implements Component, Focusable {
     const key = `modal.bg.jobStatus.${item.status}`
     const status = i18n.has(key) ? i18n.t(key) : item.status
     const extra = item.progress ?? item.detail
-    return sanitizeLine(`${item.id}  ·  ${status}  ·  ${item.label}${extra === undefined ? '' : `  ·  ${extra}`}`)
+    return sanitizeModalLine(`${item.id}  ·  ${status}  ·  ${item.label}${extra === undefined ? '' : `  ·  ${extra}`}`)
   }
 
   /**
@@ -1079,19 +1077,21 @@ export class BackgroundModal implements Component, Focusable {
     const i18n = this.options.i18n
     const key = `modal.bg.status.${item.status}`
     const status = i18n.has(key) ? i18n.t(key) : item.status
-    return sanitizeLine(`${item.id}  ·  ${status}  ·  ${item.subject}`)
+    return sanitizeModalLine(`${item.id}  ·  ${status}  ·  ${item.subject}`)
   }
 
   private subagentText(item: SubagentSummary): string {
     const i18n = this.options.i18n
     const name = item.path ?? item.name ?? item.label ?? item.id
     if (item.kind === 'diagnostic') {
-      return sanitizeLine(`${i18n.t('modal.bg.diagnostic', { name })}  ·  ${item.reason ?? i18n.t('modal.bg.unknown')}`)
+      return sanitizeModalLine(
+        `${i18n.t('modal.bg.diagnostic', { name })}  ·  ${item.reason ?? i18n.t('modal.bg.unknown')}`,
+      )
     }
     const mode = item.mode ?? i18n.t('modal.bg.unknown')
     const activity =
       item.activity === undefined ? i18n.t('modal.bg.unknown') : i18n.t(`modal.bg.activity.${item.activity}`)
-    return sanitizeLine(`${name}  ·  ${mode}  ·  ${activity}`)
+    return sanitizeModalLine(`${name}  ·  ${mode}  ·  ${activity}`)
   }
 
   /**
@@ -1118,15 +1118,6 @@ export class BackgroundModal implements Component, Focusable {
 
   private emptyText(): string {
     return this.options.i18n.t(`modal.bg.${this.tab}.empty`)
-  }
-
-  /** Window of one-row entries around the selection. */
-  private window(requested: number): { start: number; end: number } {
-    const count = this.filtered.length
-    if (count === 0) return { start: 0, end: 0 }
-    const size = Math.min(requested, count)
-    const start = Math.max(0, Math.min(this.selected - Math.floor(size / 2), count - size))
-    return { start, end: Math.min(start + size, count) }
   }
 
   private move(delta: number): void {
@@ -1195,14 +1186,4 @@ function subagentDot(item: SubagentSummary): StatusDotState | undefined {
   if (item.kind === 'diagnostic') return undefined
   if (item.activity === 'running') return 'running'
   return item.outcome
-}
-
-/** Keep at most `max` lines, marking a cut with a trailing ellipsis. */
-function capLines(lines: readonly string[], max: number, inner: number): string[] {
-  if (max <= 0) return []
-  if (lines.length <= max) return [...lines]
-  const kept = lines.slice(0, max)
-  const last = kept[max - 1] ?? ''
-  kept[max - 1] = stripTerminalSequences(truncateToWidth(`${last}…`, Math.max(1, inner), '…'))
-  return kept
 }
