@@ -2,7 +2,7 @@ import { appendFileSync, chmodSync, mkdirSync, renameSync, statSync } from 'node
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
-import { ProcessTerminal, TuiAltScreen } from '@earendil-works/pi-tui'
+import { ProcessTerminal, type Terminal, TuiAltScreen } from '@earendil-works/pi-tui'
 import { DefaultsStore } from './dsh/defaults.js'
 import { createDshProviderAdminHost, redactSecretText } from './dsh/provider-admin.js'
 import type { RuntimeServices } from './dsh/runtime.js'
@@ -23,7 +23,7 @@ import { en } from './i18n/en.js'
 import { I18n } from './i18n/index.js'
 import { defaultDshHome } from './presets/definitions.js'
 import { App } from './ui/app.js'
-import { createSystemClipboardTextWriter } from './ui/clipboard-text.js'
+import { type ClipboardTextWriter, createSystemClipboardTextWriter } from './ui/clipboard-text.js'
 import type { StartupBannerData } from './ui/startup-banner.js'
 import { createTheme } from './ui/theme.js'
 import { hostDshVersion, ownPackageVersion } from './version.js'
@@ -256,17 +256,56 @@ export function runtimeServices(ctx: Context, cwd: string, sessionStatus?: Sessi
  * settled turn outcome. Only live sessions emit these, which is exactly the
  * scope the pickers mark.
  */
-export function installSessionStatusEvents(ctx: Context, sessionStatus: SessionStatusStore): void {
-  ctx.on('agent/status', ({ agent, status }) => {
+export function installSessionStatusEvents(ctx: Context, sessionStatus: SessionStatusStore): () => void {
+  const disposers: Array<() => void> = []
+  const offStatus = ctx.on('agent/status', ({ agent, status }) => {
     const sessionId = String(agent.session.id)
     sessionStatus.observe(sessionId, agent.session.header)
     sessionStatus.applyAgentStatus(sessionId, status)
   })
-  ctx.on('session/event', (session, event) => {
+  disposers.push(toDisposer(offStatus))
+  const offEvent = ctx.on('session/event', (session, event) => {
     const sessionId = String(session.id)
     sessionStatus.observe(sessionId, session.header)
     sessionStatus.applySessionEvent(sessionId, event)
   })
+  disposers.push(toDisposer(offEvent))
+  return () => {
+    for (const dispose of disposers.reverse()) dispose()
+  }
+}
+
+/** Normalize the function/fiber values returned by Cordis `ctx.on` / `ctx.inject`. */
+function toDisposer(value: unknown): () => void {
+  if (typeof value === 'function') {
+    return () => {
+      try {
+        const result = (value as () => unknown)()
+        if (result !== null && typeof result === 'object' && 'then' in result) {
+          void Promise.resolve(result).catch(() => {})
+        }
+      } catch {
+        // Disposal is best effort during host teardown.
+      }
+    }
+  }
+  if (value !== null && typeof value === 'object' && 'dispose' in value) {
+    const disposable = value as { dispose?: unknown }
+    if (typeof disposable.dispose === 'function') {
+      const dispose = disposable.dispose as () => unknown
+      return () => {
+        try {
+          const result = dispose()
+          if (result !== null && typeof result === 'object' && 'then' in (result as object)) {
+            void Promise.resolve(result).catch(() => {})
+          }
+        } catch {
+          // Disposal is best effort during host teardown.
+        }
+      }
+    }
+  }
+  return () => {}
 }
 
 /** The app surface the startup gate drives; kept narrow for tests. */
@@ -310,42 +349,175 @@ export function startupMissingMessage(missing: readonly string[]): string {
   return en['error.missingServices'].replace('{services}', missing.join(', '))
 }
 
-class Lifecycle {
+export interface LifecycleDeps {
+  /** Inject the clock used for the startup budget and lock tests. */
+  readonly now?: () => number
+  /** Whether startup may enter the terminal UI; defaults to stdin/stdout TTY checks. */
+  readonly isTTY?: () => boolean
+  /** Environment used to resolve `$DSH_HOME` for logs and session reclaim. */
+  readonly env?: Readonly<Record<string, string | undefined>>
+  /** Test seam for the terminal implementation. */
+  readonly createTerminal?: () => Terminal
+  /** Test seam for the alternate-screen TUI. */
+  readonly createTui?: (terminal: Terminal, clipboardText: ClipboardTextWriter) => TuiAltScreen
+}
+
+interface StderrLease {
+  release(): void
+}
+
+interface TerminalLease {
+  release(): void
+}
+
+let activeLifecycle: Lifecycle | undefined
+let activationCounter = 0
+let activeStderr:
+  | {
+      readonly token: symbol
+      readonly original: typeof process.stderr.write
+      readonly wrapper: typeof process.stderr.write
+    }
+  | undefined
+let activeTerminal: { readonly token: symbol; readonly stop: () => void } | undefined
+
+/**
+ * Install the host stderr log redirection under a per-activation lease.
+ *
+ * A newer activation takes over the original stream; an older generation's
+ * release is a no-op because it no longer owns the installed wrapper, so it can
+ * never overwrite the new owner's stderr.
+ */
+function installStderrLog(logPath: string, token: symbol): StderrLease | undefined {
+  try {
+    mkdirSync(join(logPath, '..'), { recursive: true })
+  } catch {
+    return undefined
+  }
+  const current = process.stderr.write
+  const original = activeStderr !== undefined && current === activeStderr.wrapper ? activeStderr.original : current
+  const write = ((
+    chunk: string | Uint8Array,
+    encoding?: BufferEncoding | (() => void),
+    callback?: () => void,
+  ): boolean => {
+    try {
+      const text = sanitizeLog(typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8'))
+      try {
+        if (statSync(logPath).size > MAX_LOG_BYTES) renameSync(logPath, `${logPath}.1`)
+      } catch {
+        // Missing file or race: append will create it.
+      }
+      appendFileSync(logPath, text, { mode: 0o600 })
+      chmodSync(logPath, 0o600)
+    } catch {
+      // Logging must never break the TUI.
+    }
+    if (typeof encoding === 'function') encoding()
+    else callback?.()
+    return true
+  }) as typeof process.stderr.write
+  process.stderr.write = write
+  activeStderr = { token, original, wrapper: write }
+  let released = false
+  return {
+    release() {
+      if (released) return
+      released = true
+      if (activeStderr?.token !== token) return
+      if (process.stderr.write === write) process.stderr.write = original
+      activeStderr = undefined
+    },
+  }
+}
+
+/** Acquire terminal ownership; only the current lease owner may stop the TUI. */
+function acquireTerminalLease(token: symbol, stop: () => void): TerminalLease {
+  activeTerminal = { token, stop }
+  let released = false
+  return {
+    release() {
+      if (released) return
+      released = true
+      if (activeTerminal?.token !== token) return
+      activeTerminal = undefined
+      try {
+        stop()
+      } catch {
+        // Terminal restoration is best effort.
+      }
+    },
+  }
+}
+
+/**
+ * One plugin activation: owns the terminal, stderr redirection, runtime and
+ * App. Every activation gets a generation/token; a superseded or disposed
+ * generation cannot begin a session or restore resources owned by a newer one.
+ */
+export class Lifecycle {
+  readonly generation: number
   private readonly ctx: Context
   private readonly config: Config | undefined
+  private readonly deps: LifecycleDeps
+  private readonly token = Symbol('dsh-jing-tui-lifecycle')
   private readonly startupAbort = new AbortController()
-  /** One absolute budget for the whole activation, counted from apply(). */
+  /** One absolute budget for the whole activation, counted from construction/apply. */
   private readonly deadlineAt: number
   private app: App | undefined
-  private tui: TuiAltScreen | undefined
+  private terminalLease: TerminalLease | undefined
+  private stderrLease: StderrLease | undefined
+  private cleanup: Array<() => void> = []
+  private shutdownPromise: Promise<void> | undefined
+  private started = false
   private disposed = false
+  private superseded = false
+  private failed = false
   private exited = false
-  private restoreStderr: (() => void) | undefined
 
-  constructor(ctx: Context, config: Config | undefined) {
+  constructor(ctx: Context, config: Config | undefined, deps: LifecycleDeps = {}) {
     this.ctx = ctx
     this.config = config
-    this.deadlineAt = Date.now() + SERVICE_WAIT_MS
+    this.deps = deps
+    this.generation = ++activationCounter
+    this.deadlineAt = (deps.now ?? Date.now)() + SERVICE_WAIT_MS
+  }
+
+  isCurrent(): boolean {
+    return !this.disposed && !this.superseded && !this.startupAbort.signal.aborted && activeLifecycle === this
   }
 
   async start(): Promise<void> {
-    if (process.stdin.isTTY !== true || process.stdout.isTTY !== true) {
+    if (this.disposed || this.started) return
+    this.started = true
+    const isTTY = this.deps.isTTY ?? ((): boolean => process.stdin.isTTY === true && process.stdout.isTTY === true)
+    if (!isTTY()) {
       this.failSync(new Error(en['error.noTty']))
       return
     }
 
-    this.redirectStderr()
-    const terminal = new ProcessTerminal()
+    const previous = activeLifecycle
+    activeLifecycle = this
+    if (previous !== undefined && previous !== this) previous.supersede()
+    if (!this.isCurrent()) return
+
+    const env = this.deps.env ?? process.env
+    const logPath = join(env.DSH_HOME ?? join(homedir(), '.dsh'), 'logs', 'dsh-jing-tui.log')
+    this.stderrLease = installStderrLog(logPath, this.token)
+
+    const terminal = this.deps.createTerminal?.() ?? new ProcessTerminal()
     const clipboardText = createSystemClipboardTextWriter(terminal)
-    const tui = new TuiAltScreen(terminal, false, undefined, {
-      copySelection: (text) => clipboardText.write(text),
-    })
-    this.tui = tui
+    const tui =
+      this.deps.createTui?.(terminal, clipboardText) ??
+      new TuiAltScreen(terminal, false, undefined, {
+        copySelection: (text) => clipboardText.write(text),
+      })
+    this.terminalLease = acquireTerminalLease(this.token, () => tui.stop({ preserveScreen: true }))
 
     const status = new SessionStatusStore()
-    installSessionStatusEvents(this.ctx, status)
+    this.cleanup.push(installSessionStatusEvents(this.ctx, status))
     const services = runtimeServices(this.ctx, this.config?.cwd ?? process.cwd(), status)
-    const sessionsRoot = join(defaultDshHome(), 'sessions')
+    const sessionsRoot = join(defaultDshHome(env), 'sessions')
     const runtime = new DshRuntime(services, {
       reclaim: (sessionId) => reclaimUnusedSession(sessionId, { root: sessionsRoot }),
     })
@@ -357,95 +529,116 @@ class Lifecycle {
       theme: createTheme(),
       clipboardText,
       banner: startupBanner(this.ctx),
-      onExit: (code) => {
-        this.exited = true
-        const exit = (this.ctx as AppExitContext).appExit
-        if (exit !== undefined) exit(code)
-        else process.exitCode = code
-      },
+      onExit: (code) => this.handleExit(code),
+      releaseTerminal: () => this.terminalLease?.release(),
     })
     this.app = app
     // The workspace registry is a soft service; a boot session can be created
     // before it finishes storage init. When it arrives, account for whatever
     // this runtime queued in the meantime.
-    this.ctx.inject(['workspaceRegistry'], () => {
-      if (this.disposed) return
-      void runtime
-        .flushPendingAttachments()
-        .then((warning) => {
-          if (warning !== undefined) {
-            console.warn(`[dsh-jing-tui] could not attach a pending session to its workspace: ${warning}`)
-          }
-        })
-        .catch(() => {})
-    })
+    try {
+      const injection = this.ctx.inject(['workspaceRegistry'], () => {
+        if (!this.isCurrent()) return
+        void runtime
+          .flushPendingAttachments()
+          .then((warning) => {
+            if (warning !== undefined) {
+              console.warn(`[dsh-jing-tui] could not attach a pending session to its workspace: ${warning}`)
+            }
+          })
+          .catch(() => {})
+      })
+      this.cleanup.push(toDisposer(injection))
+    } catch {
+      // An unusable injection surface still leaves the startup gate intact.
+    }
+    if (!this.isCurrent()) {
+      await this.dispose()
+      return
+    }
+
+    const guardedApp: StartupApp = {
+      mount: async () => {
+        if (!this.isCurrent()) return
+        await app.mount()
+      },
+      begin: async (sessionId) => {
+        if (!this.isCurrent()) return
+        await app.begin(sessionId)
+      },
+    }
     await startAppWithGate({
-      app,
+      app: guardedApp,
       ctx: this.ctx,
       ...(this.config?.sessionId === undefined ? {} : { sessionId: this.config.sessionId }),
       fail: (error) => this.fail(error, false),
       deadlineAt: this.deadlineAt,
+      ...(this.deps.now === undefined ? {} : { now: this.deps.now }),
       signal: this.startupAbort.signal,
     })
   }
 
-  async dispose(): Promise<void> {
-    if (this.disposed) return
+  /** Supersede this activation when a newer one starts in the same process. */
+  private supersede(): void {
+    if (this.superseded) return
+    this.superseded = true
+    this.startupAbort.abort()
+    void this.dispose()
+  }
+
+  /** Stop this activation; concurrent callers await the same cleanup promise. */
+  dispose(): Promise<void> {
+    this.shutdownPromise ??= this.runShutdown()
+    return this.shutdownPromise
+  }
+
+  private async runShutdown(): Promise<void> {
     this.disposed = true
     this.startupAbort.abort()
     try {
       await this.app?.dispose()
     } catch {
-      // The terminal restore path must still run.
-    } finally {
-      if (!this.exited) this.tui?.stop({ preserveScreen: true })
-      this.restoreStderr?.()
-      this.restoreStderr = undefined
+      // Terminal/stderr release and listener cleanup still run.
     }
+    for (const cleanup of this.cleanup.reverse()) {
+      try {
+        cleanup()
+      } catch {
+        // Each subscription/injection cleanup is independent.
+      }
+    }
+    this.cleanup = []
+    this.terminalLease?.release()
+    this.terminalLease = undefined
+    this.stderrLease?.release()
+    this.stderrLease = undefined
+    if (activeLifecycle === this) activeLifecycle = undefined
   }
 
-  /**
-   * DSH components log to stderr. During fullscreen ownership that would tear
-   * the frame, so append host logs to a file and restore the stream on exit.
-   */
-  private redirectStderr(): void {
-    const root = process.env.DSH_HOME ?? join(homedir(), '.dsh')
-    const logPath = join(root, 'logs', 'dsh-jing-tui.log')
-    try {
-      mkdirSync(join(root, 'logs'), { recursive: true })
-    } catch {
-      return
-    }
-    const original = process.stderr.write.bind(process.stderr)
-    const write = ((
-      chunk: string | Uint8Array,
-      encoding?: BufferEncoding | (() => void),
-      callback?: () => void,
-    ): boolean => {
+  private handleExit(code: number): void {
+    if (this.exited || this.superseded || activeLifecycle !== this) return
+    this.exited = true
+    this.terminalLease?.release()
+    this.terminalLease = undefined
+    this.stderrLease?.release()
+    this.stderrLease = undefined
+    for (const cleanup of this.cleanup.reverse()) {
       try {
-        const text = sanitizeLog(typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8'))
-        try {
-          if (statSync(logPath).size > MAX_LOG_BYTES) renameSync(logPath, `${logPath}.1`)
-        } catch {
-          // Missing file or race: append will create it.
-        }
-        appendFileSync(logPath, text, { mode: 0o600 })
-        chmodSync(logPath, 0o600)
+        cleanup()
       } catch {
-        // Logging must never break the TUI.
+        // Host exit cleanup is best effort.
       }
-      if (typeof encoding === 'function') encoding()
-      else callback?.()
-      return true
-    }) as typeof process.stderr.write
-    process.stderr.write = write
-    this.restoreStderr = () => {
-      process.stderr.write = original
     }
+    this.cleanup = []
+    if (activeLifecycle === this) activeLifecycle = undefined
+    const exit = (this.ctx as AppExitContext).appExit
+    if (exit !== undefined) exit(code)
+    else process.exitCode = code
   }
 
   private failSync(error: unknown): void {
-    if (this.exited || this.disposed) return
+    if (this.exited || this.failed) return
+    this.failed = true
     this.exited = true
     this.writeExitError(error, false)
   }
@@ -460,22 +653,14 @@ class Lifecycle {
     else process.exitCode = 1
   }
 
-  private async fail(error: unknown, withStack = true): Promise<void> {
-    if (this.exited || this.disposed) return
+  /** Clean up and report a fatal startup failure only if this generation owns the UI. */
+  async fail(error: unknown, withStack = true): Promise<void> {
+    if (this.exited || this.failed) return
+    this.failed = true
+    const wasOwner = !this.superseded && activeLifecycle === this
+    await this.dispose()
+    if (!wasOwner || this.exited) return
     this.exited = true
-    this.startupAbort.abort()
-    try {
-      await this.app?.dispose()
-    } catch {
-      // The terminal restore and diagnostic must still run.
-    }
-    try {
-      this.tui?.stop({ preserveScreen: true })
-    } catch {
-      // Best effort.
-    }
-    this.restoreStderr?.()
-    this.restoreStderr = undefined
     this.writeExitError(error, withStack)
   }
 }
@@ -484,15 +669,11 @@ class Lifecycle {
  * Cordis entry. The plugin owns one terminal and one live session; disposal
  * restores the terminal before the host tears down the fiber.
  */
-export function startPlugin(ctx: Context, config?: Config): void {
+export function startPlugin(ctx: Context, config?: Config, deps: LifecycleDeps = {}): void {
   ctx.effect(() => {
-    const lifecycle = new Lifecycle(ctx, config)
-    void lifecycle.start().catch(async (error: unknown) => {
-      await lifecycle.dispose().catch(() => {})
-      process.stderr.write(`dsh-jing-tui: ${errorMessage(error)}\n`)
-      const exit = (ctx as AppExitContext).appExit
-      if (exit !== undefined) exit(1)
-      else process.exitCode = 1
+    const lifecycle = new Lifecycle(ctx, config, deps)
+    void lifecycle.start().catch((error: unknown) => {
+      void lifecycle.fail(error)
     })
     return () => lifecycle.dispose()
   }, 'dsh-jing-tui')
