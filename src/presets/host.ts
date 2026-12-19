@@ -74,6 +74,8 @@ export interface PresetHostDeps {
   loadDefinitions?: (options: LoadPresetDefinitionsOptions) => Promise<PresetLoadResult>
   packageRoot?: string
   home?: string
+  /** Upper bound for the registry to publish `agentPresets`; defaults to 30s. */
+  registryReadyTimeoutMs?: number
 }
 
 /**
@@ -120,18 +122,26 @@ export function defaultPackageRoot(): string {
   return fileURLToPath(new URL('../../', import.meta.url))
 }
 
+interface InitializedPresetHost {
+  readonly registry: PresetRegistryLike
+  readonly diagnostics: readonly AgentPresetDiagnostic[]
+  readonly release: () => void | Promise<void>
+}
+
 class HostPresetAdapter implements AgentPresetsLike {
   available = false
   reason: string | undefined
   private registry: PresetRegistryLike | undefined
+  private readonly abort = new AbortController()
   private readonly readyPromise: Promise<void>
   private finish!: () => void
   private readonly diagnosticsPromise: Promise<readonly AgentPresetDiagnostic[]>
   private finishDiagnostics!: (rows: readonly AgentPresetDiagnostic[]) => void
+  private release: (() => void | Promise<void>) | undefined
+  private disposePromise: Promise<void> | undefined
+  private disposed = false
 
-  constructor(
-    initialize?: () => Promise<{ registry: PresetRegistryLike; diagnostics: readonly AgentPresetDiagnostic[] }>,
-  ) {
+  constructor(initialize?: (signal: AbortSignal) => Promise<InitializedPresetHost>) {
     this.readyPromise = new Promise<void>((resolve) => {
       this.finish = resolve
     })
@@ -143,14 +153,24 @@ class HostPresetAdapter implements AgentPresetsLike {
       this.finishDiagnostics([])
       return
     }
-    void initialize().then(
-      ({ registry, diagnostics }) => {
-        this.registry = registry
+    void initialize(this.abort.signal).then(
+      (result) => {
+        if (this.disposed || this.abort.signal.aborted) {
+          void releaseSafely(result.release)
+          this.markUnavailable('preset host was disposed')
+          return
+        }
+        this.release = result.release
+        this.registry = result.registry
         this.available = true
-        this.finishDiagnostics(diagnostics)
+        this.finishDiagnostics(result.diagnostics)
         this.finish()
       },
       (error: unknown) => {
+        if (this.disposed || this.abort.signal.aborted) {
+          this.markUnavailable('preset host was disposed')
+          return
+        }
         this.reason = errorMessage(error)
         this.finishDiagnostics([])
         this.finish()
@@ -158,7 +178,7 @@ class HostPresetAdapter implements AgentPresetsLike {
     )
   }
 
-  /** Wrap a registry that the profile already mounted. */
+  /** Wrap a registry that the profile already mounted; never disposed by this host. */
   adopt(registry: PresetRegistryLike): void {
     this.registry = registry
     this.available = true
@@ -171,6 +191,22 @@ class HostPresetAdapter implements AgentPresetsLike {
     this.available = false
     this.finishDiagnostics([])
     this.finish()
+  }
+
+  /** Cancel initialization, release mounted fibers and settle pending waits. */
+  dispose(): Promise<void> {
+    if (this.disposePromise !== undefined) return this.disposePromise
+    this.disposed = true
+    this.abort.abort()
+    this.available = false
+    this.reason ??= 'preset host was disposed'
+    this.registry = undefined
+    const release = this.release
+    this.release = undefined
+    this.finishDiagnostics([])
+    this.finish()
+    this.disposePromise = releaseSafely(release)
+    return this.disposePromise
   }
 
   async ready(): Promise<void> {
@@ -223,6 +259,15 @@ class HostPresetAdapter implements AgentPresetsLike {
   }
 }
 
+function releaseSafely(release: (() => void | Promise<void>) | undefined): Promise<void> {
+  if (release === undefined) return Promise.resolve()
+  try {
+    return Promise.resolve(release()).catch(() => {})
+  } catch {
+    return Promise.resolve()
+  }
+}
+
 /**
  * Cordis plugin entry. Provides `jingTuiAgentPresets` synchronously so the TUI
  * row can read the adapter even before the host registry finishes loading.
@@ -237,6 +282,7 @@ export function apply(
     const adapter = new HostPresetAdapter()
     adapter.adopt(existing)
     ctx.provide('jingTuiAgentPresets', adapter)
+    registerDisposeEffect(ctx, adapter)
     return
   }
 
@@ -244,15 +290,38 @@ export function apply(
     default:
       typeof config?.default === 'string' && config.default.trim() !== '' ? config.default.trim() : DEFAULT_PRESET_ID,
   }
-  const adapter = new HostPresetAdapter(() => initialize(ctx, resolvedConfig, deps))
+  const adapter = new HostPresetAdapter((signal) => initialize(ctx, resolvedConfig, deps, signal))
   ctx.provide('jingTuiAgentPresets', adapter)
+  registerDisposeEffect(ctx, adapter)
+}
+
+function registerDisposeEffect(ctx: Context, adapter: HostPresetAdapter): void {
+  const effect = (ctx as unknown as { effect?: (run: () => () => Promise<void>, label?: string) => unknown }).effect
+  if (typeof effect !== 'function') return
+  try {
+    effect.call(ctx, () => () => adapter.dispose(), 'dsh-jing-tui.preset-host')
+  } catch {
+    // Older contexts without effects rely on the caller disposing the adapter.
+  }
+}
+
+function abortError(): Error {
+  const error = new Error('preset host initialization was cancelled')
+  error.name = 'AbortError'
+  return error
+}
+
+function throwIfAborted(signal: AbortSignal): void {
+  if (signal.aborted) throw abortError()
 }
 
 async function initialize(
   ctx: Context,
   config: HostConfig,
   deps: PresetHostDeps,
-): Promise<{ registry: PresetRegistryLike; diagnostics: readonly AgentPresetDiagnostic[] }> {
+  signal: AbortSignal,
+): Promise<InitializedPresetHost> {
+  throwIfAborted(signal)
   const profileContext = ctx.get('profileContext') as { installAnchor?: unknown } | undefined
   const installAnchor = profileContext?.installAnchor
   if (typeof installAnchor !== 'string' || installAnchor === '') {
@@ -260,75 +329,160 @@ async function initialize(
   }
 
   const modules = await (deps.resolveHostModules ?? resolveHostModules)(installAnchor)
+  throwIfAborted(signal)
   const child = ctx.extend({ baseUrl: hostBaseUrl(installAnchor) })
-  const registry = await mountRegistry(child, modules.AgentPresetRegistry, config)
+  const mounted = await mountRegistry(
+    child,
+    modules.AgentPresetRegistry,
+    config,
+    signal,
+    deps.registryReadyTimeoutMs ?? REGISTRY_READY_TIMEOUT_MS,
+  )
+  let release: (() => Promise<void>) | undefined = mounted.release
+  try {
+    const loaded = await (deps.loadDefinitions ?? loadPresetDefinitions)({
+      packageRoot: deps.packageRoot ?? defaultPackageRoot(),
+      home: deps.home ?? defaultDshHome(),
+      parseYaml: modules.parseYaml,
+    })
+    throwIfAborted(signal)
+    const diagnostics: AgentPresetDiagnostic[] = loaded.diagnostics.map((row: PresetDiagnostic) => ({
+      id: row.id,
+      reason: row.reason,
+    }))
 
-  const loaded = await (deps.loadDefinitions ?? loadPresetDefinitions)({
-    packageRoot: deps.packageRoot ?? defaultPackageRoot(),
-    home: deps.home ?? defaultDshHome(),
-    parseYaml: modules.parseYaml,
-  })
-  const diagnostics: AgentPresetDiagnostic[] = loaded.diagnostics.map((row: PresetDiagnostic) => ({
-    id: row.id,
-    reason: row.reason,
-  }))
-
-  if (registry.register !== undefined) {
     for (const preset of loaded.presets) {
-      try {
-        await registry.register({
-          id: preset.id,
-          ...(preset.name === undefined ? {} : { name: preset.name }),
-          ...(preset.description === undefined ? {} : { description: preset.description }),
-          ...(preset.order === undefined ? {} : { order: preset.order }),
-          plugins: preset.plugins,
+      throwIfAborted(signal)
+      if (mounted.registry.register !== undefined) {
+        try {
+          await mounted.registry.register({
+            id: preset.id,
+            ...(preset.name === undefined ? {} : { name: preset.name }),
+            ...(preset.description === undefined ? {} : { description: preset.description }),
+            ...(preset.order === undefined ? {} : { order: preset.order }),
+            plugins: preset.plugins,
+          })
+          throwIfAborted(signal)
+        } catch (error) {
+          if (signal.aborted) throw error
+          diagnostics.push({ id: preset.id, reason: errorMessage(error) })
+        }
+      } else if (loaded.presets.length > 0) {
+        diagnostics.push({
+          id: 'agentPresets',
+          reason: 'the host registry cannot register preset definitions',
         })
-      } catch (error) {
-        diagnostics.push({ id: preset.id, reason: errorMessage(error) })
+        break
       }
     }
-  } else if (loaded.presets.length > 0) {
-    diagnostics.push({
-      id: 'agentPresets',
-      reason: 'the host registry cannot register preset definitions',
-    })
-  }
 
-  return { registry, diagnostics }
+    const releaseFn = release
+    release = undefined
+    return {
+      registry: mounted.registry,
+      diagnostics,
+      release: () => releaseFn?.() ?? Promise.resolve(),
+    }
+  } catch (error) {
+    await releaseSafely(release)
+    throw error
+  }
+}
+
+interface MountedRegistry {
+  readonly registry: PresetRegistryLike
+  readonly release: () => Promise<void>
 }
 
 function mountRegistry(
   child: Context,
   AgentPresetRegistry: HostModules['AgentPresetRegistry'],
   config: HostConfig,
-): Promise<PresetRegistryLike> {
-  return new Promise<PresetRegistryLike>((resolve, reject) => {
-    let fiber: ReturnType<Context['plugin']> | undefined
-    const timer = setTimeout(() => {
-      // A registry that never publishes must not leave a half-mounted plugin
-      // tree behind; dropping the fiber also drops its child context.
-      void (async () => {
-        try {
-          await fiber?.dispose()
-        } catch {
-          // Teardown of a stuck mount is best effort.
-        }
-      })()
-      reject(new Error('the agent preset registry did not become available'))
-    }, REGISTRY_READY_TIMEOUT_MS)
-    timer.unref?.()
-    const settle = (): void => {
-      clearTimeout(timer)
+  signal: AbortSignal,
+  timeoutMs: number,
+): Promise<MountedRegistry> {
+  return new Promise<MountedRegistry>((resolve, reject) => {
+    if (signal.aborted) {
+      reject(abortError())
+      return
     }
+    let settled = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let registryFiber: unknown
+    let injectionFiber: unknown
+
+    const disposeFibers = async (): Promise<void> => {
+      const fibers = [injectionFiber, registryFiber]
+      injectionFiber = undefined
+      registryFiber = undefined
+      for (const fiber of fibers) {
+        if (fiber === undefined) continue
+        try {
+          const disposable = fiber as { dispose?: () => unknown } | (() => unknown)
+          if (typeof disposable === 'function') await disposable()
+          else if (typeof disposable.dispose === 'function') await disposable.dispose()
+        } catch {
+          // Fiber disposal during cancellation is best effort.
+        }
+      }
+    }
+
+    const settle = (outcome: { kind: 'ok'; registry: PresetRegistryLike } | { kind: 'error'; error: Error }): void => {
+      if (settled) return
+      settled = true
+      if (timer !== undefined) clearTimeout(timer)
+      signal.removeEventListener('abort', onAbort)
+      if (outcome.kind === 'ok') {
+        resolve({
+          registry: outcome.registry,
+          release: async () => {
+            const fibers = [injectionFiber, registryFiber]
+            injectionFiber = undefined
+            registryFiber = undefined
+            for (const fiber of fibers) {
+              if (fiber === undefined) continue
+              try {
+                const disposable = fiber as { dispose?: () => unknown } | (() => unknown)
+                if (typeof disposable === 'function') await disposable()
+                else if (typeof disposable.dispose === 'function') await disposable.dispose()
+              } catch {
+                // Release is best effort.
+              }
+            }
+          },
+        })
+        return
+      }
+      void disposeFibers().finally(() => reject(outcome.error))
+    }
+
+    const onAbort = (): void => {
+      settle({ kind: 'error', error: abortError() })
+    }
+
+    // The timer exists before injection so a synchronous callback can clear it.
+    timer = setTimeout(() => {
+      settle({ kind: 'error', error: new Error('the agent preset registry did not become available') })
+    }, timeoutMs)
+    timer.unref?.()
+    signal.addEventListener('abort', onAbort, { once: true })
+
     try {
-      fiber = child.plugin(AgentPresetRegistry, config)
-      child.inject(['agentPresets'], (serviceCtx) => {
-        settle()
-        resolve(serviceCtx.get('agentPresets') as PresetRegistryLike)
+      const plugins = (child as unknown as { plugin?: (plugin: unknown, config: unknown) => unknown }).plugin
+      if (typeof plugins === 'function') {
+        registryFiber = plugins.call(child, AgentPresetRegistry, config)
+      } else {
+        child.plugin(AgentPresetRegistry, config)
+      }
+      const inject = child.inject(['agentPresets'], (serviceCtx) => {
+        if (settled) return
+        const service = serviceCtx.get('agentPresets') as PresetRegistryLike | undefined
+        if (service === undefined) return
+        settle({ kind: 'ok', registry: service })
       })
+      injectionFiber = inject
     } catch (error) {
-      settle()
-      reject(error)
+      settle({ kind: 'error', error: error instanceof Error ? error : new Error(String(error)) })
     }
   })
 }

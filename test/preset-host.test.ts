@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
@@ -12,6 +15,7 @@ import {
   hostBaseUrl,
   type PresetHostDeps,
   type PresetRegistryLike,
+  resolveHostModules,
 } from '../src/presets/host.js'
 
 class FakeContext {
@@ -20,6 +24,11 @@ class FakeContext {
   readonly children: FakeContext[] = []
   readonly plugins: Array<{ plugin: unknown; config: unknown; ctx: FakeContext }> = []
   readonly warnings: string[] = []
+  readonly effects: Array<() => unknown> = []
+  pluginDisposals = 0
+  injectionDisposals = 0
+  autoProvideAgentPresets = true
+  disposed = false
   private readonly parent: FakeContext | undefined
   private readonly injectors: Array<{ name: string; callback: (ctx: FakeContext) => void; done: boolean }> = []
 
@@ -41,6 +50,7 @@ class FakeContext {
 
   extend(meta: Record<string, unknown>): FakeContext {
     const child = new FakeContext(this)
+    child.autoProvideAgentPresets = this.autoProvideAgentPresets
     Object.assign(child, meta)
     this.children.push(child)
     return child
@@ -54,22 +64,52 @@ class FakeContext {
     }
   }
 
-  plugin(plugin: unknown, config: unknown): void {
+  plugin(plugin: unknown, config: unknown): { dispose: () => Promise<void> } {
     const PluginConstructor = plugin as new (ctx: FakeContext, config: unknown) => PresetRegistryLike
     const instance = new PluginConstructor(this, config)
     this.plugins.push({ plugin, config, ctx: this })
-    this.services.set('agentPresets', instance)
-    this.flush()
+    if (this.autoProvideAgentPresets) {
+      this.services.set('agentPresets', instance)
+      this.flush()
+    }
+    let disposed = false
+    return {
+      dispose: async () => {
+        if (disposed) return
+        disposed = true
+        this.pluginDisposals += 1
+        if (this.services.get('agentPresets') === instance) this.services.delete('agentPresets')
+      },
+    }
   }
 
-  inject(names: readonly string[], callback: (ctx: FakeContext) => void): void {
-    for (const name of names) this.injectors.push({ name, callback, done: false })
+  inject(names: readonly string[], callback: (ctx: FakeContext) => void): { dispose: () => void } {
+    const added = names.map((name) => ({ name, callback, done: false }))
+    for (const injector of added) this.injectors.push(injector)
     this.flush()
+    let disposed = false
+    return {
+      dispose: () => {
+        if (disposed) return
+        disposed = true
+        this.injectionDisposals += 1
+        for (const injector of added) injector.done = true
+      },
+    }
   }
 
-  effect(callback: () => () => void): () => void {
-    callback()
+  effect(callback: () => () => unknown): () => void {
+    const disposer = callback()
+    this.effects.push(disposer)
     return () => {}
+  }
+
+  async dispose(): Promise<void> {
+    if (this.disposed) return
+    this.disposed = true
+    for (const effect of this.effects.splice(0).reverse()) {
+      await Promise.resolve(effect())
+    }
   }
 
   on(): () => void {
@@ -278,4 +318,157 @@ test('hostBaseUrl and defaultPackageRoot are absolute anchors', () => {
     'file:///opt/dsh/node_modules/@deepseek-ai/dsh/',
   )
   assert.equal(fileURLToPath(new URL('../', import.meta.url)), defaultPackageRoot())
+})
+
+test('dispose cancels initialization after an awaited module resolution', async () => {
+  const ctx = new FakeContext()
+  ctx.services.set('profileContext', { installAnchor: '/opt/dsh/package.json' })
+  let release: ((modules: HostModules) => void) | undefined
+  let loaded = 0
+  const adapter = (() => {
+    apply(
+      ctx.asContext(),
+      { default: 'standard' },
+      {
+        resolveHostModules: () =>
+          new Promise<HostModules>((resolve) => {
+            release = resolve
+          }),
+        loadDefinitions: async () => {
+          loaded += 1
+          return { presets: [], diagnostics: [] }
+        },
+      },
+    )
+    return adapterOf(ctx) as AgentPresetsLike & { dispose(): Promise<void>; ready?(): Promise<void> }
+  })()
+  const pending = adapter.dispose()
+  release?.(fakeModules())
+  await pending
+  await adapter.ready?.()
+  assert.equal(loaded, 0, 'aborted initialization never loads preset definitions')
+  assert.equal(adapter.available, false)
+  assert.equal(ctx.children.length, 0, 'no registry context is created after cancellation')
+})
+
+test('disposing a mounted host releases the registry and injection fibers', async () => {
+  const ctx = new FakeContext()
+  ctx.services.set('profileContext', { installAnchor: '/opt/dsh/package.json' })
+  apply(
+    ctx.asContext(),
+    { default: 'standard' },
+    {
+      resolveHostModules: async () => fakeModules(),
+      loadDefinitions: async () => ({ presets: [], diagnostics: [] }),
+    },
+  )
+  const adapter = adapterOf(ctx) as AgentPresetsLike & { dispose(): Promise<void> }
+  await adapter.ready?.()
+  assert.equal(adapter.available, true)
+  const child = ctx.children[0]
+  assert.ok(child !== undefined)
+  assert.equal(child.pluginDisposals, 0, 'the mounted registry stays alive while the host is active')
+  assert.equal(child.injectionDisposals, 0)
+
+  await ctx.dispose()
+  assert.equal(adapter.available, false)
+  assert.equal(child.pluginDisposals, 1)
+  assert.equal(child.injectionDisposals, 1)
+})
+
+test('registry timeout cleans up fibers and reports unavailable', async () => {
+  const ctx = new FakeContext()
+  ctx.autoProvideAgentPresets = false
+  ctx.services.set('profileContext', { installAnchor: '/opt/dsh/package.json' })
+  apply(
+    ctx.asContext(),
+    { default: 'standard' },
+    {
+      resolveHostModules: async () => fakeModules(),
+      loadDefinitions: async () => ({ presets: [], diagnostics: [] }),
+      registryReadyTimeoutMs: 15,
+    },
+  )
+  const adapter = adapterOf(ctx)
+  await adapter.ready?.()
+  assert.equal(adapter.available, false)
+  assert.match(String(adapter.reason), /did not become available/u)
+  const child = ctx.children[0]
+  assert.ok(child !== undefined)
+  assert.equal(child.pluginDisposals, 1)
+  assert.equal(child.injectionDisposals, 1)
+  await ctx.dispose()
+  assert.equal(child.pluginDisposals, 1, 'disposing after timeout does not release fibers twice')
+})
+
+test('dispose before the registry timeout cancels the timer and keeps the host unavailable', async () => {
+  const ctx = new FakeContext()
+  ctx.autoProvideAgentPresets = false
+  ctx.services.set('profileContext', { installAnchor: '/opt/dsh/package.json' })
+  apply(
+    ctx.asContext(),
+    { default: 'standard' },
+    {
+      resolveHostModules: async () => fakeModules(),
+      loadDefinitions: async () => ({ presets: [], diagnostics: [] }),
+      registryReadyTimeoutMs: 60,
+    },
+  )
+  const adapter = adapterOf(ctx) as AgentPresetsLike & { dispose(): Promise<void> }
+  await new Promise((resolve) => setTimeout(resolve, 5))
+  await adapter.dispose()
+  await new Promise((resolve) => setTimeout(resolve, 80))
+  assert.equal(adapter.available, false)
+  assert.match(String(adapter.reason), /disposed/u)
+  const child = ctx.children[0]
+  assert.ok(child !== undefined)
+  assert.equal(child.pluginDisposals, 1)
+  assert.equal(child.injectionDisposals, 1)
+})
+
+test('resolveHostModules follows a real package layout under the install anchor', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'jing-preset-fixture-'))
+  try {
+    const packages = [
+      'node_modules/@deepseek-ai/dsh-agent-preset-registry',
+      'node_modules/@deepseek-ai/cordis-plugin-include',
+      'node_modules/js-yaml',
+    ]
+    for (const relative of packages) mkdirSync(join(root, relative), { recursive: true })
+    writeFileSync(
+      join(root, 'node_modules/@deepseek-ai/dsh-agent-preset-registry/package.json'),
+      JSON.stringify({ name: '@deepseek-ai/dsh-agent-preset-registry', type: 'module', main: 'index.js' }),
+    )
+    writeFileSync(
+      join(root, 'node_modules/@deepseek-ai/dsh-agent-preset-registry/index.js'),
+      'export class AgentPresetRegistry {}\n',
+    )
+    writeFileSync(
+      join(root, 'node_modules/@deepseek-ai/cordis-plugin-include/package.json'),
+      JSON.stringify({ name: '@deepseek-ai/cordis-plugin-include', type: 'module', main: 'index.js' }),
+    )
+    writeFileSync(
+      join(root, 'node_modules/@deepseek-ai/cordis-plugin-include/index.js'),
+      "export const entryListSchema = { kind: 'entry-list' }\n",
+    )
+    writeFileSync(
+      join(root, 'node_modules/js-yaml/package.json'),
+      JSON.stringify({ name: 'js-yaml', type: 'module', main: 'index.js' }),
+    )
+    writeFileSync(
+      join(root, 'node_modules/js-yaml/index.js'),
+      'export default { load: (text, options) => ({ text, schema: options.schema }) }\n',
+    )
+    const anchor = join(root, 'node_modules/@deepseek-ai/dsh/package.json')
+    mkdirSync(join(root, 'node_modules/@deepseek-ai/dsh'), { recursive: true })
+    writeFileSync(anchor, JSON.stringify({ name: '@deepseek-ai/dsh', type: 'module' }))
+
+    const modules = await resolveHostModules(anchor)
+    assert.equal(typeof modules.AgentPresetRegistry, 'function')
+    const parsed = modules.parseYaml('preset: standard') as { text: string; schema: { kind: string } }
+    assert.equal(parsed.text, 'preset: standard')
+    assert.equal(parsed.schema.kind, 'entry-list')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })
