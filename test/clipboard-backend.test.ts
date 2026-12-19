@@ -289,3 +289,37 @@ test('aborted signals skip native reads too', async () => {
   assert.equal(await paste.read(controller.signal), null)
   assert.equal(nativeCalls, 0)
 })
+
+test('cancellation during a command stops before xclip and native fallbacks', async () => {
+  const controller = new AbortController()
+  let nativeReads = 0
+  const { exec, calls } = runner(async (command, args) => {
+    if (command === 'wl-paste' && args[0] === '--list-types') {
+      controller.abort()
+      return undefined
+    }
+    return undefined
+  })
+  const paste = new SystemClipboardPaste({
+    platform: 'linux',
+    env: { WAYLAND_DISPLAY: 'wayland-0' },
+    exec,
+    native: () =>
+      nativeClipboard({
+        getImage: async () => {
+          nativeReads += 1
+          return null
+        },
+        getText: async () => {
+          nativeReads += 1
+          return 'stale'
+        },
+      }),
+  })
+  assert.equal(await paste.read(controller.signal), null)
+  assert.equal(nativeReads, 0, 'native clipboard is not read after cancellation')
+  assert.equal(
+    calls.some((call) => call.command === 'xclip'),
+    false,
+  )
+})

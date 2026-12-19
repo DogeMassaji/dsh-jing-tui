@@ -184,12 +184,16 @@ function isWayland(env: NodeJS.ProcessEnv): boolean {
   return env.WAYLAND_DISPLAY !== undefined || env.XDG_SESSION_TYPE === 'wayland'
 }
 
+function isAborted(signal: AbortSignal | undefined): boolean {
+  return signal?.aborted === true
+}
+
 function defaultCommandRunner(
   command: string,
   args: readonly string[],
   options: ClipboardCommandOptions,
 ): Promise<Buffer | undefined> {
-  if (options.signal?.aborted === true) return Promise.resolve(undefined)
+  if (isAborted(options.signal)) return Promise.resolve(undefined)
   return new Promise((resolve) => {
     try {
       execFile(
@@ -350,7 +354,7 @@ export class SystemClipboardPaste implements ClipboardPasteSource {
     }
     this.runCommand = async (command, args, options) => {
       const signal = options.signal
-      if (signal?.aborted === true) return undefined
+      if (isAborted(signal)) return undefined
       const timeoutMs = options.kind === 'list' ? this.timeouts.listMs : this.timeouts.dataMs
       try {
         return await this.exec(command, args, {
@@ -365,18 +369,21 @@ export class SystemClipboardPaste implements ClipboardPasteSource {
 
   async read(signal?: AbortSignal): Promise<ClipboardPaste> {
     if (this.env.TERMUX_VERSION !== undefined) return null
-    if (signal?.aborted === true) return null
+    if (isAborted(signal)) return null
 
     const native = this.nativeProvider()
     const paths = await readNativeFilePaths(native, this.timeouts.nativeMs)
+    if (isAborted(signal)) return null
     if (paths !== null && paths !== undefined && paths.length > 0) {
       return { kind: 'files', paths }
     }
 
     const image = await this.readImage(signal, native)
+    if (isAborted(signal)) return null
     if (image !== null) return { kind: 'image', image }
 
     const text = await this.readText(signal, native)
+    if (isAborted(signal)) return null
     if (text !== null) return { kind: 'text', text }
     return null
   }
@@ -388,10 +395,14 @@ export class SystemClipboardPaste implements ClipboardPasteSource {
     let raw: RawClipboardImage | null | undefined
     if (this.platform === 'linux') {
       raw = isWayland(this.env) || isWsl(this.env) ? await readWlPasteImage(this.runCommand, signal) : undefined
+      if (isAborted(signal)) return null
       if (raw === undefined) raw = await readXclipImage(this.runCommand, signal)
+      if (isAborted(signal)) return null
       if (raw === undefined) raw = await readNativeImage(native, this.timeouts.nativeMs)
+      if (isAborted(signal)) return null
     } else {
       raw = await readNativeImage(native, this.timeouts.nativeMs)
+      if (isAborted(signal)) return null
     }
     if (raw === null || raw === undefined) return null
     return prepareImage(raw)
@@ -401,11 +412,16 @@ export class SystemClipboardPaste implements ClipboardPasteSource {
     if (this.platform === 'linux') {
       let text: string | null | undefined
       if (isWayland(this.env) || isWsl(this.env)) text = await readWlPasteText(this.runCommand, signal)
+      if (isAborted(signal)) return null
       if (text === undefined) text = await readXclipText(this.runCommand, signal)
+      if (isAborted(signal)) return null
       if (text === undefined) text = await readNativeText(native, this.timeouts.nativeMs)
+      if (isAborted(signal)) return null
       return text ?? null
     }
-    return (await readNativeText(native, this.timeouts.nativeMs)) ?? null
+    const text = await readNativeText(native, this.timeouts.nativeMs)
+    if (isAborted(signal)) return null
+    return text ?? null
   }
 }
 
