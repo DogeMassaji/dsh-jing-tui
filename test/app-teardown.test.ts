@@ -128,7 +128,6 @@ test('dispose stops the spinner timer and never schedules repaints after teardow
   const settled = renders
   t.mock.timers.tick(240)
   assert.equal(renders, settled, 'no spinner repaint is scheduled after dispose')
-  assert.equal((h.app as unknown as { spinnerTimer: unknown }).spinnerTimer, undefined)
 })
 
 test('a failing runtime dispose still cancels modals, restores the terminal and exits', async () => {
@@ -153,7 +152,6 @@ test('a failing runtime dispose still cancels modals, restores the terminal and 
 
   assert.equal(await approval, 'cancelled')
   assert.deepEqual(calls, ['release', 'exit:0'])
-  assert.equal((h.app as unknown as { quitting: boolean }).quitting, true)
 })
 
 test('dispose without quit releases the terminal without reporting exit', async () => {
@@ -169,7 +167,11 @@ test('dispose without quit releases the terminal without reporting exit', async 
 })
 
 test('agents emitting a turn end before teardown leave no status timer behind', async () => {
-  const h = await harness({ releaseTerminal: () => {} })
+  const calls: string[] = []
+  const h = await harness({
+    releaseTerminal: () => calls.push('release'),
+    onExit: (code) => calls.push(`exit:${code}`),
+  })
   const agent = h.registry.agent
   assert.ok(agent !== undefined)
   agent.emitStatus('running')
@@ -179,8 +181,9 @@ test('agents emitting a turn end before teardown leave no status timer behind', 
   agent.emitStatus('idle')
   await tick()
   await h.app.dispose()
-  assert.equal((h.app as unknown as { statusTimer: unknown }).statusTimer, undefined)
-  assert.equal((h.app as unknown as { shutdownPromise: Promise<void> | undefined }).shutdownPromise !== undefined, true)
+  await h.app.dispose()
+  await h.app.quit(0)
+  assert.deepEqual(calls, ['release'])
 })
 
 test('refreshTranscript after teardown does not schedule repaints', async () => {

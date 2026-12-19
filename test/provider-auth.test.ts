@@ -610,11 +610,7 @@ test('authorization attempts clear the last prompted secret on every ending path
     const result = await attempt.run()
     assert.equal(result.kind, outcome.kind)
     assert.equal(JSON.stringify(result).includes(outcome.secret), false)
-    assert.equal(
-      (attempt as unknown as { lastSecret: string | undefined }).lastSecret,
-      undefined,
-      `${outcome.kind} clears the last secret`,
-    )
+    assert.equal(attempt.hasRetainedSecret(), false, `${outcome.kind} clears the last secret`)
   }
 })
 

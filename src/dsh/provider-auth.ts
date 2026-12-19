@@ -163,6 +163,11 @@ export class ProviderAuthorizationAttempt {
     }
   }
 
+  /** Test seam: whether a prompted secret is still retained for error redaction. */
+  hasRetainedSecret(): boolean {
+    return this.lastSecret !== undefined
+  }
+
   /** Cancel the attempt; prefer the seam's cancel() and fall back to aborting. */
   cancel(): void {
     if (this.cancelled) return

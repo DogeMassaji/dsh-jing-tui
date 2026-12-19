@@ -1612,7 +1612,7 @@ test('a failed workspace switch rolls back, detaches the new session and keeps t
     unpinSession: async () => {},
     pinnedSessionIds: [],
   }
-  const { app, runtime, terminal } = await harness(
+  const { app, runtime, terminal, tui, screen } = await harness(
     120,
     40,
     0,
@@ -1622,17 +1622,21 @@ test('a failed workspace switch rolls back, detaches the new session and keeps t
       reclaim: async () => ({ status: 'removed' }),
     },
   )
-  const oldCwd = (app as unknown as { currentCwd: string }).currentCwd
   runtime.commit = async () => {
     throw new Error('commit failed')
   }
-  await (app as unknown as { switchSession(id?: string, cwd?: string): Promise<void> }).switchSession(
-    undefined,
-    '/tmp/other',
-  )
+  terminal.input('/bg')
+  terminal.input('\r')
+  await tick(40)
+  for (const char of 'other') terminal.input(char)
+  await tick(20)
+  terminal.input('\u000e') // Ctrl+N on the filtered Other workspace
+  await tick(60)
+  tui.renderNow(true)
   assert.equal(attached.length, 1)
   assert.deepEqual(detached, attached, 'rollback detaches the failed session from its workspace')
-  assert.equal((app as unknown as { currentCwd: string }).currentCwd, oldCwd)
+  assert.match(screen(), /project ·/u, 'the current workspace stays the project workspace')
+  assert.doesNotMatch(screen(), /Other ·/u)
   terminal.input('x')
   await tick(30)
   await app.quit(0)
