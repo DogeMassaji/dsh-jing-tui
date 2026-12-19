@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { getNativeClipboard } from '@earendil-works/pi-tui'
+import { getNativeClipboard, type NativeClipboard } from '@earendil-works/pi-tui'
 import { convertImageBytesToPng } from './image-convert.js'
 
 /** Raster formats the paste path accepts after MIME sniffing. */
@@ -38,9 +38,6 @@ const SUPPORTED_IMAGE_MIME_TYPES: readonly ClipboardImageMediaType[] = [
 
 const PREFERRED_IMAGE_MIME_TYPES: readonly string[] = ['image/png', 'image/jpeg', 'image/webp', 'image/gif']
 
-const LIST_TIMEOUT_MS = 1_000
-const DATA_TIMEOUT_MS = 5_000
-const NATIVE_TIMEOUT_MS = 5_000
 const MAX_CLIPBOARD_BYTES = 64 * 1024 * 1024
 
 function baseMimeType(value: string): string {
@@ -143,6 +140,42 @@ interface RawClipboardImage {
   mimeType: string
 }
 
+const LIST_TIMEOUT_MS = 1_000
+const DATA_TIMEOUT_MS = 5_000
+const NATIVE_TIMEOUT_MS = 5_000
+
+/** Options passed to one clipboard command execution. */
+export interface ClipboardCommandOptions {
+  readonly timeoutMs: number
+  readonly signal?: AbortSignal
+}
+
+/**
+ * Injectable command runner. `undefined` means the command is unavailable,
+ * timed out, was cancelled, or failed; the reader then falls through to the
+ * next backend.
+ */
+export type ClipboardCommandRunner = (
+  command: string,
+  args: readonly string[],
+  options: ClipboardCommandOptions,
+) => Promise<Buffer | undefined>
+
+/** Timeouts used by the system clipboard reader; tests can shorten them. */
+export interface ClipboardTimeouts {
+  readonly listMs: number
+  readonly dataMs: number
+  readonly nativeMs: number
+}
+
+export interface SystemClipboardPasteOptions {
+  readonly platform?: NodeJS.Platform
+  readonly env?: NodeJS.ProcessEnv
+  readonly exec?: ClipboardCommandRunner
+  readonly native?: () => NativeClipboard | undefined
+  readonly timeouts?: Partial<ClipboardTimeouts>
+}
+
 function isWsl(env: NodeJS.ProcessEnv): boolean {
   return env.WSL_DISTRO_NAME !== undefined || env.WSL_INTEROP !== undefined
 }
@@ -151,36 +184,43 @@ function isWayland(env: NodeJS.ProcessEnv): boolean {
   return env.WAYLAND_DISPLAY !== undefined || env.XDG_SESSION_TYPE === 'wayland'
 }
 
-function run(
+function defaultCommandRunner(
   command: string,
   args: readonly string[],
-  options: { timeoutMs: number; signal?: AbortSignal },
+  options: ClipboardCommandOptions,
 ): Promise<Buffer | undefined> {
+  if (options.signal?.aborted === true) return Promise.resolve(undefined)
   return new Promise((resolve) => {
-    execFile(
-      command,
-      [...args],
-      {
-        encoding: 'buffer',
-        timeout: options.timeoutMs,
-        maxBuffer: MAX_CLIPBOARD_BYTES,
-        windowsHide: true,
-        ...(options.signal === undefined ? {} : { signal: options.signal }),
-      },
-      (error, stdout) => {
-        // ENOENT, a timeout, or a tool-level failure all mean "unavailable";
-        // the caller can then fall through to the next backend.
-        resolve(error === null ? stdout : undefined)
-      },
-    )
+    try {
+      execFile(
+        command,
+        [...args],
+        {
+          encoding: 'buffer',
+          timeout: options.timeoutMs,
+          maxBuffer: MAX_CLIPBOARD_BYTES,
+          windowsHide: true,
+          ...(options.signal === undefined ? {} : { signal: options.signal }),
+        },
+        (error, stdout) => {
+          // ENOENT, a timeout, cancellation, or a tool-level failure all mean
+          // "unavailable"; the caller then falls through to the next backend.
+          resolve(error === null ? (stdout as Buffer) : undefined)
+        },
+      )
+    } catch {
+      resolve(undefined)
+    }
   })
 }
 
-async function readNativeImage(): Promise<RawClipboardImage | null | undefined> {
-  const clipboard = getNativeClipboard()
+async function readNativeImage(
+  clipboard: NativeClipboard | undefined,
+  timeoutMs: number,
+): Promise<RawClipboardImage | null | undefined> {
   if (clipboard === undefined) return undefined
   try {
-    const bytes = await withTimeout(clipboard.getImage(), NATIVE_TIMEOUT_MS)
+    const bytes = await withTimeout(clipboard.getImage(), timeoutMs)
     if (bytes === null || bytes === undefined) return bytes
     if (bytes.length === 0) return null
     const mimeType = sniffImageMimeType(bytes)
@@ -207,63 +247,47 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
   })
 }
 
-async function readWlPasteImage(signal?: AbortSignal): Promise<RawClipboardImage | null | undefined> {
-  const list = await run('wl-paste', ['--list-types'], {
-    timeoutMs: LIST_TIMEOUT_MS,
-    ...(signal === undefined ? {} : { signal }),
-  })
+async function readWlPasteImage(run: CommandRun, signal?: AbortSignal): Promise<RawClipboardImage | null | undefined> {
+  const list = await run('wl-paste', ['--list-types'], { kind: 'list', signal })
   if (list === undefined) return undefined
   const selected = selectPreferredImageMimeType(list.toString('utf8').split(/\r?\n/))
   if (selected === null) return null
-  const data = await run('wl-paste', ['--type', selected, '--no-newline'], {
-    timeoutMs: DATA_TIMEOUT_MS,
-    ...(signal === undefined ? {} : { signal }),
-  })
+  const data = await run('wl-paste', ['--type', selected, '--no-newline'], { kind: 'data', signal })
   if (data === undefined) return undefined
   if (data.length === 0) return null
   return { bytes: new Uint8Array(data), mimeType: baseMimeType(selected) }
 }
 
-async function readXclipImage(signal?: AbortSignal): Promise<RawClipboardImage | null | undefined> {
-  const targets = await run('xclip', ['-selection', 'clipboard', '-t', 'TARGETS', '-o'], {
-    timeoutMs: LIST_TIMEOUT_MS,
-    ...(signal === undefined ? {} : { signal }),
-  })
+async function readXclipImage(run: CommandRun, signal?: AbortSignal): Promise<RawClipboardImage | null | undefined> {
+  const targets = await run('xclip', ['-selection', 'clipboard', '-t', 'TARGETS', '-o'], { kind: 'list', signal })
   if (targets === undefined) return undefined
   const selected = selectPreferredImageMimeType(targets.toString('utf8').split(/\r?\n/))
   if (selected === null) return null
-  const data = await run('xclip', ['-selection', 'clipboard', '-t', selected, '-o'], {
-    timeoutMs: DATA_TIMEOUT_MS,
-    ...(signal === undefined ? {} : { signal }),
-  })
+  const data = await run('xclip', ['-selection', 'clipboard', '-t', selected, '-o'], { kind: 'data', signal })
   if (data === undefined) return undefined
   if (data.length === 0) return null
   return { bytes: new Uint8Array(data), mimeType: baseMimeType(selected) }
 }
 
-async function readWlPasteText(signal?: AbortSignal): Promise<string | null | undefined> {
-  const data = await run('wl-paste', ['--no-newline'], {
-    timeoutMs: DATA_TIMEOUT_MS,
-    ...(signal === undefined ? {} : { signal }),
-  })
+async function readWlPasteText(run: CommandRun, signal?: AbortSignal): Promise<string | null | undefined> {
+  const data = await run('wl-paste', ['--no-newline'], { kind: 'data', signal })
   if (data === undefined) return undefined
   return data.length === 0 ? null : data.toString('utf8')
 }
 
-async function readXclipText(signal?: AbortSignal): Promise<string | null | undefined> {
-  const data = await run('xclip', ['-selection', 'clipboard', '-o'], {
-    timeoutMs: DATA_TIMEOUT_MS,
-    ...(signal === undefined ? {} : { signal }),
-  })
+async function readXclipText(run: CommandRun, signal?: AbortSignal): Promise<string | null | undefined> {
+  const data = await run('xclip', ['-selection', 'clipboard', '-o'], { kind: 'data', signal })
   if (data === undefined) return undefined
   return data.length === 0 ? null : data.toString('utf8')
 }
 
-async function readNativeText(): Promise<string | null | undefined> {
-  const clipboard = getNativeClipboard()
+async function readNativeText(
+  clipboard: NativeClipboard | undefined,
+  timeoutMs: number,
+): Promise<string | null | undefined> {
   if (clipboard === undefined) return undefined
   try {
-    const text = await withTimeout(clipboard.getText(), NATIVE_TIMEOUT_MS)
+    const text = await withTimeout(clipboard.getText(), timeoutMs)
     if (text === null || text === undefined) return text
     return text === '' ? null : text
   } catch {
@@ -271,11 +295,13 @@ async function readNativeText(): Promise<string | null | undefined> {
   }
 }
 
-async function readNativeFilePaths(): Promise<readonly string[] | null | undefined> {
-  const clipboard = getNativeClipboard()
+async function readNativeFilePaths(
+  clipboard: NativeClipboard | undefined,
+  timeoutMs: number,
+): Promise<readonly string[] | null | undefined> {
   if (clipboard?.getFilePaths === undefined) return undefined
   try {
-    return await withTimeout(clipboard.getFilePaths(), NATIVE_TIMEOUT_MS)
+    return await withTimeout(clipboard.getFilePaths(), timeoutMs)
   } catch {
     return undefined
   }
@@ -291,6 +317,12 @@ async function prepareImage(raw: RawClipboardImage): Promise<ClipboardImage | nu
   return { data: png, mediaType: 'image/png' }
 }
 
+type CommandRun = (
+  command: string,
+  args: readonly string[],
+  options: { kind: 'list' | 'data'; signal?: AbortSignal },
+) => Promise<Buffer | undefined>
+
 /**
  * System clipboard reader. Backend order follows pi:
  * Wayland `wl-paste` → X11 `xclip` → native helper; macOS/Windows native only.
@@ -298,52 +330,85 @@ async function prepareImage(raw: RawClipboardImage): Promise<ClipboardImage | nu
  * so an empty Wayland clipboard cannot fall through to stale X11 contents.
  */
 export class SystemClipboardPaste implements ClipboardPasteSource {
-  constructor(
-    private readonly platform: NodeJS.Platform = process.platform,
-    private readonly env: NodeJS.ProcessEnv = process.env,
-  ) {}
+  private readonly platform: NodeJS.Platform
+  private readonly env: NodeJS.ProcessEnv
+  private readonly exec: ClipboardCommandRunner
+  private readonly nativeProvider: () => NativeClipboard | undefined
+  private readonly timeouts: ClipboardTimeouts
+  private readonly runCommand: CommandRun
+
+  constructor(options: SystemClipboardPasteOptions | NodeJS.Platform = {}, env: NodeJS.ProcessEnv = process.env) {
+    const resolved: SystemClipboardPasteOptions = typeof options === 'string' ? { platform: options, env } : options
+    this.platform = resolved.platform ?? process.platform
+    this.env = resolved.env ?? process.env
+    this.exec = resolved.exec ?? defaultCommandRunner
+    this.nativeProvider = resolved.native ?? getNativeClipboard
+    this.timeouts = {
+      listMs: resolved.timeouts?.listMs ?? LIST_TIMEOUT_MS,
+      dataMs: resolved.timeouts?.dataMs ?? DATA_TIMEOUT_MS,
+      nativeMs: resolved.timeouts?.nativeMs ?? NATIVE_TIMEOUT_MS,
+    }
+    this.runCommand = async (command, args, options) => {
+      const signal = options.signal
+      if (signal?.aborted === true) return undefined
+      const timeoutMs = options.kind === 'list' ? this.timeouts.listMs : this.timeouts.dataMs
+      try {
+        return await this.exec(command, args, {
+          timeoutMs,
+          ...(signal === undefined ? {} : { signal }),
+        })
+      } catch {
+        return undefined
+      }
+    }
+  }
 
   async read(signal?: AbortSignal): Promise<ClipboardPaste> {
     if (this.env.TERMUX_VERSION !== undefined) return null
+    if (signal?.aborted === true) return null
 
-    const paths = await readNativeFilePaths()
+    const native = this.nativeProvider()
+    const paths = await readNativeFilePaths(native, this.timeouts.nativeMs)
     if (paths !== null && paths !== undefined && paths.length > 0) {
       return { kind: 'files', paths }
     }
 
-    const image = await this.readImage(signal)
+    const image = await this.readImage(signal, native)
     if (image !== null) return { kind: 'image', image }
 
-    const text = await this.readText(signal)
+    const text = await this.readText(signal, native)
     if (text !== null) return { kind: 'text', text }
     return null
   }
 
-  private async readImage(signal?: AbortSignal): Promise<ClipboardImage | null> {
+  private async readImage(
+    signal: AbortSignal | undefined,
+    native: NativeClipboard | undefined,
+  ): Promise<ClipboardImage | null> {
     let raw: RawClipboardImage | null | undefined
     if (this.platform === 'linux') {
-      raw = isWayland(this.env) || isWsl(this.env) ? await readWlPasteImage(signal) : undefined
-      if (raw === undefined) raw = await readXclipImage(signal)
-      if (raw === undefined) raw = await readNativeImage()
+      raw = isWayland(this.env) || isWsl(this.env) ? await readWlPasteImage(this.runCommand, signal) : undefined
+      if (raw === undefined) raw = await readXclipImage(this.runCommand, signal)
+      if (raw === undefined) raw = await readNativeImage(native, this.timeouts.nativeMs)
     } else {
-      raw = await readNativeImage()
+      raw = await readNativeImage(native, this.timeouts.nativeMs)
     }
     if (raw === null || raw === undefined) return null
     return prepareImage(raw)
   }
 
-  private async readText(signal?: AbortSignal): Promise<string | null> {
+  private async readText(signal: AbortSignal | undefined, native: NativeClipboard | undefined): Promise<string | null> {
     if (this.platform === 'linux') {
       let text: string | null | undefined
-      if (isWayland(this.env) || isWsl(this.env)) text = await readWlPasteText(signal)
-      if (text === undefined) text = await readXclipText(signal)
-      if (text === undefined) text = await readNativeText()
+      if (isWayland(this.env) || isWsl(this.env)) text = await readWlPasteText(this.runCommand, signal)
+      if (text === undefined) text = await readXclipText(this.runCommand, signal)
+      if (text === undefined) text = await readNativeText(native, this.timeouts.nativeMs)
       return text ?? null
     }
-    return (await readNativeText()) ?? null
+    return (await readNativeText(native, this.timeouts.nativeMs)) ?? null
   }
 }
 
-export function createSystemClipboardPaste(): ClipboardPasteSource {
-  return new SystemClipboardPaste()
+export function createSystemClipboardPaste(options?: SystemClipboardPasteOptions): ClipboardPasteSource {
+  return new SystemClipboardPaste(options)
 }
