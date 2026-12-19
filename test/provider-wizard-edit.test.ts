@@ -742,3 +742,53 @@ test('replacing an unreadable existing key on a profile without apiKeyEnv does n
   }
   assert.deepEqual(host.removes, [])
 })
+
+test('editing a base URL prefills the raw endpoint including its query string', async () => {
+  const endpoint = 'https://gateway.example/v1?api-version=2024-01-01&tenant=acme'
+  const custom = route({
+    route: 'custom',
+    displayName: 'Custom',
+    declared: true,
+    settingsPath: ['providers', 'custom'],
+    api: 'openai-completions',
+    baseURL: endpoint,
+    apiKeyEnv: undefined,
+    auth: { source: 'none', configured: true },
+  })
+  const view = snapshot([custom])
+  const host = new FakeHost(view)
+  const wizard = new ProviderEditWizard(custom, view, 'baseURL')
+  const prompt = await promptOf(wizard, host)
+  assert.equal(prompt.kind, 'text')
+  if (prompt.kind === 'text') assert.equal(prompt.initialValue, endpoint)
+  assert.equal(wizard.submit(endpoint).ok, true)
+  assert.equal((await wizard.apply(host)).kind, 'applied')
+  assert.deepEqual(host.mutations[0]?.ops, [{ op: 'set', path: ['providers', 'custom', 'baseURL'], value: endpoint }])
+})
+
+test('deleting a route removes every credential record for all of its flows', async () => {
+  const makeFlow = (key: string, routeId: string): ProviderSnapshot['flows'][number] => ({
+    key,
+    label: routeId,
+    methods: [{ id: 'oauth', label: 'Sign in' }],
+    inFlight: false,
+    configured: true,
+    route: routeId,
+  })
+  const openaiFlows = [makeFlow('llm-pi-ai/openai', 'openai'), makeFlow('llm-pi-ai/openai-device', 'openai')]
+  const otherFlow = makeFlow('llm-pi-ai/other', 'other')
+  const view = snapshot([route()], { flows: [...openaiFlows, otherFlow] })
+  const host = new FakeHost(view)
+  const wizard = new ProviderEditWizard(view.routes[0]!, view, 'delete')
+  await promptOf(wizard, host)
+  assert.equal(wizard.submit('confirm').ok, true)
+  const cleanup = await promptOf(wizard, host)
+  assert.equal(cleanup.kind, 'choice')
+  if (cleanup.kind === 'choice') {
+    assert.ok(cleanup.items.some((item) => item.id === 'removeRecord'))
+  }
+  assert.equal(wizard.submit('removeRecord').ok, true)
+  const result = await wizard.apply(host)
+  assert.equal(result.kind, 'applied')
+  assert.deepEqual(host.deletedRecords, ['llm-pi-ai/openai', 'llm-pi-ai/openai-device'])
+})

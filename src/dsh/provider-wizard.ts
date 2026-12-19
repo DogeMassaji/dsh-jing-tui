@@ -131,6 +131,8 @@ export type ProviderApplyResult =
 export const ROUTE_PATTERN = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/u
 export const MAX_ROUTE_LENGTH = 64
 export const MAX_API_KEY_BYTES = 8 * 1024
+const MAX_DISCOVERED_MODELS = 1000
+const MAX_MODEL_ID_LENGTH = 256
 
 const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f-\u009f]/u
 
@@ -225,7 +227,13 @@ export function parseManualModelIds(raw: string): ManualModelsResult {
     const id = part.trim()
     if (id === '') return fail('provider.error.modelIdEmpty')
     if (CONTROL_CHARACTERS.test(id)) return fail('provider.error.modelIdInvalid')
+    if (id.length > MAX_MODEL_ID_LENGTH) {
+      return fail('provider.error.modelIdTooLong', { max: MAX_MODEL_ID_LENGTH })
+    }
     if (!seen.has(id)) {
+      if (ids.length >= MAX_DISCOVERED_MODELS) {
+        return fail('provider.error.tooManyModels', { max: MAX_DISCOVERED_MODELS })
+      }
       seen.add(id)
       ids.push(id)
     }
@@ -307,9 +315,6 @@ export function protocolLabelKey(protocol: string): string {
       ? 'provider.protocol.openaiResponses'
       : 'provider.protocol.anthropicMessages'
 }
-
-const MAX_DISCOVERED_MODELS = 1000
-const MAX_MODEL_ID_LENGTH = 256
 
 function normalizeDiscoveredModels(raw: readonly LlmDiscoveredModelLike[]): {
   readonly models: readonly LlmDiscoveredModelLike[]
@@ -1245,7 +1250,7 @@ export class ProviderEditWizard {
   private modelIds: readonly string[] | undefined
   private modelsAll = false
   private manualReason: WizardError | undefined
-  private readonly flow: ProviderFlowView | undefined
+  private readonly flows: readonly ProviderFlowView[]
   private readonly resetOnly: boolean
   private readonly keyRef: string
 
@@ -1254,7 +1259,7 @@ export class ProviderEditWizard {
     private readonly snapshot: ProviderSnapshot,
     private readonly action: ProviderEditAction,
   ) {
-    this.flow = snapshot.flows.find((flow) => flow.route === route.route)
+    this.flows = snapshot.flows.filter((flow) => flow.route === route.route)
     this.resetOnly = action === 'delete' && route.baseConfigured
     this.keyRef = route.apiKeyEnv ?? deriveKeyRef(route.route)
     switch (action) {
@@ -1418,7 +1423,7 @@ export class ProviderEditWizard {
           titleKey: 'provider.edit.baseURL.title',
           hintKey: 'provider.edit.baseURL.hint',
           allowEmpty: false,
-          initialValue: this.route.baseURL === undefined ? '' : displayEndpoint(this.route.baseURL),
+          initialValue: this.route.baseURL === undefined ? '' : this.route.baseURL.trim(),
           placeholderKey: 'provider.wizard.endpoint.customPlaceholder',
         }
       case 'protocol':
@@ -1508,7 +1513,7 @@ export class ProviderEditWizard {
         }
       case 'credentialCleanup': {
         const hasKey = this.route.apiKeyEnv !== undefined
-        const hasRecord = this.flow !== undefined
+        const hasRecord = this.flows.length > 0
         const items: WizardChoiceItem[] = [
           {
             id: 'keep',
@@ -1650,7 +1655,7 @@ export class ProviderEditWizard {
           return fail('provider.error.invalidChoice')
         }
         if (answer === 'removeKey' && this.route.apiKeyEnv === undefined) return fail('provider.error.invalidChoice')
-        if ((answer === 'removeRecord' || answer === 'removeKeyAndRecord') && this.flow === undefined) {
+        if ((answer === 'removeRecord' || answer === 'removeKeyAndRecord') && this.flows.length === 0) {
           return fail('provider.error.invalidChoice')
         }
         this.deleteCleanup = answer
@@ -1975,7 +1980,7 @@ export class ProviderEditWizard {
       (this.deleteCleanup === 'removeKey' || this.deleteCleanup === 'removeKeyAndRecord')
     const removeRecord =
       !this.resetOnly &&
-      this.flow !== undefined &&
+      this.flows.length > 0 &&
       (this.deleteCleanup === 'removeRecord' || this.deleteCleanup === 'removeKeyAndRecord')
     if (
       removeKey &&
@@ -2000,13 +2005,15 @@ export class ProviderEditWizard {
         })
       }
     }
-    if (removeRecord && this.flow !== undefined) {
-      const cleanup = await host.deleteRecord(this.flow.key)
-      if (cleanup.kind !== 'ok') {
-        warnings.push({
-          key: 'provider.warning.credentialCleanupFailed',
-          params: { reason: redactSecretText(cleanup.message) },
-        })
+    if (removeRecord) {
+      for (const flow of this.flows) {
+        const cleanup = await host.deleteRecord(flow.key)
+        if (cleanup.kind !== 'ok') {
+          warnings.push({
+            key: 'provider.warning.credentialCleanupFailed',
+            params: { reason: redactSecretText(cleanup.message) },
+          })
+        }
       }
     }
     this.step = 'done'

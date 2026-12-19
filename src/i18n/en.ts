@@ -322,6 +322,8 @@ export const en = {
   'provider.error.keyTooLong': 'The key is too long (maximum 8 KiB).',
   'provider.error.modelIdEmpty': 'Model ids cannot be empty.',
   'provider.error.modelIdInvalid': 'Model ids cannot contain control characters.',
+  'provider.error.modelIdTooLong': 'Model ids are too long (maximum {max} characters).',
+  'provider.error.tooManyModels': 'At most {max} models can be entered.',
   'provider.error.modelsRequired': 'Select or enter at least one model.',
   'provider.error.customUnavailable': 'Custom routes are unavailable because no adapter namespace is configured.',
   'provider.error.discoveryEmpty': 'The endpoint returned no models; enter model ids manually.',

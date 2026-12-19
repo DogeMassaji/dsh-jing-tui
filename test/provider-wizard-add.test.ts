@@ -283,6 +283,44 @@ test('validates route ids, display names, endpoints, protocols, keys and manual 
   })
 })
 
+test('manual model entry shares the discovered model id length and count limits', () => {
+  const maxLength = 256
+  const okLong = 'm'.repeat(maxLength)
+  const tooLong = 'm'.repeat(maxLength + 1)
+  const parsedLong = parseManualModelIds(okLong)
+  assert.equal(parsedLong.ok, true)
+  if (parsedLong.ok) assert.deepEqual(parsedLong.ids, [okLong])
+  assert.deepEqual(parseManualModelIds(tooLong), {
+    ok: false,
+    error: { key: 'provider.error.modelIdTooLong', params: { max: maxLength } },
+  })
+
+  const maxCount = 1000
+  const many = Array.from({ length: maxCount }, (_, index) => `model-${index}`)
+  const parsedMany = parseManualModelIds(many.join(','))
+  assert.equal(parsedMany.ok, true)
+  if (parsedMany.ok) assert.equal(parsedMany.ids?.length, maxCount)
+  assert.deepEqual(parseManualModelIds([...many, 'one-too-many'].join(',')), {
+    ok: false,
+    error: { key: 'provider.error.tooManyModels', params: { max: maxCount } },
+  })
+  // Duplicates do not count against the limit.
+  const duplicated = parseManualModelIds([...many, many[0]!].join(','))
+  assert.equal(duplicated.ok, true)
+})
+
+test('custom endpoint warnings hide query strings while keeping the stored endpoint intact', () => {
+  const endpoint = 'http://gateway.example/v1?api-version=2024-01-01&token=hidden'
+  const validation = validateBaseURL(endpoint, true)
+  assert.equal(validation.ok, true)
+  if (validation.ok) {
+    assert.equal(validation.value, endpoint)
+    assert.equal(validation.warning?.key, 'provider.warning.insecureHttp')
+    assert.equal(JSON.stringify(validation.warning).includes('token=hidden'), false)
+    assert.equal(validation.warning?.params?.url, 'http://gateway.example/v1')
+  }
+})
+
 test('catalog add uses env credentials, omits full catalog models and writes only declared fields', async () => {
   const host = new FakeHost(snapshot(), {
     credentialInfo: { OPENAI_API_KEY: { configured: true, source: 'env' } },
