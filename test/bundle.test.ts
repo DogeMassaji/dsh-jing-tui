@@ -97,7 +97,8 @@ test('host-layer tool rows the presets own are disabled', async () => {
 })
 
 test('built entry exports the plugin surface and no runtime DSH imports', async () => {
-  const entry = (await import('../dist/index.js')) as Record<string, unknown>
+  // Use a URL so typechecking works before `dist/` has been built.
+  const entry = (await import(new URL('../dist/index.js', import.meta.url).href)) as Record<string, unknown>
   assert.equal(entry.name, 'dsh-jing-tui')
   assert.equal(entry.inject, undefined)
   assert.equal(typeof entry.apply, 'function')
