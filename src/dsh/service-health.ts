@@ -172,7 +172,12 @@ export interface StartupGate {
   /** Report the missing services and exit; `begin` is never called. */
   fail(missing: readonly string[]): Promise<void> | void
   source: ServiceSource
+  /** Fixed budget when no absolute deadline is given. */
   timeoutMs?: number
+  /** Absolute deadline (ms since epoch) shared with the caller's startup budget. */
+  deadlineAt?: number
+  /** Injectable clock for the deadline calculation. */
+  now?: () => number
   /** Cancels the gate when the plugin unloads or the UI quits. */
   signal?: AbortSignal
 }
@@ -189,8 +194,10 @@ export interface StartupGate {
 export async function gateStartup(gate: StartupGate): Promise<void> {
   await gate.mount()
   if (gate.signal?.aborted === true) return
+  const now = gate.now ?? Date.now
+  const timeoutMs = gate.deadlineAt === undefined ? gate.timeoutMs : Math.max(0, gate.deadlineAt - now())
   const readiness = await waitForServices(gate.source, {
-    ...(gate.timeoutMs === undefined ? {} : { timeoutMs: gate.timeoutMs }),
+    ...(timeoutMs === undefined ? {} : { timeoutMs }),
     ...(gate.signal === undefined ? {} : { signal: gate.signal }),
   })
   if (readiness.kind === 'cancelled') return

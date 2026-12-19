@@ -287,8 +287,10 @@ export async function startAppWithGate(options: {
   app: StartupApp
   ctx: Context
   sessionId?: string
-  fail: (error: Error) => void
+  fail: (error: Error) => void | Promise<void>
   timeoutMs?: number
+  deadlineAt?: number
+  now?: () => number
   signal?: AbortSignal
 }): Promise<void> {
   await gateStartup({
@@ -297,6 +299,8 @@ export async function startAppWithGate(options: {
     fail: (missing) => options.fail(new Error(startupMissingMessage(missing))),
     source: options.ctx as unknown as ServiceSource,
     ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
+    ...(options.deadlineAt === undefined ? {} : { deadlineAt: options.deadlineAt }),
+    ...(options.now === undefined ? {} : { now: options.now }),
     ...(options.signal === undefined ? {} : { signal: options.signal }),
   })
 }
@@ -310,6 +314,8 @@ class Lifecycle {
   private readonly ctx: Context
   private readonly config: Config | undefined
   private readonly startupAbort = new AbortController()
+  /** One absolute budget for the whole activation, counted from apply(). */
+  private readonly deadlineAt: number
   private app: App | undefined
   private tui: TuiAltScreen | undefined
   private disposed = false
@@ -319,11 +325,12 @@ class Lifecycle {
   constructor(ctx: Context, config: Config | undefined) {
     this.ctx = ctx
     this.config = config
+    this.deadlineAt = Date.now() + SERVICE_WAIT_MS
   }
 
   async start(): Promise<void> {
     if (process.stdin.isTTY !== true || process.stdout.isTTY !== true) {
-      this.fail(new Error(en['error.noTty']))
+      this.failSync(new Error(en['error.noTty']))
       return
     }
 
@@ -377,7 +384,7 @@ class Lifecycle {
       ctx: this.ctx,
       ...(this.config?.sessionId === undefined ? {} : { sessionId: this.config.sessionId }),
       fail: (error) => this.fail(error, false),
-      timeoutMs: SERVICE_WAIT_MS,
+      deadlineAt: this.deadlineAt,
       signal: this.startupAbort.signal,
     })
   }
@@ -437,16 +444,13 @@ class Lifecycle {
     }
   }
 
-  private fail(error: unknown, withStack = true): void {
+  private failSync(error: unknown): void {
     if (this.exited || this.disposed) return
     this.exited = true
-    this.restoreStderr?.()
-    this.restoreStderr = undefined
-    try {
-      this.tui?.stop({ preserveScreen: true })
-    } catch {
-      // Best effort.
-    }
+    this.writeExitError(error, false)
+  }
+
+  private writeExitError(error: unknown, withStack: boolean): void {
     // A failed health check is an expected startup outcome: print one line,
     // not the stack that produced the error object.
     const text = withStack || !(error instanceof Error) ? errorMessage(error) : error.message
@@ -454,6 +458,25 @@ class Lifecycle {
     const exit = (this.ctx as AppExitContext).appExit
     if (exit !== undefined) exit(1)
     else process.exitCode = 1
+  }
+
+  private async fail(error: unknown, withStack = true): Promise<void> {
+    if (this.exited || this.disposed) return
+    this.exited = true
+    this.startupAbort.abort()
+    try {
+      await this.app?.dispose()
+    } catch {
+      // The terminal restore and diagnostic must still run.
+    }
+    try {
+      this.tui?.stop({ preserveScreen: true })
+    } catch {
+      // Best effort.
+    }
+    this.restoreStderr?.()
+    this.restoreStderr = undefined
+    this.writeExitError(error, withStack)
   }
 }
 
@@ -464,8 +487,8 @@ class Lifecycle {
 export function startPlugin(ctx: Context, config?: Config): void {
   ctx.effect(() => {
     const lifecycle = new Lifecycle(ctx, config)
-    void lifecycle.start().catch((error: unknown) => {
-      lifecycle.dispose().catch(() => {})
+    void lifecycle.start().catch(async (error: unknown) => {
+      await lifecycle.dispose().catch(() => {})
       process.stderr.write(`dsh-jing-tui: ${errorMessage(error)}\n`)
       const exit = (ctx as AppExitContext).appExit
       if (exit !== undefined) exit(1)
