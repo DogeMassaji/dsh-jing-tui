@@ -60,6 +60,10 @@ test('redacts credential assignments, bearer tokens, common secrets and explicit
   assert.equal(redactSecretText("client_secret='quoted secret'"), 'client_secret=[redacted]')
   assert.equal(redactSecretText('Basic dXNlcjpwYXNz rejected'), 'Basic [redacted] rejected')
   assert.equal(redactSecretText('Token tok-123 failed'), 'Token [redacted] failed')
+  assert.equal(redactSecretText('Authorization: Basic dXNlcjpwYXNz'), 'Authorization: [redacted]')
+  assert.equal(redactSecretText('Authorization: Token tok-1234'), 'Authorization: [redacted]')
+  assert.equal(redactSecretText('authorization: basic dXNlcjpwYXNz'), 'authorization: [redacted]')
+  assert.equal(redactSecretText('authorization: token tok-1234'), 'authorization: [redacted]')
   assert.equal(
     redactSecretText('fetch https://alice:hunter2@example.com/path failed'),
     'fetch https://[redacted]@example.com/path failed',

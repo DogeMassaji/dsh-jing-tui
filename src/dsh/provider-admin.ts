@@ -260,7 +260,7 @@ export function sharedKeyRefRoutes(
 const SECRET_KEYS =
   '(?:api[_-]?key|apiKey|access[_-]?token|accessToken|refresh[_-]?token|refreshToken|client[_-]?secret|clientSecret|token|secret|authorization|password|signature)'
 const SECRET_ASSIGNMENT = new RegExp(
-  `(["']?${SECRET_KEYS}["']?\\s*[:=]\\s*)(?:Bearer\\s+)?(?:"[^"]*"|'[^']*'|[^\\s,;}&]+)`,
+  `(["']?${SECRET_KEYS}["']?\\s*[:=]\\s*)(?:(?:Bearer|Basic|Token)\\s+)?(?:"[^"]*"|'[^']*'|[^\\s,;}&]+)`,
   'giu',
 )
 const SECRET_SCHEME = /\b(Bearer|Basic|Token)\s+[A-Za-z0-9._~+/=-]{4,}/giu
