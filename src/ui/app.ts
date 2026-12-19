@@ -140,6 +140,8 @@ export interface AppOptions {
   openUrl?: (url: string) => void | Promise<void>
   /** Provider model-discovery timeout; defaults to 15000 ms. */
   providerDiscoveryTimeoutMs?: number
+  /** Release the terminal/screen; plugin overrides this with ownership guarding. */
+  releaseTerminal?: () => void
 }
 
 type DockModalKind = 'picker' | 'approval' | 'question'
@@ -229,6 +231,8 @@ export class App {
   private dockGroupsStopped = false
   private localSeq = 0
   private quitting = false
+  private shutdownPromise: Promise<void> | undefined
+  private exitReported = false
   private switching = false
   /** True while a fork request is creating its child session. */
   private branching = false
@@ -547,57 +551,90 @@ export class App {
     this.workingLabel.setTransient(undefined)
   }
 
-  async quit(code = 0): Promise<void> {
-    this.stopSpinnerTimer()
-    if (this.quitting) return
-    this.quitting = true
-    // Flush before any teardown that could throw, so the last visit order
-    // survives even if a service shutdown fails below.
-    this.persistResumeHistory()
-    this.pasteGeneration += 1
-    this.pasteAbort?.abort()
-    this.stopStatusTimer()
-    this.stopDockGroups()
-    this.clearStartupHint()
-    this.cancelDockModals()
-    this.editor.setDisabled(true)
-    try {
-      await this.adapter?.shutdown()
-      this.approvalBroker?.close()
-      this.questionBroker?.close()
-      this.sessionBrowser?.dispose()
-      await this.options.runtime.dispose()
-    } finally {
-      this.removeInputListener()
-      // Leaving the alternate screen is enough; pi-tui's default stop also
-      // paints the TUI document onto the shell's main screen, which leaves the
-      // status bar behind after exit.
-      this.tui.stop({ preserveScreen: true })
-      this.options.onExit(code)
-    }
+  /** Exit the TUI; concurrent calls await one shared shutdown and report exit once. */
+  quit(code = 0): Promise<void> {
+    return this.shutdown({ exit: true, code })
   }
 
   /** Stop without exiting the process; used by the Cordis disposer. */
-  async dispose(): Promise<void> {
-    if (this.quitting) return
+  dispose(): Promise<void> {
+    return this.shutdown({ exit: false, code: 0 })
+  }
+
+  private shutdown(options: { exit: boolean; code: number }): Promise<void> {
+    this.shutdownPromise ??= this.runShutdown(options)
+    return this.shutdownPromise
+  }
+
+  private async runShutdown(options: { exit: boolean; code: number }): Promise<void> {
     this.quitting = true
-    this.persistResumeHistory()
+    this.stopSpinnerTimer()
+    // Flush before any teardown that could throw, so the last visit order
+    // survives even if a service shutdown fails below.
+    try {
+      this.persistResumeHistory()
+    } catch {
+      // Best effort; persistence failures were already reported once.
+    }
     this.pasteGeneration += 1
-    this.pasteAbort?.abort()
+    try {
+      this.pasteAbort?.abort()
+    } catch {
+      // An aborted paste controller is best effort.
+    }
+    this.pasteAbort = undefined
     this.stopStatusTimer()
     this.stopDockGroups()
     this.clearStartupHint()
-    this.cancelDockModals()
-    this.editor.setDisabled(true)
+    try {
+      this.cancelDockModals()
+    } catch {
+      // A broken modal cancel must not skip session/runtime cleanup.
+    }
+    try {
+      this.editor.setDisabled(true)
+    } catch {
+      // The editor is torn down with the terminal.
+    }
     try {
       await this.adapter?.shutdown()
-      this.approvalBroker?.close()
-      this.questionBroker?.close()
-      this.sessionBrowser?.dispose()
+    } catch {
+      // Session teardown is isolated; runtime.dispose still releases handles.
+    }
+    for (const close of [
+      () => this.approvalBroker?.close(),
+      () => this.questionBroker?.close(),
+      () => this.sessionBrowser?.dispose(),
+    ]) {
+      try {
+        close()
+      } catch {
+        // Each broker/view cleanup is independent.
+      }
+    }
+    try {
       await this.options.runtime.dispose()
-    } finally {
+    } catch {
+      // Cleanup failures must still restore the terminal and report exit.
+    }
+    try {
       this.removeInputListener()
-      this.tui.stop({ preserveScreen: true })
+    } catch {
+      // Listener removal is best effort during host teardown.
+    }
+    try {
+      if (this.options.releaseTerminal !== undefined) this.options.releaseTerminal()
+      else this.tui.stop({ preserveScreen: true })
+    } catch {
+      // Terminal restoration is best effort; exit must still be reported.
+    }
+    if (options.exit && !this.exitReported) {
+      this.exitReported = true
+      try {
+        this.options.onExit(options.code)
+      } catch {
+        // The host exit hook must not produce an unhandled rejection.
+      }
     }
   }
 
@@ -1357,6 +1394,7 @@ export class App {
   }
 
   private refreshStatus(): void {
+    if (this.quitting) return
     const snapshot = this.statusSnapshot
     this.workingLabel.setIndicator(
       snapshot?.compacting === true
@@ -1585,9 +1623,19 @@ export class App {
 
   /** Start/stop the 80 ms repaint loop that advances spinners. */
   private syncSpinnerTimer(): void {
+    if (this.quitting) {
+      this.stopSpinnerTimer()
+      return
+    }
     const active = this.transcriptView.needsAnimationTick || this.workingLabel.needsAnimationTick
     if (active && this.spinnerTimer === undefined) {
-      this.spinnerTimer = setInterval(() => this.tui.requestRender(), SPINNER_FRAME_MS)
+      this.spinnerTimer = setInterval(() => {
+        if (this.quitting) {
+          this.stopSpinnerTimer()
+          return
+        }
+        this.tui.requestRender()
+      }, SPINNER_FRAME_MS)
       this.spinnerTimer.unref?.()
     } else if (!active && this.spinnerTimer !== undefined) {
       clearInterval(this.spinnerTimer)
