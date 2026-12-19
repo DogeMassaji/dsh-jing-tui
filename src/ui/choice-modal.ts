@@ -9,7 +9,7 @@ import {
 } from '@earendil-works/pi-tui'
 import type { I18n } from '../i18n/index.js'
 import { modalRows } from './modal.js'
-import { sanitizeLine } from './sanitize.js'
+import { capLines, listWindow, resolveRowBudget, resolveRowWindow, sanitizeExternalText } from './modal-primitives.js'
 import type { Theme } from './theme.js'
 
 /** Rule + title + blank, search, blank, blank and the pager row. */
@@ -71,16 +71,16 @@ export class ChoiceModal implements Component, Focusable {
     private readonly onCancel: () => void,
     options: ChoiceModalOptions = {},
   ) {
-    this.title = sanitizeLine(title)
-    this.hint = sanitizeLine(hint)
+    this.title = sanitizeExternalText(title)
+    this.hint = sanitizeExternalText(hint)
     this.items = items.map((item) => ({
       ...item,
-      label: sanitizeLine(item.label),
-      ...(item.description === undefined ? {} : { description: sanitizeLine(item.description) }),
+      label: sanitizeExternalText(item.label),
+      ...(item.description === undefined ? {} : { description: sanitizeExternalText(item.description) }),
     }))
     this.maxVisible = options.maxVisible ?? 8
     this.maxRows = options.maxRows
-    this.emptyText = options.emptyText === undefined ? undefined : sanitizeLine(options.emptyText)
+    this.emptyText = options.emptyText === undefined ? undefined : sanitizeExternalText(options.emptyText)
     this.maxHintLines = Math.max(1, Math.floor(options.maxHintLines ?? 4))
     this.onDefault = options.onDefault
     this.searchable = options.searchable ?? true
@@ -111,14 +111,12 @@ export class ChoiceModal implements Component, Focusable {
 
   /** Evaluated on every render so a dock resize never keeps a stale window. */
   private rowWindow(): number {
-    const value = typeof this.maxVisible === 'function' ? this.maxVisible() : this.maxVisible
-    return Math.max(1, Math.floor(value))
+    return resolveRowWindow(this.maxVisible)
   }
 
   /** Dock rows available to the whole modal; Infinity when unconstrained. */
   private rowBudget(): number {
-    const value = this.maxRows?.() ?? Number.POSITIVE_INFINITY
-    return Number.isFinite(value) ? Math.max(1, Math.floor(value)) : Number.POSITIVE_INFINITY
+    return resolveRowBudget(this.maxRows)
   }
 
   handleInput(data: string): void {
@@ -196,7 +194,7 @@ export class ChoiceModal implements Component, Focusable {
     // focused item's description moves to the hint bar instead.
     const fixedRows = this.searchable ? MODAL_FIXED_ROWS : MODAL_FIXED_ROWS - 2
     const available = Number.isFinite(maxRows) ? Math.max(1, maxRows - fixedRows - hints.length) : this.rowWindow()
-    const { start, end } = this.window(Math.min(this.rowWindow(), available))
+    const { start, end } = listWindow(this.filtered.length, this.selected, Math.min(this.rowWindow(), available))
 
     for (let index = start; index < end; index += 1) {
       const item = this.filtered[index]
@@ -237,7 +235,7 @@ export class ChoiceModal implements Component, Focusable {
         ? []
         : wrapTextWithAnsi(focused.description, inner).map((line) => line.replace(/\s+$/u, ''))
     if (budget <= 0) return guidance
-    return [...this.capLines(description, budget, inner), ...guidance]
+    return [...capLines(description, budget, inner), ...guidance]
   }
 
   /** Hints allowed by the dock budget; one row is always kept for the list. */
@@ -245,24 +243,6 @@ export class ChoiceModal implements Component, Focusable {
     if (!Number.isFinite(maxRows)) return this.hintRows(inner)
     const allowed = Math.max(0, maxRows - MODAL_FIXED_ROWS - 1)
     return this.hintRows(inner, Math.min(this.maxHintLines, allowed))
-  }
-
-  /** Keep at most `max` lines, marking a cut with a trailing ellipsis. */
-  private capLines(lines: readonly string[], max: number, inner: number): string[] {
-    if (lines.length <= max) return [...lines]
-    const kept = lines.slice(0, max)
-    const last = kept[max - 1] ?? ''
-    kept[max - 1] = truncateToWidth(`${last}…`, Math.max(1, inner), '…')
-    return kept
-  }
-
-  /** Window of one-row items around the selection. */
-  private window(requested: number): { start: number; end: number } {
-    const count = this.filtered.length
-    if (count === 0) return { start: 0, end: 0 }
-    const size = Math.min(requested, count)
-    const start = Math.max(0, Math.min(this.selected - Math.floor(size / 2), count - size))
-    return { start, end: Math.min(start + size, count) }
   }
 
   /** Move one item in `direction`, wrapping at the ends. */

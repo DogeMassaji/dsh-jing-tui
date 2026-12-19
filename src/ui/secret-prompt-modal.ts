@@ -5,11 +5,10 @@ import {
   matchesKey,
   truncateToWidth,
   visibleWidth,
-  wrapTextWithAnsi,
 } from '@earendil-works/pi-tui'
 import type { I18n } from '../i18n/index.js'
 import { modalRows } from './modal.js'
-import { sanitizeLine } from './sanitize.js'
+import { BracketedPasteParser, isPrintableInput, sanitizeExternalText, wrapHintLines } from './modal-primitives.js'
 import type { Theme } from './theme.js'
 
 export interface SecretPromptModalOptions {
@@ -25,12 +24,6 @@ export interface SecretPromptModalOptions {
   onCancel: () => void
 }
 
-const PRINTABLE = (value: string): boolean =>
-  [...value].every((char) => {
-    const code = char.charCodeAt(0)
-    return code >= 32 && code !== 127 && !(code >= 0x80 && code <= 0x9f)
-  })
-
 /**
  * Masked single-line prompt. Editing is local and the rendered line only ever
  * contains one mask glyph per typed grapheme; the secret is never echoed,
@@ -40,7 +33,7 @@ export class SecretPromptModal implements Component, Focusable {
   private _focused = false
   private chars: string[] = []
   private cursor = 0
-  private pasteBuffer: string | undefined
+  private readonly paste = new BracketedPasteParser()
 
   constructor(private readonly options: SecretPromptModalOptions) {}
 
@@ -61,31 +54,14 @@ export class SecretPromptModal implements Component, Focusable {
   private clear(): void {
     this.chars = []
     this.cursor = 0
-    this.pasteBuffer = undefined
+    this.paste.reset()
   }
 
   handleInput(data: string): void {
-    if (this.pasteBuffer !== undefined) {
-      this.pasteBuffer += data
-      const end = this.pasteBuffer.indexOf('\u001b[201~')
-      if (end === -1) return
-      const content = this.pasteBuffer.slice(0, end)
-      const rest = this.pasteBuffer.slice(end + 6)
-      this.pasteBuffer = undefined
-      this.insertPaste(content)
-      if (rest !== '') this.handleInput(rest)
-      return
+    for (const segment of this.paste.feed(data)) {
+      if (segment.kind === 'paste') this.insertPaste(segment.data)
+      else this.handleKey(segment.data)
     }
-    const start = data.indexOf('\u001b[200~')
-    if (start !== -1) {
-      const before = data.slice(0, start)
-      if (before !== '') this.handleKey(before)
-      this.pasteBuffer = ''
-      const rest = data.slice(start + 6)
-      if (rest !== '') this.handleInput(rest)
-      return
-    }
-    this.handleKey(data)
   }
 
   private handleKey(data: string): void {
@@ -138,7 +114,7 @@ export class SecretPromptModal implements Component, Focusable {
       this.chars.splice(this.cursor)
       return
     }
-    if (data === '' || !PRINTABLE(data)) return
+    if (!isPrintableInput(data)) return
     const inserted = [...data]
     this.chars.splice(this.cursor, 0, ...inserted)
     this.cursor += inserted.length
@@ -166,7 +142,7 @@ export class SecretPromptModal implements Component, Focusable {
       const placeholder =
         this.options.placeholder === undefined
           ? ''
-          : truncateToWidth(sanitizeLine(this.options.placeholder), available, '…')
+          : truncateToWidth(sanitizeExternalText(this.options.placeholder), available, '…')
       const line = placeholder === '' ? `${prompt} ` : `${prompt}${this.options.theme.muted(placeholder)}`
       return line
     }
@@ -200,15 +176,6 @@ export class SecretPromptModal implements Component, Focusable {
     const maxRows = this.options.maxRows?.() ?? Number.POSITIVE_INFINITY
     const allowed = Number.isFinite(maxRows) ? Math.max(0, maxRows - 5) : 2
     if (allowed <= 0) return []
-    const lines = wrapTextWithAnsi(this.options.hint, Math.max(1, inner)).map((line) => line.replace(/\s+$/u, ''))
-    return capLines(lines, Math.min(2, allowed), inner)
+    return wrapHintLines(this.options.hint, Math.max(1, inner), { maxLines: Math.min(2, allowed) })
   }
-}
-
-function capLines(lines: readonly string[], max: number, inner: number): string[] {
-  if (lines.length <= max) return [...lines]
-  const kept = lines.slice(0, max)
-  const last = kept[max - 1] ?? ''
-  kept[max - 1] = truncateToWidth(`${last}…`, Math.max(1, inner), '…')
-  return kept
 }

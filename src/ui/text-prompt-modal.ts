@@ -1,14 +1,7 @@
-import {
-  type Component,
-  type Focusable,
-  Input,
-  matchesKey,
-  truncateToWidth,
-  wrapTextWithAnsi,
-} from '@earendil-works/pi-tui'
+import { type Component, type Focusable, Input, matchesKey, truncateToWidth } from '@earendil-works/pi-tui'
 import type { I18n } from '../i18n/index.js'
 import { modalRows } from './modal.js'
-import { sanitizeLine } from './sanitize.js'
+import { sanitizeExternalText, wrapHintLines } from './modal-primitives.js'
 import type { Theme } from './theme.js'
 
 export interface TextPromptModalOptions {
@@ -44,7 +37,7 @@ export class TextPromptModal implements Component, Focusable {
     })
     // A prefilled value can come from a registry title, so strip terminal
     // control bytes before it ever reaches the input buffer.
-    const initial = options.value === undefined ? '' : sanitizeLine(options.value)
+    const initial = options.value === undefined ? '' : sanitizeExternalText(options.value)
     this.input.setValue(initial)
     // setValue leaves the cursor at the start; a prefilled rename should type
     // at the end, so move it there once (ctrl+e is the Input line-end key).
@@ -71,7 +64,7 @@ export class TextPromptModal implements Component, Focusable {
       return
     }
     if (matchesKey(data, 'enter')) {
-      const value = sanitizeLine(this.input.getValue()).trim()
+      const value = sanitizeExternalText(this.input.getValue()).trim()
       if (value !== '' || this.options.allowEmpty === true) this.options.onSubmit(value)
       return
     }
@@ -95,20 +88,10 @@ export class TextPromptModal implements Component, Focusable {
     const maxRows = this.options.maxRows?.() ?? Number.POSITIVE_INFINITY
     const allowed = Number.isFinite(maxRows) ? Math.max(0, maxRows - 5) : 2
     if (allowed <= 0) return []
-    const lines = wrapTextWithAnsi(this.options.hint, inner).map((line) => line.replace(/\s+$/u, ''))
-    return capLines(lines, Math.min(2, allowed), inner)
+    return wrapHintLines(this.options.hint, inner, { maxLines: Math.min(2, allowed) })
   }
 
   private fit(value: string, inner: number): string {
     return truncateToWidth(value, Math.max(1, inner), '…')
   }
-}
-
-/** Keep at most `max` lines, marking a cut with a trailing ellipsis. */
-function capLines(lines: readonly string[], max: number, inner: number): string[] {
-  if (lines.length <= max) return [...lines]
-  const kept = lines.slice(0, max)
-  const last = kept[max - 1] ?? ''
-  kept[max - 1] = truncateToWidth(`${last}…`, Math.max(1, inner), '…')
-  return kept
 }
