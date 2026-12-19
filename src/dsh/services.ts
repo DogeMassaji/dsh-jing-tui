@@ -574,11 +574,23 @@ export interface DeepSeekAccountLike {
  * Only the metadata the TUI reads is typed here; the service is optional.
  */
 export interface SessionPersistenceSnapshotLike {
-  readonly header: { readonly id: unknown }
+  readonly header: {
+    readonly id: unknown
+    readonly version?: unknown
+    readonly createdAt?: unknown
+    readonly cwd?: unknown
+    readonly parentSession?: unknown
+    readonly isSeeded?: unknown
+    readonly origin?: unknown
+    readonly delegationDepth?: unknown
+    readonly agentPreset?: unknown
+  }
   /** Opaque change token; a change invalidates the cached mtime. */
   readonly revision: unknown
   /** Backend-resolved per-session artifact; absent for pending sessions. */
   readonly location?: { readonly path: string }
+  /** Logical event count when the backend can provide it cheaply. */
+  readonly eventCount?: number
 }
 
 /** Read-only face of the durable session-persistence service. */

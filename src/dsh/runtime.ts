@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import type { Agent, AgentHandle, AgentOptions, AgentSetup } from '@deepseek-ai/dsh-agent'
 import type { CommandRuntime } from '@deepseek-ai/dsh-commands'
-import type { SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
+import type { SessionEvent, SessionHeader, SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionObservation, SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
+import { resolveNewSessionContext } from '../shared/new-session-context.js'
 import type { DefaultsStore } from './defaults.js'
 import { buildForkSeed, SessionLogOffset, SessionSeq } from './fork-seed.js'
-import { resolveNewSessionContext } from '../shared/new-session-context.js'
 import { decidePark, type JobsFact, type OpenTurnFact, type SubagentsFact } from './park-decision.js'
 import type { ProviderAdminHost } from './provider-admin.js'
 import type {
@@ -15,7 +15,9 @@ import type {
   JobsLike,
   LlmLike,
   PermissionPresetsLike,
+  ProjectionSnapshotLike,
   SessionPersistenceLike,
+  SessionPersistenceSnapshotLike,
   SessionProjectionCacheLike,
   SessionTitleLike,
   SubagentsLike,
@@ -158,6 +160,10 @@ function errorMessage(error: unknown): string {
 
 function sessionCwd(agent: Agent): string | undefined {
   return (agent.session as { header?: { cwd?: string } }).header?.cwd
+}
+
+function presetValue(value: unknown): string | undefined {
+  return typeof value === 'string' && value !== '' ? value : undefined
 }
 
 /**
@@ -861,8 +867,7 @@ export class DshRuntime {
   private async presetForResume(sessionId: string): Promise<string | undefined> {
     const presets = this.agentPresets
     if (presets === undefined) return undefined
-    const sessionQuery = this.sessionQuery
-    const recorded = sessionQuery === undefined ? undefined : await this.recordedPreset(sessionQuery, sessionId)
+    const recorded = await this.recordedPreset(sessionId)
     if (recorded !== undefined && (await this.presetUsable(recorded))) return recorded
     const fallback = await this.defaultPresetId()
     if (recorded !== undefined && fallback !== undefined) {
@@ -877,7 +882,11 @@ export class DshRuntime {
    * value and advances on every `agent-preset/selected`, so a session that
    * never switched presets still resumes under the preset it was created with.
    */
-  private async recordedPreset(sessionQuery: SessionQueryEngine, sessionId: string): Promise<string | undefined> {
+  private async recordedPreset(sessionId: string): Promise<string | undefined> {
+    const cached = await this.cachedPreset(sessionId)
+    if (cached !== undefined) return cached
+    const sessionQuery = this.sessionQuery
+    if (sessionQuery === undefined) return undefined
     let observation: SessionObservation
     try {
       observation = await sessionQuery.observeSession(sessionId as SessionId, { projectionMode: 'all' })
@@ -887,11 +896,52 @@ export class DshRuntime {
     }
     try {
       const values = observation.projections?.values as Record<string, unknown> | undefined
-      const value = values?.agentPreset
-      return typeof value === 'string' && value !== '' ? value : undefined
+      return presetValue(values?.agentPreset)
     } finally {
       observation[Symbol.dispose]()
     }
+  }
+
+  /**
+   * Resolve the recorded preset from the lightweight persistence header and
+   * projection cache without reading the full event log. A cached row older
+   * than the stored event count defers to the exact observation fallback.
+   */
+  private async cachedPreset(sessionId: string): Promise<string | undefined> {
+    const persistence = this.sessionPersistence
+    if (persistence?.stat === undefined) return undefined
+    let snapshot: SessionPersistenceSnapshotLike | undefined
+    try {
+      snapshot = await persistence.stat(sessionId)
+    } catch {
+      return undefined
+    }
+    if (snapshot === undefined) return undefined
+    const headerPreset = presetValue(snapshot.header.agentPreset)
+    const cache = this.sessionProjectionCache
+    let block: ProjectionSnapshotLike | undefined
+    if (cache !== undefined) {
+      try {
+        block = cache.cachedSnapshot(snapshot.header as unknown as SessionHeader)
+      } catch {
+        block = undefined
+      }
+    }
+    const cached = presetValue(block?.values.agentPreset)
+    if (cached !== undefined) {
+      const eventCount = snapshot.eventCount
+      if (
+        typeof eventCount === 'number' &&
+        Number.isInteger(eventCount) &&
+        eventCount >= 0 &&
+        typeof block?.asOfSeq === 'number' &&
+        block.asOfSeq < eventCount - 1
+      ) {
+        return undefined
+      }
+      return cached
+    }
+    return headerPreset
   }
 
   /** A recorded preset only resumes when it is still defined and composable. */
