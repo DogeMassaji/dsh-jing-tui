@@ -272,14 +272,17 @@ export class PromptService {
       id: this.id('question'),
       priority: 'question',
       scope: { owner },
-      createView: (handlers) =>
-        new QuestionModal(
+      createView: (handlers) => {
+        const modal = new QuestionModal(
           prompt.request,
           this.i18n,
           this.theme,
           (answer) => handlers.resolve(answer),
           () => handlers.reject(abortError()),
-        ),
+        )
+        modal.setMaxRows(() => this.modalMaxRows())
+        return modal
+      },
       cancel: () => ({ ok: false, error: abortError() }),
     })
   }

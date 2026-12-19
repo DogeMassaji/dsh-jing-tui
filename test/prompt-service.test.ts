@@ -195,3 +195,25 @@ test('question answers once and rejects with ASK_ABORTED when closed', async () 
   })
   assert.equal(host.size, 0)
 })
+
+test('question modal respects the dock row budget like approval', async () => {
+  const { host, service } = setup({ modalMaxRows: () => 9 })
+  const owner = {}
+  const request = {
+    questions: [
+      {
+        id: 'q1',
+        question: 'A very long question '.repeat(8),
+        detail: 'Detail '.repeat(30),
+        options: Array.from({ length: 12 }, (_, index) => ({ label: `Option ${index}` })),
+      },
+    ],
+  }
+  const pending = service.question({ request } as never, owner)
+  assert.equal(host.size, 1)
+  const lines = host.top?.view.render(40) ?? []
+  assert.ok(lines.length <= 9, `expected at most 9 rows, got ${lines.length}`)
+  assert.match(lines.join('\n'), /Question 1 \/ 1/u)
+  host.closeAll('shutdown')
+  await assert.rejects(pending, (error: unknown) => error instanceof Error && error.name === 'AbortError')
+})
