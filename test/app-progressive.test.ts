@@ -31,33 +31,35 @@ class Registry implements AgentRegistryLike {
   }
 }
 
-test('the first hydrated chunk is painted before the whole history finishes', async () => {
+test('startup hydration paints nothing until the final page is ready', async () => {
   resetFixtureSeq()
   const events = [
     { ...userMessage('message 0'), seq: 1 },
     { ...userMessage('message 1'), seq: 2 },
     { ...userMessage('message 2'), seq: 3 },
   ]
-  const query = {
-    listSessions: async () => [],
-    readTitleSnapshots: async () => [],
-    observeSession: async (id: string) => ({
-      source: 'live',
-      header: { id },
-      inheritedEventCount: 0,
-      events,
-      cursor: events.at(-1)?.seq ?? -1,
-      retain() {
-        return this
-      },
-      [Symbol.dispose]: () => {},
-    }),
-  } as unknown as SessionQueryEngine
-
   let release!: () => void
   const gate = new Promise<void>((resolve) => {
     release = resolve
   })
+  const query = {
+    listSessions: async () => [],
+    readTitleSnapshots: async () => [],
+    observeSession: async (id: string) => {
+      await gate
+      return {
+        source: 'live',
+        header: { id },
+        inheritedEventCount: 0,
+        events,
+        cursor: events.at(-1)?.seq ?? -1,
+        retain() {
+          return this
+        },
+        [Symbol.dispose]: () => {},
+      }
+    },
+  } as unknown as SessionQueryEngine
   const terminal = new FakeTerminal()
   terminal.columns = 120
   terminal.rows = 40
@@ -73,14 +75,15 @@ test('the first hydrated chunk is painted before the whole history finishes', as
     onExit: () => {},
   })
 
-  // Lazy sessions mean startup no longer hydrates; resume exercises the same path.
   const starting = app.start('session-test')
   await tick()
   await tick()
   tui.renderNow(true)
-  const partial = stripTerminalSequences(tui.getScreenLines().join('\n'))
-  assert.match(partial, /message 0/)
-  assert.doesNotMatch(partial, /message 2/)
+  const pendingScreen = stripTerminalSequences(tui.getScreenLines().join('\n'))
+  assert.doesNotMatch(pendingScreen, /message 0/)
+  assert.doesNotMatch(pendingScreen, /message 1/)
+  assert.doesNotMatch(pendingScreen, /message 2/)
+  assert.match(pendingScreen, /DSH starting/u)
 
   release()
   await starting
@@ -133,6 +136,7 @@ class StagedQuery {
   constructor(
     private readonly events: Map<string, SessionEvent[]>,
     private readonly records: ReadonlyArray<{ id: string; cwd: string; createdAt: number }> = [],
+    private readonly beforeObserve?: () => Promise<void>,
   ) {}
 
   async listSessions(): Promise<unknown[]> {
@@ -144,6 +148,7 @@ class StagedQuery {
   }
 
   async observeSession(id: string, options?: { projectionMode?: string }): Promise<unknown> {
+    await this.beforeObserve?.()
     this.observations.push({ id, projectionMode: options?.projectionMode })
     const list = this.events.get(id) ?? []
     const lastSeq = list.at(-1)?.seq ?? -1
@@ -183,6 +188,10 @@ function userLine(text: string, seq: number): SessionEvent {
   } as unknown as SessionEvent
 }
 
+function manyLines(prefix: string, count: number): SessionEvent[] {
+  return Array.from({ length: count }, (_, index) => userLine(`${prefix} line ${index}`, index))
+}
+
 interface StagedHarness {
   app: App
   tui: TuiAltScreen
@@ -205,7 +214,15 @@ async function stagedHarness(
   terminal.rows = 40
   const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
   const registry = new StagedRegistry()
-  const query = new StagedQuery(new Map(Object.entries(events)), records)
+  const waiters: Array<() => void> = []
+  let holding = false
+  const query = new StagedQuery(new Map(Object.entries(events)), records, () =>
+    holding
+      ? new Promise<void>((resolve) => {
+          waiters.push(resolve)
+        })
+      : Promise.resolve(),
+  )
   const runtime = new DshRuntime({
     agents: registry,
     sessionQuery: query.asQuery(),
@@ -218,21 +235,12 @@ async function stagedHarness(
     },
     cwd: '/tmp/project',
   })
-  const waiters: Array<() => void> = []
-  let holding = false
   const app = new App({
     tui,
     terminal,
     runtime,
     i18n: new I18n(en),
     theme: createTheme('256color'),
-    loadChunkSize: 1,
-    yieldToLoop: () =>
-      holding
-        ? new Promise<void>((resolve) => {
-            waiters.push(resolve)
-          })
-        : Promise.resolve(),
     onExit: () => {},
   })
   return {
@@ -262,11 +270,11 @@ async function waitFor(predicate: () => boolean, timeoutMs = 1_000): Promise<voi
   }
 }
 
-test('switching to a long session stages its first chunk and ignores the old session while loading', async () => {
+test('switching hydrates out of view and paints only the final page on commit', async () => {
   resetFixtureSeq()
   const h = await stagedHarness({
     'session-a': [userLine('old session marker', 0)],
-    'session-b': [userLine('target message 0', 0), userLine('target message 1', 1), userLine('target message 2', 2)],
+    'session-b': manyLines('target', 40),
   })
   await h.app.start('session-a')
   h.tui.renderNow(true)
@@ -291,36 +299,43 @@ test('switching to a long session stages its first chunk and ignores the old ses
   })
   await waitFor(() => h.waiters.length > 0)
   h.tui.renderNow(true)
-  const partial = h.screen()
-  assert.match(partial, /target message 0/)
-  assert.doesNotMatch(partial, /target message 2/)
-  assert.doesNotMatch(partial, /old session marker/)
-  assert.equal(switched, false, 'the switch is not complete while the rest of history is folding')
+  const current = h.screen()
+  assert.match(current, /old session marker/)
+  assert.doesNotMatch(current, /target line/u, 'no intermediate page of the new history is painted')
+  assert.equal(switched, false)
+  assert.equal(resets, 0, 'the view is not reset for intermediate hydration chunks')
 
-  // The old adapter stays live during staging; its updates must not clobber the staged view.
+  // The old adapter stays live while the candidate hydrates out of view.
   h.registry.agents.get('session-a')?.emitSession(userLine('old late event', 1))
   await new Promise((resolve) => setTimeout(resolve, 0))
   h.tui.renderNow(true)
-  assert.doesNotMatch(h.screen(), /old late event/)
+  assert.match(h.screen(), /old late event/)
 
   h.release()
   await switching
   await new Promise((resolve) => setTimeout(resolve, 0))
   h.tui.renderNow(true)
   const full = h.screen()
-  assert.match(full, /target message 2/)
+  assert.match(full, /target line 39/)
+  assert.doesNotMatch(full, /target line 0/u, 'the first page is not shown when the final page is painted')
   assert.doesNotMatch(full, /old session marker/)
   assert.doesNotMatch(full, /old late event/)
   assert.equal(switched, true)
-  assert.equal(resets, 1, 'staging resets the view once on its first frame and never again on commit')
+  assert.equal(resets, 1, 'commit resets the view once and paints the final page')
+  const scroll = (
+    h.app as unknown as {
+      root: { transcriptScroll: { readonly isFollowingEnd: boolean } }
+    }
+  ).root.transcriptScroll
+  assert.equal(scroll.isFollowingEnd, true, 'the final page opens at the latest content')
   await h.app.quit(0)
 })
 
-test('a failed commit after staging restores the previous session and its late events', async () => {
+test('a failed commit keeps the old session and its live updates without ever showing the candidate', async () => {
   resetFixtureSeq()
   const h = await stagedHarness({
     'session-a': [userLine('old session marker', 0)],
-    'session-b': [userLine('target message 0', 0), userLine('target message 1', 1), userLine('target message 2', 2)],
+    'session-b': manyLines('target', 20),
   })
   await h.app.start('session-a')
   h.runtime.commit = async () => {
@@ -330,8 +345,8 @@ test('a failed commit after staging restores the previous session and its late e
   const switching = (h.app as unknown as { switchSession(id?: string): Promise<void> }).switchSession('session-b')
   await waitFor(() => h.waiters.length > 0)
   h.tui.renderNow(true)
-  assert.match(h.screen(), /target message 0/)
-  assert.doesNotMatch(h.screen(), /old session marker/)
+  assert.match(h.screen(), /old session marker/)
+  assert.doesNotMatch(h.screen(), /target line/u)
 
   h.registry.agents.get('session-a')?.emitSession(userLine('old late event', 1))
   await new Promise((resolve) => setTimeout(resolve, 0))
@@ -342,19 +357,19 @@ test('a failed commit after staging restores the previous session and its late e
   const restored = h.screen()
   assert.match(restored, /old session marker/)
   assert.match(restored, /old late event/)
-  assert.doesNotMatch(restored, /target message 0/)
+  assert.doesNotMatch(restored, /target line/u)
   assert.match(restored, /Could not resume session: commit failed/u)
   assert.equal(h.registry.agents.has('session-a'), true)
   assert.equal(h.registry.agents.has('session-b'), false)
   await h.app.quit(0)
 })
 
-test('/resume selection stages the chosen session through the same progressive path', async () => {
+test('/resume selection hydrates out of view and paints only the final page', async () => {
   resetFixtureSeq()
   const h = await stagedHarness(
     {
       'session-a': [userLine('old session marker', 0)],
-      'session-b': [userLine('target message 0', 0), userLine('target message 1', 1), userLine('target message 2', 2)],
+      'session-b': manyLines('target', 30),
     },
     [
       { id: 'session-a', cwd: '/tmp/project', createdAt: 1 },
@@ -376,23 +391,22 @@ test('/resume selection stages the chosen session through the same progressive p
   h.terminal.input('\r')
   await waitFor(() => h.waiters.length > 0)
   h.tui.renderNow(true)
-  const partial = h.screen()
-  assert.match(partial, /target message 0/)
-  assert.doesNotMatch(partial, /target message 2/)
-  assert.doesNotMatch(partial, /old session marker/)
+  assert.match(h.screen(), /old session marker/)
+  assert.doesNotMatch(h.screen(), /target line/u)
 
   h.release()
   await new Promise((resolve) => setTimeout(resolve, 30))
   h.tui.renderNow(true)
-  assert.match(h.screen(), /target message 2/)
+  assert.match(h.screen(), /target line 29/)
+  assert.doesNotMatch(h.screen(), /target line 0/u)
   await h.app.quit(0)
 })
 
-test('/bg openSession action stages the selected session progressively', async () => {
+test('/bg openSession action hydrates out of view and paints only the final page', async () => {
   resetFixtureSeq()
   const h = await stagedHarness({
     'session-a': [userLine('old session marker', 0)],
-    'session-b': [userLine('target message 0', 0), userLine('target message 1', 1), userLine('target message 2', 2)],
+    'session-b': manyLines('target', 30),
   })
   await h.app.start('session-a')
   h.hold()
@@ -402,24 +416,23 @@ test('/bg openSession action stages the selected session progressively', async (
   const switching = actions.openSession({ id: 'session-b' })
   await waitFor(() => h.waiters.length > 0)
   h.tui.renderNow(true)
-  const partial = h.screen()
-  assert.match(partial, /target message 0/)
-  assert.doesNotMatch(partial, /target message 2/)
-  assert.doesNotMatch(partial, /old session marker/)
+  assert.match(h.screen(), /old session marker/)
+  assert.doesNotMatch(h.screen(), /target line/u)
   h.release()
   await switching
   await new Promise((resolve) => setTimeout(resolve, 0))
   h.tui.renderNow(true)
-  assert.match(h.screen(), /target message 2/)
+  assert.match(h.screen(), /target line 29/)
+  assert.doesNotMatch(h.screen(), /target line 0/u)
   await h.app.quit(0)
 })
 
-test('a failed staged switch restores the old scroll position and current pending rows', async () => {
+test('a failed switch leaves the old scroll position and live pending rows untouched', async () => {
   resetFixtureSeq()
-  const oldEvents = Array.from({ length: 60 }, (_, index) => userLine(`old line ${index}`, index))
+  const oldEvents = manyLines('old', 60)
   const h = await stagedHarness({
     'session-a': oldEvents,
-    'session-b': [userLine('target message 0', 0), userLine('target message 1', 1)],
+    'session-b': manyLines('target', 20),
   })
   await h.app.start('session-a')
   h.tui.renderNow(true)
@@ -456,24 +469,26 @@ test('a failed staged switch restores the old scroll position and current pendin
   const switching = (h.app as unknown as { switchSession(id?: string): Promise<void> }).switchSession('session-b')
   await waitFor(() => h.waiters.length > 0)
   h.tui.renderNow(true)
-  assert.match(h.screen(), /target message 0/)
+  assert.equal(scroll.scrollTop, anchored, 'hydration never moves the old viewport')
+  assert.equal(scroll.isFollowingEnd, false)
+  assert.doesNotMatch(h.screen(), /target line/u)
   h.release()
   await switching
   await new Promise((resolve) => setTimeout(resolve, 0))
   h.tui.renderNow(true)
 
-  assert.equal(scroll.scrollTop, anchored, 'rollback keeps the old viewport position')
+  assert.equal(scroll.scrollTop, anchored, 'failed commit keeps the old viewport position')
   assert.equal(scroll.isFollowingEnd, false)
-  assert.doesNotMatch(h.screen(), /target message 0/)
+  assert.doesNotMatch(h.screen(), /target line/u)
   assert.match(h.screen(), /old line/)
 
   scroll.scrollTo(100_000)
   h.tui.renderNow(true)
-  assert.match(h.screen(), /old pending text/, 'rollback rebuilds pending rows from the live old adapter')
+  assert.match(h.screen(), /old pending text/, 'the old adapter pending row stayed live')
   await h.app.quit(0)
 })
 
-test('staging reads status chrome and running state from the staged adapter', async () => {
+test('status chrome stays on the old session while loading and switches on commit', async () => {
   resetFixtureSeq()
   const h = await stagedHarness({
     'session-a': [userLine('old session marker', 0)],
@@ -497,26 +512,28 @@ test('staging reads status chrome and running state from the staged adapter', as
   const switching = (h.app as unknown as { switchSession(id?: string): Promise<void> }).switchSession('session-b')
   await waitFor(() => h.waiters.length > 0)
   h.tui.renderNow(true)
-  const partial = h.screen()
-  assert.match(partial, /target message 0/)
-  assert.match(partial, /fake-model/, 'the status bar shows the staged session model')
-  assert.doesNotMatch(partial, /old-model/)
-  assert.equal(
-    (h.app as unknown as { isRunning(): boolean }).isRunning(),
-    false,
-    'the staged idle session is not reported as running',
-  )
+  const pendingScreen = h.screen()
+  assert.match(pendingScreen, /old session marker/)
+  assert.match(pendingScreen, /old-model/)
+  assert.doesNotMatch(pendingScreen, /fake-model/)
+  assert.doesNotMatch(pendingScreen, /target message/u)
+  assert.equal((h.app as unknown as { isRunning(): boolean }).isRunning(), true)
+
   h.release()
   await switching
   await new Promise((resolve) => setTimeout(resolve, 0))
   h.tui.renderNow(true)
-  assert.match(h.screen(), /target message 2/)
+  const committed = h.screen()
+  assert.match(committed, /target message 2/)
+  assert.match(committed, /fake-model/)
+  assert.doesNotMatch(committed, /old-model/)
+  assert.equal((h.app as unknown as { isRunning(): boolean }).isRunning(), false)
   await h.app.quit(0)
 })
 
-test('returning to a parked session still stages progressive frames without resuming', async () => {
+test('returning to a parked session paints only the final page without resuming', async () => {
   resetFixtureSeq()
-  const parkedEvents = [userLine('parked line 0', 0), userLine('parked line 1', 1), userLine('parked line 2', 2)]
+  const parkedEvents = manyLines('parked', 30)
   const h = await stagedHarness({
     'session-a': parkedEvents,
     'session-b': [userLine('other session marker', 0)],
@@ -536,15 +553,14 @@ test('returning to a parked session still stages progressive frames without resu
   const returning = switchSession('session-a')
   await waitFor(() => h.waiters.length > 0)
   h.tui.renderNow(true)
-  const partial = h.screen()
-  assert.match(partial, /parked line 0/)
-  assert.doesNotMatch(partial, /parked line 2/)
-  assert.doesNotMatch(partial, /other session marker/)
+  assert.match(h.screen(), /other session marker/)
+  assert.doesNotMatch(h.screen(), /parked line/u)
   h.release()
   await returning
   await new Promise((resolve) => setTimeout(resolve, 0))
   h.tui.renderNow(true)
-  assert.match(h.screen(), /parked line 2/)
+  assert.match(h.screen(), /parked line 29/)
+  assert.doesNotMatch(h.screen(), /parked line 0/u)
   assert.deepEqual(h.registry.resumed, ['session-a', 'session-b'], 'returning from parked never resumes')
   await h.app.quit(0)
 })

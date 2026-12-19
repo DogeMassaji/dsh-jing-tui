@@ -170,16 +170,6 @@ export class AppLayout extends VStack {
   scrollTranscriptToEnd(): void {
     this.transcriptScroll.scrollToEnd()
   }
-
-  /** Snapshot the transcript viewport position for a failed switch rollback. */
-  get transcriptScrollState(): { scrollTop: number; followingEnd: boolean } {
-    return { scrollTop: this.transcriptScroll.scrollTop, followingEnd: this.transcriptScroll.isFollowingEnd }
-  }
-
-  restoreTranscriptScroll(state: { scrollTop: number; followingEnd: boolean }): void {
-    if (state.followingEnd) this.transcriptScroll.scrollToEnd()
-    else this.transcriptScroll.scrollTo(state.scrollTop, { disableFollow: true })
-  }
 }
 
 export function createLayout(parts: LayoutParts): AppLayout {

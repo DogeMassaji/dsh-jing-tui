@@ -66,7 +66,7 @@ import { forkSessionTitle, validateSessionTitle } from '../dsh/session-title.js'
 import { skillCatalogForAgent } from '../dsh/skill-catalog.js'
 import type { StatusSnapshot } from '../dsh/status-projector.js'
 import type { StreamDraft } from '../dsh/stream-draft.js'
-import { emptyTranscriptState, type LocalTranscriptEntry, mergeLocalEntries } from '../dsh/transcript-fold.js'
+import { type LocalTranscriptEntry, mergeLocalEntries } from '../dsh/transcript-fold.js'
 import type { ApprovalOutcome, AskUserQuestionAnswer, TranscriptEntry, TranscriptState } from '../dsh/types.js'
 import { dockWorkspaceName, type WorkspaceRow, type WorkspaceSessionRow, workspaceKey } from '../dsh/workspaces.js'
 import type { I18n } from '../i18n/index.js'
@@ -161,28 +161,9 @@ interface ActiveDockModal {
   owner?: object
 }
 
-/** View state to restore when a staged session fails before commit. */
-interface StagedViewSnapshot {
-  transcriptState: TranscriptState | undefined
-  draft: StreamDraft | undefined
-  statusSnapshot: StatusSnapshot | undefined
-  lastTitle: string | undefined
-  currentCwd: string
-  gitBranch: string | undefined
-  localEntries: LocalTranscriptEntry[]
-  pendingEntries: Map<string, LocalTranscriptEntry>
-  pendingSubmissions: PendingSubmission[]
-  scrollTop: number
-  scrollFollowingEnd: boolean
-}
-
-/** A session opening is staged here until it commits or rolls back. */
+/** A session opening hydrates out of view until it commits or rolls back. */
 interface StagedOpen {
   adapter: SessionAdapter
-  /** True once the first staged frame replaced the previous session's view. */
-  viewSwapped: boolean
-  resumeCwd: string
-  previous: StagedViewSnapshot
 }
 
 /**
@@ -691,116 +672,23 @@ export class App {
     )
   }
 
-  /** Whether an adapter frame belongs to the session currently taking the view. */
-  private acceptsState(adapter: SessionAdapter): boolean {
-    const staging = this.staging
-    if (staging !== undefined) return staging.adapter === adapter
+  /** Whether callbacks may update the visible view (never the staged candidate). */
+  private acceptsAdapterUpdate(adapter: SessionAdapter): boolean {
+    if (this.staging?.adapter === adapter) return false
     return this.adapter === undefined || this.adapter === adapter
   }
 
-  /** Whether non-transcript updates may touch the view (after the staged swap). */
-  private acceptsViewUpdate(adapter: SessionAdapter): boolean {
-    const staging = this.staging
-    if (staging !== undefined) return staging.adapter === adapter && staging.viewSwapped
-    return this.adapter === undefined || this.adapter === adapter
+  /** Remember a candidate adapter while its history hydrates out of view. */
+  private beginStaging(adapter: SessionAdapter): void {
+    this.staging = { adapter }
   }
 
-  /** Remember the current view before a candidate adapter starts hydrating. */
-  private beginStaging(adapter: SessionAdapter, prepared: PreparedSession): void {
-    const scroll = this.root.transcriptScrollState
-    this.staging = {
-      adapter,
-      viewSwapped: false,
-      resumeCwd: this.sessionCwdForResume(prepared),
-      previous: {
-        transcriptState: this.transcriptState,
-        draft: this.draft,
-        statusSnapshot: this.statusSnapshot,
-        lastTitle: this.lastTitle,
-        currentCwd: this.currentCwd,
-        gitBranch: this.gitBranch,
-        localEntries: [...this.localEntries],
-        pendingEntries: new Map(this.pendingEntries),
-        pendingSubmissions: [...this.pendingSubmissions],
-        scrollTop: scroll.scrollTop,
-        scrollFollowingEnd: scroll.followingEnd,
-      },
-    }
-  }
-
-  /** The adapter currently driving the visible transcript and status chrome. */
-  private viewAdapter(): SessionAdapter | undefined {
-    return this.staging?.viewSwapped === true ? this.staging.adapter : this.adapter
-  }
-
-  /** Bind the visible workspace/session identity to a committed or staged session. */
+  /** Bind the visible workspace/session identity to the committed session. */
   private bindSessionLocation(sessionId: string, cwd: string): void {
     this.currentCwd = cwd
     this.gitBranch = readGitBranch(cwd)
     this.fileCompletion.setScope({ sessionId, workspaceRoot: cwd })
     this.sessionBrowser?.setCwd(cwd)
-  }
-
-  /**
-   * Replace the previous session's view with the staged session's first frame.
-   * Returns true only for the first call of a staged open.
-   */
-  private activateStagedView(): boolean {
-    const staging = this.staging
-    if (staging === undefined || staging.viewSwapped) return false
-    staging.viewSwapped = true
-    this.localEntries = []
-    this.pendingEntries.clear()
-    this.pendingSubmissions = []
-    this.draft = undefined
-    this.mergedState = undefined
-    this.transcriptView.reset()
-    this.bindSessionLocation(staging.adapter.sessionId, staging.resumeCwd)
-    this.root.scrollTranscriptToEnd()
-    return true
-  }
-
-  /** Restore the view captured before a failed staged open. */
-  private restorePreviousView(): void {
-    const staging = this.staging
-    if (staging === undefined) return
-    this.staging = undefined
-    const previous = staging.previous
-    this.localEntries = previous.localEntries
-    this.currentCwd = previous.currentCwd
-    this.gitBranch = previous.gitBranch
-    this.fileCompletion.setScope({
-      sessionId: this.adapter?.sessionId ?? '',
-      workspaceRoot: this.currentCwd,
-    })
-    this.sessionBrowser?.setCwd(this.currentCwd)
-    this.mergedState = undefined
-    if (this.adapter !== undefined) {
-      this.transcriptState = this.adapter.state
-      this.draft = this.adapter.currentDraft
-      this.statusSnapshot = this.adapter.currentStatus
-      this.lastTitle = this.adapter.state.title ?? previous.lastTitle
-      this.pendingEntries = new Map()
-      this.pendingSubmissions = []
-    } else {
-      this.transcriptState = previous.transcriptState ?? emptyTranscriptState()
-      this.draft = previous.draft
-      this.statusSnapshot = previous.statusSnapshot
-      this.lastTitle = previous.lastTitle
-      this.pendingEntries = previous.pendingEntries
-      this.pendingSubmissions = previous.pendingSubmissions
-    }
-    if (staging.viewSwapped) this.transcriptView.reset()
-    if (this.adapter !== undefined) this.syncPending(this.adapter.pendingSubmissions)
-    else this.refreshTranscript()
-    if (staging.viewSwapped) {
-      this.tui.renderNow()
-      this.root.restoreTranscriptScroll({
-        scrollTop: previous.scrollTop,
-        followingEnd: previous.scrollFollowingEnd,
-      })
-    }
-    this.refreshStatus()
   }
 
   /**
@@ -833,12 +721,12 @@ export class App {
           : { defaultModel: this.options.runtime.defaultModel() }),
         ...(this.options.loadChunkSize === undefined ? {} : { loadChunkSize: this.options.loadChunkSize }),
         ...(this.options.yieldToLoop === undefined ? {} : { yieldToLoop: this.options.yieldToLoop }),
+        // Long histories hydrate out of view; the TUI paints only the final
+        // page on commit instead of scrolling through intermediate pages.
+        emitHydrationFrames: false,
         submissionMode: () => this.sendWhileRunning,
         onState: (state) => {
-          if (!this.acceptsState(created)) return
-          if (this.staging?.adapter === created && !this.staging.viewSwapped) {
-            this.activateStagedView()
-          }
+          if (!this.acceptsAdapterUpdate(created)) return
           if (state.entries.some((entry) => entry.kind !== 'notice')) {
             this.options.runtime.markUsed(created.sessionId)
           }
@@ -852,28 +740,28 @@ export class App {
           this.refreshTranscript()
         },
         onDraft: (draft) => {
-          if (!this.acceptsViewUpdate(created)) return
+          if (!this.acceptsAdapterUpdate(created)) return
           this.draft = draft
           this.refreshTranscript()
         },
         onStatus: (status) => {
-          if (!this.acceptsViewUpdate(created)) return
+          if (!this.acceptsAdapterUpdate(created)) return
           this.statusSnapshot = status
           this.refreshStatus()
         },
         onPending: (pending) => {
-          if (!this.acceptsViewUpdate(created)) return
+          if (!this.acceptsAdapterUpdate(created)) return
           this.syncPending(pending)
         },
         onJobHistoryChange: () => {
           // A tool result can confirm or reject a bash job's visibility; the
           // job events alone cannot tell foreground calls from background ones.
-          if (!this.acceptsViewUpdate(created)) return
+          if (!this.acceptsAdapterUpdate(created)) return
           this.recomputeDockGroups()
         },
       })
       adapter = created
-      this.beginStaging(created, prepared)
+      this.beginStaging(created)
       const approvalOwner = {}
       const questionOwner = {}
       approvalBroker = new ApprovalBroker(prepared.agent, this.approvalHost(approvalOwner))
@@ -886,7 +774,6 @@ export class App {
       })
       await created.load()
       if (this.quitting) throw new Error('TUI is quitting')
-      if (this.staging?.adapter === created && !this.staging.viewSwapped) this.activateStagedView()
 
       const previousAdapter = this.adapter
       // A session that still has work keeps running after the switch; one that
@@ -937,12 +824,17 @@ export class App {
       }
       previousApproval?.close()
       previousQuestion?.close()
+      this.localEntries = []
+      this.pendingEntries.clear()
+      this.pendingSubmissions = []
       this.mergedState = undefined
+      this.transcriptView.reset()
       this.transcriptState = created.state
       this.draft = created.currentDraft
       this.statusSnapshot = created.currentStatus
       this.lastTitle = created.state.title ?? this.lastTitle
       this.bindSessionLocation(created.sessionId, this.sessionCwdForResume(prepared))
+      this.root.scrollTranscriptToEnd()
       if (prepared.attachWarning !== undefined) {
         this.pushNotice('warn', 'notice.workspace.attachFailed', { reason: prepared.attachWarning })
       }
@@ -970,8 +862,8 @@ export class App {
         approvalBroker?.close()
         questionBroker?.close()
         await this.options.runtime.rollback(prepared)
-        if (this.staging?.adapter === adapter) this.restorePreviousView()
-        else this.refreshStatus()
+        if (this.staging?.adapter === adapter) this.staging = undefined
+        this.refreshStatus()
       } else if (this.staging?.adapter === adapter) {
         this.staging = undefined
       }
@@ -1744,15 +1636,12 @@ export class App {
    * omitted so it can show its own placeholder instead of inventing one.
    */
   private statusData(): StatusBarData {
-    const agent = this.viewAdapter()?.agent
+    const agent = this.adapter?.agent
     const selection = agent === undefined ? undefined : currentSelection(agent)
     // A session records an effort only when one was pinned. Otherwise the
     // adapter applies its own default, resolved for display but never saved.
     const defaults = attempt(() => this.options.runtime.agentDefaultModel?.currentSelection())
-    const effort =
-      selection?.reasoningEffort ??
-      (this.staging?.viewSwapped === true ? undefined : this.effectiveEffort) ??
-      defaults?.reasoningEffort
+    const effort = selection?.reasoningEffort ?? this.effectiveEffort ?? defaults?.reasoningEffort
     const sessionName = this.transcriptState?.title
     // Optional services: a deployment without permission presets or a preset
     // registry still renders, with `--` in the affected field.
@@ -1804,9 +1693,8 @@ export class App {
   private startStatusTimer(): void {
     if (this.statusTimer !== undefined) return
     this.statusTimer = setInterval(() => {
-      const adapter = this.viewAdapter()
-      if (adapter === undefined) return
-      this.statusSnapshot = adapter.currentStatus
+      if (this.adapter === undefined) return
+      this.statusSnapshot = this.adapter.currentStatus
       this.statusBar.setData(this.statusData())
       this.tui.requestRender()
     }, 1_000)
@@ -1820,14 +1708,12 @@ export class App {
   }
 
   private isRunning(): boolean {
-    const adapter = this.viewAdapter()
-    const runtimeStatus = this.staging?.viewSwapped === true ? undefined : this.options.runtime.agent?.status
     return (
       this.statusSnapshot?.phase === 'running' ||
       this.statusSnapshot?.phase === 'cancelling' ||
-      adapter?.currentStatus.phase === 'running' ||
-      adapter?.currentStatus.phase === 'cancelling' ||
-      runtimeStatus === 'running'
+      this.adapter?.currentStatus.phase === 'running' ||
+      this.adapter?.currentStatus.phase === 'cancelling' ||
+      this.options.runtime.agent?.status === 'running'
     )
   }
 

@@ -75,9 +75,13 @@ class HarnessRegistry implements AgentRegistryLike {
 }
 
 class HarnessQuery {
-  constructor(private readonly events: Map<string, SessionEvent[]>) {}
+  constructor(
+    private readonly events: Map<string, SessionEvent[]>,
+    private readonly beforeObserve?: () => Promise<void>,
+  ) {}
 
   async observeSession(id: string): Promise<SessionObservation> {
+    await this.beforeObserve?.()
     const list = this.events.get(id) ?? []
     const observation = {
       source: 'live',
@@ -131,23 +135,22 @@ async function renderHarness(
   terminal.rows = options.rows ?? 24
   const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
   const registry = new HarnessRegistry()
-  const query = new HarnessQuery(new Map(Object.entries(events)))
-  const runtime = new DshRuntime({ agents: registry, sessionQuery: query.asQuery(), cwd: '/tmp/project' })
   const waiters: Array<() => void> = []
   let holding = false
+  const query = new HarnessQuery(new Map(Object.entries(events)), () =>
+    holding
+      ? new Promise<void>((resolve) => {
+          waiters.push(resolve)
+        })
+      : Promise.resolve(),
+  )
+  const runtime = new DshRuntime({ agents: registry, sessionQuery: query.asQuery(), cwd: '/tmp/project' })
   const app = new App({
     tui,
     terminal,
     runtime,
     i18n: new I18n(en),
     theme: createTheme('256color'),
-    loadChunkSize: options.chunkSize ?? 12,
-    yieldToLoop: () =>
-      holding
-        ? new Promise<void>((resolve) => {
-            waiters.push(resolve)
-          })
-        : Promise.resolve(),
     onExit: () => {},
   })
   const switchTo = (id: string): Promise<void> =>
@@ -276,16 +279,14 @@ test('long to short to long switches leave no stale rows and stay width-bounded 
   const switching = h.switchTo('session-a')
   await waitFor(() => h.waiters.length > 0)
   h.tui.renderNow(true)
-  assert.match(h.screen(), /alpha user 1/u)
-  assert.doesNotMatch(h.screen(), /alpha answer 11/u)
-  assert.doesNotMatch(h.screen(), /beta answer/u)
+  assert.match(h.screen(), /beta answer 0/u, 'the old page stays until the final page is ready')
+  assert.doesNotMatch(h.screen(), /alpha/u, 'no intermediate page of the new history is painted')
   assertCleanScreen(h, 120)
 
   h.terminal.resize(80, 24)
   h.tui.renderNow(true)
-  assert.match(h.screen(), /alpha user 1/u)
-  assert.doesNotMatch(h.screen(), /alpha answer 11/u)
-  assert.doesNotMatch(h.screen(), /beta answer/u)
+  assert.match(h.screen(), /beta answer 0/u)
+  assert.doesNotMatch(h.screen(), /alpha/u)
   assertCleanScreen(h, 80)
 
   h.terminal.resize(120, 30)
@@ -297,13 +298,14 @@ test('long to short to long switches leave no stale rows and stay width-bounded 
   await tick()
   h.tui.renderNow(true)
   assert.match(h.screen(), /alpha answer 11/u)
+  assert.doesNotMatch(h.screen(), /alpha answer 0/u, 'only the final page is painted')
   assert.doesNotMatch(h.screen(), /beta answer/u)
   assertCleanScreen(h, 120)
   assert.match(h.screen(), /project/u, 'the dock still shows the workspace')
   await h.app.quit(0)
 })
 
-test('scrolling up during progressive hydration anchors the viewport while chunks append', async () => {
+test('hydration paints only the final page and never scrolls through intermediate pages', async () => {
   const history = buildHistory(30, 'scroll')
   const h = await renderHarness(
     {
@@ -317,35 +319,38 @@ test('scrolling up during progressive hydration anchors the viewport while chunk
   const switching = h.switchTo('session-b')
   await waitFor(() => h.waiters.length > 0)
   h.tui.renderNow(true)
-  assert.match(h.screen(), /scroll answer 5/u)
-  assert.doesNotMatch(h.screen(), /scroll answer 29/u)
-  assert.equal(h.scroll().isFollowingEnd, true)
+  assert.match(h.screen(), /old answer 0/u)
+  assert.doesNotMatch(h.screen(), /scroll answer/u)
+  assert.doesNotMatch(h.screen(), /scroll user/u)
 
-  const scroll = h.scroll()
-  scroll.scrollBy(-10)
-  const anchored = scroll.scrollTop
-  assert.ok(anchored > 0, 'the long history overflowed and scrolled up')
-  assert.equal(scroll.isFollowingEnd, false)
-
-  for (let step = 0; step < 2; step += 1) {
-    h.releaseNext()
-    await waitFor(() => h.waiters.length > 0)
-    await tick(5)
-    h.tui.renderNow(true)
-    assert.equal(h.scroll().isFollowingEnd, false, 'appending must not pull a scrolled-up view to the end')
-    assert.equal(h.scroll().scrollTop, anchored, 'the anchored viewport line stays put as chunks append')
-    assertCleanScreen(h, 100)
-  }
+  h.terminal.resize(80, 20)
+  h.tui.renderNow(true)
+  assert.match(h.screen(), /old answer 0/u)
+  assert.doesNotMatch(h.screen(), /scroll answer/u)
+  assertCleanScreen(h, 80)
+  h.terminal.resize(100, 20)
+  h.tui.renderNow(true)
+  assertCleanScreen(h, 100)
 
   h.releaseAll()
   await switching
   await tick()
   h.tui.renderNow(true)
-  assert.equal(h.scroll().isFollowingEnd, false)
-  assert.equal(h.scroll().scrollTop, anchored)
-  assert.doesNotMatch(h.screen(), /scroll answer 29/u)
+  assert.equal(h.scroll().isFollowingEnd, true, 'the final page opens at the latest content')
+  assert.match(h.screen(), /scroll answer 29/u)
+  assert.doesNotMatch(h.screen(), /scroll answer 0/u)
+  assert.doesNotMatch(h.screen(), /scroll user 0/u)
+  assertCleanScreen(h, 100)
 
-  h.scroll().scrollTo(100_000)
+  const scroll = h.scroll()
+  scroll.scrollBy(-15)
+  assert.ok(scroll.scrollTop > 0)
+  assert.equal(scroll.isFollowingEnd, false)
+  h.tui.renderNow(true)
+  assert.doesNotMatch(h.screen(), /scroll answer 29/u)
+  assertCleanScreen(h, 100)
+
+  scroll.scrollTo(100_000)
   h.tui.renderNow(true)
   assert.match(h.screen(), /scroll answer 29/u)
   assertCleanScreen(h, 100)

@@ -83,6 +83,8 @@ export interface SessionAdapterOptions {
   clock?: () => number
   /** Events folded before yielding a frame during hydration. */
   loadChunkSize?: number
+  /** Emit intermediate hydration frames; defaults to true. The TUI disables this to paint only the final page. */
+  emitHydrationFrames?: boolean
   /** Test seam for the hydration yield; defaults to a macrotask. */
   yieldToLoop?: () => Promise<void>
   /** Live read of the running-send preference; read once per submission. */
@@ -120,6 +122,7 @@ export class SessionAdapter {
   private noticeSeq = 0
   private interactions?: SessionInteractions
   private readonly loadChunkSize: number
+  private readonly emitHydrationFrames: boolean
   private readonly yieldToLoop: () => Promise<void>
   /** Serializes text/image submissions so an async admission cannot reorder turns. */
   private sendChain: Promise<void> = Promise.resolve()
@@ -141,6 +144,7 @@ export class SessionAdapter {
     this.clock = options.clock ?? Date.now
     this.interactions = options.interactions
     this.loadChunkSize = Math.max(1, options.loadChunkSize ?? 200)
+    this.emitHydrationFrames = options.emitHydrationFrames ?? true
     this.yieldToLoop = options.yieldToLoop ?? ((): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0)))
     this.refreshModel()
   }
@@ -245,15 +249,19 @@ export class SessionAdapter {
         this.failHydration(error)
         return
       }
-      for (let index = 0; index < events.length; index += this.loadChunkSize) {
-        const chunk = events.slice(index, index + this.loadChunkSize)
-        this.acceptMany(chunk)
-        if (index + this.loadChunkSize < events.length) {
-          // Show the partially hydrated transcript before folding the rest, so a
-          // long history never blocks the first usable frame.
-          this.emit()
-          await this.yieldToLoop()
-          if (this.stopped) return
+      if (!this.emitHydrationFrames) {
+        // Fold the whole cut without intermediate frames or yields: the TUI
+        // paints only the final page once hydration completes.
+        this.acceptMany(events)
+      } else {
+        for (let index = 0; index < events.length; index += this.loadChunkSize) {
+          const chunk = events.slice(index, index + this.loadChunkSize)
+          this.acceptMany(chunk)
+          if (index + this.loadChunkSize < events.length) {
+            this.emit()
+            await this.yieldToLoop()
+            if (this.stopped) return
+          }
         }
       }
     } finally {
