@@ -33,8 +33,12 @@ export type PasteSegment =
  * Partial `\x1b[200~`/`\x1b[201~` sequences are buffered across calls so a
  * paste split over multiple chunks is still delivered as one paste payload.
  */
+const PASTE_START = '\u001b[200~'
+const PASTE_END = '\u001b[201~'
+
 export class BracketedPasteParser {
   private buffer: string | undefined
+  private prefix = ''
 
   /** Whether a paste start marker was seen and its end marker is still owed. */
   get pending(): boolean {
@@ -43,38 +47,57 @@ export class BracketedPasteParser {
 
   feed(data: string): PasteSegment[] {
     const out: PasteSegment[] = []
-    this.feedInto(data, out)
+    const combined = this.prefix + data
+    this.prefix = ''
+    this.feedInto(combined, out)
     return out
   }
 
   reset(): void {
     this.buffer = undefined
+    this.prefix = ''
   }
 
   private feedInto(data: string, out: PasteSegment[]): void {
     if (data === '' && this.buffer === undefined) return
     if (this.buffer !== undefined) {
       this.buffer += data
-      const end = this.buffer.indexOf('\u001b[201~')
+      const end = this.buffer.indexOf(PASTE_END)
       if (end === -1) return
       const content = this.buffer.slice(0, end)
-      const rest = this.buffer.slice(end + 6)
+      const rest = this.buffer.slice(end + PASTE_END.length)
       this.buffer = undefined
       out.push({ kind: 'paste', data: content })
       if (rest !== '') this.feedInto(rest, out)
       return
     }
-    const start = data.indexOf('\u001b[200~')
+    if (data === '') return
+    const start = data.indexOf(PASTE_START)
     if (start === -1) {
-      if (data !== '') out.push({ kind: 'input', data })
+      const keep = partialStartSuffix(data)
+      const body = keep === 0 ? data : data.slice(0, data.length - keep)
+      if (body !== '') out.push({ kind: 'input', data: body })
+      if (keep > 0) this.prefix = data.slice(-keep)
       return
     }
     const before = data.slice(0, start)
     if (before !== '') out.push({ kind: 'input', data: before })
     this.buffer = ''
-    const rest = data.slice(start + 6)
+    const rest = data.slice(start + PASTE_START.length)
     if (rest !== '') this.feedInto(rest, out)
   }
+}
+
+/**
+ * Length of the longest suffix that is a partial start marker worth keeping
+ * for the next chunk. A lone ESC stays ordinary input so Escape keys work.
+ */
+function partialStartSuffix(data: string): number {
+  const max = Math.min(PASTE_START.length - 1, data.length)
+  for (let length = max; length >= 2; length -= 1) {
+    if (data.endsWith(PASTE_START.slice(0, length))) return length
+  }
+  return 0
 }
 
 /** Whether every character in `data` is a printable, non-control character. */

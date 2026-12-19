@@ -49,11 +49,26 @@ test('bracketed paste parser keeps ordered input/paste segments across chunks', 
 
 test('bracketed paste parser handles split start markers and multiple pastes', () => {
   const parser = new BracketedPasteParser()
-  // A start marker split across chunks is ordinary input, matching the modal
-  // state machines that only detect a complete marker in one chunk.
-  assert.deepEqual(parser.feed('be\u001b[20'), [{ kind: 'input', data: 'be\u001b[20' }])
+  assert.deepEqual(parser.feed('be\u001b[20'), [{ kind: 'input', data: 'be' }])
   assert.equal(parser.pending, false)
-  assert.deepEqual(parser.feed('0~still'), [{ kind: 'input', data: '0~still' }])
+  assert.deepEqual(parser.feed('0~still\u001b[201~tail'), [
+    { kind: 'paste', data: 'still' },
+    { kind: 'input', data: 'tail' },
+  ])
+  assert.equal(parser.pending, false)
+
+  // An interrupted start prefix becomes input once the next chunk proves it is
+  // not a piece of the marker.
+  const interrupted = new BracketedPasteParser()
+  assert.deepEqual(interrupted.feed('\u001b[20'), [])
+  assert.deepEqual(interrupted.feed('x\u001b[200~ok\u001b[201~'), [
+    { kind: 'input', data: '\u001b[20x' },
+    { kind: 'paste', data: 'ok' },
+  ])
+
+  // A lone ESC is forwarded immediately so modal Escape keys never stall.
+  assert.deepEqual(new BracketedPasteParser().feed('\u001b'), [{ kind: 'input', data: '\u001b' }])
+  assert.deepEqual(new BracketedPasteParser().feed('\u001b['), [])
 
   const two = new BracketedPasteParser()
   assert.deepEqual(two.feed('\u001b[200~one\u001b[201~mid\u001b[200~two\u001b[201~'), [
