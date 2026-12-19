@@ -337,12 +337,17 @@ test('opening and closing a dock modal clears a stale lone-Esc timestamp', async
   h.now.value = 1_000
   h.terminal.input('\u001b')
 
-  const internals = h.app as unknown as {
-    openDockModal(component: unknown, cancel: () => void, kind: 'picker'): unknown
-    finishDockModal(entry: unknown): void
-  }
-  const entry = internals.openDockModal({ render: () => [], invalidate() {} }, () => {}, 'picker')
-  internals.finishDockModal(entry)
+  const pending = h.parent.emitApproval({
+    agent: h.parent.asAgent(),
+    toolName: 'bash',
+    reason: 'confirm',
+  } as never)
+  await tick(20)
+  h.tui.renderNow(true)
+  assert.match(h.screen(), /Confirmation needed/u)
+  h.terminal.input('\u001b')
+  assert.equal(await pending, 'cancelled')
+  await tick(20)
 
   h.now.value = 1_100
   h.terminal.input('\u001b')

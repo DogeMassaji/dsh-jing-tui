@@ -8,7 +8,7 @@ import {
   type TuiAltScreen,
   type TuiInputListenerResult,
 } from '@earendil-works/pi-tui'
-import type { ApprovalHost, ApprovalPrompt } from '../dsh/approval-broker.js'
+import type { ApprovalHost } from '../dsh/approval-broker.js'
 import { ApprovalBroker } from '../dsh/approval-broker.js'
 import { type BackgroundTab, type JobSummary, loadBackgroundData, type SubagentSummary } from '../dsh/background.js'
 import type { CommandChoice, CommandChoiceItem } from '../dsh/commands.js'
@@ -55,7 +55,7 @@ import {
   type WizardPrompt,
   type WizardSubmitResult,
 } from '../dsh/provider-wizard.js'
-import type { QuestionHost, QuestionPrompt } from '../dsh/question-broker.js'
+import type { QuestionHost } from '../dsh/question-broker.js'
 import { QuestionBroker } from '../dsh/question-broker.js'
 import type { DshRuntime, PreparedSession } from '../dsh/runtime.js'
 import type { JobLike, LlmReasoningEffortLike } from '../dsh/services.js'
@@ -67,11 +67,13 @@ import { skillCatalogForAgent } from '../dsh/skill-catalog.js'
 import type { StatusSnapshot } from '../dsh/status-projector.js'
 import type { StreamDraft } from '../dsh/stream-draft.js'
 import { type LocalTranscriptEntry, mergeLocalEntries } from '../dsh/transcript-fold.js'
-import type { ApprovalOutcome, AskUserQuestionAnswer, TranscriptEntry, TranscriptState } from '../dsh/types.js'
+import type { TranscriptEntry, TranscriptState } from '../dsh/types.js'
 import { dockWorkspaceName, type WorkspaceRow, type WorkspaceSessionRow, workspaceKey } from '../dsh/workspaces.js'
 import type { I18n } from '../i18n/index.js'
 import { resolveNewSessionContext } from '../shared/new-session-context.js'
 import { ownPackageVersion } from '../version.js'
+import { DialogHost } from '../app/dialog-host.js'
+import { NoticeService } from '../app/notice-service.js'
 import { AttachmentStrip } from './attachment-strip.js'
 import { SlashCommandProvider, TuiAutocompleteProvider } from './autocomplete.js'
 import type { BackgroundJobActions, BackgroundSubagentActions, BackgroundWorkspaceActions } from './background-modal.js'
@@ -88,21 +90,18 @@ import { type ClipboardTextWriter, createSystemClipboardTextWriter } from './cli
 import { EditorPane } from './editor-pane.js'
 import { AttachmentImageCache, createImageBlockRenderer, type ImageBlockRenderer } from './image-render.js'
 import { createLayout } from './layout.js'
-import { ApprovalModal, QuestionModal } from './modal.js'
 import { ModelModal } from './model-modal.js'
 import { defaultCopyButtonMode } from './mouse-mode.js'
-import { MultiSelectModal } from './multi-select-modal.js'
 import { createPendingImagePreview } from './pending-image-preview.js'
-import { AuthorizationModal, PROVIDER_ADD_ID, ProviderModal, ProviderReviewModal } from './provider-modal.js'
+import { PromptService } from './prompt-service.js'
+import { AuthorizationModal, PROVIDER_ADD_ID, ProviderModal } from './provider-modal.js'
 import { ResumeModal } from './resume-modal.js'
 import { sanitizeLine } from './sanitize.js'
-import { SecretPromptModal } from './secret-prompt-modal.js'
 import type { TreeRow, TreeTarget } from './session-tree.js'
 import { SessionTreeModal } from './session-tree-modal.js'
 import { SettingsModal } from './settings-modal.js'
 import type { StartupBannerData } from './startup-banner.js'
 import { StatusBar, type StatusBarData } from './status-bar.js'
-import { TextPromptModal } from './text-prompt-modal.js'
 import type { Theme } from './theme.js'
 import { SPINNER_FRAME_MS } from './tool-card-view.js'
 import type { LabelCopyPayload } from './transcript-interaction.js'
@@ -144,23 +143,6 @@ export interface AppOptions {
   releaseTerminal?: () => void
 }
 
-type DockModalKind = 'picker' | 'approval' | 'question'
-
-/** Higher-priority prompts surface above pickers; one modal is visible at a time. */
-const DOCK_MODAL_PRIORITY: Record<DockModalKind, number> = {
-  picker: 0,
-  question: 1,
-  approval: 2,
-}
-
-interface ActiveDockModal {
-  component: Component
-  cancel: () => void
-  kind: DockModalKind
-  /** Broker token; lets a closing session cancel only its own prompts. */
-  owner?: object
-}
-
 /** A session opening hydrates out of view until it commits or rolls back. */
 interface StagedOpen {
   adapter: SessionAdapter
@@ -186,6 +168,9 @@ export class App {
   private readonly imageCache: AttachmentImageCache
   private readonly imageRenderer: ImageBlockRenderer
   private readonly root: ReturnType<typeof createLayout>
+  private readonly dialogs: DialogHost
+  private readonly notices: NoticeService
+  private readonly prompts: PromptService
   private readonly removeInputListener: () => void
   private pasteGeneration = 0
   private pasteAbort: AbortController | undefined
@@ -206,7 +191,6 @@ export class App {
   private approvalBroker: ApprovalBroker | undefined
   private questionBroker: QuestionBroker | undefined
   private commands: CommandController | undefined
-  private dockModals: ActiveDockModal[] = []
   private transcriptState: TranscriptState | undefined
   private mergedState: TranscriptState | undefined
   private localEntries: LocalTranscriptEntry[] = []
@@ -263,6 +247,19 @@ export class App {
     this.i18n = options.i18n
     this.theme = options.theme
     this.clock = options.clock ?? Date.now
+    this.dialogs = new DialogHost({ onChange: () => this.renderDialogs() })
+    this.notices = new NoticeService({
+      notice: (level, messageKey, params) => this.pushNotice(level, messageKey, params),
+      output: (text) => this.pushTextNotice(text),
+    })
+    this.prompts = new PromptService({
+      dialogs: this.dialogs,
+      i18n: this.i18n,
+      theme: this.theme,
+      modalMaxRows: () => this.modalMaxRows(),
+      dockWindowSize: () => this.dockWindowSize(),
+      requestRender: (force) => this.tui.requestRender(force),
+    })
     this.currentCwd = options.runtime.cwd
     this.clipboard = options.clipboard ?? createSystemClipboardPaste()
     this.clipboardText = options.clipboardText ?? createSystemClipboardTextWriter(options.terminal)
@@ -365,10 +362,6 @@ export class App {
       theme: this.theme,
     })
     this.removeInputListener = this.tui.addInputListener((data) => this.handleGlobalInput(data))
-  }
-
-  private get activeDockModal(): ActiveDockModal | undefined {
-    return this.dockModals[this.dockModals.length - 1]
   }
 
   /**
@@ -593,7 +586,7 @@ export class App {
     this.stopDockGroups()
     this.clearStartupHint()
     try {
-      this.cancelDockModals()
+      this.dialogs.closeAll('shutdown')
     } catch {
       // A broken modal cancel must not skip session/runtime cleanup.
     }
@@ -899,8 +892,8 @@ export class App {
         quit: () => {
           void this.quit(0)
         },
-        notice: (level, messageKey, params) => this.pushNotice(level, messageKey, params),
-        output: (text) => this.pushTextNotice(text),
+        notice: (level, messageKey, params) => this.notices.notice(level, messageKey, params),
+        output: (text) => this.notices.output(text),
       },
     })
   }
@@ -909,7 +902,7 @@ export class App {
     if (this.switching) return
     // A picker holds a command's awaited promise; switching sessions must
     // settle it instead of leaving an orphan modal over the new session.
-    this.cancelDockModals()
+    this.dialogs.closeAll('session-switch')
     this.switching = true
     this.setPendingImages([])
     this.editor.setDisabled(true)
@@ -1020,7 +1013,7 @@ export class App {
       const paste = await this.clipboard.read(controller.signal)
       if (generation !== this.pasteGeneration || this.quitting || this.switching) return
       if (paste === null) return
-      if (this.activeDockModal !== undefined || !this.editor.editor.focused) return
+      if (this.dialogs.hasOpen || !this.editor.editor.focused) return
       if (paste.kind === 'image' && this.options.runtime.attachments !== undefined) {
         if (this.pendingImages.length >= MAX_PENDING_IMAGES) {
           this.pushNotice('warn', 'error.imageLimit', { count: MAX_PENDING_IMAGES })
@@ -1052,7 +1045,7 @@ export class App {
         generation !== this.pasteGeneration ||
         this.quitting ||
         this.switching ||
-        this.activeDockModal !== undefined ||
+        this.dialogs.hasOpen ||
         !this.editor.editor.focused
       )
         return
@@ -1087,7 +1080,7 @@ export class App {
     if (!matchesKey(data, 'escape')) this.lastEscapeAt = undefined
 
     if (
-      this.activeDockModal === undefined &&
+      !this.dialogs.hasOpen &&
       this.started &&
       !this.quitting &&
       !this.switching &&
@@ -1101,7 +1094,7 @@ export class App {
     }
 
     if (
-      this.activeDockModal === undefined &&
+      !this.dialogs.hasOpen &&
       this.started &&
       this.editor.editor.focused &&
       (matchesKey(data, 'ctrl+v') || (process.platform === 'win32' && matchesKey(data, 'alt+v')))
@@ -1110,9 +1103,9 @@ export class App {
       return { consume: true }
     }
 
-    if (this.activeDockModal !== undefined) {
+    if (this.dialogs.hasOpen) {
       if (matchesKey(data, 'ctrl+c')) {
-        this.activeDockModal.cancel()
+        this.dialogs.cancelTop('ctrl-c')
         return { consume: true }
       }
       return undefined
@@ -1222,89 +1215,21 @@ export class App {
 
   private approvalHost(owner: object): ApprovalHost {
     return {
-      approval: (prompt) => this.presentApproval(prompt, owner),
-      close: () => this.closeOwnedDockModals(owner),
+      approval: (prompt) => this.prompts.approval(prompt, owner),
+      close: () => this.dialogs.closeOwner(owner, 'scope'),
     }
   }
 
   private questionHost(owner: object): QuestionHost {
     return {
-      question: (prompt) => this.presentQuestion(prompt, owner),
-      close: () => this.closeOwnedDockModals(owner),
+      question: (prompt) => this.prompts.question(prompt, owner),
+      close: () => this.dialogs.closeOwner(owner, 'scope'),
     }
   }
 
-  private presentApproval(prompt: ApprovalPrompt, owner: object): Promise<ApprovalOutcome> {
-    return new Promise<ApprovalOutcome>((resolve) => {
-      let done = false
-      let entry: ActiveDockModal | undefined
-      const finish = (outcome: ApprovalOutcome): void => {
-        if (done) return
-        done = true
-        if (entry !== undefined) this.finishDockModal(entry)
-        resolve(outcome)
-      }
-      const modal = new ApprovalModal(prompt, this.i18n, this.theme, finish)
-      modal.setMaxRows(() => this.modalMaxRows())
-      entry = this.openDockModal(modal, () => modal.handleInput('\u001b'), 'approval', owner)
-    })
-  }
-
-  private presentQuestion(prompt: QuestionPrompt, owner: object): Promise<AskUserQuestionAnswer> {
-    return new Promise<AskUserQuestionAnswer>((resolve, reject) => {
-      let done = false
-      let entry: ActiveDockModal | undefined
-      const finish = (answer: AskUserQuestionAnswer): void => {
-        if (done) return
-        done = true
-        if (entry !== undefined) this.finishDockModal(entry)
-        resolve(answer)
-      }
-      const cancel = (): void => {
-        if (done) return
-        done = true
-        if (entry !== undefined) this.finishDockModal(entry)
-        const error = new Error('ASK_ABORTED')
-        error.name = 'AbortError'
-        reject(error)
-      }
-      const modal = new QuestionModal(prompt.request, this.i18n, this.theme, finish, cancel)
-      modal.setMaxRows(() => this.modalMaxRows())
-      entry = this.openDockModal(modal, cancel, 'question', owner)
-    })
-  }
-
-  /**
-   * One dock, one visible modal. Pickers sit at the bottom, questions above
-   * them and approvals on top; finishing the top entry reveals the next one.
-   */
-  private openDockModal(
-    component: Component,
-    cancel: () => void,
-    kind: DockModalKind,
-    owner?: object,
-  ): ActiveDockModal {
+  private renderDialogs(): void {
     this.lastEscapeAt = undefined
-    const entry: ActiveDockModal = { component, cancel, kind, ...(owner === undefined ? {} : { owner }) }
-    const priority = DOCK_MODAL_PRIORITY[kind]
-    // Bottom-to-top: lower kinds first, so the last entry is the visible one.
-    const index = this.dockModals.findIndex((candidate) => DOCK_MODAL_PRIORITY[candidate.kind] > priority)
-    if (index === -1) this.dockModals.push(entry)
-    else this.dockModals.splice(index, 0, entry)
-    this.renderDockModal()
-    return entry
-  }
-
-  private finishDockModal(entry: ActiveDockModal): void {
-    const index = this.dockModals.indexOf(entry)
-    if (index === -1) return
-    this.lastEscapeAt = undefined
-    this.dockModals.splice(index, 1)
-    this.renderDockModal()
-  }
-
-  private renderDockModal(): void {
-    const top = this.activeDockModal
+    const top = this.dialogs.top
     if (top === undefined) {
       this.root.setModal(undefined)
       this.syncEditor()
@@ -1312,30 +1237,15 @@ export class App {
       // switch/quit path restores focus once the session is settled.
       if (!this.quitting && !this.switching) this.focusChat()
     } else {
-      this.root.setModal(top.component)
+      this.root.setModal(top.view as Component)
       this.syncEditor()
-      this.tui.setFocus(top.component)
+      this.tui.setFocus(top.view as Component)
     }
     this.tui.requestRender(true)
   }
 
   private syncEditor(): void {
-    this.editor.setDisabled(this.quitting || this.switching || this.activeDockModal !== undefined)
-  }
-
-  private closeOwnedDockModals(owner: object): void {
-    for (const entry of [...this.dockModals].reverse()) {
-      if (entry.owner === owner) entry.cancel()
-    }
-  }
-
-  private cancelDockModals(): void {
-    for (const entry of [...this.dockModals].reverse()) entry.cancel()
-    // A modal that already settled must not keep the dock open.
-    if (this.dockModals.length > 0) {
-      this.dockModals = []
-      this.renderDockModal()
-    }
+    this.editor.setDisabled(this.quitting || this.switching || this.dialogs.hasOpen)
   }
 
   /**
@@ -1763,49 +1673,7 @@ export class App {
    * Esc, ctrl+c on the modal and session teardown all resolve undefined.
    */
   private choose(request: CommandChoice): Promise<string | undefined> {
-    return new Promise<string | undefined>((resolve) => {
-      let done = false
-      let entry: ActiveDockModal | undefined
-      const finish = (id: string | undefined): void => {
-        if (done) return
-        done = true
-        if (entry !== undefined) this.finishDockModal(entry)
-        resolve(id)
-      }
-      const modal = new ChoiceModal(
-        this.i18n,
-        this.theme,
-        request.title,
-        request.items.map((item) => ({
-          id: item.id,
-          label: item.label,
-          ...(item.description === undefined ? {} : { description: item.description }),
-          ...(item.disabled === undefined ? {} : { disabled: item.disabled }),
-          ...(item.active === undefined ? {} : { active: item.active }),
-          ...(item.default === undefined ? {} : { default: item.default }),
-        })),
-        request.hint,
-        (item) => finish(item.id),
-        () => finish(undefined),
-        {
-          maxVisible: () => this.dockWindowSize(),
-          maxRows: () => this.modalMaxRows(),
-          ...(request.emptyText === undefined ? {} : { emptyText: request.emptyText }),
-          ...(request.initialId === undefined ? {} : { initialId: request.initialId }),
-          ...(request.searchable === undefined ? {} : { searchable: request.searchable }),
-          ...(request.onDefault === undefined
-            ? {}
-            : {
-                onDefault: (item) => {
-                  const accepted = request.onDefault?.(item.id) ?? false
-                  this.tui.requestRender(true)
-                  return accepted
-                },
-              }),
-        },
-      )
-      entry = this.openDockModal(modal, () => modal.handleInput('\u001b'), 'picker')
-    })
+    return this.prompts.choose(request)
   }
 
   private async showModel(): Promise<void> {
@@ -1820,80 +1688,78 @@ export class App {
   private openModelPicker(
     options: { provider?: string; backOnCancel?: boolean } = {},
   ): Promise<'applied' | 'back' | 'cancelled'> {
-    return new Promise((resolve) => {
-      const llm = this.options.runtime.llm
-      if (llm === undefined) {
-        this.pushNotice('warn', 'error.modelCatalog')
-        resolve('cancelled')
-        return
-      }
-      // Built on first use for the same late-init reason as the session browser.
-      this.modelCatalog ??= new ModelCatalog({ llm, now: this.clock })
-      const catalog = this.modelCatalog
-      const adapter = this.adapter
-      if (adapter === undefined) {
-        resolve('cancelled')
-        return
-      }
-      let done = false
-      let entry: ActiveDockModal | undefined
-      const settle = (outcome: 'applied' | 'back' | 'cancelled'): void => {
-        if (done) return
-        done = true
-        if (entry !== undefined) this.finishDockModal(entry)
-        resolve(outcome)
-      }
-      const finish = (choice: ModelChoice, selection: ModelSelectionChoice): void => {
-        if (done) return
-        done = true
-        if (entry !== undefined) this.finishDockModal(entry)
-        try {
-          applyModelSelection(adapter.agent, selection)
-          adapter.modelChanged(choice.model, this.isRunning())
-          this.resolveEffectiveEffort()
-          this.refreshStatus()
-          // Choosing model+effort is the explicit default-setting action; the
-          // store stays empty until the user does this once.
-          this.persistDefaultSelection(selection)
-        } catch (error) {
-          this.pushNotice('error', 'modal.model.applyFailed', { reason: errorMessage(error) })
+    const llm = this.options.runtime.llm
+    if (llm === undefined) {
+      this.pushNotice('warn', 'error.modelCatalog')
+      return Promise.resolve('cancelled')
+    }
+    // Built on first use for the same late-init reason as the session browser.
+    this.modelCatalog ??= new ModelCatalog({ llm, now: this.clock })
+    const catalog = this.modelCatalog
+    const adapter = this.adapter
+    if (adapter === undefined) return Promise.resolve('cancelled')
+    const current = currentSelection(adapter.agent)
+    // No default until the user has picked model+effort at least once.
+    const global = this.defaultModelSelection()
+    const defaultSelection = global?.reasoningEffort === undefined ? undefined : global
+    let active = true
+    let modal: ModelModal | undefined
+    const picker = this.dialogs.open<'applied' | 'back' | 'cancelled'>({
+      id: 'model-picker',
+      priority: 'picker',
+      createView: (handlers) => {
+        const settle = (outcome: 'applied' | 'back' | 'cancelled'): void => {
+          handlers.resolve(outcome)
         }
-        resolve('applied')
-      }
-      const cancel = (): void => settle(options.backOnCancel === true ? 'back' : 'cancelled')
-      const current = currentSelection(adapter.agent)
-      // No default until the user has picked model+effort at least once.
-      const global = this.defaultModelSelection()
-      const defaultSelection = global?.reasoningEffort === undefined ? undefined : global
-      const modal = new ModelModal({
-        rows: [],
-        ...(current === undefined ? {} : { current }),
-        ...(defaultSelection === undefined ? {} : { defaultSelection }),
-        i18n: this.i18n,
-        theme: this.theme,
-        available: true,
-        maxVisible: () => this.dockWindowSize(),
-        onApply: finish,
-        onCancel: cancel,
-        ...(options.backOnCancel === true ? { onEffortCancel: () => settle('back') } : {}),
-      })
-      entry = this.openDockModal(modal, () => modal.handleInput('\u001b'), 'picker')
-      void catalog
-        .list()
-        .then((rows) => {
-          if (done || this.quitting) return
-          const visible =
-            options.provider === undefined ? rows : rows.filter((row) => row.provider === options.provider)
-          modal.setRows(visible)
-          this.tui.requestRender()
+        const finish = (choice: ModelChoice, selection: ModelSelectionChoice): void => {
+          settle('applied')
+          try {
+            applyModelSelection(adapter.agent, selection)
+            adapter.modelChanged(choice.model, this.isRunning())
+            this.resolveEffectiveEffort()
+            this.refreshStatus()
+            // Choosing model+effort is the explicit default-setting action; the
+            // store stays empty until the user does this once.
+            this.persistDefaultSelection(selection)
+          } catch (error) {
+            this.pushNotice('error', 'modal.model.applyFailed', { reason: errorMessage(error) })
+          }
+        }
+        const cancel = (): void => settle(options.backOnCancel === true ? 'back' : 'cancelled')
+        modal = new ModelModal({
+          rows: [],
+          ...(current === undefined ? {} : { current }),
+          ...(defaultSelection === undefined ? {} : { defaultSelection }),
+          i18n: this.i18n,
+          theme: this.theme,
+          available: true,
+          maxVisible: () => this.dockWindowSize(),
+          onApply: finish,
+          onCancel: cancel,
+          ...(options.backOnCancel === true ? { onEffortCancel: () => settle('back') } : {}),
         })
-        .catch((error: unknown) => {
-          if (done || this.quitting) return
-          modal.setError(this.i18n.t('error.modelCatalog'))
-          this.pushNotice('warn', 'error.modelCatalog', { reason: errorMessage(error) })
-          this.tui.requestRender()
-        })
+        return modal
+      },
+      cancel: () => ({ ok: true, value: options.backOnCancel === true ? 'back' : 'cancelled' }),
+      dispose: () => {
+        active = false
+      },
     })
+    void catalog
+      .list()
+      .then((rows) => {
+        if (!active || this.quitting) return
+        const visible = options.provider === undefined ? rows : rows.filter((row) => row.provider === options.provider)
+        modal?.setRows(visible)
+        this.tui.requestRender()
+      })
+      .catch((error: unknown) => {
+        if (!active || this.quitting) return
+        modal?.setError(this.i18n.t('error.modelCatalog'))
+        this.pushNotice('warn', 'error.modelCatalog', { reason: errorMessage(error) })
+        this.tui.requestRender()
+      })
+    return picker
   }
 
   /** `/provider`: provider management list when a host is wired, else legacy picker. */
@@ -1953,52 +1819,57 @@ export class App {
   }
 
   private pickProviderRoute(host: ProviderAdminHost, snapshot: ProviderSnapshot): Promise<string | undefined> {
-    return new Promise<string | undefined>((resolve) => {
-      let done = false
-      let entry: ActiveDockModal | undefined
-      let generation = 0
-      let reloadTimer: NodeJS.Timeout | undefined
-      const reload = (): void => {
-        if (done || reloadTimer !== undefined) return
-        reloadTimer = setTimeout(() => {
-          reloadTimer = undefined
-          if (done) return
-          const current = ++generation
-          void host
-            .describe(this.providerDescribeContext())
-            .then((next) => {
-              if (done || this.quitting || current !== generation) return
-              modal.setSnapshot(next)
-              this.tui.requestRender()
-            })
-            .catch(() => {})
-        }, 0)
-        reloadTimer.unref?.()
-      }
-      const finish = (id: string | undefined): void => {
-        if (done) return
-        done = true
+    let active = true
+    let modal: ProviderModal | undefined
+    let generation = 0
+    let reloadTimer: NodeJS.Timeout | undefined
+    const clearReload = (): void => {
+      if (reloadTimer === undefined) return
+      clearTimeout(reloadTimer)
+      reloadTimer = undefined
+    }
+    const reload = (): void => {
+      if (!active || reloadTimer !== undefined) return
+      reloadTimer = setTimeout(() => {
+        reloadTimer = undefined
+        if (!active) return
+        const current = ++generation
+        void host
+          .describe(this.providerDescribeContext())
+          .then((next) => {
+            if (!active || this.quitting || current !== generation) return
+            modal?.setSnapshot(next)
+            this.tui.requestRender()
+          })
+          .catch(() => {})
+      }, 0)
+      reloadTimer.unref?.()
+    }
+    const promise = this.dialogs.open<string | undefined>({
+      id: 'provider-list',
+      priority: 'picker',
+      createView: (handlers) => {
+        modal = new ProviderModal({
+          i18n: this.i18n,
+          theme: this.theme,
+          snapshot,
+          maxVisible: () => this.dockWindowSize(),
+          maxRows: () => this.modalMaxRows(),
+          onSelect: (id) => handlers.resolve(id),
+          onCancel: () => handlers.resolve(undefined),
+        })
+        return modal
+      },
+      cancel: () => ({ ok: true, value: undefined }),
+      dispose: () => {
+        active = false
         generation += 1
-        if (reloadTimer !== undefined) {
-          clearTimeout(reloadTimer)
-          reloadTimer = undefined
-        }
+        clearReload()
         if (this.providerListReload === reload) this.providerListReload = undefined
-        if (entry !== undefined) this.finishDockModal(entry)
-        resolve(id)
-      }
-      const modal = new ProviderModal({
-        i18n: this.i18n,
-        theme: this.theme,
-        snapshot,
-        maxVisible: () => this.dockWindowSize(),
-        maxRows: () => this.modalMaxRows(),
-        onSelect: (id) => finish(id),
-        onCancel: () => finish(undefined),
-      })
-      this.providerListReload = reload
-      entry = this.openDockModal(modal, () => modal.handleInput('\u001b'), 'picker')
+      },
     })
+    this.providerListReload = reload
+    return promise
   }
 
   private async chooseProviderAction(
@@ -2204,29 +2075,36 @@ export class App {
       }
       if (prompt.kind === 'discover') {
         const controller = new AbortController()
-        let entry: ActiveDockModal | undefined
-        let finished = false
-        const finish = (): void => {
-          if (finished) return
-          finished = true
-          clearTimeout(timeout)
-          if (entry !== undefined) this.finishDockModal(entry)
-        }
         const timeout = setTimeout(() => controller.abort(), this.options.providerDiscoveryTimeoutMs ?? 15_000)
         timeout.unref?.()
-        const cancelModal = new ChoiceModal(
-          this.i18n,
-          this.theme,
-          this.wizardText(prompt.titleKey),
-          [{ id: 'cancel', label: this.i18n.t('provider.wizard.discovery.cancel') }],
-          prompt.hintKey === undefined ? '' : this.wizardText(prompt.hintKey),
-          () => controller.abort(),
-          () => controller.abort(),
-          { searchable: false, maxVisible: () => 1, maxRows: () => this.modalMaxRows() },
-        )
-        entry = this.openDockModal(cancelModal, () => controller.abort(), 'picker')
+        let close: (() => void) | undefined
+        const modalDone = this.dialogs.open<undefined>({
+          id: 'provider-discover',
+          priority: 'picker',
+          createView: (handlers) => {
+            close = () => handlers.resolve(undefined)
+            return new ChoiceModal(
+              this.i18n,
+              this.theme,
+              this.wizardText(prompt.titleKey),
+              [{ id: 'cancel', label: this.i18n.t('provider.wizard.discovery.cancel') }],
+              prompt.hintKey === undefined ? '' : this.wizardText(prompt.hintKey),
+              () => controller.abort(),
+              () => controller.abort(),
+              { searchable: false, maxVisible: () => 1, maxRows: () => this.modalMaxRows() },
+            )
+          },
+          cancel: () => {
+            controller.abort()
+            return { ok: true, value: undefined }
+          },
+          dispose: () => {
+            clearTimeout(timeout)
+          },
+        })
         const result = await wizard.discover(host, controller.signal)
-        finish()
+        close?.()
+        await modalDone
         if (!result.ok) this.pushNotice('warn', result.error.key, result.error.params)
         continue
       }
@@ -2297,56 +2175,20 @@ export class App {
   }
 
   private confirmWizardReview(prompt: Extract<WizardPrompt, { kind: 'review' }>): Promise<boolean> {
-    return new Promise<boolean>((resolve) => {
-      let done = false
-      let entry: ActiveDockModal | undefined
-      const finish = (confirmed: boolean): void => {
-        if (done) return
-        done = true
-        if (entry !== undefined) this.finishDockModal(entry)
-        resolve(confirmed)
-      }
-      const modal = new ProviderReviewModal({
-        title: this.wizardText(prompt.titleKey),
-        hint: this.i18n.t('provider.wizard.review.hint'),
-        lines: prompt.lines.map((line) => ({
-          label: this.wizardText(line.labelKey),
-          value: line.valueKey !== undefined ? this.wizardText(line.valueKey, line.valueParams) : (line.value ?? ''),
-          ...(line.muted === true ? { muted: true } : {}),
-        })),
-        warnings: prompt.warnings.map((warning) => this.wizardText(warning.key, warning.params)),
-        i18n: this.i18n,
-        theme: this.theme,
-        maxRows: () => this.modalMaxRows(),
-        onConfirm: () => finish(true),
-        onCancel: () => finish(false),
-      })
-      entry = this.openDockModal(modal, () => modal.handleInput('\u001b'), 'picker')
+    return this.prompts.confirmReview({
+      title: this.wizardText(prompt.titleKey),
+      hint: this.i18n.t('provider.wizard.review.hint'),
+      lines: prompt.lines.map((line) => ({
+        label: this.wizardText(line.labelKey),
+        value: line.valueKey !== undefined ? this.wizardText(line.valueKey, line.valueParams) : (line.value ?? ''),
+        ...(line.muted === true ? { muted: true } : {}),
+      })),
+      warnings: prompt.warnings.map((warning) => this.wizardText(warning.key, warning.params)),
     })
   }
 
   private askSecret(options: { title: string; hint: string; placeholder?: string }): Promise<string | undefined> {
-    return new Promise<string | undefined>((resolve) => {
-      let entry: ActiveDockModal | undefined
-      let done = false
-      const finish = (value: string | undefined): void => {
-        if (done) return
-        done = true
-        if (entry !== undefined) this.finishDockModal(entry)
-        resolve(value)
-      }
-      const modal = new SecretPromptModal({
-        title: options.title,
-        hint: options.hint,
-        ...(options.placeholder === undefined ? {} : { placeholder: options.placeholder }),
-        i18n: this.i18n,
-        theme: this.theme,
-        maxRows: () => this.modalMaxRows(),
-        onSubmit: (value) => finish(value),
-        onCancel: () => finish(undefined),
-      })
-      entry = this.openDockModal(modal, () => modal.handleInput('\u001b'), 'picker')
-    })
+    return this.prompts.askSecret(options)
   }
 
   private askMultiSelect(options: {
@@ -2355,29 +2197,7 @@ export class App {
     items: readonly { id: string; label: string; description?: string }[]
     selected?: readonly string[]
   }): Promise<readonly string[] | undefined> {
-    return new Promise<readonly string[] | undefined>((resolve) => {
-      let entry: ActiveDockModal | undefined
-      let done = false
-      const finish = (value: readonly string[] | undefined): void => {
-        if (done) return
-        done = true
-        if (entry !== undefined) this.finishDockModal(entry)
-        resolve(value)
-      }
-      const modal = new MultiSelectModal({
-        title: options.title,
-        hint: options.hint,
-        items: options.items,
-        ...(options.selected === undefined ? {} : { selected: options.selected }),
-        i18n: this.i18n,
-        theme: this.theme,
-        maxVisible: () => this.dockWindowSize(),
-        maxRows: () => this.modalMaxRows(),
-        onConfirm: (ids) => finish(ids),
-        onCancel: () => finish(undefined),
-      })
-      entry = this.openDockModal(modal, () => modal.handleInput('\u001b'), 'picker')
-    })
+    return this.prompts.askMultiSelect(options)
   }
 
   private async showLogin(): Promise<void> {
@@ -2555,29 +2375,43 @@ export class App {
   ): Promise<void> {
     let latestNotice: SanitizedNotice | undefined
     let attempt: ProviderAuthorizationAttempt | undefined
-    const authModal = new AuthorizationModal({
-      i18n: this.i18n,
-      theme: this.theme,
-      label: this.safeExternalText(flow.label),
-      maxRows: () => this.modalMaxRows(),
-      onOpenUrl: (url) => this.openProviderUrl(url),
-      onCancel: () => attempt?.cancel(),
-    })
+    let authModal: AuthorizationModal | undefined
+    let closeModal: (() => void) | undefined
     const hint = (baseKey: string): string => this.authPromptHint(baseKey, latestNotice)
     const surface: AuthorizationSurface = {
       notice: (notice) => {
         latestNotice = notice
-        authModal.setNotice(notice)
+        authModal?.setNotice(notice)
         this.tui.requestRender()
       },
       promptText: (input) => this.askAuthText(input, hint('modal.provider.auth.promptTextHint')),
       promptSecret: (input) => this.askAuthSecret(input, hint('modal.provider.auth.promptSecretHint')),
       promptSelect: (input) => this.askAuthSelect(input, hint('modal.provider.auth.promptSelectHint')),
     }
+    const closed = this.dialogs.open<undefined>({
+      id: 'provider-auth',
+      priority: 'picker',
+      createView: (handlers) => {
+        closeModal = () => handlers.resolve(undefined)
+        authModal = new AuthorizationModal({
+          i18n: this.i18n,
+          theme: this.theme,
+          label: this.safeExternalText(flow.label),
+          maxRows: () => this.modalMaxRows(),
+          onOpenUrl: (url) => this.openProviderUrl(url),
+          onCancel: () => attempt?.cancel(),
+        })
+        return authModal
+      },
+      cancel: () => {
+        attempt?.cancel()
+        return { ok: true, value: undefined }
+      },
+    })
     attempt = new ProviderAuthorizationAttempt(host, flow, method, surface)
-    const entry = this.openDockModal(authModal, () => attempt?.cancel(), 'picker')
     const result = await attempt.run()
-    this.finishDockModal(entry)
+    closeModal?.()
+    await closed
     this.reportAuthorizationResult(result, flow)
   }
 
@@ -2626,104 +2460,37 @@ export class App {
   }
 
   private askAuthText(input: AuthorizationPromptInput, hint: string): Promise<string | undefined> {
-    return new Promise<string | undefined>((resolve) => {
-      if (input.signal.aborted) {
-        resolve(undefined)
-        return
-      }
-      let done = false
-      let entry: ActiveDockModal | undefined
-      const onAbort = (): void => finish(undefined)
-      const finish = (value: string | undefined): void => {
-        if (done) return
-        done = true
-        input.signal.removeEventListener('abort', onAbort)
-        if (entry !== undefined) this.finishDockModal(entry)
-        resolve(value)
-      }
-      input.signal.addEventListener('abort', onAbort, { once: true })
-      const modal = new TextPromptModal({
-        title: this.safeExternalText(input.message),
-        hint,
-        ...(input.placeholder === undefined ? {} : { placeholder: this.safeExternalText(input.placeholder) }),
-        i18n: this.i18n,
-        theme: this.theme,
-        maxRows: () => this.modalMaxRows(),
-        onSubmit: (value) => finish(value),
-        onCancel: () => finish(undefined),
-      })
-      entry = this.openDockModal(modal, () => modal.handleInput('\u001b'), 'picker')
+    return this.prompts.askText({
+      title: this.safeExternalText(input.message),
+      hint,
+      ...(input.placeholder === undefined ? {} : { placeholder: this.safeExternalText(input.placeholder) }),
+      signal: input.signal,
     })
   }
 
   private askAuthSecret(input: AuthorizationPromptInput, hint: string): Promise<string | undefined> {
-    return new Promise<string | undefined>((resolve) => {
-      if (input.signal.aborted) {
-        resolve(undefined)
-        return
-      }
-      let done = false
-      let entry: ActiveDockModal | undefined
-      const onAbort = (): void => finish(undefined)
-      const finish = (value: string | undefined): void => {
-        if (done) return
-        done = true
-        input.signal.removeEventListener('abort', onAbort)
-        if (entry !== undefined) this.finishDockModal(entry)
-        resolve(value)
-      }
-      input.signal.addEventListener('abort', onAbort, { once: true })
-      const modal = new SecretPromptModal({
-        title: this.safeExternalText(input.message),
-        hint,
-        ...(input.placeholder === undefined ? {} : { placeholder: this.safeExternalText(input.placeholder) }),
-        i18n: this.i18n,
-        theme: this.theme,
-        maxRows: () => this.modalMaxRows(),
-        onSubmit: (value) => finish(value),
-        onCancel: () => finish(undefined),
-      })
-      entry = this.openDockModal(modal, () => modal.handleInput('\u001b'), 'picker')
+    return this.prompts.askSecret({
+      title: this.safeExternalText(input.message),
+      hint,
+      ...(input.placeholder === undefined ? {} : { placeholder: this.safeExternalText(input.placeholder) }),
+      signal: input.signal,
     })
   }
 
   private askAuthSelect(input: AuthorizationSelectPromptInput, hint: string): Promise<string | undefined> {
-    return new Promise<string | undefined>((resolve) => {
-      if (input.signal.aborted) {
-        resolve(undefined)
-        return
-      }
-      let done = false
-      let entry: ActiveDockModal | undefined
-      const onAbort = (): void => finish(undefined)
-      const finish = (value: string | undefined): void => {
-        if (done) return
-        done = true
-        input.signal.removeEventListener('abort', onAbort)
-        if (entry !== undefined) this.finishDockModal(entry)
-        resolve(value)
-      }
-      input.signal.addEventListener('abort', onAbort, { once: true })
-      const modal = new ChoiceModal(
-        this.i18n,
-        this.theme,
-        this.safeExternalText(input.message),
-        input.options.map((option) => ({
+    return this.prompts.choose(
+      {
+        title: this.safeExternalText(input.message),
+        hint,
+        searchable: false,
+        items: input.options.map((option) => ({
           id: option.id,
           label: this.safeExternalText(option.label),
           ...(option.description === undefined ? {} : { description: this.safeExternalText(option.description) }),
         })),
-        hint,
-        (item) => finish(item.id),
-        () => finish(undefined),
-        {
-          searchable: false,
-          maxVisible: () => this.dockWindowSize(),
-          maxRows: () => this.modalMaxRows(),
-        },
-      )
-      entry = this.openDockModal(modal, () => modal.handleInput('\u001b'), 'picker')
-    })
+      },
+      input.signal,
+    )
   }
 
   private openProviderUrl(url: string): void {
@@ -2990,67 +2757,75 @@ export class App {
     const runtime = this.options.runtime
     const adapter = this.adapter
     const subagentOutcomeCache = new Map<string, 'completed' | 'failed' | 'none'>()
-    let entry: ActiveDockModal | undefined
-    const modal = new BackgroundModal({
-      tab,
-      i18n: this.i18n,
-      theme: this.theme,
-      home: process.env.HOME,
-      maxVisible: () => this.dockWindowSize(),
-      maxRows: () => this.modalMaxRows(),
-      load: async (next, signal) => {
-        // A workspace service that arrives after the session was created must
-        // still get the chance to account for it before the board is read.
-        const pendingAttachWarning = await runtime.flushPendingAttachments()
-        if (pendingAttachWarning !== undefined) {
-          this.pushNotice('warn', 'notice.workspace.attachFailed', { reason: pendingAttachWarning })
-        }
-        return loadBackgroundData({
-          tab: next,
-          ...(signal === undefined ? {} : { signal }),
-          ...(runtime.sessionQuery === undefined ? {} : { query: runtime.sessionQuery }),
-          ...(runtime.sessionProjectionCache === undefined ? {} : { cache: runtime.sessionProjectionCache }),
-          ...(runtime.jobs === undefined ? {} : { jobs: runtime.jobs }),
-          ...(runtime.agentTeams === undefined ? {} : { agentTeams: runtime.agentTeams }),
-          ...(runtime.subagents === undefined ? {} : { subagents: runtime.subagents }),
-          ...(adapter === undefined
-            ? {}
-            : {
-                agent: adapter.agent,
-                sessionId: adapter.sessionId,
-                // Read per load: the jobs tab must see whichever fold is
-                // current when the user opens or refreshes it.
-                jobHistory: () => ({
-                  rows: adapter.jobHistoryRows,
-                  hydrated: adapter.isHydrated,
-                  isVisible: (id: string) => adapter.isJobVisible(id),
-                }),
-              }),
-          ...(runtime.workspaceRegistry === undefined ? {} : { workspaceRegistry: runtime.workspaceRegistry }),
-          currentCwd: this.currentCwd,
-          subagentOutcomeCache,
-          lastActivity: (ids) => this.lastActivity.resolve(ids),
-          ...(adapter === undefined ? {} : { currentSessionId: adapter.sessionId }),
+    let modal: BackgroundModal | undefined
+    void this.dialogs.open<undefined>({
+      id: 'background',
+      priority: 'picker',
+      createView: (handlers) => {
+        modal = new BackgroundModal({
+          tab,
+          i18n: this.i18n,
+          theme: this.theme,
+          home: process.env.HOME,
+          maxVisible: () => this.dockWindowSize(),
+          maxRows: () => this.modalMaxRows(),
+          load: async (next, signal) => {
+            // A workspace service that arrives after the session was created must
+            // still get the chance to account for it before the board is read.
+            const pendingAttachWarning = await runtime.flushPendingAttachments()
+            if (pendingAttachWarning !== undefined) {
+              this.pushNotice('warn', 'notice.workspace.attachFailed', { reason: pendingAttachWarning })
+            }
+            return loadBackgroundData({
+              tab: next,
+              ...(signal === undefined ? {} : { signal }),
+              ...(runtime.sessionQuery === undefined ? {} : { query: runtime.sessionQuery }),
+              ...(runtime.sessionProjectionCache === undefined ? {} : { cache: runtime.sessionProjectionCache }),
+              ...(runtime.jobs === undefined ? {} : { jobs: runtime.jobs }),
+              ...(runtime.agentTeams === undefined ? {} : { agentTeams: runtime.agentTeams }),
+              ...(runtime.subagents === undefined ? {} : { subagents: runtime.subagents }),
+              ...(adapter === undefined
+                ? {}
+                : {
+                    agent: adapter.agent,
+                    sessionId: adapter.sessionId,
+                    // Read per load: the jobs tab must see whichever fold is
+                    // current when the user opens or refreshes it.
+                    jobHistory: () => ({
+                      rows: adapter.jobHistoryRows,
+                      hydrated: adapter.isHydrated,
+                      isVisible: (id: string) => adapter.isJobVisible(id),
+                    }),
+                  }),
+              ...(runtime.workspaceRegistry === undefined ? {} : { workspaceRegistry: runtime.workspaceRegistry }),
+              currentCwd: this.currentCwd,
+              subagentOutcomeCache,
+              lastActivity: (ids) => this.lastActivity.resolve(ids),
+              ...(adapter === undefined ? {} : { currentSessionId: adapter.sessionId }),
+            })
+          },
+          now: this.clock,
+          ...(this.options.runtime.sessionStatus === undefined ? {} : { status: this.options.runtime.sessionStatus }),
+          hintsVisible: this.bgHintsVisible,
+          onHintsVisibleChange: (visible) => {
+            this.bgHintsVisible = visible
+          },
+          notify: (messageKey) => this.pushNotice('warn', messageKey),
+          actions: this.backgroundActions(),
+          ...(typeof runtime.jobs?.kill === 'function' ? { jobActions: this.backgroundJobActions() } : {}),
+          ...(typeof runtime.subagents?.interrupt === 'function'
+            ? { subagentActions: this.backgroundSubagentActions() }
+            : {}),
+          onChange: () => this.tui.requestRender(),
+          onCancel: () => handlers.resolve(undefined),
         })
+        return modal
       },
-      now: this.clock,
-      ...(this.options.runtime.sessionStatus === undefined ? {} : { status: this.options.runtime.sessionStatus }),
-      hintsVisible: this.bgHintsVisible,
-      onHintsVisibleChange: (visible) => {
-        this.bgHintsVisible = visible
-      },
-      notify: (messageKey) => this.pushNotice('warn', messageKey),
-      actions: this.backgroundActions(),
-      ...(typeof runtime.jobs?.kill === 'function' ? { jobActions: this.backgroundJobActions() } : {}),
-      ...(typeof runtime.subagents?.interrupt === 'function'
-        ? { subagentActions: this.backgroundSubagentActions() }
-        : {}),
-      onChange: () => this.tui.requestRender(),
-      onCancel: () => {
-        if (entry !== undefined) this.finishDockModal(entry)
+      cancel: () => {
+        modal?.handleInput('\u001b')
+        return { ok: true, value: undefined }
       },
     })
-    entry = this.openDockModal(modal, () => modal.handleInput('\u001b'), 'picker')
   }
 
   /** Workspace mutations live in the App: prompts, confirmations and notices. */
@@ -3342,29 +3117,7 @@ export class App {
     placeholder?: string
     allowEmpty?: boolean
   }): Promise<string | undefined> {
-    return new Promise<string | undefined>((resolve) => {
-      let entry: ActiveDockModal | undefined
-      let done = false
-      const finish = (value: string | undefined): void => {
-        if (done) return
-        done = true
-        if (entry !== undefined) this.finishDockModal(entry)
-        resolve(value)
-      }
-      const modal = new TextPromptModal({
-        title: options.title,
-        hint: options.hint,
-        ...(options.value === undefined ? {} : { value: options.value }),
-        ...(options.placeholder === undefined ? {} : { placeholder: options.placeholder }),
-        ...(options.allowEmpty === true ? { allowEmpty: true } : {}),
-        i18n: this.i18n,
-        theme: this.theme,
-        maxRows: () => this.modalMaxRows(),
-        onSubmit: (value) => finish(value),
-        onCancel: () => finish(undefined),
-      })
-      entry = this.openDockModal(modal, () => modal.handleInput('\u001b'), 'picker')
-    })
+    return this.prompts.askText(options)
   }
 
   /** Two-item confirmation; the cursor starts on Cancel for destructive verbs. */
@@ -3384,21 +3137,24 @@ export class App {
 
   /** `/tree`: snapshot the current transcript as a collapsible tree. */
   private showTree(): void {
-    let entry: ActiveDockModal | undefined
-    const modal = new SessionTreeModal({
-      state: this.mergedState ?? this.transcriptState,
-      i18n: this.i18n,
-      theme: this.theme,
-      maxRows: () => this.modalMaxRows(),
-      onJump: (target) => {
-        if (entry !== undefined) this.finishDockModal(entry)
-        this.jumpToTreeTarget(target)
-      },
-      onCancel: () => {
-        if (entry !== undefined) this.finishDockModal(entry)
-      },
+    const state = this.mergedState ?? this.transcriptState
+    void this.dialogs.open<undefined>({
+      id: 'session-tree',
+      priority: 'picker',
+      createView: (handlers) =>
+        new SessionTreeModal({
+          state,
+          i18n: this.i18n,
+          theme: this.theme,
+          maxRows: () => this.modalMaxRows(),
+          onJump: (target) => {
+            handlers.resolve(undefined)
+            this.jumpToTreeTarget(target)
+          },
+          onCancel: () => handlers.resolve(undefined),
+        }),
+      cancel: () => ({ ok: true, value: undefined }),
     })
-    entry = this.openDockModal(modal, () => modal.cancel(), 'picker')
   }
 
   /** Whether a branch may be started right now (no modal, idle, nothing unsent). */
@@ -3408,7 +3164,7 @@ export class App {
       !this.quitting &&
       !this.switching &&
       !this.branching &&
-      this.activeDockModal === undefined &&
+      !this.dialogs.hasOpen &&
       !this.isRunning() &&
       this.pendingSubmissions.length === 0 &&
       this.pendingImages.length === 0
@@ -3421,21 +3177,24 @@ export class App {
       this.pushNotice('warn', 'notice.branch.busy')
       return
     }
-    let entry: ActiveDockModal | undefined
-    const modal = new SessionTreeModal({
-      state: this.mergedState ?? this.transcriptState,
-      i18n: this.i18n,
-      theme: this.theme,
-      mode: 'branch',
-      maxRows: () => this.modalMaxRows(),
-      onBranch: (row) => {
-        void this.branchFromRow(row)
-      },
-      onCancel: () => {
-        if (entry !== undefined) this.finishDockModal(entry)
-      },
+    const state = this.mergedState ?? this.transcriptState
+    void this.dialogs.open<undefined>({
+      id: 'session-branch',
+      priority: 'picker',
+      createView: (handlers) =>
+        new SessionTreeModal({
+          state,
+          i18n: this.i18n,
+          theme: this.theme,
+          mode: 'branch',
+          maxRows: () => this.modalMaxRows(),
+          onBranch: (row) => {
+            void this.branchFromRow(row)
+          },
+          onCancel: () => handlers.resolve(undefined),
+        }),
+      cancel: () => ({ ok: true, value: undefined }),
     })
-    entry = this.openDockModal(modal, () => modal.cancel(), 'picker')
   }
 
   /**
@@ -3460,7 +3219,7 @@ export class App {
       const prepared = await this.options.runtime.prepareFork(boundary < 0 ? null : boundary)
       this.renameForkedSession(prepared.agent.session)
       await this.openPreparedSession(prepared)
-      this.cancelDockModals()
+      this.dialogs.closeAll('session-switch')
       if (refill !== undefined) this.editor.setText(refill)
     } catch (error) {
       this.pushNotice('error', 'error.fork', { reason: errorMessage(error) })
@@ -3469,7 +3228,7 @@ export class App {
       this.switching = false
       // A failed fork keeps its picker open: hand focus back to the modal
       // instead of the editor, or Esc/Enter would silently go to the prompt.
-      this.renderDockModal()
+      this.renderDialogs()
     }
   }
 
@@ -3527,44 +3286,45 @@ export class App {
   /** `/settings`: persisted view settings, applied and saved on change. */
   private showSettings(): void {
     const defaults = this.options.runtime.defaults
-    let entry: ActiveDockModal | undefined
-    const done = (): void => {
-      if (entry !== undefined) this.finishDockModal(entry)
-    }
-    const modal = new SettingsModal({
-      values: {
-        stepsView: this.stepsView,
-        thinkingView: this.transcriptView.isThinkingExpanded ? 'expand' : 'fold',
-        toolsView: this.transcriptView.isToolsExpanded ? 'expand' : 'fold',
-        sendWhileRunning: this.sendWhileRunning,
-      },
-      i18n: this.i18n,
-      theme: this.theme,
-      maxRows: () => this.modalMaxRows(),
-      onChange: (next) => {
-        if (next.stepsView !== undefined) {
-          this.stepsView = next.stepsView
-          this.transcriptView.setStepsView(next.stepsView)
-        }
-        if (next.thinkingView !== undefined) {
-          this.transcriptView.setThinkingExpanded(next.thinkingView === 'expand')
-        }
-        if (next.toolsView !== undefined) {
-          this.transcriptView.setToolsExpanded(next.toolsView === 'expand')
-        }
-        if (next.sendWhileRunning !== undefined) {
-          this.sendWhileRunning = next.sendWhileRunning
-        }
-        try {
-          defaults?.setSettings(next)
-        } catch (error) {
-          this.pushNotice('warn', 'command.settings.failed', { reason: errorMessage(error) })
-        }
-        this.tui.requestRender(true)
-      },
-      onCancel: done,
+    void this.dialogs.open<undefined>({
+      id: 'settings',
+      priority: 'picker',
+      createView: (handlers) =>
+        new SettingsModal({
+          values: {
+            stepsView: this.stepsView,
+            thinkingView: this.transcriptView.isThinkingExpanded ? 'expand' : 'fold',
+            toolsView: this.transcriptView.isToolsExpanded ? 'expand' : 'fold',
+            sendWhileRunning: this.sendWhileRunning,
+          },
+          i18n: this.i18n,
+          theme: this.theme,
+          maxRows: () => this.modalMaxRows(),
+          onChange: (next) => {
+            if (next.stepsView !== undefined) {
+              this.stepsView = next.stepsView
+              this.transcriptView.setStepsView(next.stepsView)
+            }
+            if (next.thinkingView !== undefined) {
+              this.transcriptView.setThinkingExpanded(next.thinkingView === 'expand')
+            }
+            if (next.toolsView !== undefined) {
+              this.transcriptView.setToolsExpanded(next.toolsView === 'expand')
+            }
+            if (next.sendWhileRunning !== undefined) {
+              this.sendWhileRunning = next.sendWhileRunning
+            }
+            try {
+              defaults?.setSettings(next)
+            } catch (error) {
+              this.pushNotice('warn', 'command.settings.failed', { reason: errorMessage(error) })
+            }
+            this.tui.requestRender(true)
+          },
+          onCancel: () => handlers.resolve(undefined),
+        }),
+      cancel: () => ({ ok: true, value: undefined }),
     })
-    entry = this.openDockModal(modal, () => modal.cancel(), 'picker')
   }
 
   private async renameSession(rawTitle: string): Promise<void> {
@@ -3602,44 +3362,51 @@ export class App {
       return
     }
     browser.setCwd(this.currentCwd)
-    let done = false
-    let entry: ActiveDockModal | undefined
+    let finished = false
     let unsubscribe = (): void => {}
-    const finish = (selected: SessionRow | undefined): void => {
-      if (done) return
-      done = true
-      unsubscribe()
-      modal.dispose()
-      if (entry !== undefined) this.finishDockModal(entry)
-      if (selected !== undefined) void this.requestSessionSwitch(selected)
-    }
+    let modal: ResumeModal | undefined
     const resumeRows = (rows: readonly SessionRow[]): readonly SessionRow[] =>
       orderByVisit(rows, this.visitedSessionIds, this.adapter?.sessionId)
-    const modal = new ResumeModal({
-      rows: resumeRows(browser.currentRows),
-      now: this.clock(),
-      ...(this.adapter === undefined ? {} : { currentSessionId: this.adapter.sessionId }),
-      i18n: this.i18n,
-      theme: this.theme,
-      home: process.env.HOME,
-      workspaceNameOf: (cwd) => this.workspaceNameOf(cwd),
-      ...(this.options.runtime.sessionStatus === undefined ? {} : { status: this.options.runtime.sessionStatus }),
-      maxVisible: () => this.dockWindowSize(),
-      onSelect: (row) => finish(row),
-      onCancel: () => finish(undefined),
-      onChange: () => this.tui.requestRender(),
-      onRemove: (id) => this.removeResumeHistory(id),
-      onClear: () => this.clearResumeHistory(),
+    const opened = this.dialogs.open<SessionRow | undefined>({
+      id: 'resume',
+      priority: 'picker',
+      createView: (handlers) => {
+        modal = new ResumeModal({
+          rows: resumeRows(browser.currentRows),
+          now: this.clock(),
+          ...(this.adapter === undefined ? {} : { currentSessionId: this.adapter.sessionId }),
+          i18n: this.i18n,
+          theme: this.theme,
+          home: process.env.HOME,
+          workspaceNameOf: (cwd) => this.workspaceNameOf(cwd),
+          ...(this.options.runtime.sessionStatus === undefined ? {} : { status: this.options.runtime.sessionStatus }),
+          maxVisible: () => this.dockWindowSize(),
+          onSelect: (row) => handlers.resolve(row),
+          onCancel: () => handlers.resolve(undefined),
+          onChange: () => this.tui.requestRender(),
+          onRemove: (id) => this.removeResumeHistory(id),
+          onClear: () => this.clearResumeHistory(),
+        })
+        return modal
+      },
+      cancel: () => ({ ok: true, value: undefined }),
+      dispose: () => {
+        finished = true
+        unsubscribe()
+        modal?.dispose()
+      },
+    })
+    void opened.then((selected) => {
+      if (selected !== undefined) void this.requestSessionSwitch(selected)
     })
     unsubscribe = browser.subscribe((rows) => {
-      if (done || this.quitting) return
-      modal.setRows(resumeRows(rows))
-      modal.setError(
+      if (finished || this.quitting) return
+      modal?.setRows(resumeRows(rows))
+      modal?.setError(
         browser.hasError ? this.i18n.t('modal.resume.failed', { reason: browser.error ?? 'unknown' }) : undefined,
       )
       this.tui.requestRender()
     })
-    entry = this.openDockModal(modal, () => modal.handleInput('\u001b'), 'picker')
     const wanted = [
       ...new Set([...(this.adapter === undefined ? [] : [this.adapter.sessionId]), ...this.visitedSessionIds]),
     ].slice(0, RESUME_HISTORY_LIMIT)
@@ -3647,7 +3414,7 @@ export class App {
     // A successful corpus read is the existence check: drop ids the session
     // service no longer lists so ghosts cannot occupy the 20-entry budget.
     // A failed read keeps the history untouched.
-    if (!done && !this.quitting && !browser.hasError) {
+    if (!finished && !this.quitting && !browser.hasError) {
       const listed = new Set(browser.currentRows.map((row) => row.id))
       const current = this.adapter?.sessionId
       const kept = this.visitedSessionIds.filter((id) => id === current || listed.has(id))
@@ -3655,7 +3422,7 @@ export class App {
         this.visitedSessionIds.length = 0
         this.visitedSessionIds.push(...kept)
         this.persistResumeHistory()
-        modal.setRows(resumeRows(browser.currentRows))
+        modal?.setRows(resumeRows(browser.currentRows))
       }
     }
   }

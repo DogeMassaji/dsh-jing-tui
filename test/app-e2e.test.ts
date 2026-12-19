@@ -17,7 +17,8 @@ import {
   TuiAltScreen,
   visibleWidth,
 } from '@earendil-works/pi-tui'
-import type { CommandChoice } from '../src/dsh/commands.js'
+import { DialogHost } from '../src/app/dialog-host.js'
+import { PromptService } from '../src/ui/prompt-service.js'
 import { DefaultsStore } from '../src/dsh/defaults.js'
 import { type AgentRegistryLike, DshRuntime } from '../src/dsh/runtime.js'
 import type {
@@ -901,29 +902,17 @@ test('/preset lists presets in the dock and switches on a blank session', async 
 })
 
 test('the dock picker routes Shift+Enter to the default callback without closing', async () => {
-  resetFixtureSeq()
-  const terminal = new FakeTerminal()
-  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
-  const registry = new Registry()
-  const runtime = new DshRuntime({
-    agents: registry,
-    sessionQuery: fakeQuery(),
-    cwd: '/tmp/project',
-  })
-  const app = new App({
-    tui,
-    terminal,
-    runtime,
+  const host = new DialogHost()
+  const prompts = new PromptService({
+    dialogs: host,
     i18n: new I18n(en),
     theme: createTheme('256color'),
-    onExit: () => {},
+    modalMaxRows: () => 20,
+    dockWindowSize: () => 8,
   })
-  await app.start()
-
   const defaults: string[] = []
   let settled = false
-  const choose = (app as unknown as { choose(request: CommandChoice): Promise<string | undefined> }).choose.bind(app)
-  const pending = choose({
+  const pending = prompts.choose({
     title: 'Pick',
     hint: '↑/↓ select · Enter apply · Shift+Enter default · Esc cancel',
     items: [
@@ -939,14 +928,7 @@ test('the dock picker routes Shift+Enter to the default callback without closing
     settled = true
   })
 
-  const dock = (
-    app as unknown as {
-      dockModals: Array<{
-        component: { handleInput(data: string): void; render(width: number): readonly string[] }
-      }>
-    }
-  ).dockModals
-  const modal = dock.at(-1)?.component
+  const modal = host.top?.view
   assert.ok(modal !== undefined)
   modal.handleInput('\u001b[13;2u')
   assert.deepEqual(defaults, ['standard'])
@@ -964,7 +946,7 @@ test('the dock picker routes Shift+Enter to the default callback without closing
   modal.handleInput('\u001b[B')
   modal.handleInput('\r')
   assert.equal(await pending, 'ptc')
-  await app.quit(0)
+  assert.equal(host.size, 0)
 })
 
 function fakePresets(): AgentPresetsLike {
