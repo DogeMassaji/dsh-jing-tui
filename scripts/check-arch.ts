@@ -139,6 +139,13 @@ export const BASELINE: Readonly<Record<string, readonly string[]>> = {
   ],
   // P2 transition: router will move to app/core command ports in P3.
   'src/ui/command-router.ts': ['../dsh/command-gateway.js', '../dsh/commands.js'],
+  // P2 transition: preferences controller owns existing DSH preference flows; P3 moves it behind app/core ports.
+  'src/ui/preferences-controller.ts': [
+    '@deepseek-ai/dsh-agent',
+    '../dsh/commands.js',
+    '../dsh/defaults.js',
+    '../dsh/services.js',
+  ],
   // P2 transition: background controller will move to app/adapters in P3.
   'src/ui/background-controller.ts': [
     '@deepseek-ai/dsh-agent',

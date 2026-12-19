@@ -3,10 +3,15 @@ import test from 'node:test'
 import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
-import { type CommandChoice, CommandController, type CommandHost } from '../src/dsh/commands.js'
+import { DialogHost } from '../src/app/dialog-host.js'
+import { NoticeService } from '../src/app/notice-service.js'
+import type { CommandChoice } from '../src/dsh/commands.js'
+import { DEFAULT_SETTINGS } from '../src/dsh/defaults.js'
 import { type AgentRegistryLike, DshRuntime } from '../src/dsh/runtime.js'
 import { en } from '../src/i18n/en.js'
 import { I18n } from '../src/i18n/index.js'
+import { PreferencesController } from '../src/ui/preferences-controller.js'
+import { createTheme } from '../src/ui/theme.js'
 import { FakeAgent, FakePresetRegistry } from './fake-dsh.js'
 
 const i18n = new I18n(en)
@@ -43,43 +48,13 @@ class FakeAgents implements AgentRegistryLike {
   }
 }
 
-function commandHost(): CommandHost & {
+function commandHost(): {
   notices: Array<{ key: string; level: string; params?: Readonly<Record<string, string | number>> }>
   outputs: string[]
   choices: CommandChoice[]
   answers: Array<string | undefined>
 } {
-  const notices: Array<{ key: string; level: string; params?: Readonly<Record<string, string | number>> }> = []
-  const outputs: string[] = []
-  const choices: CommandChoice[] = []
-  const answers: Array<string | undefined> = []
-  return {
-    notices,
-    outputs,
-    choices,
-    answers,
-    newSession: async () => {},
-    resumeSession: async () => {},
-    chooseModel: async () => {},
-    chooseProvider: async () => {},
-    chooseEffort: async () => {},
-    background: async () => {},
-    tree: () => {},
-    fork: () => {},
-    choose: async (choice) => {
-      choices.push(choice)
-      return answers.shift()
-    },
-    renameSession: async () => {},
-    settings: async () => {},
-    quit: () => {},
-    notice: (level, key, params) => {
-      notices.push({ level, key, ...(params === undefined ? {} : { params }) })
-    },
-    output: (text) => {
-      outputs.push(text)
-    },
-  }
+  return { notices: [], outputs: [], choices: [], answers: [] }
 }
 
 function presetEvent(seq: number, preset: string): SessionEvent {
@@ -108,17 +83,37 @@ test('fake DSH walks /preset list, switch, lock and unknown id end to end', asyn
   const agent = runtime.agent
   assert.ok(agent !== undefined)
   const host = commandHost()
-  const controller = new CommandController({
-    agent,
-    presets,
-    isBlankSession: () => runtime.isBlankSession(agent),
+  const controller = new PreferencesController({
+    dialogs: new DialogHost(),
+    prompts: {
+      choose: async (choice) => {
+        host.choices.push(choice)
+        return host.answers.shift()
+      },
+    },
+    notices: new NoticeService({
+      notice: (level, key, params) => host.notices.push({ level, key, ...(params === undefined ? {} : { params }) }),
+      output: (text) => host.outputs.push(text),
+    }),
     i18n,
-    host,
+    theme: createTheme('256color'),
+    modalMaxRows: () => 20,
+    requestRender: () => {},
+    currentAgent: () => agent,
+    presets: () => presets,
+    permissions: () => undefined,
+    defaults: () => undefined,
+    isBlankSession: () => runtime.isBlankSession(agent),
+    remote: async () => false,
+    viewSettings: {
+      read: () => ({ ...DEFAULT_SETTINGS }),
+      apply: () => {},
+    },
   })
 
   // 1. Bare invocation opens the picker instead of printing a listing.
   host.answers.push(undefined)
-  await controller.execute('/preset', new AbortController().signal)
+  await controller.executePreset('')
   const choice = host.choices[0]
   assert.ok(choice !== undefined)
   assert.deepEqual(
@@ -130,7 +125,7 @@ test('fake DSH walks /preset list, switch, lock and unknown id end to end', asyn
 
   // 2. Switch on the blank session.
   agents.blank = true
-  await controller.execute('/preset ptc', new AbortController().signal)
+  await controller.executePreset('ptc')
   assert.deepEqual(
     presets.selects.map((select) => select.id),
     ['ptc'],
@@ -143,7 +138,7 @@ test('fake DSH walks /preset list, switch, lock and unknown id end to end', asyn
 
   // 3. Refuse once the session has a completed turn.
   agents.blank = false
-  await controller.execute('/preset standard', new AbortController().signal)
+  await controller.executePreset('standard')
   assert.deepEqual(
     presets.selects.map((select) => select.id),
     ['ptc'],
@@ -151,7 +146,7 @@ test('fake DSH walks /preset list, switch, lock and unknown id end to end', asyn
   assert.deepEqual(host.notices.at(-1), { level: 'warn', key: 'command.preset.locked' })
 
   // 4. Unknown id reports the roster instead of selecting.
-  await controller.execute('/preset nope', new AbortController().signal)
+  await controller.executePreset('nope')
   assert.deepEqual(
     presets.selects.map((select) => select.id),
     ['ptc'],
