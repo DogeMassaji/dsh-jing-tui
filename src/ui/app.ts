@@ -684,9 +684,7 @@ export class App {
       prepared.contextCwd ??
       resolveNewSessionContext({
         entry: 'resume',
-        ...(prepared.agent.session.header?.cwd === undefined
-          ? {}
-          : { sessionCwd: prepared.agent.session.header.cwd }),
+        ...(prepared.agent.session.header?.cwd === undefined ? {} : { sessionCwd: prepared.agent.session.header.cwd }),
         fallbackCwd: this.options.runtime.cwd,
       })
     )
