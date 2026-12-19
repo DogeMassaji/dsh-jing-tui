@@ -235,6 +235,21 @@ export function deriveKeyRef(route: string): string {
   return `${route.toUpperCase().replace(/[^A-Z0-9]+/g, '_')}_API_KEY`
 }
 
+/** Request cancellation without letting an async rejection escape as unhandled. */
+export function cancelAuthorizationSafely(
+  host: Pick<ProviderAdminHost, 'cancelAuthorization'>,
+  key: string,
+): Promise<void> {
+  try {
+    return Promise.resolve(host.cancelAuthorization?.(key)).then(
+      () => {},
+      () => {},
+    )
+  } catch {
+    return Promise.resolve()
+  }
+}
+
 /** Credential sources that are ambient environment values rather than managed keys. */
 export function isEnvironmentCredentialSource(source: string | undefined): boolean {
   return source === 'env' || source === 'project-env' || source === 'user-env'

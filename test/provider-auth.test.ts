@@ -617,3 +617,22 @@ test('authorization attempts clear the last prompted secret on every ending path
     )
   }
 })
+
+test('async cancel rejections are handled without unhandled rejections', async () => {
+  const host = new FakeHost()
+  host.cancelAuthorization = () => Promise.reject(new Error('cancel failed'))
+  const attempt = new ProviderAuthorizationAttempt(host, flow(), 'oauth', new FakeSurface())
+  const unhandled: unknown[] = []
+  const onUnhandled = (reason: unknown): void => {
+    unhandled.push(reason)
+  }
+  process.on('unhandledRejection', onUnhandled)
+  try {
+    attempt.cancel()
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    assert.deepEqual(unhandled, [])
+  } finally {
+    process.off('unhandledRejection', onUnhandled)
+  }
+})

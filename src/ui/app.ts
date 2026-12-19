@@ -34,7 +34,7 @@ import { resolveNewSessionContext } from '../shared/new-session-context.js'
 import type { ModelChoice, ModelSelectionChoice } from '../dsh/model-catalog.js'
 import { applyModelSelection, currentSelection, ModelCatalog } from '../dsh/model-catalog.js'
 import type { ProviderAdminHost, ProviderFlowView, ProviderRouteView, ProviderSnapshot } from '../dsh/provider-admin.js'
-import { redactSecretText } from '../dsh/provider-admin.js'
+import { cancelAuthorizationSafely, redactSecretText } from '../dsh/provider-admin.js'
 import {
   type AuthorizationPromptInput,
   type AuthorizationSelectPromptInput,
@@ -2069,7 +2069,7 @@ export class App {
       case 'cancelAuth': {
         const flow = snapshot.flows.find((candidate) => candidate.route === route.route)
         if (flow === undefined) return
-        host.cancelAuthorization?.(flow.key)
+        void cancelAuthorizationSafely(host, flow.key)
         this.modelCatalog?.invalidate()
         return
       }
@@ -2478,11 +2478,7 @@ export class App {
         items: [{ id: 'cancel', label: this.i18n.t('provider.login.cancelOnly') }],
       })
       if (selected !== 'cancel') return
-      try {
-        host.cancelAuthorization?.(flow.key)
-      } catch {
-        // Cancellation stays best effort.
-      }
+      void cancelAuthorizationSafely(host, flow.key)
       this.pushNotice('info', 'notice.provider.authCancelRequested')
       return
     }

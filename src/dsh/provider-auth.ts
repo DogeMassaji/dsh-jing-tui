@@ -8,6 +8,7 @@
  */
 import { spawn } from 'node:child_process'
 import {
+  cancelAuthorizationSafely,
   flowRouteId,
   type ProviderAdminHost,
   type ProviderCredentialOutcome,
@@ -170,13 +171,7 @@ export class ProviderAuthorizationAttempt {
     // Abort our own request signal too: a wrapper that exposes cancel() may
     // still lack a working underlying cancel, and both paths are idempotent.
     this.requestController.abort()
-    try {
-      if (typeof this.host.cancelAuthorization === 'function') {
-        this.host.cancelAuthorization(this.flow.key)
-      }
-    } catch {
-      // Cancellation stays idempotent even if the underlying seam throws.
-    }
+    void cancelAuthorizationSafely(this.host, this.flow.key)
   }
 
   private async ask(prompt: AuthorizationPromptLike): Promise<string> {
