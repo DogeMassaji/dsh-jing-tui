@@ -1662,3 +1662,76 @@ test('startup shortcuts do not clear pre-input or quit before the session is rea
   assert.match(JSON.stringify(registry.agent?.followups[0]), /draft text/u)
   await app.quit(0)
 })
+
+test('pre-input is preserved and not sent while begin is still opening the session', async () => {
+  const { app, tui, terminal, registry, screen } = await harness(120, 40, 0, {}, { mountOnly: true })
+  let entered: (() => void) | undefined
+  const enteredPromise = new Promise<void>((resolve) => {
+    entered = resolve
+  })
+  let release: (() => void) | undefined
+  const originalCreate = registry.create.bind(registry)
+  registry.create = async () => {
+    entered?.()
+    await new Promise<void>((resolve) => {
+      release = resolve
+    })
+    return originalCreate()
+  }
+  const beginning = app.begin()
+  await enteredPromise
+  terminal.input('during begin')
+  terminal.input('\r')
+  await tick(20)
+  tui.renderNow(true)
+  assert.match(screen(), /during begin/u)
+
+  release?.()
+  await beginning
+  tui.renderNow(true)
+  terminal.input('\r')
+  await tick(30)
+  assert.equal(registry.agent?.followups.length, 1)
+  assert.match(JSON.stringify(registry.agent?.followups[0]), /during begin/u)
+  await app.quit(0)
+})
+
+test('pre-input is preserved and not sent while a /new switch is in flight', async () => {
+  const { app, tui, terminal, registry, screen } = await harness(120, 40)
+  const firstAgent = registry.agent
+  let entered: (() => void) | undefined
+  const enteredPromise = new Promise<void>((resolve) => {
+    entered = resolve
+  })
+  let release: (() => void) | undefined
+  const originalCreate = registry.create.bind(registry)
+  registry.create = async () => {
+    entered?.()
+    await new Promise<void>((resolve) => {
+      release = resolve
+    })
+    return originalCreate()
+  }
+  terminal.input('/new')
+  terminal.input('\r')
+  await enteredPromise
+  await tick(10)
+  terminal.input('during switch')
+  terminal.input('\r')
+  await tick(20)
+  assert.equal(registry.created.length, 1, 'no second session is created while the switch is pending')
+  tui.renderNow(true)
+  assert.match(screen(), /during switch/u)
+
+  release?.()
+  await tick(60)
+  tui.renderNow(true)
+  assert.equal(registry.created.length, 2)
+  assert.equal(firstAgent?.followups.length ?? 0, 0, 'the old session receives nothing')
+  terminal.input('\r')
+  await tick(30)
+  const nextAgent = registry.agent
+  assert.equal(nextAgent?.followups.length, 1)
+  assert.match(JSON.stringify(nextAgent?.followups[0]), /during switch/u)
+  await app.quit(0)
+})

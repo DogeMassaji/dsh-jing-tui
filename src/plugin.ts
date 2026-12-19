@@ -178,15 +178,14 @@ export function contextPressureProbe(ctx: Context): ContextPressureService {
 /**
  * Collect the host services the TUI consumes as a live view over the context.
  *
- * `agents` is guaranteed by the readiness gate in `src/index.ts` (`apply`
- * waits for `agents` + `agentLoop` before calling {@link startPlugin}), but
- * every capability including it is read through `ctx.get` on each property
- * access: the warm-boot branch passes the plugin context without an `agents`
- * inject declaration, and reading `ctx.agents` there throws. DSH services also
- * finish their async init after this row starts, so the startup health check
- * can only gate input if a service that arrives during the wait is visible
- * afterwards. The cache, title and permission probes keep their own
- * late-arrival shape.
+ * `agents` and `agentLoop` are awaited by the Lifecycle startup gate after the
+ * shell mounts, and every capability including them is still read through
+ * `ctx.get` on each property access: warm start hands the plugin context to
+ * the lifecycle without an extra `agents` inject declaration, and reading
+ * `ctx.agents` there throws. DSH services also finish their async init after
+ * this row starts, so the startup health check can only gate input if a
+ * service that arrives during the wait is visible afterwards. The cache, title
+ * and permission probes keep their own late-arrival shape.
  */
 export function runtimeServices(ctx: Context, cwd: string, sessionStatus?: SessionStatusStore): RuntimeServices {
   const sessionTitle = sessionTitleProbe(ctx)
