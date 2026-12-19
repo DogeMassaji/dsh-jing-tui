@@ -37,7 +37,7 @@ import type { JobLike } from '../dsh/services.js'
 import type { PendingSubmission, SessionAdapter } from '../dsh/session-adapter.js'
 import { orderByVisit, SessionBrowser, type SessionRow } from '../dsh/session-browser.js'
 import { statusFromTranscript } from '../dsh/session-status.js'
-import { forkSessionTitle, validateSessionTitle } from '../dsh/session-title.js'
+import { validateSessionTitle } from '../dsh/session-title.js'
 import { skillCatalogForAgent } from '../dsh/skill-catalog.js'
 import type { StatusSnapshot } from '../dsh/status-projector.js'
 import type { StreamDraft } from '../dsh/stream-draft.js'
@@ -52,6 +52,7 @@ import { type SessionPhase, SessionStateMachine, type SessionTransition } from '
 import { NoticeService } from '../app/notice-service.js'
 import { AttachmentStrip } from './attachment-strip.js'
 import { BackgroundController } from './background-controller.js'
+import { BranchController, type BranchForkInput, type BranchForkOutcome } from './branch-controller.js'
 import { SlashCommandProvider, TuiAutocompleteProvider } from './autocomplete.js'
 import {
   type ClipboardPasteSource,
@@ -71,9 +72,6 @@ import { PreferencesController } from './preferences-controller.js'
 import { PromptService } from './prompt-service.js'
 import { ProviderController } from './provider-controller.js'
 import { ResumeModal } from './resume-modal.js'
-import { sanitizeLine } from './sanitize.js'
-import type { TreeRow, TreeTarget } from './session-tree.js'
-import { SessionTreeModal } from './session-tree-modal.js'
 import type { StartupBannerData } from './startup-banner.js'
 import { StatusBar, type StatusBarData } from './status-bar.js'
 import type { Theme } from './theme.js'
@@ -198,8 +196,8 @@ export class App {
   private shutdownPromise: Promise<void> | undefined
   private exitReported = false
   /** Timestamp of the previous lone Escape; lets the next one form a double press. */
-  private lastEscapeAt: number | undefined
   private readonly sessionFsm = new SessionStateMachine()
+  private readonly branchController: BranchController
   private mounted = false
   private started = false
   private beginPromise: Promise<void> | undefined
@@ -456,6 +454,36 @@ export class App {
       editor: this.editor.component,
       statusBar: this.statusBar,
       theme: this.theme,
+    })
+    this.branchController = new BranchController({
+      dialogs: this.dialogs,
+      notices: this.notices,
+      i18n: this.i18n,
+      theme: this.theme,
+      modalMaxRows: () => this.modalMaxRows(),
+      view: {
+        isStarted: () => this.started,
+        isQuitting: () => this.quitting,
+        isRunning: () => this.isRunning(),
+        hasPendingSubmissions: () => this.pendingSubmissions.length > 0,
+        hasPendingImages: () => this.pendingImages.length > 0,
+        editorHasText: () => this.editor.text !== '',
+        transcriptState: () => this.transcriptState,
+        viewState: () => this.mergedState ?? this.transcriptState,
+      },
+      session: {
+        busy: () => this.sessionFsm.busy,
+        fork: (input) => this.runForkTransaction(input),
+      },
+      editorSetText: (text) => this.editor.setText(text),
+      refocus: () => this.renderDialogs(),
+      transcript: {
+        reveal: (target) => this.transcriptView.reveal(target),
+        renderNow: () => this.tui.renderNow(true),
+        lineOf: (target) => this.transcriptView.lineOf(target),
+        scrollToLine: (line) => this.root.scrollTranscriptToLine(line),
+        requestRender: () => this.tui.requestRender(),
+      },
     })
     this.removeInputListener = this.tui.addInputListener((data) => this.handleGlobalInput(data))
   }
@@ -1022,8 +1050,8 @@ export class App {
         subagents: () => {
           void this.backgroundController.show('subagents')
         },
-        tree: () => this.showTree(),
-        fork: () => this.showBranch(),
+        tree: () => this.branchController.showTree(),
+        fork: () => this.branchController.showBranch(),
         rename: ({ rawInput }) => this.renameSession(rawInput),
         quit: () => {
           void this.quit(0)
@@ -1210,7 +1238,7 @@ export class App {
     // Global listeners run before pi-tui filters Kitty key-release frames, so a
     // release would otherwise toggle shortcuts a second time.
     if (isKeyRelease(data)) return undefined
-    if (!matchesKey(data, 'escape')) this.lastEscapeAt = undefined
+    if (!matchesKey(data, 'escape')) this.branchController.clearEscape()
 
     if (
       !this.dialogs.hasOpen &&
@@ -1251,23 +1279,7 @@ export class App {
     if (matchesKey(data, 'escape') && this.started && this.editor.editor.focused) {
       // The first Esc keeps its editor meaning. A second one within the window
       // starts a branch, but only when nothing unsent would be overwritten.
-      if (this.editor.text !== '' || this.pendingImages.length > 0) {
-        this.lastEscapeAt = undefined
-        return undefined
-      }
-      const now = this.clock()
-      const previous = this.lastEscapeAt
-      this.lastEscapeAt = now
-      if (previous !== undefined && now - previous <= DOUBLE_ESCAPE_MS) {
-        this.lastEscapeAt = undefined
-        if (!this.canBranch()) {
-          this.pushNotice('warn', 'notice.branch.busy')
-          return { consume: true }
-        }
-        this.showBranch()
-        return { consume: true }
-      }
-      return undefined
+      return this.branchController.handleEditorEscape(this.clock()) === 'consume' ? { consume: true } : undefined
     }
 
     if (matchesKey(data, 'ctrl+z')) {
@@ -1359,7 +1371,7 @@ export class App {
   }
 
   private renderDialogs(): void {
-    this.lastEscapeAt = undefined
+    this.branchController.clearEscape()
     const top = this.dialogs.top
     if (top === undefined) {
       this.root.setModal(undefined)
@@ -1743,156 +1755,37 @@ export class App {
     this.tui.requestRender()
   }
 
-  /** `/tree`: snapshot the current transcript as a collapsible tree. */
-  private showTree(): void {
-    const state = this.mergedState ?? this.transcriptState
-    void this.dialogs.open<undefined>({
-      id: 'session-tree',
-      priority: 'picker',
-      createView: (handlers) =>
-        new SessionTreeModal({
-          state,
-          i18n: this.i18n,
-          theme: this.theme,
-          maxRows: () => this.modalMaxRows(),
-          onJump: (target) => {
-            handlers.resolve(undefined)
-            this.jumpToTreeTarget(target)
-          },
-          onCancel: () => handlers.resolve(undefined),
-        }),
-      cancel: () => ({ ok: true, value: undefined }),
-    })
-  }
-
-  /** Whether a branch may be started right now (no modal, idle, nothing unsent). */
-  private canBranch(): boolean {
-    return (
-      this.started &&
-      !this.quitting &&
-      !this.sessionFsm.busy &&
-      !this.dialogs.hasOpen &&
-      !this.isRunning() &&
-      this.pendingSubmissions.length === 0 &&
-      this.pendingImages.length === 0
-    )
-  }
-
-  /** Shared `/fork` and double-Esc entry: one flat user + assistant picker. */
-  private showBranch(): void {
-    if (!this.canBranch()) {
-      this.pushNotice('warn', 'notice.branch.busy')
-      return
-    }
-    const state = this.mergedState ?? this.transcriptState
-    void this.dialogs.open<undefined>({
-      id: 'session-branch',
-      priority: 'picker',
-      createView: (handlers) =>
-        new SessionTreeModal({
-          state,
-          i18n: this.i18n,
-          theme: this.theme,
-          mode: 'branch',
-          maxRows: () => this.modalMaxRows(),
-          onBranch: (row) => {
-            void this.branchFromRow(row)
-          },
-          onCancel: () => handlers.resolve(undefined),
-        }),
-      cancel: () => ({ ok: true, value: undefined }),
-    })
-  }
-
-  /**
-   * Create the child at the row's cut and switch to it. Assistant rows are
-   * included; user rows fork before the message and refill it without sending.
-   * The picker stays open until the switch succeeds, so a failure loses nothing.
-   */
-  private async branchFromRow(row: TreeRow): Promise<void> {
-    if (this.sessionFsm.busy || this.quitting) return
-    if (this.isRunning() || this.pendingSubmissions.length > 0) {
-      this.pushNotice('warn', 'notice.branch.busy')
-      return
-    }
-    const seq = row.seq
-    if (seq === undefined) return
-    const boundary = row.kind === 'assistant' ? seq : seq - 1
-    const refill = row.kind === 'user' ? this.branchText(row) : undefined
+  /** Run a fork transaction under the session FSM and apply its title. */
+  private async runForkTransaction(input: BranchForkInput): Promise<BranchForkOutcome> {
     const token = this.sessionFsm.begin('fork')
-    if (token === undefined) return
+    if (token === undefined) return 'busy'
     this.syncEditor()
+    let succeeded = false
     try {
-      const prepared = await this.options.runtime.prepareFork(boundary < 0 ? null : boundary)
+      const prepared = await this.options.runtime.prepareFork(input.boundary)
       if (this.transitionCancelled(token)) {
         await this.options.runtime.rollback(prepared)
-        throw new Error('TUI is quitting')
+        return 'cancelled'
       }
-      this.renameForkedSession(prepared.agent.session)
+      this.applyForkTitle(prepared.agent.session, input.title)
       await this.openPreparedSession(prepared, token)
-      this.dialogs.closeAll('session-switch')
-      if (refill !== undefined) this.editor.setText(refill)
-      this.finishTransition(token, true)
-    } catch (error) {
-      this.finishTransition(token, false)
-      this.pushNotice('error', 'error.fork', { reason: errorMessage(error) })
+      succeeded = true
+      return 'committed'
     } finally {
+      this.finishTransition(token, succeeded)
       this.syncEditor()
-      // A failed fork keeps its picker open: hand focus back to the modal
-      // instead of the editor, or Esc/Enter would silently go to the prompt.
-      this.renderDialogs()
     }
   }
 
-  /**
-   * Name the child `Fork: <parent title>` before it becomes visible. A missing
-   * title service or a rejected title never blocks the branch itself.
-   */
-  private renameForkedSession(session: Agent['session']): void {
+  private applyForkTitle(session: Agent['session'], title: string | undefined): void {
+    if (title === undefined) return
     const service = this.options.runtime.sessionTitle
     if (service === undefined || service.available?.() === false) return
-    const title = forkSessionTitle(this.transcriptState?.title ?? this.firstUserLine())
-    if (title === undefined) return
     try {
       service.rename(session, title)
     } catch {
       // Naming is a convenience; the child is still usable without it.
     }
-  }
-
-  /** Fallback branch name when the parent has no generated title yet. */
-  private firstUserLine(): string | undefined {
-    const entry = this.transcriptState?.entries.find(
-      (candidate) => candidate.kind === 'user' && candidate.text.trim() !== '',
-    )
-    if (entry === undefined || entry.kind !== 'user') return undefined
-    return sanitizeLine(entry.text)
-      .split('\n')
-      .map((line) => line.trim())
-      .find((line) => line !== '')
-  }
-
-  /** Full text of the selected user entry; the picker row only keeps its first line. */
-  private branchText(row: TreeRow): string | undefined {
-    const key = row.target?.entryKey
-    if (key === undefined) return undefined
-    const entry = (this.mergedState ?? this.transcriptState)?.entries.find((candidate) => candidate.key === key)
-    return entry?.kind === 'user' ? entry.text : undefined
-  }
-
-  /**
-   * Close handled by the tree modal: reveal a folded target, re-render so the
-   * expanded content's line offsets exist, then scroll to it.
-   */
-  private jumpToTreeTarget(target: TreeTarget): void {
-    if (!this.transcriptView.reveal(target)) {
-      this.pushNotice('warn', 'modal.tree.gone')
-      return
-    }
-    this.tui.renderNow(true)
-    const line = this.transcriptView.lineOf(target)
-    if (line !== undefined) this.root.scrollTranscriptToLine(line)
-    this.tui.requestRender()
   }
 
   private async renameSession(rawTitle: string): Promise<void> {
@@ -2063,8 +1956,6 @@ export class App {
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
-
-const DOUBLE_ESCAPE_MS = 400
 
 /** Coalesce a burst of session transitions into one subagent catalog read. */
 const DOCK_GROUPS_DEBOUNCE_MS = 200
