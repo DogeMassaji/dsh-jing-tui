@@ -87,7 +87,6 @@ export const BASELINE: Readonly<Record<string, readonly string[]>> = {
   'src/ui/app.ts': [
     '../dsh/approval-broker.js',
     '../dsh/background.js',
-    '../dsh/command-gateway.js',
     '../dsh/commands.js',
     '../dsh/defaults.js',
     '../dsh/dock-status.js',

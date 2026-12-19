@@ -11,7 +11,6 @@ import {
 import type { ApprovalHost } from '../dsh/approval-broker.js'
 import { ApprovalBroker } from '../dsh/approval-broker.js'
 import type { SubagentSummary } from '../dsh/background.js'
-import { CommandGateway } from '../dsh/command-gateway.js'
 import {
   DEFAULT_SETTINGS,
   RESUME_HISTORY_LIMIT,
@@ -1059,15 +1058,14 @@ export class App {
   private buildCommands(agent: Agent): CommandRouter {
     const runtime = this.options.runtime
     const skills = skillCatalogForAgent(agent, runtime.cwd)
-    const gateway = new CommandGateway({
-      agent,
-      ...(runtime.commands === undefined ? {} : { commands: runtime.commands }),
-      ...(skills === undefined ? {} : { skills }),
-    })
     return new CommandRouter({
       i18n: this.i18n,
       notice: this.notices,
-      gateway,
+      gatewayOptions: {
+        agent,
+        ...(runtime.commands === undefined ? {} : { commands: runtime.commands }),
+        ...(skills === undefined ? {} : { skills }),
+      },
       handlers: {
         new: () => this.requestNewSession(),
         resume: () => this.showResume(),
