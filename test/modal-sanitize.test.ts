@@ -158,3 +158,13 @@ test('modalRows sanitizes title, aside and body while preserving safe SGR stylin
     'safe SGR styling survives',
   )
 })
+
+test('modalRows preserves pi-tui trusted cursor markers for inputs', () => {
+  const rendered = '\u001b_pi:c\u0007> \u001b_pi:fc\u0007hello\u001b_pi:/fc\u0007'
+  const lines = modalRows('Title', [rendered], 48, theme)
+  const body = lines.join('\n')
+  assert.ok(body.includes('\u001b_pi:c\u0007'), 'hardware/IME cursor marker survives')
+  assert.ok(body.includes('\u001b_pi:fc\u0007'), 'fake cursor start marker survives')
+  assert.ok(body.includes('\u001b_pi:/fc\u0007'), 'fake cursor end marker survives')
+  assertSafeLines(lines, 48)
+})

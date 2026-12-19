@@ -22,8 +22,8 @@ function fit(value: string, width: number): string {
   return truncateToWidth(value, Math.max(1, width), '…')
 }
 
-/** pi-tui's zero-width fake-cursor APC markers inside Input renders. */
-const TRUSTED_CURSOR_MARKERS = /\u001b_pi:\/?fc\u0007/g
+/** pi-tui's zero-width cursor/fake-cursor APC markers inside Input renders. */
+const TRUSTED_CURSOR_MARKERS = /\u001b_pi:(?:c|\/?fc)\u0007/g
 
 function sanitizeModalLine(value: string): string {
   let out = ''
