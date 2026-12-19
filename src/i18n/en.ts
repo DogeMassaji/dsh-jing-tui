@@ -347,6 +347,8 @@ export const en = {
   'provider.error.authorizationFailed': 'Authorization failed: {reason}',
   'provider.error.authorizationInFlight': 'An authorization attempt is already running for this account.',
   'provider.error.logoutFailed': 'Sign-out failed: {reason}',
+  'provider.error.logoutCancelPending': 'The in-flight sign-in did not stop; the saved record was not deleted.',
+  'provider.error.logoutCancelFailed': 'Could not stop the in-flight sign-in: {reason}',
   'provider.error.deepseekUnavailable': 'The DeepSeek account service is unavailable.',
   'provider.warning.insecureHttp': 'Non-loopback endpoints should use https:// ({url}).',
   'provider.warning.envOverridden': 'A stored key now overrides the environment variable {ref}.',

@@ -76,7 +76,9 @@ class FakeHost implements ProviderAdminHost {
   readonly mutations: Array<{ ns: string; ops: readonly unknown[]; revision: number | undefined }> = []
   readonly deletedRecords: string[] = []
   readonly cancelCalls: string[] = []
+  readonly waitCalls: string[] = []
   readonly requests: AuthorizationRequestLike[] = []
+  waitImpl: (() => Promise<boolean>) | undefined
   snapshot: ProviderSnapshot
   beginImpl: (request: AuthorizationRequestLike) => Promise<ProviderAuthorizationOutcome>
   mutateOutcome: ProviderWriteOutcome = { kind: 'written' }
@@ -142,6 +144,11 @@ class FakeHost implements ProviderAdminHost {
         this.cancelCalls.push(key)
       }
     : undefined
+  async waitForAuthorizationSettled(key: string): Promise<boolean> {
+    this.calls.push(`wait:${key}`)
+    this.waitCalls.push(key)
+    return this.waitImpl === undefined ? true : this.waitImpl()
+  }
 
   deepSeekSignOut: ((metadata: DeepSeekClientMetadataLike) => Promise<ProviderCredentialOutcome>) | undefined = async (
     metadata,
@@ -541,4 +548,72 @@ test('DeepSeek metadata, sign-out and unavailable degradation', async () => {
   noService.deepSeekSignOut = undefined
   const missing = await logoutDeepSeekAccount(noService, metadata)
   assert.equal(missing.kind, 'unavailable')
+})
+
+test('logout waits for in-flight cancellation to settle before deleting the record', async () => {
+  const host = new FakeHost()
+  let release: ((settled: boolean) => void) | undefined
+  host.waitImpl = () =>
+    new Promise<boolean>((resolve) => {
+      release = resolve
+    })
+  const pending = logoutProviderFlow(host, flow({ inFlight: true }))
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  assert.deepEqual(host.deletedRecords, [], 'delete waits for cancellation convergence')
+  assert.deepEqual(host.waitCalls, ['llm-pi-ai/codex'])
+  assert.equal(host.calls.indexOf('cancel:llm-pi-ai/codex') < host.calls.indexOf('wait:llm-pi-ai/codex'), true)
+  release?.(true)
+  const result = await pending
+  assert.equal(result.kind, 'ok')
+  assert.deepEqual(host.deletedRecords, ['llm-pi-ai/codex'])
+})
+
+test('logout refuses to delete the record when cancellation does not settle or throws', async () => {
+  const timedOut = new FakeHost()
+  timedOut.waitImpl = async () => false
+  const pending = await logoutProviderFlow(timedOut, flow({ inFlight: true }), { cancelTimeoutMs: 5 })
+  assert.equal(pending.kind, 'refused')
+  if (pending.kind === 'refused') {
+    assert.equal(pending.error.key, 'provider.error.logoutCancelPending')
+  }
+  assert.deepEqual(timedOut.deletedRecords, [])
+
+  const cancelFailed = new FakeHost()
+  cancelFailed.cancelAuthorization = () => {
+    throw new Error('cancel refused api_key=sk-secret-9999')
+  }
+  const failed = await logoutProviderFlow(cancelFailed, flow({ inFlight: true }))
+  assert.equal(failed.kind, 'refused')
+  if (failed.kind === 'refused') {
+    assert.equal(failed.error.key, 'provider.error.logoutCancelFailed')
+    assert.equal(JSON.stringify(failed).includes('sk-secret'), false)
+  }
+  assert.deepEqual(cancelFailed.deletedRecords, [])
+})
+
+test('authorization attempts clear the last prompted secret on every ending path', async () => {
+  const outcomes: Array<{ kind: 'authorized' | 'cancelled' | 'failed'; secret: string }> = [
+    { kind: 'authorized', secret: 'sk-authorized-secret' },
+    { kind: 'cancelled', secret: 'sk-cancelled-secret' },
+    { kind: 'failed', secret: 'sk-failed-secret' },
+  ]
+  for (const outcome of outcomes) {
+    const host = new FakeHost()
+    host.beginImpl = async (request) => {
+      const secret = await request.interaction.prompt({ kind: 'secret', message: 'Paste secret' })
+      if (outcome.kind === 'failed') throw new Error(`flow failed with ${secret}`)
+      return { kind: outcome.kind }
+    }
+    const surface = new FakeSurface()
+    surface.answers.push(outcome.secret)
+    const attempt = new ProviderAuthorizationAttempt(host, flow(), 'oauth', surface)
+    const result = await attempt.run()
+    assert.equal(result.kind, outcome.kind)
+    assert.equal(JSON.stringify(result).includes(outcome.secret), false)
+    assert.equal(
+      (attempt as unknown as { lastSecret: string | undefined }).lastSecret,
+      undefined,
+      `${outcome.kind} clears the last secret`,
+    )
+  }
 })

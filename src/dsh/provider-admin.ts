@@ -183,7 +183,9 @@ export interface ProviderAdminHost {
     readonly interaction: AuthorizationInteractionLike
     readonly signal?: AbortSignal
   }): Promise<ProviderAuthorizationOutcome>
-  cancelAuthorization?(key: string): void
+  cancelAuthorization?(key: string): void | Promise<void>
+  /** Wait until an in-flight authorization for this key has settled; false on timeout. */
+  waitForAuthorizationSettled?(key: string, timeoutMs?: number): Promise<boolean>
   deepSeekSignOut?(metadata: DeepSeekClientMetadataLike): Promise<ProviderCredentialOutcome>
   subscribe?(listener: (event: ProviderHostEvent) => void): () => void
 }
@@ -699,6 +701,8 @@ export function createDshProviderAdminHost(ctx: Context): ProviderAdminHost {
     })
   }
 
+  const pendingAuthorization = new Map<string, Promise<ProviderAuthorizationOutcome>>()
+
   return {
     describe,
     async mutate(ns, ops, expectedRevision) {
@@ -787,28 +791,62 @@ export function createDshProviderAdminHost(ctx: Context): ProviderAdminHost {
     async beginAuthorization(request) {
       const live = authorization()
       if (live === undefined) return { kind: 'unavailable', message: 'authorization service is unavailable' }
-      try {
-        const outcome: AuthorizationOutcomeLike = await live.begin({
-          key: request.key,
-          ...(request.method === undefined ? {} : { method: request.method }),
-          interaction: request.interaction,
-          ...(request.signal === undefined ? {} : { signal: request.signal }),
-        })
-        return outcome.status === 'authorized' ? { kind: 'authorized' } : { kind: 'cancelled' }
-      } catch (error) {
-        const code = errorCode(error)
-        return {
-          kind: 'failed',
-          message: cleanViewText(redactSecretText(errorMessage(error))),
-          ...(code === undefined ? {} : { code }),
+      const key = request.key
+      const run = (async (): Promise<ProviderAuthorizationOutcome> => {
+        try {
+          const outcome: AuthorizationOutcomeLike = await live.begin({
+            key,
+            ...(request.method === undefined ? {} : { method: request.method }),
+            interaction: request.interaction,
+            ...(request.signal === undefined ? {} : { signal: request.signal }),
+          })
+          return outcome.status === 'authorized' ? { kind: 'authorized' } : { kind: 'cancelled' }
+        } catch (error) {
+          const code = errorCode(error)
+          return {
+            kind: 'failed',
+            message: cleanViewText(redactSecretText(errorMessage(error))),
+            ...(code === undefined ? {} : { code }),
+          }
         }
-      }
+      })()
+      pendingAuthorization.set(key, run)
+      void run.then(
+        () => {
+          if (pendingAuthorization.get(key) === run) pendingAuthorization.delete(key)
+        },
+        () => {
+          if (pendingAuthorization.get(key) === run) pendingAuthorization.delete(key)
+        },
+      )
+      return run
     },
     cancelAuthorization(key) {
       try {
         authorization()?.cancel?.(key)
       } catch {
         // Cancellation is idempotent and must not throw into the UI.
+      }
+    },
+    async waitForAuthorizationSettled(key, timeoutMs = 2_000) {
+      const deadline = Date.now() + Math.max(0, timeoutMs)
+      while (true) {
+        if (!pendingAuthorization.has(key)) {
+          const live = authorization()
+          if (live === undefined) return true
+          try {
+            const flow = live.list().find((candidate) => candidate.key === key)
+            if (flow?.inFlight !== true) return true
+          } catch {
+            return false
+          }
+        }
+        const remaining = deadline - Date.now()
+        if (remaining <= 0) return false
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, Math.min(25, remaining))
+          timer.unref?.()
+        })
       }
     },
     async deepSeekSignOut(metadata: DeepSeekClientMetadataLike) {

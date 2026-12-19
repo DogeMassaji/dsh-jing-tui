@@ -658,3 +658,42 @@ test('resolveCredential distinguishes missing, unavailable and error outcomes', 
       error.message.includes('[redacted]'),
   )
 })
+
+test('real host waits for an in-flight authorization to settle and bounds the wait', async () => {
+  const host: Record<string, unknown> = {}
+  let inFlight = true
+  let release: (() => void) | undefined
+  host.authorization = {
+    list: () => [{ key: 'llm-pi-ai/codex', label: 'Codex', methods: [], inFlight }],
+    begin: () =>
+      new Promise((resolve) => {
+        release = () => {
+          inFlight = false
+          resolve({ status: 'cancelled' })
+        }
+      }),
+    cancel: () => {
+      release?.()
+    },
+  } satisfies AuthorizationLike
+  const admin = createDshProviderAdminHost(fakeContext(host))
+  assert.equal(await admin.waitForAuthorizationSettled?.('llm-pi-ai/missing', 20), true)
+
+  const began = admin.beginAuthorization({
+    key: 'llm-pi-ai/codex',
+    interaction: { notify: () => {}, prompt: async () => '' },
+  })
+  const waiting = admin.waitForAuthorizationSettled?.('llm-pi-ai/codex', 200)
+  admin.cancelAuthorization?.('llm-pi-ai/codex')
+  assert.equal(await waiting, true)
+  assert.equal((await began).kind, 'cancelled')
+
+  inFlight = true
+  release = undefined
+  host.authorization = {
+    ...(host.authorization as AuthorizationLike),
+    begin: () => new Promise(() => {}),
+    cancel: () => {},
+  } satisfies AuthorizationLike
+  assert.equal(await admin.waitForAuthorizationSettled?.('llm-pi-ai/codex', 5), false)
+})

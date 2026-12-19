@@ -247,6 +247,17 @@ export class ProviderAuthorizationAttempt {
   }
 
   async run(): Promise<ProviderAuthorizationResult> {
+    try {
+      return await this.runAttempt()
+    } finally {
+      this.lastSecret = undefined
+      if (this.externalSignal !== undefined && this.onExternalAbort !== undefined) {
+        this.externalSignal.removeEventListener('abort', this.onExternalAbort)
+      }
+    }
+  }
+
+  private async runAttempt(): Promise<ProviderAuthorizationResult> {
     if (this.cancelled) return { kind: 'cancelled' }
     const interaction = this.interaction()
     let outcome: Awaited<ReturnType<ProviderAdminHost['beginAuthorization']>>
@@ -269,10 +280,6 @@ export class ProviderAuthorizationAttempt {
             ? { key: 'provider.error.authorizationInFlight' }
             : { key: 'provider.error.authorizationFailed', params: { reason: message } },
         message,
-      }
-    } finally {
-      if (this.externalSignal !== undefined && this.onExternalAbort !== undefined) {
-        this.externalSignal.removeEventListener('abort', this.onExternalAbort)
       }
     }
     if (this.cancelled || outcome.kind === 'cancelled') return { kind: 'cancelled' }
@@ -411,13 +418,38 @@ function mapLogoutOutcome(
 export async function logoutProviderFlow(
   host: ProviderAdminHost,
   flow: ProviderFlowView,
-  options: { readonly currentRoute?: string } = {},
+  options: { readonly currentRoute?: string; readonly cancelTimeoutMs?: number } = {},
 ): Promise<ProviderLogoutResult> {
   if (flow.inFlight) {
     try {
-      host.cancelAuthorization?.(flow.key)
-    } catch {
-      // Cancellation is best effort before deleting the local record.
+      await host.cancelAuthorization?.(flow.key)
+    } catch (error) {
+      const reason = cleanAuthText(errorMessage(error))
+      return {
+        kind: 'refused',
+        error: { key: 'provider.error.logoutCancelFailed', params: { reason } },
+        message: reason,
+      }
+    }
+    if (typeof host.waitForAuthorizationSettled === 'function') {
+      let settled: boolean
+      try {
+        settled = await host.waitForAuthorizationSettled(flow.key, options.cancelTimeoutMs ?? 2_000)
+      } catch (error) {
+        const reason = cleanAuthText(errorMessage(error))
+        return {
+          kind: 'refused',
+          error: { key: 'provider.error.logoutCancelFailed', params: { reason } },
+          message: reason,
+        }
+      }
+      if (!settled) {
+        return {
+          kind: 'refused',
+          error: { key: 'provider.error.logoutCancelPending' },
+          message: 'the in-flight sign-in did not stop; the saved record was not deleted',
+        }
+      }
     }
   }
   let outcome: ProviderCredentialOutcome
