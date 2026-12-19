@@ -30,6 +30,7 @@ import {
   type PendingImage,
 } from '../dsh/image-attachments.js'
 import { LastActivityIndex } from '../dsh/last-activity.js'
+import { resolveNewSessionContext } from '../dsh/new-session-context.js'
 import type { ModelChoice, ModelSelectionChoice } from '../dsh/model-catalog.js'
 import { applyModelSelection, currentSelection, ModelCatalog } from '../dsh/model-catalog.js'
 import type { ProviderAdminHost, ProviderFlowView, ProviderRouteView, ProviderSnapshot } from '../dsh/provider-admin.js'
@@ -601,8 +602,17 @@ export class App {
   }
 
   private async openSession(sessionId?: string, options: { cwd?: string } = {}): Promise<void> {
+    const cwd =
+      options.cwd ??
+      (sessionId === undefined
+        ? resolveNewSessionContext({
+            entry: 'startup',
+            configCwd: this.options.runtime.cwd,
+            startupCwd: this.options.runtime.cwd,
+          })
+        : undefined)
     const prepared = await this.options.runtime.prepare(sessionId, {
-      ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
+      ...(cwd === undefined ? {} : { cwd }),
     })
     await this.openPreparedSession(prepared)
   }
@@ -740,7 +750,15 @@ export class App {
       this.draft = created.currentDraft
       this.statusSnapshot = created.currentStatus
       this.lastTitle = created.state.title
-      this.currentCwd = sessionCwd(prepared.agent, this.options.runtime.cwd)
+      this.currentCwd =
+        prepared.contextCwd ??
+        resolveNewSessionContext({
+          entry: 'resume',
+          ...(prepared.agent.session.header?.cwd === undefined
+            ? {}
+            : { sessionCwd: prepared.agent.session.header.cwd }),
+          fallbackCwd: this.options.runtime.cwd,
+        })
       this.gitBranch = readGitBranch(this.currentCwd)
       this.fileCompletion.setScope({ sessionId: created.sessionId, workspaceRoot: this.currentCwd })
       this.sessionBrowser?.setCwd(this.currentCwd)
@@ -854,7 +872,12 @@ export class App {
   private async requestNewSession(): Promise<void> {
     // /new inherits the live session's workspace, not the process cwd, so a
     // session resumed from another workspace stays in that workspace.
-    void this.switchSession(undefined, this.currentCwd)
+    const cwd = resolveNewSessionContext({
+      entry: 'new',
+      currentSessionCwd: this.currentCwd,
+      fallbackCwd: this.options.runtime.cwd,
+    })
+    void this.switchSession(undefined, cwd)
   }
 
   private async submit(text: string): Promise<void> {
@@ -2960,7 +2983,10 @@ export class App {
       renameWorkspace: (row) => this.renameWorkspaceRow(row),
       createWorkspace: () => this.createWorkspacePrompt(),
       deleteWorkspace: (row) => this.deleteWorkspaceRow(row),
-      newSession: (path) => this.switchSession(undefined, path),
+      newSession: (path) => {
+        const cwd = resolveNewSessionContext({ entry: 'workspace', workspaceCwd: path })
+        return this.switchSession(undefined, cwd)
+      },
       openSession: (row) => this.switchSession(row.id),
       renameSession: (row) => this.renameBackgroundSession(row),
       archiveSession: (row) => this.archiveBackgroundSession(row),
@@ -3650,9 +3676,4 @@ function attempt<T>(read: () => T | undefined): T | undefined {
     }
     return undefined
   }
-}
-
-/** Durable workspace of the active session, with the process cwd as fallback. */
-function sessionCwd(agent: { session: { header?: { cwd?: string } } }, fallback: string): string {
-  return agent.session.header?.cwd ?? fallback
 }

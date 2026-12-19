@@ -5,6 +5,7 @@ import type { SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionObservation, SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import type { DefaultsStore } from './defaults.js'
 import { buildForkSeed, SessionLogOffset, SessionSeq } from './fork-seed.js'
+import { resolveNewSessionContext } from './new-session-context.js'
 import { decidePark, type JobsFact, type OpenTurnFact, type SubagentsFact } from './park-decision.js'
 import type { ProviderAdminHost } from './provider-admin.js'
 import type {
@@ -114,6 +115,8 @@ export interface PreparedSession extends RuntimeSession {
   parked?: boolean
   /** Workspace membership failed; the session is still usable. */
   attachWarning?: string
+  /** Working directory resolved for this session entry; the UI binds it on commit. */
+  contextCwd?: string
 }
 
 /** Commit options: park the previous owned handle instead of disposing it. */
@@ -297,7 +300,12 @@ export class DshRuntime {
       // Switching to the session that already owns the UI is a no-op: returning
       // a borrowed handle would let commit dispose the live agent underneath it.
       if (this.handle !== undefined && String(this.handle.agent.id) === sessionId) {
-        return { agent: this.handle.agent, owned: this.owned, handle: this.handle }
+        return {
+          agent: this.handle.agent,
+          owned: this.owned,
+          handle: this.handle,
+          contextCwd: this.resumeContextCwd(this.handle.agent),
+        }
       }
       // A parked session is already live: reuse its handle instead of resuming
       // (and re-reading) the same session. The entry is claimed here and either
@@ -305,11 +313,22 @@ export class DshRuntime {
       const parked = this.parked.get(sessionId)
       if (parked !== undefined) {
         this.parked.delete(sessionId)
-        return { agent: parked.agent, owned: true, handle: parked, parked: true }
+        return {
+          agent: parked.agent,
+          owned: true,
+          handle: parked,
+          parked: true,
+          contextCwd: this.resumeContextCwd(parked.agent),
+        }
       }
       const live = this.agents.get(sessionId as SessionId)
       if (live !== undefined) {
-        return { agent: live, owned: false, handle: { agent: live, dispose: async () => {} } }
+        return {
+          agent: live,
+          owned: false,
+          handle: { agent: live, dispose: async () => {} },
+          contextCwd: this.resumeContextCwd(live),
+        }
       }
       const presetId = await this.presetForResume(sessionId)
       const setup = this.presetSetup(presetId)
@@ -318,28 +337,29 @@ export class DshRuntime {
         ...(this.agentOptions() === undefined ? {} : { agentOptions: this.agentOptions() }),
         ...(setup === undefined ? {} : { setup }),
       })
-      return { agent: handle.agent, owned: true, handle }
+      return { agent: handle.agent, owned: true, handle, contextCwd: this.resumeContextCwd(handle.agent) }
     }
 
     const presetId = overrides.presetId ?? (await this.defaultPresetId())
     const setup = this.presetSetup(presetId)
+    const cwd =
+      overrides.cwd ?? resolveNewSessionContext({ entry: 'startup', configCwd: this.cwd, startupCwd: this.cwd })
     const handle = await this.agents.create({
       sessionId: `session-${randomUUID()}` as SessionId,
-      meta: { cwd: overrides.cwd ?? this.cwd },
+      meta: { cwd },
       ...(this.agentOptions() === undefined ? {} : { agentOptions: this.agentOptions() }),
       ...(setup === undefined ? {} : { setup }),
     })
     const createdId = String(handle.agent.id)
     this.created.add(createdId)
-    const attachWarning = await this.attachCreatedSession(
-      createdId,
-      sessionCwd(handle.agent) ?? overrides.cwd ?? this.cwd,
-    )
+    const contextCwd = sessionCwd(handle.agent) ?? cwd
+    const attachWarning = await this.attachCreatedSession(createdId, contextCwd)
     this.applyPermission(handle.agent, overrides.permission ?? this.defaults?.permission())
     return {
       agent: handle.agent,
       owned: true,
       handle,
+      contextCwd,
       ...(attachWarning === undefined ? {} : { attachWarning }),
     }
   }
@@ -357,7 +377,12 @@ export class DshRuntime {
     if (current === undefined) throw new Error('no live session to branch from')
     const session = current.agent.session
     const parentSession = session.id
-    const cwd = sessionCwd(current.agent) ?? this.cwd
+    const parentCwd = sessionCwd(current.agent)
+    const cwd = resolveNewSessionContext({
+      entry: 'fork',
+      ...(parentCwd === undefined ? {} : { parentSessionCwd: parentCwd }),
+      fallbackCwd: this.cwd,
+    })
     // Validate the cut before any optional session I/O, so an invalid boundary
     // cannot leave a preset warning behind for the next open.
     const seed = boundary === null ? undefined : this.forkSeed(session, boundary)
@@ -381,13 +406,24 @@ export class DshRuntime {
     })
     const createdId = String(handle.agent.id)
     this.created.add(createdId)
-    const attachWarning = await this.attachCreatedSession(createdId, sessionCwd(handle.agent) ?? cwd)
+    const contextCwd = sessionCwd(handle.agent) ?? cwd
+    const attachWarning = await this.attachCreatedSession(createdId, contextCwd)
     return {
       agent: handle.agent,
       owned: true,
       handle,
+      contextCwd,
       ...(attachWarning === undefined ? {} : { attachWarning }),
     }
+  }
+
+  private resumeContextCwd(agent: Agent): string {
+    const recorded = sessionCwd(agent)
+    return resolveNewSessionContext({
+      entry: 'resume',
+      ...(recorded === undefined ? {} : { sessionCwd: recorded }),
+      fallbackCwd: this.cwd,
+    })
   }
 
   /**

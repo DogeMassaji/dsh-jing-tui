@@ -209,6 +209,7 @@ async function harness(
     defaults?: DefaultsStore
     clock?: () => number
     workspaceRegistry?: WorkspaceRegistryLike
+    reclaim?: (sessionId: string) => Promise<{ status: 'removed' | 'kept' | 'failed'; reason?: string }>
   } = {},
 ): Promise<Harness> {
   const terminal = new FakeTerminal()
@@ -239,34 +240,37 @@ async function harness(
           },
         })
   const status = new SessionStatusStore()
-  const runtime = new DshRuntime({
-    agents: registry,
-    sessionStatus: status,
-    sessionQuery: query.asQuery(),
-    sessionProjectionCache: new FakeCache(),
-    workspaceFiles: new FakeFiles(),
-    llm: {
-      listProviders: () => [{ id: 'p', name: 'Provider' }],
-      listModels: async () => [{ provider: 'p', id: 'm1', name: 'Model one' }],
-      resolveModelInfo: async () => ({
-        provider: 'p',
-        id: 'm1',
-        name: 'Model one',
-        context: { contextWindow: 32_000 },
-        reasoning: {
-          efforts: [
-            { id: 'low', name: 'Low' },
-            { id: 'high', name: 'High' },
-          ],
-          defaultEffort: 'low',
-        },
-      }),
+  const runtime = new DshRuntime(
+    {
+      agents: registry,
+      sessionStatus: status,
+      sessionQuery: query.asQuery(),
+      sessionProjectionCache: new FakeCache(),
+      workspaceFiles: new FakeFiles(),
+      llm: {
+        listProviders: () => [{ id: 'p', name: 'Provider' }],
+        listModels: async () => [{ provider: 'p', id: 'm1', name: 'Model one' }],
+        resolveModelInfo: async () => ({
+          provider: 'p',
+          id: 'm1',
+          name: 'Model one',
+          context: { contextWindow: 32_000 },
+          reasoning: {
+            efforts: [
+              { id: 'low', name: 'Low' },
+              { id: 'high', name: 'High' },
+            ],
+            defaultEffort: 'low',
+          },
+        }),
+      },
+      ...(titleService === undefined ? {} : { sessionTitle: titleService }),
+      ...(options.defaults === undefined ? {} : { defaults: options.defaults }),
+      ...(options.workspaceRegistry === undefined ? {} : { workspaceRegistry: options.workspaceRegistry }),
+      cwd: '/tmp/project',
     },
-    ...(titleService === undefined ? {} : { sessionTitle: titleService }),
-    ...(options.defaults === undefined ? {} : { defaults: options.defaults }),
-    ...(options.workspaceRegistry === undefined ? {} : { workspaceRegistry: options.workspaceRegistry }),
-    cwd: '/tmp/project',
-  })
+    options.reclaim === undefined ? {} : { reclaim: options.reclaim },
+  )
   const app = new App({
     tui,
     terminal,
@@ -1576,5 +1580,59 @@ test('/new after resuming a session in another workspace uses that workspace', a
   tui.renderNow(true)
 
   assert.equal(createdCwds.at(-1), '/tmp/other')
+  await app.quit(0)
+})
+
+test('a failed workspace switch rolls back, detaches the new session and keeps the current cwd', async () => {
+  const attached: string[] = []
+  const detached: string[] = []
+  const entity: WorkspaceEntityLike = {
+    id: 'w-other',
+    path: '/tmp/other',
+    title: 'Other',
+    sessionIds: [],
+    setTitle: async () => {},
+    attachSession: async (sessionId) => {
+      attached.push(sessionId)
+    },
+    detachSession: async (sessionId) => {
+      detached.push(sessionId)
+    },
+  }
+  const workspaceRegistry: WorkspaceRegistryLike = {
+    list: () => [entity],
+    create: async () => entity,
+    delete: async () => false,
+    resolveByPath: async (path) => (path === '/tmp/other' ? entity : undefined),
+    archiveSession: async () => {},
+    unarchiveSession: async () => {},
+    archivedSessionIds: [],
+    pinSession: async () => {},
+    unpinSession: async () => {},
+    pinnedSessionIds: [],
+  }
+  const { app, runtime, terminal } = await harness(
+    120,
+    40,
+    0,
+    {},
+    {
+      workspaceRegistry,
+      reclaim: async () => ({ status: 'removed' }),
+    },
+  )
+  const oldCwd = (app as unknown as { currentCwd: string }).currentCwd
+  runtime.commit = async () => {
+    throw new Error('commit failed')
+  }
+  await (app as unknown as { switchSession(id?: string, cwd?: string): Promise<void> }).switchSession(
+    undefined,
+    '/tmp/other',
+  )
+  assert.equal(attached.length, 1)
+  assert.deepEqual(detached, attached, 'rollback detaches the failed session from its workspace')
+  assert.equal((app as unknown as { currentCwd: string }).currentCwd, oldCwd)
+  terminal.input('x')
+  await tick(30)
   await app.quit(0)
 })
