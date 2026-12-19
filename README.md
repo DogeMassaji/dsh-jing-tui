@@ -239,7 +239,7 @@ fenced code block 按语言高亮：TypeScript / JavaScript / JSON / Python / Go
 - P0 后：`npm run typecheck` 覆盖 `src`、`test`、`scripts` 全绿；`npm test` 1,125 用例全绿（0 fail / 0 skip / 无未预期告警）；`npm run lint`、`npm run format:check`、`npm run arch:check`、`npm run pack:check` 全绿（tarball 解包后最小依赖解析通过）；`npm ci` 可从官方源复现；`dist/**/*.js` 无静态宿主包 import；支持矩阵统一为 Node `>=24.9.0` 与已验证 DSH `0.2.2-rc.5`。
 ## 质量基线（P1，2026-12-19）
 
-- P1 后：`npm run typecheck`、`npm run lint`、`npm run format:check`、`npm run arch:check`、`npm run pack:check` 全绿；`npm test` 1,194 用例（1,194 pass / 0 fail / 0 skip，约 8.4 秒），无未预期告警。
+- P1 后：`npm run typecheck`、`npm run lint`、`npm run format:check`、`npm run arch:check`、`npm run pack:check` 全绿；`npm test` 1,206 用例（1,206 pass / 0 fail / 0 skip，约 8.4 秒），无未预期告警。
 - 可靠性新增：外壳先行+从 apply 起算的单一 10 秒启动预算、仅 `agents`/`agentLoop` 硬门与可选能力降级矩阵、激活代次与终端/stderr 所有权租约、统一 App teardown 与幂等 shutdown、jobs 异常保守驻留、公共弹层外部文本清洗、Provider/凭证边界快修、defaults 跨进程锁内合并、五入口新会话 cwd 纯决策、启动预输入保留且禁提交、preset-host 取消与 fiber 清理、剪贴板后端可注入契约测试。
 
 - Biome 规则按范围豁免：`test/**` 关闭 `noNonNullAssertion`（存量测试断言）、`noAdjacentSpacesInRegex`（测试对对齐空格的断言）；`src/**` 与 `test/**` 关闭 `noControlCharactersInRegex`（终端控制序列解析与 ANSI 断言领域）；`scripts/**` 不受这些豁免影响。
