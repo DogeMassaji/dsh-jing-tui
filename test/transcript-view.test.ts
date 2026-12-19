@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { LlmAttemptId } from '@deepseek-ai/dsh-llm'
-import { stripTerminalSequences, visibleWidth } from '@earendil-works/pi-tui'
+import { stripTerminalSequences, type TuiMouseEvent, visibleWidth } from '@earendil-works/pi-tui'
 import { applyStreamFrame, createStreamDraft } from '../src/dsh/stream-draft.js'
 import { applySessionEvent, emptyTranscriptState } from '../src/dsh/transcript-fold.js'
 import { en } from '../src/i18n/en.js'
@@ -17,6 +17,7 @@ import {
 } from '../src/ui/message-view.js'
 import { createTheme } from '../src/ui/theme.js'
 import { TranscriptView } from '../src/ui/transcript-view.js'
+import { FakeScheduler } from './fake-scheduler.js'
 import {
   assistantMessage,
   event,
@@ -886,4 +887,57 @@ test('assistant detailed render exposes thinking and text offsets', () => {
   })
   assert.equal(hidden.thinkingOffset, undefined)
   assert.match(plain([hidden.lines[hidden.textOffset ?? -1] ?? '']).join(''), /answer only/u)
+})
+
+test('hover clear uses the injected scheduler and dispose cancels it', () => {
+  const scheduler = new FakeScheduler(1_000)
+  let repaints = 0
+  const view = new TranscriptView(i18n, theme, Date.now, undefined, undefined, {
+    copyButtonMode: 'hover',
+    copyHoverKeepMs: 2_000,
+    onHoverChange: () => {
+      repaints += 1
+    },
+    scheduler,
+  })
+  const hover = (x: number, y: number): TuiMouseEvent => ({
+    type: 'move',
+    button: 'none',
+    x,
+    y,
+    screenX: x,
+    screenY: y,
+    width: 100,
+    height: 40,
+    shift: false,
+    alt: false,
+    ctrl: false,
+  })
+  view.setState(stateWithMessages(), undefined)
+  let lines = view.render(100)
+  const bodyRow = lines.findIndex((line) => plainText(line).includes('Read the project structure'))
+  assert.ok(bodyRow >= 0)
+  assert.deepEqual(view.handleMouse(hover(2, bodyRow)), { handled: true, render: true })
+  view.render(100)
+  assert.deepEqual(view.handleMouse(hover(2, 0)), { handled: true, render: false })
+  assert.deepEqual(scheduler.delays, [2_000])
+  assert.equal(scheduler.activeCount, 1)
+
+  scheduler.advance(1_000)
+  assert.equal(repaints, 0)
+  scheduler.advance(1_000)
+  assert.equal(repaints, 1)
+  assert.equal(scheduler.activeCount, 0)
+  lines = view.render(100)
+  assert.doesNotMatch(plain(lines).join('\n'), /\[copy\]/u)
+
+  // A pending linger is cancelled by dispose instead of firing after teardown.
+  assert.deepEqual(view.handleMouse(hover(2, bodyRow)), { handled: true, render: true })
+  view.render(100)
+  view.handleMouse(hover(2, 0))
+  assert.equal(scheduler.activeCount, 1)
+  view.dispose()
+  assert.equal(scheduler.activeCount, 0)
+  scheduler.advance(5_000)
+  assert.equal(repaints, 1)
 })

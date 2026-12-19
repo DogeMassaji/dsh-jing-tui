@@ -9,6 +9,8 @@ import type { StepsViewSetting } from '../dsh/defaults.js'
 import type { StreamDraft } from '../dsh/stream-draft.js'
 import { hasVisibleDraft } from '../dsh/stream-draft.js'
 import type { TranscriptEntry, TranscriptState } from '../dsh/types.js'
+import type { Scheduler, ScheduledTimer } from '../shared/scheduler.js'
+import { systemScheduler } from '../shared/scheduler.js'
 import type { I18n } from '../i18n/index.js'
 import type { ImageBlockRenderer } from './image-render.js'
 import {
@@ -47,6 +49,8 @@ export interface TranscriptViewOptions {
   copyHoverKeepMs?: number
   /** Repaint hook used when the delayed hover clear fires. */
   onHoverChange?: () => void
+  /** Timer source for hover cleanup; defaults to the system scheduler. */
+  scheduler?: Scheduler
 }
 
 /** Column span of a copy button within its row. */
@@ -208,8 +212,9 @@ export class TranscriptView implements Component {
   private readonly copyButtonMode: CopyButtonMode
   private readonly copyHoverKeepMs: number
   private readonly onHoverChange: (() => void) | undefined
+  private readonly scheduler: Scheduler
   private hoveredLabelId: string | undefined
-  private hoverClearTimer: NodeJS.Timeout | undefined
+  private hoverClearTimer: ScheduledTimer | undefined
   private readonly pendingHoverEntries = new Set<string>()
   private renderedHoverRegions: TranscriptHoverRegion[] = []
   private assistantLabelCache:
@@ -227,6 +232,7 @@ export class TranscriptView implements Component {
     this.copyButtonMode = options.copyButtonMode ?? 'always'
     this.copyHoverKeepMs = Math.max(0, options.copyHoverKeepMs ?? COPY_HOVER_KEEP_MS)
     this.onHoverChange = options.onHoverChange
+    this.scheduler = options.scheduler ?? systemScheduler
   }
 
   setState(state: TranscriptState, draft: StreamDraft | undefined): void {
@@ -477,7 +483,7 @@ export class TranscriptView implements Component {
 
   private cancelHoverClear(): void {
     if (this.hoverClearTimer === undefined) return
-    clearTimeout(this.hoverClearTimer)
+    this.hoverClearTimer.cancel()
     this.hoverClearTimer = undefined
   }
 
@@ -503,7 +509,7 @@ export class TranscriptView implements Component {
       return true
     }
     if (this.hoverClearTimer === undefined) {
-      const timer = setTimeout(() => {
+      const timer = this.scheduler.setTimeout(() => {
         this.hoverClearTimer = undefined
         const previous = this.hoveredLabelId
         if (previous === undefined) return
@@ -672,6 +678,14 @@ export class TranscriptView implements Component {
     this.hoveredLabelId = undefined
     this.assistantLabelCache = undefined
     this.invalidate()
+  }
+
+  /** Release timers and transient hover state when the shell tears down. */
+  dispose(): void {
+    this.cancelHoverClear()
+    this.hoveredLabelId = undefined
+    this.pendingHoverEntries.clear()
+    this.renderedHoverRegions = []
   }
 
   render(width: number): readonly string[] {
