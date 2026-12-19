@@ -52,6 +52,8 @@ export interface PresetRegistryLike {
   mount(agentCtx: unknown, id?: string): Promise<unknown>
   /** Preset a live agent currently composes under; absent on older registries. */
   composedPreset?(agentCtx: unknown): string | undefined
+  /** Exact recorded preset for a live session; absent on older registries. */
+  presetForSession?(session: unknown): string | null | undefined
   /** Present on the real registry; absent registries cannot receive definitions. */
   register?(definition: {
     id: string
@@ -259,6 +261,15 @@ class HostPresetAdapter implements AgentPresetsLike {
   composedPreset(agentCtx: unknown): string | undefined {
     try {
       return this.registry?.composedPreset?.(agentCtx)
+    } catch {
+      return undefined
+    }
+  }
+
+  /** Exact recorded preset from the live session's projection cell, when available. */
+  presetForSession(session: unknown): string | null | undefined {
+    try {
+      return this.registry?.presetForSession?.(session)
     } catch {
       return undefined
     }

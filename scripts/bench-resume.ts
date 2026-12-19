@@ -248,11 +248,12 @@ export async function measureSwitchTimeline(
     isSeeded: false,
     agentPreset: 'standard',
   })
+  // Mirror the shipped JSONL backend's lightweight snapshot: it carries the
+  // header, revision and byte size, but no event count.
   const sessionPersistence: SessionPersistenceLike = {
     stat: async (id) => ({
       header: headerFor(String(id)),
       revision: 'bench',
-      eventCount: id === targetId ? events.length : oldEvents.length,
     }),
     list: async () => [],
   }

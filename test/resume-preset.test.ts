@@ -183,8 +183,10 @@ async function openWith(
 }
 
 async function mountResumed(registry: Registry, index = 0): Promise<void> {
-  const options = registry.resumed[index] as { setup?: (agentCtx: unknown, agent?: Agent) => Promise<void> } | undefined
-  await options?.setup?.({})
+  const options = registry.resumed[index] as
+    | { setup?: (agentCtx: unknown, agent?: Agent) => Promise<void>; resumeSessionId?: string }
+    | undefined
+  await options?.setup?.({}, fakeAgent(String(options?.resumeSessionId ?? 's1')))
 }
 
 test('resume uses the cached agentPreset without observing the full log', async () => {
@@ -298,5 +300,23 @@ test('a live or parked session remains a zero-observation shortcut', async () =>
   assert.equal(h.counts.stat, 0)
   assert.equal(h.counts.cache, 0)
   assert.deepEqual(h.fakes.mounted, [])
+  await h.runtime.dispose()
+})
+
+test('deferred resume setup prefers the registry live preset projection over a full observation', async () => {
+  const h = await openWith({
+    snapshot: snapshotOf({ id: 's1', version: 4 }, 10),
+    cached: undefined,
+  })
+  const sessions: unknown[] = []
+  h.fakes.presets.presetForSession = (session) => {
+    sessions.push(session)
+    return 'live-preset'
+  }
+  await h.runtime.open('s1')
+  await mountResumed(h.registry)
+  assert.equal(sessions.length, 1)
+  assert.deepEqual(h.fakes.mounted, ['live-preset'])
+  assert.equal(h.query.modes.length, 0, 'the live projection avoids the full-log observation')
   await h.runtime.dispose()
 })

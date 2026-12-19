@@ -338,8 +338,13 @@ export class DshRuntime {
           contextCwd: this.resumeContextCwd(live),
         }
       }
-      const presetId = await this.presetForResume(sessionId)
-      const setup = this.presetSetup(presetId)
+      const cachedPreset = await this.cachedPreset(sessionId)
+      const setup =
+        cachedPreset !== undefined
+          ? this.presetSetup(await this.applyRecordedPreset(cachedPreset))
+          : this.agentPresets !== undefined && this.sessionPersistence !== undefined
+            ? this.presetSetupForResume(sessionId)
+            : this.presetSetup(await this.presetForResume(sessionId))
       const handle = await this.agents.resume({
         resumeSessionId: sessionId as SessionId,
         ...(this.agentOptions() === undefined ? {} : { agentOptions: this.agentOptions() }),
@@ -865,9 +870,13 @@ export class DshRuntime {
 
   /** Prefer the id recorded by the session log; fall back to the default. */
   private async presetForResume(sessionId: string): Promise<string | undefined> {
-    const presets = this.agentPresets
-    if (presets === undefined) return undefined
-    const recorded = await this.recordedPreset(sessionId)
+    if (this.agentPresets === undefined) return undefined
+    const recorded = (await this.cachedPreset(sessionId)) ?? (await this.observedPreset(sessionId))
+    return this.applyRecordedPreset(recorded)
+  }
+
+  /** Apply a recorded preset or produce the existing one-shot fallback warning. */
+  private async applyRecordedPreset(recorded: string | undefined): Promise<string | undefined> {
     if (recorded !== undefined && (await this.presetUsable(recorded))) return recorded
     const fallback = await this.defaultPresetId()
     if (recorded !== undefined && fallback !== undefined) {
@@ -877,14 +886,41 @@ export class DshRuntime {
   }
 
   /**
+   * Resolve the preset after the resumed session has been entered and published
+   * by the agent factory but before the agent itself is announced. The exact
+   * observation then reads the live session projections without a cold log read,
+   * so resume stays exact without paying for a second full decode.
+   */
+  private presetSetupForResume(sessionId: string): AgentSetup | undefined {
+    const presets = this.agentPresets
+    if (presets === undefined) return undefined
+    return async (agentCtx, agent) => {
+      let recorded: string | undefined
+      let exact = false
+      if (agent !== undefined && presets.presetForSession !== undefined) {
+        try {
+          const value = presets.presetForSession(agent.session)
+          if (value !== undefined) {
+            recorded = typeof value === 'string' && value !== '' ? value : undefined
+            exact = true
+          }
+        } catch {
+          exact = false
+        }
+      }
+      if (!exact) recorded = await this.observedPreset(sessionId)
+      const presetId = await this.applyRecordedPreset(recorded)
+      if (presetId !== undefined) await presets.mount(agentCtx, presetId)
+    }
+  }
+
+  /**
    * Read the composed preset from one exact session cut without replaying the
    * log into a new Session. The `agentPreset` projection starts at the header
    * value and advances on every `agent-preset/selected`, so a session that
    * never switched presets still resumes under the preset it was created with.
    */
-  private async recordedPreset(sessionId: string): Promise<string | undefined> {
-    const cached = await this.cachedPreset(sessionId)
-    if (cached !== undefined) return cached
+  private async observedPreset(sessionId: string): Promise<string | undefined> {
     const sessionQuery = this.sessionQuery
     if (sessionQuery === undefined) return undefined
     let observation: SessionObservation

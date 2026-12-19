@@ -51,6 +51,11 @@ export interface AgentPresetsLike {
   defaultId(): Promise<string | undefined>
   /** Preset id a live agent currently composes under, or undefined when it mounted none. */
   composedPreset?(agentCtx: unknown): string | undefined
+  /**
+   * Exact recorded preset for a live session from the registry's own projection
+   * cell; null when none was recorded. Optional: older hosts/fakes omit it.
+   */
+  presetForSession?(session: Agent['session']): string | null | undefined
   diagnostics(): Promise<readonly AgentPresetDiagnostic[]>
 }
 
