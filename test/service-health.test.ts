@@ -46,10 +46,9 @@ function ready(): StartupReadiness {
   return { kind: 'ready' }
 }
 
-test('hard services cover every input-path dependency and soft ones stay out', () => {
-  assert.deepEqual(HARD_SERVICES, [
-    'agents',
-    'agentLoop',
+test('only agents and agentLoop are hard gates; every optional capability is soft', () => {
+  assert.deepEqual(HARD_SERVICES, ['agents', 'agentLoop'])
+  assert.deepEqual(SOFT_SERVICES, [
     'commands',
     'sessionQuery',
     'sessionProjectionCache',
@@ -58,9 +57,35 @@ test('hard services cover every input-path dependency and soft ones stay out', (
     'llm',
     'tools',
     'tokenMeter',
+    'workspaceFiles',
+    'workspaceRegistry',
+    'permissionPresets',
+    'jingTuiAgentPresets',
+    'attachments',
+    'jobs',
+    'subagents',
+    'agentTeams',
+    'sessionPersistence',
+    'settings',
+    'credentials',
+    'authorization',
+    'deepseekAccount',
+    'approval',
+    'userQuestions',
   ])
-  assert.deepEqual(SOFT_SERVICES, ['workspaceFiles', 'permissionPresets', 'jingTuiAgentPresets', 'workspaceRegistry'])
   for (const name of SOFT_SERVICES) assert.equal(HARD_SERVICES.includes(name as never), false)
+  for (const name of [
+    'commands',
+    'sessionQuery',
+    'sessionProjectionCache',
+    'sessionTitle',
+    'agentDefaultModel',
+    'llm',
+    'tools',
+    'tokenMeter',
+  ]) {
+    assert.ok((SOFT_SERVICES as readonly string[]).includes(name), `${name} must degrade instead of gating startup`)
+  }
   assert.equal(SERVICE_WAIT_MS, 10_000)
 })
 
@@ -90,13 +115,13 @@ test('a late service resolves through the injection callback', async () => {
 
 test('a timeout reports the still-missing names and disposes the fiber', async () => {
   const source = new FakeSource()
-  source.provide('agents', 'agentLoop')
+  source.provide('commands', 'tools', 'llm')
 
   const outcome = await waitForServices(source, { timeoutMs: 10 })
 
   assert.deepEqual(outcome, {
     kind: 'missing',
-    missing: HARD_SERVICES.filter((name) => name !== 'agents' && name !== 'agentLoop'),
+    missing: ['agents', 'agentLoop'],
   })
   assert.equal(source.disposals, 1)
 })

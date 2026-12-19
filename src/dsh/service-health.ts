@@ -11,15 +11,24 @@
 export const SERVICE_WAIT_MS = 10_000
 
 /**
- * Services the input path cannot work without (SPEC §3).
+ * Core services the input path cannot work without.
  *
- * `agents` and `agentLoop` are also waited on by `apply` before the TUI
- * starts; they stay in this list so the health check re-validates the whole
- * input surface instead of trusting an earlier gate.
+ * Everything else — commands, history, titles, model catalog, tools, token
+ * meter, presets, background rosters, attachments, provider administration,
+ * approval/question surfaces — degrades its own feature when missing and never
+ * blocks startup (functional catalog §14).
  */
-export const HARD_SERVICES = [
-  'agents',
-  'agentLoop',
+export const HARD_SERVICES = ['agents', 'agentLoop'] as const
+
+/**
+ * Optional DSH capabilities that the TUI consumes with a degraded fallback.
+ *
+ * Listed by their real injection names; the preset host registers under
+ * `jingTuiAgentPresets` rather than the UI's logical `agentPresets` label.
+ * Provider administration's underlying services (`settings`, `credentials`,
+ * `authorization`, `deepseekAccount`) degrade action by action.
+ */
+export const SOFT_SERVICES = [
   'commands',
   'sessionQuery',
   'sessionProjectionCache',
@@ -28,22 +37,21 @@ export const HARD_SERVICES = [
   'llm',
   'tools',
   'tokenMeter',
-] as const
-
-/**
- * Services that only degrade one feature when missing.
- *
- * They never block input: `workspaceFiles` softens `@` completion,
- * `jingTuiAgentPresets` softens preset labels, `permissionPresets` softens
- * `/permission`, and `workspaceRegistry` softens the `/bg` workspace tab into
- * a read-only cwd list. The preset service is registered under its real
- * injection name, not the UI's logical `agentPresets` label.
- */
-export const SOFT_SERVICES = [
   'workspaceFiles',
+  'workspaceRegistry',
   'permissionPresets',
   'jingTuiAgentPresets',
-  'workspaceRegistry',
+  'attachments',
+  'jobs',
+  'subagents',
+  'agentTeams',
+  'sessionPersistence',
+  'settings',
+  'credentials',
+  'authorization',
+  'deepseekAccount',
+  'approval',
+  'userQuestions',
 ] as const
 
 /** Outcome of one readiness wait. */
