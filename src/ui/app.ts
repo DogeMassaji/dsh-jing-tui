@@ -1479,7 +1479,8 @@ export class App {
     this.tui.requestRender()
   }
 
-  private refreshTranscript(): void {
+  /** Refresh the visible transcript projection; safe after teardown (no repaint). */
+  refreshTranscript(): void {
     if (this.quitting) return
     const state = this.transcriptState
     if (state === undefined) return

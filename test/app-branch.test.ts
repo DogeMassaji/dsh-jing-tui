@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
+import type { AdmittedPromptContentPart } from '@deepseek-ai/dsh-attachment'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import { stripTerminalSequences, TuiAltScreen } from '@earendil-works/pi-tui'
 import { type AgentRegistryLike, DshRuntime } from '../src/dsh/runtime.js'
@@ -13,6 +15,7 @@ import { FakeTerminal } from './fake-terminal.js'
 import { assistantMessage, resetFixtureSeq, turnEnd, turnStart, userMessage } from './fixtures/events.js'
 
 const tick = (ms = 20): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+const LOGO_URL = new URL('../docs/assets/Jing-logo.png', import.meta.url)
 
 function at(event: SessionEvent, seq: number): SessionEvent {
   return { ...event, seq } as SessionEvent
@@ -83,6 +86,7 @@ async function harness(columns = 120, rows = 40, options: { failRename?: boolean
   const parent = new FakeAgent('parent', 'standard')
   const registry = new Registry(parent)
   const renamed: Array<{ title: string }> = []
+  const imageBytes = new Uint8Array(readFileSync(LOGO_URL))
   const runtime = new DshRuntime({
     agents: registry,
     sessionTitle: {
@@ -91,6 +95,10 @@ async function harness(columns = 120, rows = 40, options: { failRename?: boolean
         renamed.push({ title })
         return { title }
       },
+    },
+    attachments: {
+      readImage: async (ref) => ({ ref, data: imageBytes }),
+      admitPromptContent: async (parts) => parts as unknown as AdmittedPromptContentPart[],
     },
     cwd: '/tmp/project',
   })
@@ -103,6 +111,9 @@ async function harness(columns = 120, rows = 40, options: { failRename?: boolean
     theme: createTheme('256color'),
     onExit: () => {},
     clock: () => now.value,
+    clipboard: {
+      read: async () => ({ kind: 'image', image: { data: imageBytes, mediaType: 'image/png' } }),
+    },
   })
   await app.start('parent')
   tui.renderNow(true)
@@ -120,7 +131,7 @@ async function harness(columns = 120, rows = 40, options: { failRename?: boolean
 }
 
 function editorText(app: App): string {
-  return (app as unknown as { editor: { text: string } }).editor.text
+  return app.editorText
 }
 
 async function openBranch(h: Harness): Promise<void> {
@@ -308,13 +319,25 @@ test('a second Enter while the first fork is still creating does not branch twic
 test('pending messages and pending images both refuse to open the picker', async () => {
   const h = await harness()
   conversation(h.parent)
-  ;(h.app as unknown as { pendingSubmissions: unknown[] }).pendingSubmissions = [{}]
+  // A real inbox insertion while running becomes a pending submission; once
+  // the turn is idle the pending row alone blocks branching.
+  h.parent.status = 'running'
+  h.parent.mirrorInbox = true
+  h.terminal.input('queued')
+  h.terminal.input('\r')
+  await tick()
+  h.parent.emitStatus('idle')
+  await tick()
   await openBranch(h)
   assert.doesNotMatch(h.screen(), /Branch session/u)
   assert.match(h.screen(), /Finish or interrupt the current turn/u)
-  ;(h.app as unknown as { pendingSubmissions: unknown[] }).pendingSubmissions = []
+  const queued = h.parent.inbox.nextStep[0] ?? h.parent.inbox.nextTurn[0]
+  assert.ok(queued !== undefined)
+  h.parent.claimInbox(queued.id)
+  await tick()
 
-  ;(h.app as unknown as { pendingImages: unknown[] }).pendingImages = [{}]
+  h.terminal.input('\u0016')
+  await tick()
   await openBranch(h)
   assert.doesNotMatch(h.screen(), /Branch session/u)
   assert.match(h.screen(), /Finish or interrupt the current turn/u)

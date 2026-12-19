@@ -220,6 +220,6 @@ test('refreshTranscript after teardown does not schedule repaints', async () => 
   }
   await h.app.dispose()
   const after = renders
-  ;(h.app as unknown as { refreshTranscript(): void }).refreshTranscript()
+  h.app.refreshTranscript()
   assert.equal(renders, after)
 })

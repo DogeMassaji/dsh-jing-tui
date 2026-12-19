@@ -824,8 +824,7 @@ test('switching sessions closes a picker and settles its pending command', async
 
   // The UI disables the editor while a picker is open, but a session switch
   // can still start from elsewhere; it must cancel the orphaned picker.
-  const switching = app as unknown as { switchSession(sessionId?: string): Promise<void> }
-  await switching.switchSession()
+  await app.switchSession()
   await tick()
   tui.renderNow(true)
   assert.doesNotMatch(screen(), /Permission preset/u)
