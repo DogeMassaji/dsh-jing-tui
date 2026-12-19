@@ -149,7 +149,7 @@ function screen(tui: TuiAltScreen): string {
 }
 
 function switchSession(app: App, id?: string): Promise<void> {
-  return (app as unknown as { switchSession(id?: string): Promise<void> }).switchSession(id)
+  return app.switchSession(id)
 }
 
 function makeApp(
@@ -393,8 +393,7 @@ test('/jobs opens with the adapter durable history and filters a fork parent own
 test('a running job parks its session and a settled one lets the switch dispose it', async () => {
   const jobs = fakeJobs()
   const { app, tui, terminal, registry, runtime } = makeApp({ jobs })
-  const switchTo = (id?: string): Promise<void> =>
-    (app as unknown as { switchSession(id?: string): Promise<void> }).switchSession(id)
+  const switchTo = (id?: string): Promise<void> => app.switchSession(id)
   await app.start()
   await startLive(terminal, registry)
   const first = registry.agent?.id
@@ -412,11 +411,7 @@ test('a running job parks its session and a settled one lets the switch dispose 
     true,
     'the old handle is parked',
   )
-  assert.equal(
-    (app as unknown as { adapter?: { sessionId: string } }).adapter?.sessionId,
-    second,
-    'the new session is current',
-  )
+  assert.equal(app.currentSessionId, second, 'the new session is current')
   assert.ok(second !== undefined && second !== first)
   assert.equal(registry.disposed.includes(first), false, 'a live job keeps the old session alive')
 
@@ -427,11 +422,7 @@ test('a running job parks its session and a settled one lets the switch dispose 
     'runtime bound the parked session',
   )
   await settle()
-  assert.equal(
-    (app as unknown as { adapter?: { sessionId: string } }).adapter?.sessionId,
-    first,
-    'the returned session is current',
-  )
+  assert.equal(app.currentSessionId, first, 'the returned session is current')
   tui.renderNow(true)
   assert.equal(registry.resumed.includes(first), false, 'returning does not resume a parked session')
   assert.match(screen(tui), /jobs\(●:1\)/, 'the running job is still counted')
@@ -509,11 +500,7 @@ test('a failed subagent drain does not block the switch', async () => {
   await switchSession(app)
   const second = registry.agent?.id
   assert.ok(second !== undefined && second !== first)
-  assert.equal(
-    (app as unknown as { adapter?: { sessionId: string } }).adapter?.sessionId,
-    second,
-    'the new session is current',
-  )
+  assert.equal(app.currentSessionId, second, 'the new session is current')
   assert.equal(registry.disposed.includes(first), true, 'the old session is still released')
   assert.deepEqual(subagents.drained, [[first]])
   await app.dispose()
@@ -531,11 +518,7 @@ test('a failed dispose after draining rolls back the prepared session', async ()
   await switchSession(app)
   const prepared = registry.agent?.id
   assert.ok(prepared !== undefined && prepared !== first)
-  assert.equal(
-    (app as unknown as { adapter?: { sessionId: string } }).adapter?.sessionId,
-    first,
-    'the old session stays current',
-  )
+  assert.equal(app.currentSessionId, first, 'the old session stays current')
   assert.equal(registry.disposed.includes(prepared), true, 'the prepared session is rolled back')
   assert.equal(registry.disposed.includes(first), false, 'the failed handle is not recorded')
   assert.deepEqual(subagents.drained, [[first]])

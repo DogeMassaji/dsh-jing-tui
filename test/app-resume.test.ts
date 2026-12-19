@@ -1079,7 +1079,7 @@ test('quit during startup prevents begin from opening a session', async () => {
 })
 
 test('a failed begin clears the starting hint and stays retryable', async () => {
-  const { app, tui, registry, screen } = await harness(
+  const { app, tui, registry, runtime, screen } = await harness(
     120,
     40,
     0,
@@ -1089,12 +1089,9 @@ test('a failed begin clears the starting hint and stays retryable', async () => 
       startupHintMs: 30,
     },
   )
-  const beginApp = app as unknown as {
-    openSession(sessionId?: string, options?: { cwd?: string }): Promise<void>
-  }
-  const original = beginApp.openSession.bind(app)
+  const original = runtime.prepare.bind(runtime)
   let failOnce = true
-  beginApp.openSession = async (...args) => {
+  runtime.prepare = async (...args) => {
     if (failOnce) {
       failOnce = false
       throw new Error('boom')
@@ -1161,7 +1158,7 @@ test('switching repaints incrementally and leaves no stale transcript rows', asy
   const writesBefore = terminal.writes.length
   // Switch without the picker: a dock transition forces its own repaint, so it
   // cannot prove the switch's normal frames clean up after themselves.
-  await (app as unknown as { switchSession(id?: string): Promise<void> }).switchSession('older')
+  await app.switchSession('older')
   tui.renderNow()
   const frame = terminal.writes.slice(writesBefore).join('')
 
@@ -1506,7 +1503,7 @@ test('quitting settles stacked approval and question modals', async () => {
 })
 
 function switchTo(app: App, id: string): Promise<void> {
-  return (app as unknown as { switchSession(id?: string): Promise<void> }).switchSession(id)
+  return app.switchSession(id)
 }
 
 test('a running session is parked on switch and returns without a resume', async () => {
