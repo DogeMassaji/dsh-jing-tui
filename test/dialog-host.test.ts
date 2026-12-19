@@ -124,12 +124,9 @@ test('resolve and reject are idempotent and remove the entry and dispose once', 
 test('external cancel uses the request outcome and always settles', async () => {
   const changes: number[] = []
   const host = new DialogHost({ onChange: () => changes.push(host.size) })
-  const cancelled = dialog<string>(
-    'choice',
-    'picker',
-    (reason) => ({ ok: true, value: `cancelled:${reason}` }),
-    { sessionId: 'session-a' },
-  )
+  const cancelled = dialog<string>('choice', 'picker', (reason) => ({ ok: true, value: `cancelled:${reason}` }), {
+    sessionId: 'session-a',
+  })
   const pending = host.open(cancelled.request)
   assert.equal(host.cancelTop('ctrl-c'), true)
   assert.deepEqual(cancelled.cancels, ['ctrl-c'])

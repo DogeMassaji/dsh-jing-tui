@@ -32,7 +32,8 @@ export interface DialogHandlers<T> {
   reject(error: unknown): void
 }
 
-export type DialogOutcome<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: unknown }
+export type DialogOutcome<T> =
+  { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: unknown }
 
 export interface DialogRequest<T> {
   readonly id: string

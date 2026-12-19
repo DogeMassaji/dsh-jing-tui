@@ -91,16 +91,28 @@ test('wrapHintLines wraps and caps guidance within the row budget', () => {
   assert.match(lines[1] ?? '', /…$/u)
   const plain = wrapHintLines('a · b · c', 4, { maxLines: 2, stripAnsi: true })
   assert.equal(plain.length, 2)
-  assert.equal(plain.every((line) => line.includes('\u001b') === false), true)
+  assert.equal(
+    plain.every((line) => line.includes('\u001b') === false),
+    true,
+  )
 })
 
 test('row window, budget and listWindow handle static, dynamic and empty cases', () => {
   assert.equal(resolveRowWindow(undefined), 8)
-  assert.equal(resolveRowWindow(() => 3.9), 3)
+  assert.equal(
+    resolveRowWindow(() => 3.9),
+    3,
+  )
   assert.equal(resolveRowWindow(0), 1)
   assert.equal(resolveRowBudget(undefined), Number.POSITIVE_INFINITY)
-  assert.equal(resolveRowBudget(() => 10.8), 10)
-  assert.equal(resolveRowBudget(() => 0), 1)
+  assert.equal(
+    resolveRowBudget(() => 10.8),
+    10,
+  )
+  assert.equal(
+    resolveRowBudget(() => 0),
+    1,
+  )
 
   assert.deepEqual(listWindow(0, 0, 5), { start: 0, end: 0 })
   assert.deepEqual(listWindow(10, 0, 4), { start: 0, end: 4 })

@@ -24,7 +24,8 @@ export function sanitizeModalLine(value: string): string {
 }
 
 /** One ordered input or paste segment produced by the bracketed-paste parser. */
-export type PasteSegment = { readonly kind: 'input'; readonly data: string } | { readonly kind: 'paste'; readonly data: string }
+export type PasteSegment =
+  { readonly kind: 'input'; readonly data: string } | { readonly kind: 'paste'; readonly data: string }
 
 /**
  * Split terminal input into ordered input and bracketed-paste segments.
@@ -114,10 +115,7 @@ export function wrapHintLines(
 }
 
 /** Resolve a static or reflowing row-visibility limit. */
-export function resolveRowWindow(
-  maxVisible: number | (() => number) | undefined,
-  fallback = 8,
-): number {
+export function resolveRowWindow(maxVisible: number | (() => number) | undefined, fallback = 8): number {
   const value = typeof maxVisible === 'function' ? maxVisible() : (maxVisible ?? fallback)
   return Math.max(1, Math.floor(value))
 }
