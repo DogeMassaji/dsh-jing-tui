@@ -339,6 +339,27 @@ function normalizeDiscoveredModels(raw: readonly LlmDiscoveredModelLike[]): {
   return { models, rejected }
 }
 
+type ResolvedExistingCredential =
+  | { readonly kind: 'found'; readonly value: string; readonly source?: string }
+  | { readonly kind: 'missing' }
+  | { readonly kind: 'unknown'; readonly reason: string }
+
+/**
+ * Read an existing credential without mistaking a broken service for a missing
+ * one. A missing reference is safe to treat as new; an unavailable or throwing
+ * service must stay "unknown" so rollback never deletes a key it could not read.
+ */
+async function resolveExistingCredential(host: ProviderAdminHost, ref: string): Promise<ResolvedExistingCredential> {
+  try {
+    const hit = await host.resolveCredential(ref)
+    if (hit === undefined) return { kind: 'missing' }
+    return { kind: 'found', value: hit.value, ...(hit.source === undefined ? {} : { source: hit.source }) }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    return { kind: 'unknown', reason: redactSecretText(message) }
+  }
+}
+
 function unknownOrNewKeyWrite(
   knownConfigured: boolean,
   knownUnconfigured: boolean,
@@ -915,11 +936,8 @@ export class ProviderWizard {
     let apiKey: string | undefined
     if (this.draft.keyMode === 'store') apiKey = this.draft.keyValue
     else if ((this.draft.keyMode === 'env' || this.draft.keyMode === 'existing') && ref !== undefined) {
-      try {
-        apiKey = (await host.resolveCredential(ref))?.value
-      } catch {
-        apiKey = undefined
-      }
+      const resolved = await resolveExistingCredential(host, ref)
+      apiKey = resolved.kind === 'found' ? resolved.value : undefined
     }
     const request = {
       ...(this.draft.mode === 'catalog' && this.draft.route !== undefined ? { provider: this.draft.route } : {}),
@@ -1051,7 +1069,7 @@ export class ProviderWizard {
       const knownConfigured = draft.keyInfo?.configured === true || described?.configured === true
       const knownUnconfigured =
         described?.configured === false || (described === undefined && draft.keyInfo?.configured === false)
-      const before = await host.resolveCredential(ref)
+      const before = await resolveExistingCredential(host, ref)
       const stored = await host.setCredential(ref, value)
       if (stored.kind !== 'ok') {
         this.clearSecret()
@@ -1067,8 +1085,10 @@ export class ProviderWizard {
           warnings,
         }
       }
-      if (before === undefined) {
+      if (before.kind === 'missing') {
         keyWrite = unknownOrNewKeyWrite(knownConfigured, knownUnconfigured, shared)
+      } else if (before.kind === 'unknown') {
+        keyWrite = { kind: 'unknown-existing' }
       } else if (isEnvironmentCredentialSource(before.source)) {
         keyWrite = { kind: 'env-replaced' }
       } else {
@@ -1699,7 +1719,8 @@ export class ProviderEditWizard {
 
   async discover(host: ProviderAdminHost, signal?: AbortSignal): Promise<WizardSubmitResult> {
     if (this.step !== 'discovering') return fail('provider.error.invalidStep')
-    const apiKey = (await host.resolveCredential(this.keyRef))?.value
+    const resolved = await resolveExistingCredential(host, this.keyRef)
+    const apiKey = resolved.kind === 'found' ? resolved.value : undefined
     const request = {
       provider: this.route.route,
       ...(this.route.baseURL === undefined ? {} : { baseURL: this.route.baseURL }),
@@ -1926,7 +1947,7 @@ export class ProviderEditWizard {
       const described = await host.describeCredential?.(ref)
       const knownConfigured = this.route.auth.configured || described?.configured === true
       const knownUnconfigured = described?.configured === false
-      const before = await host.resolveCredential(ref)
+      const before = await resolveExistingCredential(host, ref)
       const stored = await host.setCredential(ref, this.keyValue)
       if (stored.kind !== 'ok') {
         this.keyValue = undefined
@@ -1934,11 +1955,13 @@ export class ProviderEditWizard {
         if (mapped !== undefined) return mapped
       }
       const keyWrite =
-        before === undefined
+        before.kind === 'missing'
           ? unknownOrNewKeyWrite(knownConfigured, knownUnconfigured, shared.length > 0)
-          : isEnvironmentCredentialSource(before.source)
-            ? { kind: 'env-replaced' as const }
-            : { kind: 'replaced' as const, oldValue: before.value }
+          : before.kind === 'unknown'
+            ? { kind: 'unknown-existing' as const }
+            : isEnvironmentCredentialSource(before.source)
+              ? { kind: 'env-replaced' as const }
+              : { kind: 'replaced' as const, oldValue: before.value }
       if (needsProfileWrite && guard !== undefined) {
         const written = await host.mutate(
           guard.ns,

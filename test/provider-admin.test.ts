@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { Context } from '@deepseek-ai/cordis'
 import {
+  CredentialResolveError,
   createDshProviderAdminHost,
   deriveKeyRef,
   flowRouteId,
@@ -47,13 +48,28 @@ test('derives conventional credential references and flow route ids', () => {
   assert.equal(flowRouteId('a/b/c'), undefined)
 })
 
-test('redacts credential assignments, bearer tokens, sk keys and explicit copies', () => {
+test('redacts credential assignments, bearer tokens, common secrets and explicit copies', () => {
   assert.equal(redactSecretText('api_key: sk-secret'), 'api_key: [redacted]')
   assert.equal(redactSecretText('Authorization=Bearer abc.def'), 'Authorization=[redacted]')
   assert.equal(redactSecretText('failed with sk-live-1234567890'), 'failed with [redacted]')
   assert.equal(redactSecretText('Bearer abc.def failed'), 'Bearer [redacted] failed')
   assert.equal(redactSecretText('token is my-secret-value', ['my-secret-value']), 'token is [redacted]')
   assert.equal(redactSecretText('ordinary line'), 'ordinary line')
+
+  assert.equal(redactSecretText('{"api_key":"json-secret","model":"m"}'), '{"api_key":[redacted],"model":"m"}')
+  assert.equal(redactSecretText("client_secret='quoted secret'"), 'client_secret=[redacted]')
+  assert.equal(redactSecretText('Basic dXNlcjpwYXNz rejected'), 'Basic [redacted] rejected')
+  assert.equal(redactSecretText('Token tok-123 failed'), 'Token [redacted] failed')
+  assert.equal(
+    redactSecretText('fetch https://alice:hunter2@example.com/path failed'),
+    'fetch https://[redacted]@example.com/path failed',
+  )
+  assert.equal(
+    redactSecretText('GET https://x.test/v1?api_key=qsecret&model=m'),
+    'GET https://x.test/v1?api_key=[redacted]&model=m',
+  )
+  assert.equal(redactSecretText('leaked ghp_abcdefghijklmnop failed'), 'leaked [redacted] failed')
+  assert.equal(redactSecretText('leaked xoxb-1234567890-abcdef failed'), 'leaked [redacted] failed')
 })
 
 test('merges directory, active routes, profiles, credentials and flows without duplicates', () => {
@@ -607,4 +623,38 @@ test('provider capabilities reflect present seams and discovery support', () => 
     deepseekAccount: false,
     discovery: true,
   })
+})
+
+test('resolveCredential distinguishes missing, unavailable and error outcomes', async () => {
+  const host: Record<string, unknown> = {}
+  const admin = createDshProviderAdminHost(fakeContext(host))
+  await assert.rejects(
+    () => admin.resolveCredential('X_API_KEY'),
+    (error: unknown) => error instanceof CredentialResolveError && error.kind === 'unavailable',
+  )
+
+  host.credentials = {
+    describe: async () => ({ configured: false }),
+    set: async () => {},
+    unset: async () => {},
+    resolve: async () => undefined,
+    describeRecord: async () => ({ configured: false }),
+    deleteRecord: async () => {},
+  } satisfies CredentialsLike
+  assert.equal(await admin.resolveCredential('X_API_KEY'), undefined)
+
+  host.credentials = {
+    ...(host.credentials as CredentialsLike),
+    resolve: async () => {
+      throw new Error('vault offline api_key=sk-leak-1234')
+    },
+  }
+  await assert.rejects(
+    () => admin.resolveCredential('X_API_KEY'),
+    (error: unknown) =>
+      error instanceof CredentialResolveError &&
+      error.kind === 'error' &&
+      error.message.includes('sk-leak') === false &&
+      error.message.includes('[redacted]'),
+  )
 })
