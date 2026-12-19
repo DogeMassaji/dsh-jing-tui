@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { stripTerminalSequences } from '@earendil-works/pi-tui'
+import { DialogHost } from '../src/app/dialog-host.js'
+import { NoticeService } from '../src/app/notice-service.js'
 import type { BackgroundData } from '../src/dsh/background.js'
+import type { WorkspaceEntityLike, WorkspaceRegistryLike } from '../src/dsh/services.js'
+import { en } from '../src/i18n/en.js'
+import { I18n } from '../src/i18n/index.js'
+import { PromptService } from '../src/ui/prompt-service.js'
+import { createTheme } from '../src/ui/theme.js'
 import { SessionStatusStore } from '../src/dsh/session-status.js'
 import { BackgroundController } from '../src/ui/background-controller.js'
 import { FakeScheduler } from './fake-scheduler.js'
@@ -257,4 +265,216 @@ test('controller does not start refresh timers after close while its read settle
   gate.resolve(jobs([{ id: 'j1', status: 'running' }]))
   await tick()
   assert.equal(scheduler.activeCount, 0)
+})
+
+function actionHarness(): {
+  controller: BackgroundController
+  host: DialogHost
+  notices: Array<{ level: string; key: string; params?: Readonly<Record<string, string | number>> }>
+  actions: Record<string, unknown[]>
+  entities: Array<{ id: string; path: string; title?: string; setTitle: (value: string) => Promise<void> }>
+} {
+  const host = new DialogHost()
+  const notices: Array<{ level: string; key: string; params?: Readonly<Record<string, string | number>> }> = []
+  const actions: Record<string, unknown[]> = {
+    switched: [],
+    renamed: [],
+    archived: [],
+    unarchived: [],
+    pinned: [],
+    unpinned: [],
+    deleted: [],
+    killed: [],
+  }
+  let nextId = 1
+  const entities: Array<{ id: string; path: string; title?: string; setTitle: (value: string) => Promise<void> }> = []
+  const registry: WorkspaceRegistryLike = {
+    list: () =>
+      entities.map(
+        (entity) =>
+          ({
+            id: entity.id,
+            path: entity.path,
+            title: entity.title,
+            sessionIds: [],
+            setTitle: entity.setTitle,
+            attachSession: async () => {},
+            detachSession: async () => {},
+          }) as unknown as WorkspaceEntityLike,
+      ),
+    create: async (path: string, title?: string) => {
+      const entity = {
+        id: `w${nextId++}`,
+        path,
+        title,
+        sessionIds: [],
+        setTitle: async (value: string) => {
+          entity.title = value
+        },
+        attachSession: async () => {},
+        detachSession: async () => {},
+      }
+      entities.push(entity)
+      return entity as unknown as WorkspaceEntityLike
+    },
+    delete: async (id) => {
+      actions.deleted?.push(id)
+      return true
+    },
+    resolveByPath: async () => undefined,
+    archiveSession: async (id) => {
+      actions.archived?.push(id)
+    },
+    unarchiveSession: async (id) => {
+      actions.unarchived?.push(id)
+    },
+    archivedSessionIds: [],
+    pinSession: async (id) => {
+      actions.pinned?.push(id)
+    },
+    unpinSession: async (id) => {
+      actions.unpinned?.push(id)
+    },
+    pinnedSessionIds: [],
+  }
+  const prompts = new PromptService({
+    dialogs: host,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    modalMaxRows: () => 20,
+    dockWindowSize: () => 8,
+  })
+  const controller = new BackgroundController({
+    tab: 'workspace',
+    autoStart: false,
+    scheduler: new FakeScheduler(),
+    dialogs: host,
+    prompts,
+    notices: new NoticeService({
+      notice: (level, key, params) => notices.push({ level, key, ...(params === undefined ? {} : { params }) }),
+      output: () => {},
+    }),
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    workspaceRegistry: () => registry,
+    jobsService: () => ({
+      list: () => [],
+      kill: async (id: string) => {
+        actions.killed?.push(id)
+      },
+    }),
+    session: {
+      switchSession: (sessionId, cwd) => {
+        actions.switched?.push([sessionId, cwd])
+      },
+      renameSession: (title) => {
+        actions.renamed?.push(title)
+      },
+    },
+  })
+  return { controller, host, notices, actions, entities }
+}
+
+function topText(host: DialogHost): string {
+  const view = host.top?.view
+  return view === undefined ? '' : stripTerminalSequences(view.render(80).join('\n'))
+}
+
+test('workspace actions prompt for rename and confirmation before mutating the registry', async () => {
+  const h = actionHarness()
+  const actions = h.controller.workspaceActions()
+  assert.ok(actions !== undefined)
+
+  const rename = actions.renameWorkspace({
+    id: 'w0',
+    path: '/a',
+    title: 'Old',
+    current: false,
+    synthetic: true,
+    sessionCount: 0,
+  })
+  await tick()
+  assert.match(topText(h.host), /Rename workspace/u)
+  for (let index = 0; index < 3; index += 1) h.host.top?.view.handleInput('\u007f')
+  h.host.top?.view.handleInput('N')
+  h.host.top?.view.handleInput('e')
+  h.host.top?.view.handleInput('w')
+  h.host.top?.view.handleInput('\r')
+  await rename
+  // The synthetic row registers/titles a new workspace and reports success.
+  assert.equal(h.entities.at(-1)?.title, 'New')
+  assert.equal(
+    h.notices.some((notice) => notice.key === 'notice.workspace.renamed' && notice.params?.title === 'New'),
+    true,
+  )
+
+  const del = actions.deleteWorkspace({
+    id: 'w0',
+    path: '/a',
+    title: 'New',
+    current: false,
+    synthetic: false,
+    sessionCount: 0,
+  })
+  await tick()
+  assert.match(topText(h.host), /Remove this workspace/u)
+  h.host.top?.view.handleInput('\u001b[B')
+  h.host.top?.view.handleInput('\r')
+  await del
+  assert.deepEqual(h.actions.deleted, ['w0'])
+
+  // Cancelling the confirmation leaves the registry untouched.
+  const cancelled = actions.deleteWorkspace({
+    id: 'w0',
+    path: '/a',
+    title: 'New',
+    current: false,
+    synthetic: false,
+    sessionCount: 0,
+  })
+  await tick()
+  h.host.top?.view.handleInput('\u001b')
+  await cancelled
+  assert.deepEqual(h.actions.deleted, ['w0'])
+})
+
+test('session and job actions delegate to injected callbacks and report failures', async () => {
+  const h = actionHarness()
+  const actions = h.controller.workspaceActions()
+  assert.ok(actions !== undefined)
+  await actions.openSession({ id: 's1', createdAt: 0, current: false, archived: false, pinned: false })
+  await actions.newSession('/work')
+  assert.deepEqual(h.actions.switched, [
+    ['s1', undefined],
+    [undefined, '/work'],
+  ])
+  const renaming = Promise.resolve(
+    actions.renameSession({
+      id: 's1',
+      title: 'Old',
+      createdAt: 0,
+      current: true,
+      archived: false,
+      pinned: false,
+    }),
+  )
+  await tick()
+  h.host.top?.view.handleInput('\u0005')
+  h.host.top?.view.handleInput('!')
+  h.host.top?.view.handleInput('\r')
+  await renaming
+  assert.deepEqual(h.actions.renamed, ['Old!'])
+
+  const jobActions = h.controller.jobActions()
+  assert.ok(jobActions !== undefined)
+  assert.equal(
+    await jobActions.killJob({
+      id: 'j1',
+      label: 'job',
+      status: 'running',
+      startedAt: 0,
+    }),
+    true,
+  )
+  assert.deepEqual(h.actions.killed, ['j1'])
 })

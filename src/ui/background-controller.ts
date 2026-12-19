@@ -1,7 +1,34 @@
+import type { Agent } from '@deepseek-ai/dsh-agent'
+import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
+import type { DialogHost } from '../app/dialog-host.js'
+import type { NoticeService } from '../app/notice-service.js'
+import type { I18n } from '../i18n/index.js'
+import { resolveNewSessionContext } from '../shared/new-session-context.js'
 import type { Scheduler, ScheduledTimer } from '../shared/scheduler.js'
 import { systemScheduler } from '../shared/scheduler.js'
-import { type BackgroundData, type BackgroundTab, jobRunState, taskRunState } from '../dsh/background.js'
+import {
+  type BackgroundData,
+  type BackgroundTab,
+  type JobSummary,
+  jobRunState,
+  loadBackgroundData,
+  type SubagentSummary,
+  taskRunState,
+} from '../dsh/background.js'
 import type { SessionStatusSource } from '../dsh/session-status.js'
+import type {
+  AgentTeamsLike,
+  JobsLike,
+  SessionProjectionCacheLike,
+  SubagentsLike,
+  WorkspaceRegistryLike,
+} from '../dsh/services.js'
+import { validateSessionTitle } from '../dsh/session-title.js'
+import { type WorkspaceRow, type WorkspaceSessionRow, workspaceKey } from '../dsh/workspaces.js'
+import type { BackgroundJobActions, BackgroundSubagentActions, BackgroundWorkspaceActions } from './background-modal.js'
+import { BackgroundModal } from './background-modal.js'
+import type { PromptService } from './prompt-service.js'
+import type { Theme } from './theme.js'
 
 export interface BackgroundTabState {
   readonly phase: 'loading' | 'ready' | 'failed'
@@ -11,8 +38,8 @@ export interface BackgroundTabState {
 
 export interface BackgroundControllerOptions {
   readonly tab: BackgroundTab
-  /** One tab's read; `signal` aborts on the next tab switch or on close. */
-  readonly load: (tab: BackgroundTab, signal?: AbortSignal) => Promise<BackgroundData>
+  /** One tab's read; omitted uses the DSH service accessors below. */
+  readonly load?: (tab: BackgroundTab, signal?: AbortSignal) => Promise<BackgroundData>
   readonly scheduler?: Scheduler
   readonly status?: SessionStatusSource
   /** Re-read a running read-only tab at this cadence; 0 disables the refresh. */
@@ -23,6 +50,44 @@ export interface BackgroundControllerOptions {
   readonly onChange?: () => void
   /** Called once when the view is closed by the user or host. */
   readonly onCancel?: () => void
+  /** Skip the initial load when the composition will call `show`/`reopen`. */
+  readonly autoStart?: boolean
+
+  // View/dialogs for the full `/bg` command flow.
+  readonly dialogs?: DialogHost
+  readonly prompts?: PromptService
+  readonly notices?: NoticeService
+  readonly i18n?: I18n
+  readonly theme?: Theme
+  readonly home?: string
+  readonly modalMaxRows?: () => number
+  readonly dockWindowSize?: () => number
+  readonly now?: () => number
+  readonly requestRender?: (force?: boolean) => void
+
+  // Data accessors used when no explicit `load` callback is supplied.
+  readonly sessionQuery?: () => SessionQueryEngine | undefined
+  readonly sessionProjectionCache?: () => SessionProjectionCacheLike | undefined
+  readonly jobsService?: () => JobsLike | undefined
+  readonly agentTeams?: () => AgentTeamsLike | undefined
+  readonly subagentsService?: () => SubagentsLike | undefined
+  readonly workspaceRegistry?: () => WorkspaceRegistryLike | undefined
+  readonly flushPendingAttachments?: () => Promise<string | undefined>
+  readonly currentAgent?: () => Agent | undefined
+  readonly currentSessionId?: () => string | undefined
+  readonly currentCwd?: () => string
+  readonly jobHistory?: () =>
+    | {
+        readonly rows: readonly import('../dsh/job-history.js').JobHistoryRow[]
+        readonly hydrated: boolean
+        readonly isVisible?: (id: string) => boolean
+      }
+    | undefined
+  readonly lastActivity?: (ids: readonly string[]) => Promise<ReadonlyMap<string, number>>
+  readonly session?: {
+    readonly switchSession: (sessionId?: string, cwd?: string) => Promise<void> | void
+    readonly renameSession: (title: string) => Promise<void> | void
+  }
 }
 
 function errorMessage(error: unknown): string {
@@ -52,6 +117,7 @@ export class BackgroundController {
   private refreshTimer: ScheduledTimer | undefined
   private unsubscribeStatus: () => void = () => {}
   private runningCheck: (() => boolean) | undefined
+  private readonly outcomeCache = new Map<string, 'completed' | 'failed' | 'none'>()
 
   constructor(options: BackgroundControllerOptions) {
     this.options = options
@@ -60,13 +126,44 @@ export class BackgroundController {
     this.status = options.status
     this.hintsVisibleState = options.hintsVisible ?? true
     this.refreshIntervalMs = options.refreshIntervalMs ?? 1_000
+    this.subscribeStatus()
+    if (options.autoStart !== false) this.reload(this.tab)
+  }
+
+  private subscribeStatus(): void {
+    const status = this.status
     this.unsubscribeStatus =
-      options.status?.subscribe(() => {
+      status?.subscribe(() => {
         if (this.closed) return
         this.notify()
         this.syncRefreshTimer()
       }) ?? (() => {})
-    this.reload(this.tab)
+  }
+
+  private get dialogs(): DialogHost {
+    const dialogs = this.options.dialogs
+    if (dialogs === undefined) throw new Error('BackgroundController requires dialogs for show()')
+    return dialogs
+  }
+
+  private get prompts(): PromptService {
+    const prompts = this.options.prompts
+    if (prompts === undefined) throw new Error('BackgroundController requires prompts for actions')
+    return prompts
+  }
+
+  private get i18n(): I18n {
+    const i18n = this.options.i18n
+    if (i18n === undefined) throw new Error('BackgroundController requires i18n for actions')
+    return i18n
+  }
+
+  private pushNotice(
+    level: 'info' | 'warn' | 'error',
+    messageKey: string,
+    params?: Readonly<Record<string, string | number>>,
+  ): void {
+    this.options.notices?.notice(level, messageKey, params)
   }
 
   get activeTab(): BackgroundTab {
@@ -83,6 +180,49 @@ export class BackgroundController {
 
   state(tab: BackgroundTab): BackgroundTabState | undefined {
     return this.states.get(tab)
+  }
+
+  /** Re-open after a close, keeping the process-wide hints state. */
+  reopen(tab: BackgroundTab): void {
+    if (this.closed) {
+      this.closed = false
+      this.subscribeStatus()
+    }
+    this.tab = tab
+    this.reload(tab, false)
+  }
+
+  /** Open the `/bg` modal on one tab through the shell's DialogHost. */
+  show(tab: BackgroundTab): Promise<void> {
+    const dialogs = this.dialogs
+    const i18n = this.i18n
+    const theme = this.options.theme
+    if (theme === undefined) throw new Error('BackgroundController requires theme for show()')
+    this.reopen(tab)
+    let modal: import('./background-modal.js').BackgroundModal | undefined
+    return dialogs.open<undefined>({
+      id: 'background',
+      priority: 'picker',
+      createView: (handlers) => {
+        modal = new BackgroundModal({
+          tab,
+          controller: this,
+          i18n,
+          theme,
+          ...(this.options.home === undefined ? {} : { home: this.options.home }),
+          maxVisible: this.options.dockWindowSize ?? (() => 8),
+          maxRows: this.options.modalMaxRows ?? (() => 20),
+          now: this.options.now ?? (() => this.scheduler.now()),
+          notify: (messageKey) => this.pushNotice('warn', messageKey),
+          onCancel: () => handlers.resolve(undefined),
+        })
+        return modal
+      },
+      cancel: () => {
+        modal?.handleInput('\u001b')
+        return { ok: true, value: undefined }
+      },
+    })
   }
 
   /** Register the view's running-row predicate; it includes filter/fold visibility. */
@@ -121,8 +261,7 @@ export class BackgroundController {
       this.states.set(tab, { phase: 'loading' })
       this.notify()
     }
-    void this.options
-      .load(tab, controller.signal)
+    void this.load(tab, controller.signal)
       .then((data) => {
         if (this.closed || generation !== this.generation || this.tab !== tab) return
         this.states.set(tab, { phase: 'ready', data })
@@ -137,6 +276,43 @@ export class BackgroundController {
         if (this.inflight === controller) this.loadPending = false
         this.syncRefreshTimer()
       })
+  }
+
+  private async load(tab: BackgroundTab, signal: AbortSignal): Promise<BackgroundData> {
+    if (this.options.load !== undefined) return this.options.load(tab, signal)
+    const pendingAttachWarning = await this.options.flushPendingAttachments?.()
+    if (pendingAttachWarning !== undefined) {
+      this.pushNotice('warn', 'notice.workspace.attachFailed', { reason: pendingAttachWarning })
+    }
+    const query = this.options.sessionQuery?.()
+    const cache = this.options.sessionProjectionCache?.()
+    const jobs = this.options.jobsService?.()
+    const teams = this.options.agentTeams?.()
+    const subagents = this.options.subagentsService?.()
+    const registry = this.options.workspaceRegistry?.()
+    const agent = this.options.currentAgent?.()
+    const sessionId = this.options.currentSessionId?.()
+    const jobHistorySource = this.options.jobHistory
+    const lastActivity = this.options.lastActivity
+    return loadBackgroundData({
+      tab,
+      signal,
+      ...(query === undefined ? {} : { query }),
+      ...(cache === undefined ? {} : { cache }),
+      ...(jobs === undefined ? {} : { jobs }),
+      ...(teams === undefined ? {} : { agentTeams: teams }),
+      ...(subagents === undefined ? {} : { subagents }),
+      ...(agent === undefined ? {} : { agent }),
+      ...(sessionId === undefined ? {} : { sessionId }),
+      ...(agent === undefined || jobHistorySource === undefined
+        ? {}
+        : { jobHistory: () => jobHistorySource() ?? { rows: [], hydrated: true } }),
+      ...(registry === undefined ? {} : { workspaceRegistry: registry }),
+      currentCwd: this.options.currentCwd?.() ?? '',
+      subagentOutcomeCache: this.outcomeCache,
+      ...(lastActivity === undefined ? {} : { lastActivity }),
+      ...(sessionId === undefined ? {} : { currentSessionId: sessionId }),
+    })
   }
 
   toggleHints(): void {
@@ -225,5 +401,300 @@ export class BackgroundController {
       }
     }
     return false
+  }
+  /** Workspace/session mutations delegated by the modal to this controller. */
+  workspaceActions(): BackgroundWorkspaceActions | undefined {
+    if (this.options.i18n === undefined || this.options.prompts === undefined || this.options.notices === undefined) {
+      return undefined
+    }
+    return {
+      renameWorkspace: (row) => this.renameWorkspaceRow(row),
+      createWorkspace: () => this.createWorkspacePrompt(),
+      deleteWorkspace: (row) => this.deleteWorkspaceRow(row),
+      newSession: (path) => {
+        const cwd = resolveNewSessionContext({ entry: 'workspace', workspaceCwd: path })
+        return this.options.session?.switchSession(undefined, cwd)
+      },
+      openSession: (row) => this.options.session?.switchSession(row.id),
+      renameSession: (row) => this.renameBackgroundSession(row),
+      archiveSession: (row) => this.archiveBackgroundSession(row),
+      unarchiveSession: (row) => this.unarchiveBackgroundSession(row),
+      togglePin: (row) => this.toggleBackgroundPin(row),
+    }
+  }
+
+  jobActions(): BackgroundJobActions | undefined {
+    if (this.options.i18n === undefined || this.options.prompts === undefined || this.options.notices === undefined) {
+      return undefined
+    }
+    const service = this.options.jobsService?.()
+    if (service === undefined || typeof service.kill !== 'function') return undefined
+    return {
+      killJob: (row) => this.killBackgroundJob(row),
+      killAllJobs: (rows) => this.killAllBackgroundJobs(rows),
+    }
+  }
+
+  subagentActions(): BackgroundSubagentActions | undefined {
+    if (this.options.i18n === undefined || this.options.prompts === undefined || this.options.notices === undefined) {
+      return undefined
+    }
+    const service = this.options.subagentsService?.()
+    if (service === undefined || typeof service.interrupt !== 'function') return undefined
+    return {
+      killSubagent: (row) => this.killBackgroundSubagent(row),
+      killAllSubagents: (rows) => this.killAllBackgroundSubagents(rows),
+    }
+  }
+
+  private async killBackgroundJob(row: JobSummary): Promise<boolean> {
+    const service = this.options.jobsService?.()
+    if (service === undefined || typeof service.kill !== 'function') {
+      this.pushNotice('warn', 'command.bg.jobControlUnavailable')
+      return false
+    }
+    const kill = service.kill.bind(service)
+    try {
+      await kill(row.id, this.options.currentSessionId?.())
+    } catch (error) {
+      this.pushNotice('error', 'command.bg.killJobFailed', { reason: errorMessage(error) })
+    }
+    return true
+  }
+
+  private async killAllBackgroundJobs(rows: readonly JobSummary[]): Promise<boolean> {
+    const service = this.options.jobsService?.()
+    if (service === undefined || typeof service.kill !== 'function') {
+      this.pushNotice('warn', 'command.bg.jobControlUnavailable')
+      return false
+    }
+    if (!(await this.confirmBackground('command.bg.killAllJobsTitle', 'command.bg.killAllJobsHint'))) {
+      return false
+    }
+    const kill = service.kill.bind(service)
+    const caller = this.options.currentSessionId?.()
+    let stopped = 0
+    let failed = 0
+    for (const row of rows) {
+      try {
+        await kill(row.id, caller)
+        stopped += 1
+      } catch {
+        failed += 1
+      }
+    }
+    this.pushNotice(failed > 0 ? 'warn' : 'info', 'notice.bg.killAllJobs', { stopped, total: rows.length, failed })
+    return true
+  }
+
+  private async killBackgroundSubagent(row: SubagentSummary): Promise<boolean> {
+    const service = this.options.subagentsService?.()
+    if (service === undefined || typeof service.interrupt !== 'function') {
+      this.pushNotice('warn', 'command.bg.subagentControlUnavailable')
+      return false
+    }
+    const interrupt = service.interrupt.bind(service)
+    try {
+      await interrupt(row.id, { kind: 'user' })
+    } catch (error) {
+      this.pushNotice('error', 'command.bg.interruptSubagentFailed', { reason: errorMessage(error) })
+    }
+    return true
+  }
+
+  private async killAllBackgroundSubagents(rows: readonly SubagentSummary[]): Promise<boolean> {
+    const service = this.options.subagentsService?.()
+    if (service === undefined || typeof service.interrupt !== 'function') {
+      this.pushNotice('warn', 'command.bg.subagentControlUnavailable')
+      return false
+    }
+    if (!(await this.confirmBackground('command.bg.killAllSubagentsTitle', 'command.bg.killAllSubagentsHint'))) {
+      return false
+    }
+    const interrupt = service.interrupt.bind(service)
+    let stopped = 0
+    let failed = 0
+    for (const row of rows) {
+      try {
+        await interrupt(row.id, { kind: 'user' })
+        stopped += 1
+      } catch {
+        failed += 1
+      }
+    }
+    this.pushNotice(failed > 0 ? 'warn' : 'info', 'notice.bg.killAllSubagents', {
+      stopped,
+      total: rows.length,
+      failed,
+    })
+    return true
+  }
+
+  private async renameWorkspaceRow(row: WorkspaceRow): Promise<void> {
+    const title = await this.askText({
+      titleKey: 'modal.prompt.renameWorkspace.title',
+      hintKey: 'modal.prompt.renameWorkspace.hint',
+      value: row.title,
+    })
+    if (title === undefined) return
+    const validation = validateSessionTitle(title)
+    if (!validation.ok) {
+      this.pushNotice('warn', validation.messageKey)
+      return
+    }
+    const registry = this.options.workspaceRegistry?.()
+    if (registry === undefined) {
+      this.pushNotice('warn', 'command.bg.serviceMissing')
+      return
+    }
+    try {
+      if (row.synthetic || row.id === undefined) {
+        const entity = await registry.create(row.path, validation.title)
+        if (entity.title !== validation.title) await entity.setTitle(validation.title)
+      } else {
+        const entity = registry.list().find((candidate) => String(candidate.id) === row.id)
+        if (entity === undefined) throw new Error(this.i18n.t('command.bg.workspaceGone'))
+        await entity.setTitle(validation.title)
+      }
+      this.pushNotice('info', 'notice.workspace.renamed', { title: validation.title })
+    } catch (error) {
+      this.pushNotice('error', 'command.bg.failed', { reason: errorMessage(error) })
+    }
+  }
+
+  private async createWorkspacePrompt(): Promise<string | undefined> {
+    const path = await this.askText({
+      titleKey: 'modal.prompt.newWorkspace.title',
+      hintKey: 'modal.prompt.newWorkspace.hint',
+      placeholder: this.i18n.t('command.bg.pathPlaceholder'),
+    })
+    if (path === undefined) return
+    const registry = this.options.workspaceRegistry?.()
+    if (registry === undefined) {
+      this.pushNotice('warn', 'command.bg.serviceMissing')
+      return
+    }
+    try {
+      const before = new Set(registry.list().map((entity) => String(entity.id)))
+      const workspace = await registry.create(path)
+      const created = !before.has(String(workspace.id))
+      this.pushNotice(
+        'info',
+        created ? 'notice.workspace.created' : 'notice.workspace.exists',
+        created ? { path: workspace.path } : { title: workspace.title },
+      )
+      return workspaceKey({ id: String(workspace.id), path: workspace.path })
+    } catch (error) {
+      this.pushNotice('error', 'command.bg.failed', { reason: errorMessage(error) })
+      return undefined
+    }
+  }
+
+  private async deleteWorkspaceRow(row: WorkspaceRow): Promise<void> {
+    if (row.synthetic || row.id === undefined) return
+    if (row.current) {
+      this.pushNotice('warn', 'command.bg.currentWorkspace')
+      return
+    }
+    const registry = this.options.workspaceRegistry?.()
+    if (registry === undefined) {
+      this.pushNotice('warn', 'command.bg.serviceMissing')
+      return
+    }
+    if (!(await this.confirmBackground('command.bg.deleteTitle', 'command.bg.deleteHint'))) return
+    try {
+      await registry.delete(row.id)
+      this.pushNotice('info', 'notice.workspace.deleted', { title: row.title })
+    } catch (error) {
+      this.pushNotice('error', 'command.bg.failed', { reason: errorMessage(error) })
+    }
+  }
+
+  private async renameBackgroundSession(row: WorkspaceSessionRow): Promise<void> {
+    if (!row.current) {
+      this.pushNotice('warn', 'command.bg.onlyCurrentSession')
+      return
+    }
+    const title = await this.askText({
+      titleKey: 'modal.prompt.renameSession.title',
+      hintKey: 'modal.prompt.renameSession.hint',
+      ...(row.title === undefined ? {} : { value: row.title }),
+    })
+    if (title === undefined) return
+    await this.options.session?.renameSession(title)
+  }
+
+  private async archiveBackgroundSession(row: WorkspaceSessionRow): Promise<void> {
+    if (row.current) {
+      this.pushNotice('warn', 'command.bg.currentSession')
+      return
+    }
+    const registry = this.options.workspaceRegistry?.()
+    if (registry === undefined) {
+      this.pushNotice('warn', 'command.bg.serviceMissing')
+      return
+    }
+    if (!(await this.confirmBackground('command.bg.archiveTitle', 'command.bg.archiveHint'))) return
+    try {
+      await registry.archiveSession(row.id, { stopActivity: true })
+      this.pushNotice('info', 'notice.session.archived', { title: this.sessionRowTitle(row) })
+    } catch (error) {
+      this.pushNotice('error', 'command.bg.failed', { reason: errorMessage(error) })
+    }
+  }
+
+  private async unarchiveBackgroundSession(row: WorkspaceSessionRow): Promise<void> {
+    const registry = this.options.workspaceRegistry?.()
+    if (registry === undefined) {
+      this.pushNotice('warn', 'command.bg.serviceMissing')
+      return
+    }
+    try {
+      await registry.unarchiveSession(row.id)
+      this.pushNotice('info', 'notice.session.unarchived', { title: this.sessionRowTitle(row) })
+    } catch (error) {
+      this.pushNotice('error', 'command.bg.failed', { reason: errorMessage(error) })
+    }
+  }
+
+  private async toggleBackgroundPin(row: WorkspaceSessionRow): Promise<void> {
+    const registry = this.options.workspaceRegistry?.()
+    if (registry === undefined) {
+      this.pushNotice('warn', 'command.bg.serviceMissing')
+      return
+    }
+    try {
+      if (row.pinned) await registry.unpinSession(row.id)
+      else await registry.pinSession(row.id)
+      this.pushNotice('info', row.pinned ? 'notice.session.unpinned' : 'notice.session.pinned', {
+        title: this.sessionRowTitle(row),
+      })
+    } catch (error) {
+      this.pushNotice('error', 'command.bg.failed', { reason: errorMessage(error) })
+    }
+  }
+
+  private sessionRowTitle(row: WorkspaceSessionRow): string {
+    return row.title ?? row.id
+  }
+
+  private askText(options: {
+    titleKey: string
+    hintKey?: string
+    value?: string
+    placeholder?: string
+    allowEmpty?: boolean
+  }): Promise<string | undefined> {
+    return this.prompts.askText({
+      title: this.i18n.t(options.titleKey),
+      hint: options.hintKey === undefined ? '' : this.i18n.t(options.hintKey),
+      ...(options.value === undefined ? {} : { value: options.value }),
+      ...(options.placeholder === undefined ? {} : { placeholder: options.placeholder }),
+      ...(options.allowEmpty === true ? { allowEmpty: true } : {}),
+    })
+  }
+
+  private confirmBackground(titleKey: string, hintKey: string): Promise<boolean> {
+    return this.prompts.confirm({ title: this.i18n.t(titleKey), hint: this.i18n.t(hintKey) })
   }
 }

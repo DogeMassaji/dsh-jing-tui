@@ -10,7 +10,7 @@ import {
 } from '@earendil-works/pi-tui'
 import type { ApprovalHost } from '../dsh/approval-broker.js'
 import { ApprovalBroker } from '../dsh/approval-broker.js'
-import { type BackgroundTab, type JobSummary, loadBackgroundData, type SubagentSummary } from '../dsh/background.js'
+import type { SubagentSummary } from '../dsh/background.js'
 import type { CommandChoice } from '../dsh/commands.js'
 import { CommandController } from '../dsh/commands.js'
 import {
@@ -44,16 +44,15 @@ import type { StatusSnapshot } from '../dsh/status-projector.js'
 import type { StreamDraft } from '../dsh/stream-draft.js'
 import { type LocalTranscriptEntry, mergeLocalEntries } from '../dsh/transcript-fold.js'
 import type { TranscriptEntry, TranscriptState } from '../dsh/types.js'
-import { dockWorkspaceName, type WorkspaceRow, type WorkspaceSessionRow, workspaceKey } from '../dsh/workspaces.js'
+import { dockWorkspaceName } from '../dsh/workspaces.js'
 import type { I18n } from '../i18n/index.js'
 import { resolveNewSessionContext } from '../shared/new-session-context.js'
 import { createSystemScheduler, type ScheduledTimer, type Scheduler } from '../shared/scheduler.js'
 import { DialogHost } from '../app/dialog-host.js'
 import { NoticeService } from '../app/notice-service.js'
 import { AttachmentStrip } from './attachment-strip.js'
+import { BackgroundController } from './background-controller.js'
 import { SlashCommandProvider, TuiAutocompleteProvider } from './autocomplete.js'
-import type { BackgroundJobActions, BackgroundSubagentActions, BackgroundWorkspaceActions } from './background-modal.js'
-import { BackgroundModal } from './background-modal.js'
 import {
   type ClipboardPasteSource,
   createSystemClipboardPaste,
@@ -148,6 +147,7 @@ export class App {
   private readonly notices: NoticeService
   private readonly prompts: PromptService
   private readonly providerController: ProviderController
+  readonly backgroundController: BackgroundController
   private readonly removeInputListener: () => void
   private pasteGeneration = 0
   private pasteAbort: AbortController | undefined
@@ -207,8 +207,6 @@ export class App {
   private lastTitle: string | undefined
   private stepsView: StepsViewSetting = DEFAULT_SETTINGS.stepsView
   private sendWhileRunning: SendWhileRunning = DEFAULT_SETTINGS.sendWhileRunning
-  /** Process-local `F1` state; reopened bg modals inherit it. */
-  private bgHintsVisible = true
 
   constructor(options: AppOptions) {
     this.options = options
@@ -272,6 +270,47 @@ export class App {
     this.clipboard = options.clipboard ?? createSystemClipboardPaste()
     this.clipboardText = options.clipboardText ?? createSystemClipboardTextWriter(options.terminal)
     this.pasteDirectory = options.pasteDirectory ?? tmpdir()
+    this.backgroundController = new BackgroundController({
+      tab: 'workspace',
+      autoStart: false,
+      scheduler: this.scheduler,
+      ...(options.runtime.sessionStatus === undefined ? {} : { status: options.runtime.sessionStatus }),
+      dialogs: this.dialogs,
+      prompts: this.prompts,
+      notices: this.notices,
+      i18n: this.i18n,
+      theme: this.theme,
+      ...(process.env.HOME === undefined ? {} : { home: process.env.HOME }),
+      modalMaxRows: () => this.modalMaxRows(),
+      dockWindowSize: () => this.dockWindowSize(),
+      now: this.clock,
+      requestRender: (force) => this.tui.requestRender(force),
+      sessionQuery: () => this.options.runtime.sessionQuery,
+      sessionProjectionCache: () => this.options.runtime.sessionProjectionCache,
+      jobsService: () => this.options.runtime.jobs,
+      agentTeams: () => this.options.runtime.agentTeams,
+      subagentsService: () => this.options.runtime.subagents,
+      workspaceRegistry: () => this.options.runtime.workspaceRegistry,
+      flushPendingAttachments: () => this.options.runtime.flushPendingAttachments(),
+      currentAgent: () => this.adapter?.agent,
+      currentSessionId: () => this.adapter?.sessionId,
+      currentCwd: () => this.currentCwd,
+      jobHistory: () => {
+        const adapter = this.adapter
+        return adapter === undefined
+          ? undefined
+          : {
+              rows: adapter.jobHistoryRows,
+              hydrated: adapter.isHydrated,
+              isVisible: (id: string) => adapter.isJobVisible(id),
+            }
+      },
+      lastActivity: (ids) => this.lastActivity.resolve(ids),
+      session: {
+        switchSession: (sessionId, cwd) => this.switchSession(sessionId, cwd),
+        renameSession: (title) => this.renameSession(title),
+      },
+    })
 
     this.imageCache = new AttachmentImageCache(
       () => this.options.runtime.attachments,
@@ -897,7 +936,9 @@ export class App {
         login: () => this.providerController.showLogin(),
         logout: () => this.providerController.showLogout(),
         chooseEffort: () => this.providerController.showEffort(),
-        background: async (tab) => this.showBackground(tab),
+        background: async (tab) => {
+          await this.backgroundController.show(tab)
+        },
         settings: async () => this.showSettings(),
         tree: () => this.showTree(),
         fork: () => this.showBranch(),
@@ -1531,6 +1572,7 @@ export class App {
     this.removeProviderListener?.()
     this.removeProviderListener = undefined
     this.providerController.dispose()
+    this.backgroundController.dispose()
   }
 
   /**
@@ -1646,394 +1688,6 @@ export class App {
     } catch (error) {
       this.pushNotice('warn', 'command.settings.failed', { reason: errorMessage(error) })
     }
-  }
-
-  /**
-   * `/bg`, `/jobs`, `/team`, `/subagents`: one read-only modal, opened on the
-   * requested tab. Each tab is loaded by the modal when it is opened or first
-   * shown, and the live agent/session is captured at open time; a session
-   * switch closes every dock modal, so a stale view never outlives its session.
-   */
-  private showBackground(tab: BackgroundTab): void {
-    const runtime = this.options.runtime
-    const adapter = this.adapter
-    const subagentOutcomeCache = new Map<string, 'completed' | 'failed' | 'none'>()
-    let modal: BackgroundModal | undefined
-    void this.dialogs.open<undefined>({
-      id: 'background',
-      priority: 'picker',
-      createView: (handlers) => {
-        modal = new BackgroundModal({
-          tab,
-          i18n: this.i18n,
-          theme: this.theme,
-          home: process.env.HOME,
-          maxVisible: () => this.dockWindowSize(),
-          maxRows: () => this.modalMaxRows(),
-          load: async (next, signal) => {
-            // A workspace service that arrives after the session was created must
-            // still get the chance to account for it before the board is read.
-            const pendingAttachWarning = await runtime.flushPendingAttachments()
-            if (pendingAttachWarning !== undefined) {
-              this.pushNotice('warn', 'notice.workspace.attachFailed', { reason: pendingAttachWarning })
-            }
-            return loadBackgroundData({
-              tab: next,
-              ...(signal === undefined ? {} : { signal }),
-              ...(runtime.sessionQuery === undefined ? {} : { query: runtime.sessionQuery }),
-              ...(runtime.sessionProjectionCache === undefined ? {} : { cache: runtime.sessionProjectionCache }),
-              ...(runtime.jobs === undefined ? {} : { jobs: runtime.jobs }),
-              ...(runtime.agentTeams === undefined ? {} : { agentTeams: runtime.agentTeams }),
-              ...(runtime.subagents === undefined ? {} : { subagents: runtime.subagents }),
-              ...(adapter === undefined
-                ? {}
-                : {
-                    agent: adapter.agent,
-                    sessionId: adapter.sessionId,
-                    // Read per load: the jobs tab must see whichever fold is
-                    // current when the user opens or refreshes it.
-                    jobHistory: () => ({
-                      rows: adapter.jobHistoryRows,
-                      hydrated: adapter.isHydrated,
-                      isVisible: (id: string) => adapter.isJobVisible(id),
-                    }),
-                  }),
-              ...(runtime.workspaceRegistry === undefined ? {} : { workspaceRegistry: runtime.workspaceRegistry }),
-              currentCwd: this.currentCwd,
-              subagentOutcomeCache,
-              lastActivity: (ids) => this.lastActivity.resolve(ids),
-              ...(adapter === undefined ? {} : { currentSessionId: adapter.sessionId }),
-            })
-          },
-          now: this.clock,
-          ...(this.options.runtime.sessionStatus === undefined ? {} : { status: this.options.runtime.sessionStatus }),
-          hintsVisible: this.bgHintsVisible,
-          onHintsVisibleChange: (visible) => {
-            this.bgHintsVisible = visible
-          },
-          notify: (messageKey) => this.pushNotice('warn', messageKey),
-          actions: this.backgroundActions(),
-          ...(typeof runtime.jobs?.kill === 'function' ? { jobActions: this.backgroundJobActions() } : {}),
-          ...(typeof runtime.subagents?.interrupt === 'function'
-            ? { subagentActions: this.backgroundSubagentActions() }
-            : {}),
-          onChange: () => this.tui.requestRender(),
-          onCancel: () => handlers.resolve(undefined),
-        })
-        return modal
-      },
-      cancel: () => {
-        modal?.handleInput('\u001b')
-        return { ok: true, value: undefined }
-      },
-    })
-  }
-
-  /** Workspace mutations live in the App: prompts, confirmations and notices. */
-  private backgroundActions(): BackgroundWorkspaceActions {
-    return {
-      renameWorkspace: (row) => this.renameWorkspaceRow(row),
-      createWorkspace: () => this.createWorkspacePrompt(),
-      deleteWorkspace: (row) => this.deleteWorkspaceRow(row),
-      newSession: (path) => {
-        const cwd = resolveNewSessionContext({ entry: 'workspace', workspaceCwd: path })
-        return this.switchSession(undefined, cwd)
-      },
-      openSession: (row) => this.switchSession(row.id),
-      renameSession: (row) => this.renameBackgroundSession(row),
-      archiveSession: (row) => this.archiveBackgroundSession(row),
-      unarchiveSession: (row) => this.unarchiveBackgroundSession(row),
-      togglePin: (row) => this.toggleBackgroundPin(row),
-    }
-  }
-
-  /** Job stop actions live in the App: confirm, call and notice there. */
-  private backgroundJobActions(): BackgroundJobActions {
-    return {
-      killJob: (row) => this.killBackgroundJob(row),
-      killAllJobs: (rows) => this.killAllBackgroundJobs(rows),
-    }
-  }
-
-  private async killBackgroundJob(row: JobSummary): Promise<boolean> {
-    const service = this.options.runtime.jobs
-    if (service === undefined || typeof service.kill !== 'function') {
-      this.pushNotice('warn', 'command.bg.jobControlUnavailable')
-      return false
-    }
-    const kill = service.kill.bind(service)
-    try {
-      // The caller scopes ownership checks; no custom reason is injected.
-      await kill(row.id, this.adapter?.sessionId)
-    } catch (error) {
-      this.pushNotice('error', 'command.bg.killJobFailed', { reason: errorMessage(error) })
-    }
-    return true
-  }
-
-  private async killAllBackgroundJobs(rows: readonly JobSummary[]): Promise<boolean> {
-    const service = this.options.runtime.jobs
-    if (service === undefined || typeof service.kill !== 'function') {
-      this.pushNotice('warn', 'command.bg.jobControlUnavailable')
-      return false
-    }
-    if (!(await this.confirmBackground('command.bg.killAllJobsTitle', 'command.bg.killAllJobsHint'))) {
-      return false
-    }
-    const kill = service.kill.bind(service)
-    const caller = this.adapter?.sessionId
-    let stopped = 0
-    let failed = 0
-    for (const row of rows) {
-      try {
-        await kill(row.id, caller)
-        stopped += 1
-      } catch {
-        failed += 1
-      }
-    }
-    this.pushNotice(failed > 0 ? 'warn' : 'info', 'notice.bg.killAllJobs', { stopped, total: rows.length, failed })
-    return true
-  }
-
-  /** Subagent stop actions live in the App: confirm, call and notice there. */
-  private backgroundSubagentActions(): BackgroundSubagentActions {
-    return {
-      killSubagent: (row) => this.killBackgroundSubagent(row),
-      killAllSubagents: (rows) => this.killAllBackgroundSubagents(rows),
-    }
-  }
-
-  private async killBackgroundSubagent(row: SubagentSummary): Promise<boolean> {
-    const service = this.options.runtime.subagents
-    if (service === undefined || typeof service.interrupt !== 'function') {
-      this.pushNotice('warn', 'command.bg.subagentControlUnavailable')
-      return false
-    }
-    const interrupt = service.interrupt.bind(service)
-    try {
-      // The host decides the authoritative activity/outcome on the next read.
-      await interrupt(row.id, { kind: 'user' })
-    } catch (error) {
-      this.pushNotice('error', 'command.bg.interruptSubagentFailed', { reason: errorMessage(error) })
-    }
-    return true
-  }
-
-  private async killAllBackgroundSubagents(rows: readonly SubagentSummary[]): Promise<boolean> {
-    const service = this.options.runtime.subagents
-    if (service === undefined || typeof service.interrupt !== 'function') {
-      this.pushNotice('warn', 'command.bg.subagentControlUnavailable')
-      return false
-    }
-    if (!(await this.confirmBackground('command.bg.killAllSubagentsTitle', 'command.bg.killAllSubagentsHint'))) {
-      return false
-    }
-    const interrupt = service.interrupt.bind(service)
-    let stopped = 0
-    let failed = 0
-    for (const row of rows) {
-      try {
-        await interrupt(row.id, { kind: 'user' })
-        stopped += 1
-      } catch {
-        failed += 1
-      }
-    }
-    this.pushNotice(failed > 0 ? 'warn' : 'info', 'notice.bg.killAllSubagents', { stopped, total: rows.length, failed })
-    return true
-  }
-
-  private async renameWorkspaceRow(row: WorkspaceRow): Promise<void> {
-    const title = await this.askText({
-      titleKey: 'modal.prompt.renameWorkspace.title',
-      hintKey: 'modal.prompt.renameWorkspace.hint',
-      value: row.title,
-    })
-    if (title === undefined) return
-    const validation = validateSessionTitle(title)
-    if (!validation.ok) {
-      this.pushNotice('warn', validation.messageKey)
-      return
-    }
-    const registry = this.options.runtime.workspaceRegistry
-    if (registry === undefined) {
-      this.pushNotice('warn', 'command.bg.serviceMissing')
-      return
-    }
-    try {
-      if (row.synthetic || row.id === undefined) {
-        // `create` reuses a concurrent registration but never retitles it; make
-        // sure the name the user just typed wins either way.
-        const entity = await registry.create(row.path, validation.title)
-        if (entity.title !== validation.title) await entity.setTitle(validation.title)
-      } else {
-        const entity = registry.list().find((candidate) => String(candidate.id) === row.id)
-        if (entity === undefined) throw new Error(this.i18n.t('command.bg.workspaceGone'))
-        await entity.setTitle(validation.title)
-      }
-      this.pushNotice('info', 'notice.workspace.renamed', { title: validation.title })
-    } catch (error) {
-      this.pushNotice('error', 'command.bg.failed', { reason: errorMessage(error) })
-    }
-  }
-
-  private async createWorkspacePrompt(): Promise<string | undefined> {
-    const path = await this.askText({
-      titleKey: 'modal.prompt.newWorkspace.title',
-      hintKey: 'modal.prompt.newWorkspace.hint',
-      placeholder: this.i18n.t('command.bg.pathPlaceholder'),
-    })
-    if (path === undefined) return
-    const registry = this.options.runtime.workspaceRegistry
-    if (registry === undefined) {
-      this.pushNotice('warn', 'command.bg.serviceMissing')
-      return
-    }
-    try {
-      const before = new Set(registry.list().map((entity) => String(entity.id)))
-      const workspace = await registry.create(path)
-      const created = !before.has(String(workspace.id))
-      this.pushNotice(
-        'info',
-        created ? 'notice.workspace.created' : 'notice.workspace.exists',
-        created ? { path: workspace.path } : { title: workspace.title },
-      )
-      return workspaceKey({ id: String(workspace.id), path: workspace.path })
-    } catch (error) {
-      this.pushNotice('error', 'command.bg.failed', { reason: errorMessage(error) })
-      return undefined
-    }
-  }
-
-  private async deleteWorkspaceRow(row: WorkspaceRow): Promise<void> {
-    if (row.synthetic || row.id === undefined) return
-    if (row.current) {
-      this.pushNotice('warn', 'command.bg.currentWorkspace')
-      return
-    }
-    const registry = this.options.runtime.workspaceRegistry
-    if (registry === undefined) {
-      this.pushNotice('warn', 'command.bg.serviceMissing')
-      return
-    }
-    if (!(await this.confirmBackground('command.bg.deleteTitle', 'command.bg.deleteHint'))) return
-    try {
-      await registry.delete(row.id)
-      this.pushNotice('info', 'notice.workspace.deleted', { title: row.title })
-    } catch (error) {
-      this.pushNotice('error', 'command.bg.failed', { reason: errorMessage(error) })
-    }
-  }
-
-  private async renameBackgroundSession(row: WorkspaceSessionRow): Promise<void> {
-    if (!row.current) {
-      this.pushNotice('warn', 'command.bg.onlyCurrentSession')
-      return
-    }
-    const title = await this.askText({
-      titleKey: 'modal.prompt.renameSession.title',
-      hintKey: 'modal.prompt.renameSession.hint',
-      ...(row.title === undefined ? {} : { value: row.title }),
-    })
-    if (title === undefined) return
-    await this.renameSession(title)
-  }
-
-  private async archiveBackgroundSession(row: WorkspaceSessionRow): Promise<void> {
-    if (row.current) {
-      this.pushNotice('warn', 'command.bg.currentSession')
-      return
-    }
-    const registry = this.options.runtime.workspaceRegistry
-    if (registry === undefined) {
-      this.pushNotice('warn', 'command.bg.serviceMissing')
-      return
-    }
-    if (!(await this.confirmBackground('command.bg.archiveTitle', 'command.bg.archiveHint'))) return
-    try {
-      await registry.archiveSession(row.id, { stopActivity: true })
-      this.pushNotice('info', 'notice.session.archived', { title: this.sessionRowTitle(row) })
-    } catch (error) {
-      this.pushNotice('error', 'command.bg.failed', { reason: errorMessage(error) })
-    }
-  }
-
-  private async unarchiveBackgroundSession(row: WorkspaceSessionRow): Promise<void> {
-    const registry = this.options.runtime.workspaceRegistry
-    if (registry === undefined) {
-      this.pushNotice('warn', 'command.bg.serviceMissing')
-      return
-    }
-    try {
-      await registry.unarchiveSession(row.id)
-      this.pushNotice('info', 'notice.session.unarchived', { title: this.sessionRowTitle(row) })
-    } catch (error) {
-      this.pushNotice('error', 'command.bg.failed', { reason: errorMessage(error) })
-    }
-  }
-
-  private async toggleBackgroundPin(row: WorkspaceSessionRow): Promise<void> {
-    const registry = this.options.runtime.workspaceRegistry
-    if (registry === undefined) {
-      this.pushNotice('warn', 'command.bg.serviceMissing')
-      return
-    }
-    try {
-      if (row.pinned) await registry.unpinSession(row.id)
-      else await registry.pinSession(row.id)
-      this.pushNotice('info', row.pinned ? 'notice.session.unpinned' : 'notice.session.pinned', {
-        title: this.sessionRowTitle(row),
-      })
-    } catch (error) {
-      this.pushNotice('error', 'command.bg.failed', { reason: errorMessage(error) })
-    }
-  }
-
-  private sessionRowTitle(row: WorkspaceSessionRow): string {
-    return row.title ?? row.id
-  }
-
-  /** One-line text prompt stacked above the dock; resolves undefined on Esc. */
-  private askText(options: {
-    titleKey: string
-    hintKey?: string
-    value?: string
-    placeholder?: string
-    allowEmpty?: boolean
-  }): Promise<string | undefined> {
-    return this.askTextValue({
-      title: this.i18n.t(options.titleKey),
-      hint: options.hintKey === undefined ? '' : this.i18n.t(options.hintKey),
-      ...(options.value === undefined ? {} : { value: options.value }),
-      ...(options.placeholder === undefined ? {} : { placeholder: options.placeholder }),
-      ...(options.allowEmpty === true ? { allowEmpty: true } : {}),
-    })
-  }
-
-  private askTextValue(options: {
-    title: string
-    hint: string
-    value?: string
-    placeholder?: string
-    allowEmpty?: boolean
-  }): Promise<string | undefined> {
-    return this.prompts.askText(options)
-  }
-
-  /** Two-item confirmation; the cursor starts on Cancel for destructive verbs. */
-  private async confirmBackground(titleKey: string, hintKey: string): Promise<boolean> {
-    const selected = await this.choose({
-      title: this.i18n.t(titleKey),
-      hint: this.i18n.t(hintKey),
-      items: [
-        { id: 'cancel', label: this.i18n.t('modal.confirm.cancel') },
-        { id: 'confirm', label: this.i18n.t('modal.confirm.ok') },
-      ],
-      initialId: 'cancel',
-      searchable: false,
-    })
-    return selected === 'confirm'
   }
 
   /** `/tree`: snapshot the current transcript as a collapsible tree. */

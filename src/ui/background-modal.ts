@@ -92,7 +92,7 @@ export interface BackgroundSubagentActions {
 
 export interface BackgroundModalOptions {
   /** Tab shown first; `/jobs`, `/team` and `/subagents` land on their own tab. */
-  tab: BackgroundTab
+  tab?: BackgroundTab
   /** Optional pre-built controller; otherwise one is created from these options. */
   controller?: BackgroundController
   /** Timer source used when this modal creates its own controller. */
@@ -106,7 +106,8 @@ export interface BackgroundModalOptions {
   /** Total dock rows allowed; hints are cut first so the list keeps a row. */
   maxRows?: () => number
   /** One tab's read; `signal` aborts on the next tab switch or on close. */
-  load: (tab: BackgroundTab, signal?: AbortSignal) => Promise<BackgroundData>
+  /** Required unless a controller is supplied. */
+  load?: (tab: BackgroundTab, signal?: AbortSignal) => Promise<BackgroundData>
   /** Called after an async read settles so the dock can repaint. */
   onChange?: () => void
   /** Read-only notice sink for actions a degraded composition cannot serve. */
@@ -167,14 +168,20 @@ export class BackgroundModal implements Component, Focusable {
   private lastQuery = ''
   private selectAfterReload: string | undefined
   private showArchived = false
+  private readonly actionsValue: BackgroundWorkspaceActions | undefined
+  private readonly jobActionsValue: BackgroundJobActions | undefined
+  private readonly subagentActionsValue: BackgroundSubagentActions | undefined
 
   constructor(private readonly options: BackgroundModalOptions) {
     this.maxVisible = options.maxVisible ?? 8
     this.maxRows = options.maxRows
+    if (options.controller === undefined && (options.tab === undefined || options.load === undefined)) {
+      throw new Error('BackgroundModal requires a controller or tab/load options')
+    }
     this.controller =
       options.controller ??
       new BackgroundController({
-        tab: options.tab,
+        tab: options.tab ?? 'workspace',
         load: options.load,
         ...(options.scheduler === undefined ? {} : { scheduler: options.scheduler }),
         ...(options.status === undefined ? {} : { status: options.status }),
@@ -182,7 +189,6 @@ export class BackgroundModal implements Component, Focusable {
         ...(options.hintsVisible === undefined ? {} : { hintsVisible: options.hintsVisible }),
         ...(options.onHintsVisibleChange === undefined ? {} : { onHintsVisibleChange: options.onHintsVisibleChange }),
         ...(options.onChange === undefined ? {} : { onChange: options.onChange }),
-        onCancel: options.onCancel,
       })
     this.input = new Input({
       placeholder: options.i18n.t('modal.bg.search'),
@@ -193,6 +199,9 @@ export class BackgroundModal implements Component, Focusable {
       if (this.closed) return
       this.syncRows()
     })
+    this.actionsValue = options.actions ?? this.controller.workspaceActions()
+    this.jobActionsValue = options.jobActions ?? this.controller.jobActions()
+    this.subagentActionsValue = options.subagentActions ?? this.controller.subagentActions()
     this.controller.setRunningCheck(() => this.hasRunning())
     this.syncRows()
   }
@@ -209,6 +218,18 @@ export class BackgroundModal implements Component, Focusable {
     return this.controller.hintsVisible
   }
 
+  private get actions(): BackgroundWorkspaceActions | undefined {
+    return this.actionsValue
+  }
+
+  private get jobActions(): BackgroundJobActions | undefined {
+    return this.jobActionsValue
+  }
+
+  private get subagentActions(): BackgroundSubagentActions | undefined {
+    return this.subagentActionsValue
+  }
+
   get focused(): boolean {
     return this._focused
   }
@@ -220,6 +241,12 @@ export class BackgroundModal implements Component, Focusable {
 
   invalidate(): void {
     this.input.invalidate()
+  }
+
+  private cancel(): void {
+    if (this.closed) return
+    this.controller.close()
+    this.options.onCancel()
   }
 
   /**
@@ -259,7 +286,7 @@ export class BackgroundModal implements Component, Focusable {
       return
     }
     if (matchesKey(data, 'escape')) {
-      this.controller.close()
+      this.cancel()
       return
     }
     if (matchesKey(data, 'tab')) {
@@ -356,14 +383,14 @@ export class BackgroundModal implements Component, Focusable {
     }
     if (matchesKey(data, 'alt+n')) {
       if (!this.requiresRegistry()) return
-      this.runAction(() => this.options.actions?.createWorkspace())
+      this.runAction(() => this.actions?.createWorkspace())
       return
     }
     if (matchesKey(data, 'alt+d')) {
       const row = this.selectedRow()
       if (row?.kind !== 'workspace' || row.workspace.synthetic) return
       if (!this.requiresRegistry()) return
-      this.runAction(() => this.options.actions?.deleteWorkspace(row.workspace))
+      this.runAction(() => this.actions?.deleteWorkspace(row.workspace))
       return
     }
     if (matchesKey(data, 'alt+a')) {
@@ -374,7 +401,7 @@ export class BackgroundModal implements Component, Focusable {
     if (matchesKey(data, 'ctrl+n')) {
       const row = this.selectedRow()
       if (row === undefined || !this.requiresRegistry()) return
-      this.runAction(() => this.options.actions?.newSession(row.workspace.path))
+      this.runAction(() => this.actions?.newSession(row.workspace.path))
       return
     }
     if (matchesKey(data, 'ctrl+r')) {
@@ -382,9 +409,9 @@ export class BackgroundModal implements Component, Focusable {
       if (row === undefined) return
       if (row.kind === 'workspace') {
         if (!this.requiresRegistry()) return
-        this.runAction(() => this.options.actions?.renameWorkspace(row.workspace))
+        this.runAction(() => this.actions?.renameWorkspace(row.workspace))
       } else {
-        this.runAction(() => this.options.actions?.renameSession(row.session))
+        this.runAction(() => this.actions?.renameSession(row.session))
       }
       return
     }
@@ -393,25 +420,25 @@ export class BackgroundModal implements Component, Focusable {
       if (row?.kind !== 'session') return
       if (!this.requiresRegistry()) return
       this.runAction(() =>
-        this.options.actions === undefined
+        this.actions === undefined
           ? undefined
           : row.session.archived
-            ? this.options.actions.unarchiveSession(row.session)
-            : this.options.actions.archiveSession(row.session),
+            ? this.actions.unarchiveSession(row.session)
+            : this.actions.archiveSession(row.session),
       )
       return
     }
     if (matchesKey(data, 'ctrl+p')) {
       const row = this.selectedRow()
       if (row?.kind !== 'session' || !this.requiresRegistry()) return
-      this.runAction(() => this.options.actions?.togglePin(row.session))
+      this.runAction(() => this.actions?.togglePin(row.session))
       return
     }
     if (matchesKey(data, 'enter')) {
       if (!managed) return
       const row = this.selectedRow()
       if (row?.kind !== 'session' || row.session.current) return
-      this.runAction(() => this.options.actions?.openSession(row.session))
+      this.runAction(() => this.actions?.openSession(row.session))
       return
     }
     if (matchesKey(data, 'up')) {
@@ -717,7 +744,7 @@ export class BackgroundModal implements Component, Focusable {
 
   /** Single kill of the job under the cursor; non-live rows only notify. */
   private killSelectedJob(): void {
-    const actions = this.options.jobActions
+    const actions = this.jobActions
     if (actions === undefined) return
     const job = this.filtered[this.selected]?.job
     if (job === undefined || !isLiveJobStatus(job.status)) {
@@ -732,7 +759,7 @@ export class BackgroundModal implements Component, Focusable {
    * affects the cursor; the batch always covers the whole loaded roster.
    */
   private killAllJobs(): void {
-    const actions = this.options.jobActions
+    const actions = this.jobActions
     if (actions === undefined) return
     const state = this.controller.state(this.tab)
     const items = state?.phase === 'ready' && state.data?.kind === 'jobs' ? state.data.items : []
@@ -746,7 +773,7 @@ export class BackgroundModal implements Component, Focusable {
 
   /** Single interrupt of the running child under the cursor. */
   private killSelectedSubagent(): void {
-    const actions = this.options.subagentActions
+    const actions = this.subagentActions
     if (actions === undefined) return
     const subagent = this.filtered[this.selected]?.subagent
     if (subagent === undefined || subagent.kind !== 'child' || subagent.activity !== 'running') {
@@ -761,7 +788,7 @@ export class BackgroundModal implements Component, Focusable {
    * children and diagnostic rows are excluded; the filter is ignored.
    */
   private killAllSubagents(): void {
-    const actions = this.options.subagentActions
+    const actions = this.subagentActions
     if (actions === undefined) return
     const state = this.controller.state(this.tab)
     const items = state?.phase === 'ready' && state.data?.kind === 'subagents' ? state.data.items : []
@@ -1074,10 +1101,10 @@ export class BackgroundModal implements Component, Focusable {
    */
   private hintKey(): string {
     if (this.tab === 'jobs') {
-      return this.options.jobActions === undefined ? 'modal.bg.jobs.degradedHint' : 'modal.bg.jobs.hint'
+      return this.jobActions === undefined ? 'modal.bg.jobs.degradedHint' : 'modal.bg.jobs.hint'
     }
     if (this.tab === 'subagents') {
-      return this.options.subagentActions === undefined ? 'modal.bg.subagents.degradedHint' : 'modal.bg.subagents.hint'
+      return this.subagentActions === undefined ? 'modal.bg.subagents.degradedHint' : 'modal.bg.subagents.hint'
     }
     return 'modal.bg.hint'
   }
