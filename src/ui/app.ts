@@ -71,6 +71,7 @@ import type { TranscriptEntry, TranscriptState } from '../dsh/types.js'
 import { dockWorkspaceName, type WorkspaceRow, type WorkspaceSessionRow, workspaceKey } from '../dsh/workspaces.js'
 import type { I18n } from '../i18n/index.js'
 import { resolveNewSessionContext } from '../shared/new-session-context.js'
+import { createSystemScheduler, type ScheduledTimer, type Scheduler } from '../shared/scheduler.js'
 import { ownPackageVersion } from '../version.js'
 import { DialogHost } from '../app/dialog-host.js'
 import { NoticeService } from '../app/notice-service.js'
@@ -137,6 +138,8 @@ export interface AppOptions {
   pasteDirectory?: string
   /** Best-effort browser opener for authorization URLs; defaults to the system opener. */
   openUrl?: (url: string) => void | Promise<void>
+  /** Clock/timer source; defaults to the system scheduler (with `clock` as its now). */
+  scheduler?: Scheduler
   /** Provider model-discovery timeout; defaults to 15000 ms. */
   providerDiscoveryTimeoutMs?: number
   /** Release the terminal/screen; plugin overrides this with ownership guarding. */
@@ -182,6 +185,7 @@ export class App {
   private readonly visitedSessionIds: string[] = []
   private readonly fileCompletion: FileCompletionProvider
   private modelCatalog: ModelCatalog | undefined
+  private readonly scheduler: Scheduler
   private readonly clock: () => number
   private currentCwd: string
   private gitBranch: string | undefined
@@ -201,14 +205,14 @@ export class App {
   /** Adapter-default effort for the live model; display-only, never persisted. */
   private effectiveEffort: string | undefined
   private effectiveEffortKey: string | undefined
-  private statusTimer: NodeJS.Timeout | undefined
-  private spinnerTimer: NodeJS.Timeout | undefined
+  private statusTimer: ScheduledTimer | undefined
+  private spinnerTimer: ScheduledTimer | undefined
   /** Latest dock second-row counts; undefined until the first session is bound. */
   private dockGroups: DockGroups | undefined
   /** Current session's last subagent catalog read; stale sessions are ignored. */
   private dockSubagents: readonly SubagentSummary[] | undefined
   private dockSubagentsSessionId: string | undefined
-  private dockGroupsTimer: NodeJS.Timeout | undefined
+  private dockGroupsTimer: ScheduledTimer | undefined
   private dockGroupsAbort: AbortController | undefined
   /** Registry lifecycle subscription for the current session's jobs. */
   private removeJobEventListener: (() => void) | undefined
@@ -231,7 +235,7 @@ export class App {
   private mounted = false
   private started = false
   private beginPromise: Promise<void> | undefined
-  private startupHintTimer: NodeJS.Timeout | undefined
+  private startupHintTimer: ScheduledTimer | undefined
   private lastTitle: string | undefined
   private stepsView: StepsViewSetting = DEFAULT_SETTINGS.stepsView
   private sendWhileRunning: SendWhileRunning = DEFAULT_SETTINGS.sendWhileRunning
@@ -246,7 +250,8 @@ export class App {
     this.tui = options.tui
     this.i18n = options.i18n
     this.theme = options.theme
-    this.clock = options.clock ?? Date.now
+    this.scheduler = options.scheduler ?? createSystemScheduler(options.clock ?? Date.now)
+    this.clock = options.clock ?? (() => this.scheduler.now())
     this.dialogs = new DialogHost({ onChange: () => this.renderDialogs() })
     this.notices = new NoticeService({
       notice: (level, messageKey, params) => this.pushNotice(level, messageKey, params),
@@ -287,6 +292,7 @@ export class App {
         onHoverChange: () => {
           if (this.mounted && !this.quitting) this.tui.requestRender()
         },
+        scheduler: this.scheduler,
       },
     )
     const persistedSettings = this.options.runtime.defaults?.settings()
@@ -532,8 +538,8 @@ export class App {
     if (this.quitting) return
     this.workingLabel.setTransient(this.i18n.t('status.dshStarted'), 'success')
     this.refreshStatus()
-    if (this.startupHintTimer !== undefined) clearTimeout(this.startupHintTimer)
-    const timer = setTimeout(() => {
+    if (this.startupHintTimer !== undefined) this.startupHintTimer.cancel()
+    const timer = this.scheduler.setTimeout(() => {
       this.startupHintTimer = undefined
       this.workingLabel.setTransient(undefined)
       this.refreshStatus()
@@ -544,7 +550,7 @@ export class App {
 
   private clearStartupHint(): void {
     if (this.startupHintTimer !== undefined) {
-      clearTimeout(this.startupHintTimer)
+      this.startupHintTimer.cancel()
       this.startupHintTimer = undefined
     }
     this.workingLabel.setTransient(undefined)
@@ -585,6 +591,11 @@ export class App {
     this.stopStatusTimer()
     this.stopDockGroups()
     this.clearStartupHint()
+    try {
+      this.transcriptView.dispose()
+    } catch {
+      // Hover timer cleanup is isolated from session/runtime teardown.
+    }
     try {
       this.dialogs.closeAll('shutdown')
     } catch {
@@ -1404,8 +1415,8 @@ export class App {
   private scheduleDockGroupsRefresh(delayMs = DOCK_GROUPS_DEBOUNCE_MS): void {
     if (this.quitting || this.dockGroupsStopped) return
     const generation = ++this.dockGroupsGeneration
-    if (this.dockGroupsTimer !== undefined) clearTimeout(this.dockGroupsTimer)
-    const timer = setTimeout(() => {
+    if (this.dockGroupsTimer !== undefined) this.dockGroupsTimer.cancel()
+    const timer = this.scheduler.setTimeout(() => {
       this.dockGroupsTimer = undefined
       void this.refreshDockSubagents(generation)
     }, delayMs)
@@ -1449,7 +1460,7 @@ export class App {
     if (this.quitting || this.dockGroupsStopped) return
     this.dockGroupsGeneration += 1
     if (this.dockGroupsTimer !== undefined) {
-      clearTimeout(this.dockGroupsTimer)
+      this.dockGroupsTimer.cancel()
       this.dockGroupsTimer = undefined
     }
     this.dockGroupsAbort?.abort()
@@ -1508,7 +1519,7 @@ export class App {
     this.dockGroupsGeneration += 1
     this.unsubscribeDockJobs()
     if (this.dockGroupsTimer !== undefined) {
-      clearTimeout(this.dockGroupsTimer)
+      this.dockGroupsTimer.cancel()
       this.dockGroupsTimer = undefined
     }
     this.dockGroupsAbort?.abort()
@@ -1567,7 +1578,7 @@ export class App {
     }
     const active = this.transcriptView.needsAnimationTick || this.workingLabel.needsAnimationTick
     if (active && this.spinnerTimer === undefined) {
-      this.spinnerTimer = setInterval(() => {
+      this.spinnerTimer = this.scheduler.setInterval(() => {
         if (this.quitting) {
           this.stopSpinnerTimer()
           return
@@ -1576,21 +1587,21 @@ export class App {
       }, SPINNER_FRAME_MS)
       this.spinnerTimer.unref?.()
     } else if (!active && this.spinnerTimer !== undefined) {
-      clearInterval(this.spinnerTimer)
+      this.spinnerTimer.cancel()
       this.spinnerTimer = undefined
     }
   }
 
   private stopSpinnerTimer(): void {
     if (this.spinnerTimer !== undefined) {
-      clearInterval(this.spinnerTimer)
+      this.spinnerTimer.cancel()
       this.spinnerTimer = undefined
     }
   }
 
   private startStatusTimer(): void {
     if (this.statusTimer !== undefined) return
-    this.statusTimer = setInterval(() => {
+    this.statusTimer = this.scheduler.setInterval(() => {
       if (this.adapter === undefined) return
       this.statusSnapshot = this.adapter.currentStatus
       this.statusBar.setData(this.statusData())
@@ -1601,7 +1612,7 @@ export class App {
 
   private stopStatusTimer(): void {
     if (this.statusTimer === undefined) return
-    clearInterval(this.statusTimer)
+    this.statusTimer.cancel()
     this.statusTimer = undefined
   }
 
@@ -1822,15 +1833,15 @@ export class App {
     let active = true
     let modal: ProviderModal | undefined
     let generation = 0
-    let reloadTimer: NodeJS.Timeout | undefined
+    let reloadTimer: ScheduledTimer | undefined
     const clearReload = (): void => {
       if (reloadTimer === undefined) return
-      clearTimeout(reloadTimer)
+      reloadTimer.cancel()
       reloadTimer = undefined
     }
     const reload = (): void => {
       if (!active || reloadTimer !== undefined) return
-      reloadTimer = setTimeout(() => {
+      reloadTimer = this.scheduler.setTimeout(() => {
         reloadTimer = undefined
         if (!active) return
         const current = ++generation
@@ -2075,7 +2086,10 @@ export class App {
       }
       if (prompt.kind === 'discover') {
         const controller = new AbortController()
-        const timeout = setTimeout(() => controller.abort(), this.options.providerDiscoveryTimeoutMs ?? 15_000)
+        const timeout = this.scheduler.setTimeout(
+          () => controller.abort(),
+          this.options.providerDiscoveryTimeoutMs ?? 15_000,
+        )
         timeout.unref?.()
         let close: (() => void) | undefined
         const modalDone = this.dialogs.open<undefined>({
@@ -2099,7 +2113,7 @@ export class App {
             return { ok: true, value: undefined }
           },
           dispose: () => {
-            clearTimeout(timeout)
+            timeout.cancel()
           },
         })
         const result = await wizard.discover(host, controller.signal)

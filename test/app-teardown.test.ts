@@ -8,6 +8,7 @@ import { en } from '../src/i18n/en.js'
 import { I18n } from '../src/i18n/index.js'
 import { App } from '../src/ui/app.js'
 import { createTheme } from '../src/ui/theme.js'
+import { FakeScheduler } from './fake-scheduler.js'
 import { FakeAgent } from './fake-dsh.js'
 import { FakeTerminal } from './fake-terminal.js'
 import { turnEnd, turnStart, userMessage } from './fixtures/events.js'
@@ -58,6 +59,7 @@ interface HarnessOptions {
   onExit?: (code: number) => void
   releaseTerminal?: () => void
   reclaim?: (sessionId: string) => Promise<{ status: 'removed' | 'kept' | 'failed'; reason?: string }>
+  scheduler?: FakeScheduler
 }
 
 async function harness(options: HarnessOptions = {}): Promise<{
@@ -82,6 +84,7 @@ async function harness(options: HarnessOptions = {}): Promise<{
     theme: createTheme('256color'),
     onExit: options.onExit ?? (() => {}),
     ...(options.releaseTerminal === undefined ? {} : { releaseTerminal: options.releaseTerminal }),
+    ...(options.scheduler === undefined ? {} : { scheduler: options.scheduler }),
     startupHintMs: 0,
   })
   await app.start()
@@ -111,9 +114,9 @@ test('quit and dispose share one shutdown and report exit once', async () => {
   assert.deepEqual(calls, ['release', 'exit:0'])
 })
 
-test('dispose stops the spinner timer and never schedules repaints after teardown', async (t) => {
-  t.mock.timers.enable({ apis: ['setInterval'] })
-  const h = await harness({ releaseTerminal: () => {} })
+test('dispose stops the spinner timer and never schedules repaints after teardown', async () => {
+  const scheduler = new FakeScheduler(0)
+  const h = await harness({ releaseTerminal: () => {}, scheduler })
   const agent = h.registry.agent
   assert.ok(agent !== undefined)
   await tick()
@@ -125,13 +128,14 @@ test('dispose stops the spinner timer and never schedules repaints after teardow
   agent.emitSession(turnStart(1_000))
   await tick()
   const active = renders
-  t.mock.timers.tick(80)
+  scheduler.advance(80)
   assert.ok(renders > active, 'the spinner is active while running')
 
   await h.app.dispose()
   const settled = renders
-  t.mock.timers.tick(240)
+  scheduler.advance(240)
   assert.equal(renders, settled, 'no spinner repaint is scheduled after dispose')
+  assert.equal(scheduler.activeCount, 0, 'all app timers are cancelled')
 })
 
 test('a session with transcript content skips the reclaim scan on quit', async () => {
