@@ -168,6 +168,32 @@ test('resume history round-trips trimmed ids in visit order', () => {
   })
 })
 
+test('unchanged resume history skips the lock and file rewrite', () => {
+  withStore((store, dir) => {
+    store.setResumeHistory(['a', 'b'])
+    const lockPath = `${store.path}.lock`
+    writeFileSync(lockPath, 'other:token', 'utf8')
+    const old = new Date(Date.now() - 60_000)
+    utimesSync(store.path, old, old)
+    const blocked = new DefaultsStore({ path: store.path, lockTimeoutMs: 5, staleLockMs: 60_000 })
+
+    blocked.setResumeHistory([' a ', 'b', 'a'])
+
+    assert.equal(statSync(store.path).mtimeMs, old.getTime())
+    assert.equal(statSync(lockPath).size, 'other:token'.length)
+    assert.deepEqual(store.resumeHistory(), ['a', 'b'])
+
+    rmSync(lockPath)
+    store.setResumeHistory(['b', 'a'])
+    assert.deepEqual(store.resumeHistory(), ['b', 'a'])
+    assert.ok(statSync(store.path).mtimeMs > old.getTime())
+    assert.deepEqual(
+      readdirSync(dir).filter((name) => name !== 'defaults.json'),
+      [],
+    )
+  })
+})
+
 test('resume history keeps at most the newest 20 ids', () => {
   withStore((store) => {
     const ids = Array.from({ length: RESUME_HISTORY_LIMIT + 5 }, (_, index) => `s${index}`)

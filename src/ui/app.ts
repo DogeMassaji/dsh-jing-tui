@@ -687,6 +687,9 @@ export class App {
         submissionMode: () => this.sendWhileRunning,
         onState: (state) => {
           if (this.adapter !== undefined && this.adapter !== created) return
+          if (state.entries.some((entry) => entry.kind !== 'notice')) {
+            this.options.runtime.markUsed(created.sessionId)
+          }
           const previousTitle = this.lastTitle
           this.transcriptState = state
           this.mergedState = undefined

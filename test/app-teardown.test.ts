@@ -10,7 +10,7 @@ import { App } from '../src/ui/app.js'
 import { createTheme } from '../src/ui/theme.js'
 import { FakeAgent } from './fake-dsh.js'
 import { FakeTerminal } from './fake-terminal.js'
-import { turnEnd, turnStart } from './fixtures/events.js'
+import { turnEnd, turnStart, userMessage } from './fixtures/events.js'
 
 const tick = (ms = 0): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -57,6 +57,7 @@ function fakeQuery(): SessionQueryEngine {
 interface HarnessOptions {
   onExit?: (code: number) => void
   releaseTerminal?: () => void
+  reclaim?: (sessionId: string) => Promise<{ status: 'removed' | 'kept' | 'failed'; reason?: string }>
 }
 
 async function harness(options: HarnessOptions = {}): Promise<{
@@ -69,7 +70,10 @@ async function harness(options: HarnessOptions = {}): Promise<{
   const terminal = new FakeTerminal()
   const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
   const registry = new Registry()
-  const runtime = new DshRuntime({ agents: registry, sessionQuery: fakeQuery(), cwd: '/tmp/project' })
+  const runtime = new DshRuntime(
+    { agents: registry, sessionQuery: fakeQuery(), cwd: '/tmp/project' },
+    options.reclaim === undefined ? {} : { reclaim: options.reclaim },
+  )
   const app = new App({
     tui,
     terminal,
@@ -128,6 +132,24 @@ test('dispose stops the spinner timer and never schedules repaints after teardow
   const settled = renders
   t.mock.timers.tick(240)
   assert.equal(renders, settled, 'no spinner repaint is scheduled after dispose')
+})
+
+test('a session with transcript content skips the reclaim scan on quit', async () => {
+  const reclaimed: string[] = []
+  const h = await harness({
+    reclaim: async (id) => {
+      reclaimed.push(id)
+      return { status: 'kept' }
+    },
+  })
+  const agent = h.registry.agent
+  assert.ok(agent !== undefined)
+
+  agent.emitSession(userMessage('hello'))
+  await tick()
+  await h.app.quit(0)
+
+  assert.deepEqual(reclaimed, [])
 })
 
 test('a failing runtime dispose still cancels modals, restores the terminal and exits', async () => {

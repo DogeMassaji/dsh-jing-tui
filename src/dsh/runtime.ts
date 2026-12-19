@@ -181,6 +181,8 @@ export class DshRuntime {
   private readonly reclaim: SessionReclaim | undefined
   /** Session ids this process created; only these may be reclaimed. */
   private readonly created = new Set<string>()
+  /** Created sessions that recorded content, so reclaim skips the disk scan. */
+  private readonly used = new Set<string>()
   /** Sessions this process attached to a workspace, for detach on reclaim. */
   private readonly attached = new Map<string, WorkspaceEntityLike>()
   /** Created sessions waiting for a late workspace registry. */
@@ -352,6 +354,7 @@ export class DshRuntime {
     })
     const createdId = String(handle.agent.id)
     this.created.add(createdId)
+    this.used.delete(createdId)
     const contextCwd = sessionCwd(handle.agent) ?? cwd
     const attachWarning = await this.attachCreatedSession(createdId, contextCwd)
     this.applyPermission(handle.agent, overrides.permission ?? this.defaults?.permission())
@@ -406,6 +409,7 @@ export class DshRuntime {
     })
     const createdId = String(handle.agent.id)
     this.created.add(createdId)
+    this.used.delete(createdId)
     const contextCwd = sessionCwd(handle.agent) ?? cwd
     const attachWarning = await this.attachCreatedSession(createdId, contextCwd)
     return {
@@ -660,6 +664,15 @@ export class DshRuntime {
     return this.open(sessionId)
   }
 
+  /**
+   * Remember that a created session already carries content. Reclaim already
+   * keeps such sessions, and knowing that here avoids decompressing and
+   * parsing the whole durable log synchronously on exit just to prove it.
+   */
+  markUsed(sessionId: string): void {
+    if (this.created.has(sessionId)) this.used.add(sessionId)
+  }
+
   defaultModel(): string | undefined {
     try {
       return this.agentDefaultModel?.currentSelection()?.model
@@ -797,9 +810,10 @@ export class DshRuntime {
     // One attempt per created session: a failed attempt is reported and left
     // to `npm run prune` rather than retried on every later teardown.
     if (!this.created.delete(sessionId)) return
+    const used = this.used.delete(sessionId)
     this.pendingAttach.delete(sessionId)
     const reclaim = this.reclaim
-    if (reclaim === undefined) {
+    if (reclaim === undefined || used) {
       // The log stays on disk, so its workspace accounting stays too.
       this.attached.delete(sessionId)
       return

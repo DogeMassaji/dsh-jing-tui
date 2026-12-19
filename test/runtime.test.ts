@@ -932,6 +932,48 @@ test('a reclaimed unused session is detached from its workspace', async () => {
   assert.deepEqual(workspaces.detached, [String(session.agent.id)])
 })
 
+test('a created session marked used skips the reclaim scan on exit', async () => {
+  const reclaimed: string[] = []
+  const agents = new FakeRegistry()
+  const workspaces = fakeWorkspace()
+  const runtime = new DshRuntime(
+    { agents, workspaceRegistry: workspaces.registry, cwd: '/tmp/project' },
+    {
+      reclaim: async (id) => {
+        reclaimed.push(id)
+        return { status: 'removed' }
+      },
+    },
+  )
+
+  const session = await runtime.open()
+  runtime.markUsed(String(session.agent.id))
+  await runtime.dispose()
+
+  assert.deepEqual(reclaimed, [])
+  assert.deepEqual(workspaces.attached, [String(session.agent.id)])
+  assert.deepEqual(workspaces.detached, [])
+})
+
+test('markUsed ignores sessions this process did not create', async () => {
+  const reclaimed: string[] = []
+  const agents = new FakeRegistry()
+  const runtime = new DshRuntime(
+    { agents },
+    {
+      reclaim: async (id) => {
+        reclaimed.push(id)
+        return { status: 'kept' }
+      },
+    },
+  )
+
+  runtime.markUsed('saved-session')
+  await runtime.open('saved-session')
+  await runtime.dispose()
+  assert.deepEqual(reclaimed, [])
+})
+
 test('a kept session keeps its workspace membership', async () => {
   const agents = new FakeRegistry()
   const workspaces = fakeWorkspace()

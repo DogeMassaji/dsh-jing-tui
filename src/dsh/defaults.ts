@@ -175,9 +175,19 @@ export class DefaultsStore {
     return [...(this.load().resumeHistory ?? [])]
   }
 
-  /** Replace the persisted history; deduped, trimmed and capped at 20 ids. */
+  /**
+   * Replace the persisted history; deduped, trimmed and capped at 20 ids.
+   *
+   * A write with the already-stored order is a no-op: the quit path flushes
+   * history on every exit, and an unchanged file must not touch `$DSH_HOME`,
+   * where host watchers (credentials, skills, hmr) would rescan the directory
+   * during their own teardown.
+   */
   setResumeHistory(ids: readonly string[]): void {
     const resumeHistory = normalizeResumeHistory(ids)
+    const current = this.readRaw()
+    const stored = readResumeHistory(current).resumeHistory ?? []
+    if (sameIds(stored, resumeHistory)) return
     this.mutate((raw) => ({ ...raw, ...normalizedBase(raw), resumeHistory }))
   }
 
@@ -415,6 +425,10 @@ function normalizeResumeHistory(ids: readonly unknown[]): string[] {
     if (kept.length >= RESUME_HISTORY_LIMIT) break
   }
   return kept
+}
+
+function sameIds(left: readonly string[], right: readonly string[]): boolean {
+  return left.length === right.length && left.every((value, index) => value === right[index])
 }
 
 function requireId(id: string): string {
