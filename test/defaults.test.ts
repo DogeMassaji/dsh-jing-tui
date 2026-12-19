@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -222,5 +222,79 @@ test('resumeHistory returns a copy and invalid JSON degrades to empty', () => {
     assert.deepEqual(broken.resumeHistory(), [])
     assert.equal(broken.preset(), DEFAULT_AGENT_PRESET)
     assert.equal(broken.permission(), DEFAULT_PERMISSION_PRESET)
+  })
+})
+
+test('settings writes preserve unknown nested fields', () => {
+  withStore((store, dir) => {
+    writeFileSync(
+      store.path,
+      JSON.stringify({
+        preset: 'standard',
+        permission: 'workspace-write',
+        settings: { thinkingView: 'fold', toolsView: 'fold', futureKey: 1, nested: { keep: true } },
+        futureFlag: true,
+      }),
+      'utf8',
+    )
+    const loaded = new DefaultsStore({ path: join(dir, 'defaults.json') })
+    loaded.setSettings({ thinkingView: 'expand' })
+    const written = JSON.parse(readFileSync(join(dir, 'defaults.json'), 'utf8'))
+    assert.equal(written.futureFlag, true)
+    assert.equal(written.settings.futureKey, 1)
+    assert.deepEqual(written.settings.nested, { keep: true })
+    assert.equal(written.settings.thinkingView, 'expand')
+    assert.equal(written.settings.toolsView, 'fold')
+  })
+})
+
+test('reads observe changes written by another store without reloading the process cache', () => {
+  withStore((store, dir) => {
+    store.setPreset('minimal')
+    const other = new DefaultsStore({ path: join(dir, 'defaults.json') })
+    other.setPermission('read-only')
+    assert.equal(store.permission(), 'read-only')
+    assert.equal(store.preset(), 'minimal')
+  })
+})
+
+test('a held lock times out without corrupting the existing file', () => {
+  withStore((store, dir) => {
+    store.setPreset('minimal')
+    const lockPath = `${store.path}.lock`
+    writeFileSync(lockPath, 'other:token', 'utf8')
+    const blocked = new DefaultsStore({ path: store.path, lockTimeoutMs: 12, staleLockMs: 60_000 })
+    assert.throws(() => blocked.setSettings({ thinkingView: 'expand' }), /could not acquire defaults lock/u)
+    assert.equal(new DefaultsStore({ path: store.path }).preset(), 'minimal')
+    assert.equal(readdirSync(dir).filter((name) => name.endsWith('.tmp')).length, 0)
+    rmSync(lockPath)
+  })
+})
+
+test('a stale lock from a crashed process is reclaimed and cleaned', () => {
+  withStore((store, dir) => {
+    store.setPreset('minimal')
+    const lockPath = `${store.path}.lock`
+    writeFileSync(lockPath, 'dead:token', 'utf8')
+    const old = new Date(Date.now() - 60_000)
+    utimesSync(lockPath, old, old)
+    const recovered = new DefaultsStore({ path: store.path, lockTimeoutMs: 200, staleLockMs: 1_000 })
+    recovered.setPreset('ptc')
+    assert.equal(new DefaultsStore({ path: store.path }).preset(), 'ptc')
+    assert.equal(
+      readdirSync(dir).some((name) => name.includes('.lock')),
+      false,
+    )
+  })
+})
+
+test('writes use unique temporary files and leave no temp residue', () => {
+  withStore((store, dir) => {
+    store.setPreset('ptc')
+    store.setPermission('read-only')
+    store.setSettings({ toolsView: 'expand' })
+    store.setResumeHistory(['a'])
+    const leftovers = readdirSync(dir).filter((name) => name !== 'defaults.json')
+    assert.deepEqual(leftovers, [])
   })
 })

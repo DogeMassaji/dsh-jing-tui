@@ -1,4 +1,5 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { closeSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { defaultDshHome } from '../presets/definitions.js'
 
@@ -63,6 +64,26 @@ export interface DefaultsStoreOptions {
   env?: Readonly<Record<string, string | undefined>>
   /** Home directory used when `$DSH_HOME` is unset. */
   home?: string
+  /** Maximum time to wait for another process's lock before failing. */
+  lockTimeoutMs?: number
+  /** Age after which an abandoned lock is treated as stale and reclaimed. */
+  staleLockMs?: number
+  /** Injectable clock for lock staleness and timeouts. */
+  now?: () => number
+  /** Injectable process id for lock ownership metadata. */
+  pid?: number
+  /** Injectable synchronous wait used between lock attempts. */
+  wait?: (ms: number) => void
+}
+
+const DEFAULT_LOCK_TIMEOUT_MS = 2_000
+const DEFAULT_STALE_LOCK_MS = 10_000
+const LOCK_RETRY_MS = 5
+const sleepBuffer = new Int32Array(new SharedArrayBuffer(4))
+
+function defaultWait(ms: number): void {
+  if (ms <= 0) return
+  Atomics.wait(sleepBuffer, 0, 0, ms)
 }
 
 /**
@@ -72,35 +93,41 @@ export interface DefaultsStoreOptions {
  *
  * A missing, unreadable or malformed file degrades to the initial values
  * instead of failing startup, so a hand-edited file cannot brick the TUI.
+ *
+ * Multiple TUI processes share one file. Writes always take a cross-process
+ * lock file, re-read the latest JSON inside the lock and merge only the target
+ * field before atomically replacing the file with a unique temp name, so two
+ * processes updating different fields never overwrite each other. Concurrent
+ * writes to the same field are serialized; the later writer wins.
  */
 export class DefaultsStore {
   readonly path: string
-  private cached: GlobalDefaults | undefined
-  /** Last parsed object, so an unknown field written by another version survives. */
-  private raw: Record<string, unknown> = {}
+  private readonly lockPath: string
+  private readonly lockTimeoutMs: number
+  private readonly staleLockMs: number
+  private readonly now: () => number
+  private readonly pid: number
+  private readonly wait: (ms: number) => void
 
   constructor(options: DefaultsStoreOptions = {}) {
     this.path =
       options.path ?? join(defaultDshHome(options.env ?? process.env, options.home), 'dsh-jing-tui.defaults.json')
+    this.lockPath = `${this.path}.lock`
+    this.lockTimeoutMs = options.lockTimeoutMs ?? DEFAULT_LOCK_TIMEOUT_MS
+    this.staleLockMs = options.staleLockMs ?? DEFAULT_STALE_LOCK_MS
+    this.now = options.now ?? Date.now
+    this.pid = options.pid ?? process.pid
+    this.wait = options.wait ?? defaultWait
   }
 
   load(): GlobalDefaults {
-    if (this.cached !== undefined) return { ...this.cached }
-    let parsed: unknown
-    try {
-      parsed = JSON.parse(readFileSync(this.path, 'utf8'))
-    } catch {
-      this.cached = initialDefaults()
-      return { ...this.cached }
+    const raw = this.readRaw()
+    return {
+      preset: readId(raw, 'preset') ?? DEFAULT_AGENT_PRESET,
+      permission: readId(raw, 'permission') ?? DEFAULT_PERMISSION_PRESET,
+      ...readSettings(raw),
+      ...readResumeHistory(raw),
     }
-    this.raw = isRecord(parsed) ? { ...parsed } : {}
-    this.cached = {
-      preset: readId(parsed, 'preset') ?? DEFAULT_AGENT_PRESET,
-      permission: readId(parsed, 'permission') ?? DEFAULT_PERMISSION_PRESET,
-      ...this.readSettings(parsed),
-      ...this.readResumeHistory(parsed),
-    }
-    return { ...this.cached }
   }
 
   preset(): string {
@@ -120,17 +147,23 @@ export class DefaultsStore {
   }
 
   setPreset(id: string): void {
-    this.write({ ...this.load(), preset: requireId(id) })
+    const preset = requireId(id)
+    this.mutate((raw) => ({ ...raw, ...normalizedBase(raw), preset }))
   }
 
   setPermission(id: string): void {
-    this.write({ ...this.load(), permission: requireId(id) })
+    const permission = requireId(id)
+    this.mutate((raw) => ({ ...raw, ...normalizedBase(raw), permission }))
   }
 
   /** Merge into the persisted settings; other file fields stay untouched. */
   setSettings(next: Partial<GlobalSettings>): void {
-    const merged = { ...this.settings(), ...next }
-    this.write({ ...this.load(), settings: merged })
+    this.mutate((raw) => {
+      const previousRaw = isRecord(raw.settings) ? raw.settings : {}
+      const previous = readSettings(raw).settings ?? DEFAULT_SETTINGS
+      const merged = { ...previousRaw, ...previous, ...next }
+      return { ...raw, ...normalizedBase(raw), settings: merged }
+    })
   }
 
   /**
@@ -144,46 +177,106 @@ export class DefaultsStore {
 
   /** Replace the persisted history; deduped, trimmed and capped at 20 ids. */
   setResumeHistory(ids: readonly string[]): void {
-    this.write({ ...this.load(), resumeHistory: normalizeResumeHistory(ids) })
+    const resumeHistory = normalizeResumeHistory(ids)
+    this.mutate((raw) => ({ ...raw, ...normalizedBase(raw), resumeHistory }))
   }
 
-  private readResumeHistory(parsed: unknown): { resumeHistory?: string[] } {
-    const raw = (parsed as Record<string, unknown> | null)?.resumeHistory
-    if (!Array.isArray(raw)) return {}
-    return { resumeHistory: normalizeResumeHistory(raw) }
-  }
-
-  private readSettings(parsed: unknown): { settings?: GlobalSettings } {
-    const raw = (parsed as Record<string, unknown> | null)?.settings
-    if (raw === null || typeof raw !== 'object') return {}
-    const record = raw as Record<string, unknown>
-    return {
-      settings: {
-        stepsView: readStepsView(record.stepsView) ?? DEFAULT_SETTINGS.stepsView,
-        thinkingView: readToggle(record.thinkingView) ?? DEFAULT_SETTINGS.thinkingView,
-        toolsView: readToggle(record.toolsView) ?? DEFAULT_SETTINGS.toolsView,
-        sendWhileRunning: readSendWhileRunning(record.sendWhileRunning) ?? DEFAULT_SETTINGS.sendWhileRunning,
-      },
+  /** Read and merge under the cross-process lock, then replace atomically. */
+  private mutate(update: (raw: Record<string, unknown>) => Record<string, unknown>): void {
+    mkdirSync(dirname(this.path), { recursive: true })
+    const release = this.acquireLock()
+    try {
+      // Re-read inside the lock: another process may have written other fields
+      // after this store last loaded, and a stale in-memory copy would drop them.
+      const raw = this.readRaw()
+      const payload = update(raw)
+      const temporary = `${this.path}.${this.pid}.${randomUUID()}.tmp`
+      try {
+        writeFileSync(temporary, `${JSON.stringify(payload, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 })
+        renameSync(temporary, this.path)
+      } catch (error) {
+        try {
+          unlinkSync(temporary)
+        } catch {
+          // The temp file may not have been created or is already gone.
+        }
+        throw error
+      }
+    } finally {
+      release()
     }
   }
 
-  private write(next: GlobalDefaults): void {
-    mkdirSync(dirname(this.path), { recursive: true })
-    const payload = { ...this.raw, ...next }
-    const temporary = `${this.path}.tmp`
-    writeFileSync(temporary, `${JSON.stringify(payload, null, 2)}\n`, 'utf8')
-    renameSync(temporary, this.path)
-    this.raw = payload
-    this.cached = { ...next }
+  private readRaw(): Record<string, unknown> {
+    try {
+      const parsed: unknown = JSON.parse(readFileSync(this.path, 'utf8'))
+      return isRecord(parsed) ? parsed : {}
+    } catch {
+      return {}
+    }
+  }
+
+  private acquireLock(): () => void {
+    const deadline = this.now() + this.lockTimeoutMs
+    for (;;) {
+      const token = `${this.pid}:${randomUUID()}`
+      try {
+        const fd = openSync(this.lockPath, 'wx', 0o600)
+        try {
+          writeFileSync(fd, token, 'utf8')
+        } finally {
+          closeSync(fd)
+        }
+        return () => {
+          try {
+            if (readFileSync(this.lockPath, 'utf8') === token) unlinkSync(this.lockPath)
+          } catch {
+            // A stale takeover or crash may already have removed the lock.
+          }
+        }
+      } catch (error) {
+        if (!isEexist(error)) throw error
+      }
+      if (this.breakStaleLock()) continue
+      const remaining = deadline - this.now()
+      if (remaining <= 0) {
+        throw new Error(`could not acquire defaults lock ${this.lockPath} within ${this.lockTimeoutMs}ms`)
+      }
+      this.wait(Math.min(LOCK_RETRY_MS, remaining))
+    }
+  }
+
+  /** Remove an abandoned lock whose owner died; return true to retry at once. */
+  private breakStaleLock(): boolean {
+    try {
+      if (this.now() - statSync(this.lockPath).mtimeMs <= this.staleLockMs) return false
+    } catch (error) {
+      return isEnoent(error)
+    }
+    const stalePath = `${this.lockPath}.stale.${this.pid}.${randomUUID()}`
+    try {
+      renameSync(this.lockPath, stalePath)
+    } catch (error) {
+      return isEnoent(error)
+    }
+    try {
+      unlinkSync(stalePath)
+    } catch {
+      // The stale copy is already removed by a concurrent cleaner.
+    }
+    return true
   }
 }
 
-function initialDefaults(): GlobalDefaults {
-  return { preset: DEFAULT_AGENT_PRESET, permission: DEFAULT_PERMISSION_PRESET }
+function normalizedBase(raw: Record<string, unknown>): Pick<GlobalDefaults, 'preset' | 'permission'> {
+  return {
+    preset: readId(raw, 'preset') ?? DEFAULT_AGENT_PRESET,
+    permission: readId(raw, 'permission') ?? DEFAULT_PERMISSION_PRESET,
+  }
 }
 
-function readId(value: unknown, key: keyof GlobalDefaults): string | undefined {
-  const raw = (value as Record<string, unknown> | null)?.[key]
+function readId(value: unknown, key: 'preset' | 'permission'): string | undefined {
+  const raw = isRecord(value) ? value[key] : undefined
   return typeof raw === 'string' && raw.trim() !== '' ? raw.trim() : undefined
 }
 
@@ -199,8 +292,35 @@ function readSendWhileRunning(value: unknown): SendWhileRunning | undefined {
   return value === 'interject' || value === 'queue' ? value : undefined
 }
 
+function readSettings(parsed: Record<string, unknown>): { settings?: GlobalSettings } {
+  const raw = parsed.settings
+  if (!isRecord(raw)) return {}
+  return {
+    settings: {
+      stepsView: readStepsView(raw.stepsView) ?? DEFAULT_SETTINGS.stepsView,
+      thinkingView: readToggle(raw.thinkingView) ?? DEFAULT_SETTINGS.thinkingView,
+      toolsView: readToggle(raw.toolsView) ?? DEFAULT_SETTINGS.toolsView,
+      sendWhileRunning: readSendWhileRunning(raw.sendWhileRunning) ?? DEFAULT_SETTINGS.sendWhileRunning,
+    },
+  }
+}
+
+function readResumeHistory(parsed: Record<string, unknown>): { resumeHistory?: string[] } {
+  const raw = parsed.resumeHistory
+  if (!Array.isArray(raw)) return {}
+  return { resumeHistory: normalizeResumeHistory(raw) }
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function isEexist(error: unknown): boolean {
+  return (error as { code?: unknown } | undefined)?.code === 'EEXIST'
+}
+
+function isEnoent(error: unknown): boolean {
+  return (error as { code?: unknown } | undefined)?.code === 'ENOENT'
 }
 
 /**
