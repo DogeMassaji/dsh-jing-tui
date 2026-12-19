@@ -280,20 +280,10 @@ test('switching hydrates out of view and paints only the final page on commit', 
   h.tui.renderNow(true)
   assert.match(h.screen(), /old session marker/)
 
-  const view = (
-    h.app as unknown as {
-      transcriptView: { reset(): void; renderStats: { renderedBlocks: number; reusedBlocks: number } }
-    }
-  ).transcriptView
-  let resets = 0
-  const originalReset = view.reset.bind(view)
-  view.reset = () => {
-    resets += 1
-    originalReset()
-  }
+  const resetsBefore = h.app.transcriptResetCount
   h.hold()
   let switched = false
-  const switching = (h.app as unknown as { switchSession(id?: string): Promise<void> }).switchSession('session-b')
+  const switching = h.app.switchSession('session-b')
   void switching.then(() => {
     switched = true
   })
@@ -303,7 +293,7 @@ test('switching hydrates out of view and paints only the final page on commit', 
   assert.match(current, /old session marker/)
   assert.doesNotMatch(current, /target line/u, 'no intermediate page of the new history is painted')
   assert.equal(switched, false)
-  assert.equal(resets, 0, 'the view is not reset for intermediate hydration chunks')
+  assert.equal(h.app.transcriptResetCount, resetsBefore, 'the view is not reset for intermediate hydration chunks')
 
   // The old adapter stays live while the candidate hydrates out of view.
   h.registry.agents.get('session-a')?.emitSession(userLine('old late event', 1))
@@ -321,13 +311,8 @@ test('switching hydrates out of view and paints only the final page on commit', 
   assert.doesNotMatch(full, /old session marker/)
   assert.doesNotMatch(full, /old late event/)
   assert.equal(switched, true)
-  assert.equal(resets, 1, 'commit resets the view once and paints the final page')
-  const scroll = (
-    h.app as unknown as {
-      root: { transcriptScroll: { readonly isFollowingEnd: boolean } }
-    }
-  ).root.transcriptScroll
-  assert.equal(scroll.isFollowingEnd, true, 'the final page opens at the latest content')
+  assert.equal(h.app.transcriptResetCount, resetsBefore + 1, 'commit resets the view once and paints the final page')
+  assert.equal(h.app.transcriptFollowingEnd, true, 'the final page opens at the latest content')
   await h.app.quit(0)
 })
 
@@ -342,7 +327,7 @@ test('a failed commit keeps the old session and its live updates without ever sh
     throw new Error('commit failed')
   }
   h.hold()
-  const switching = (h.app as unknown as { switchSession(id?: string): Promise<void> }).switchSession('session-b')
+  const switching = h.app.switchSession('session-b')
   await waitFor(() => h.waiters.length > 0)
   h.tui.renderNow(true)
   assert.match(h.screen(), /old session marker/)
@@ -377,7 +362,7 @@ test('/resume selection hydrates out of view and paints only the final page', as
     ],
   )
   await h.app.start('session-a')
-  const switchSession = (h.app as unknown as { switchSession(id?: string): Promise<void> }).switchSession.bind(h.app)
+  const switchSession = h.app.switchSession.bind(h.app)
   await switchSession('session-b')
   await switchSession('session-a')
 
@@ -439,22 +424,10 @@ test('a failed switch leaves the old scroll position and live pending rows untou
   h.tui.renderNow(true)
   const oldAgent = h.registry.agents.get('session-a')
   assert.ok(oldAgent !== undefined)
-  const scroll = (
-    h.app as unknown as {
-      root: {
-        transcriptScroll: {
-          readonly scrollTop: number
-          readonly isFollowingEnd: boolean
-          scrollBy(lines: number): number
-          scrollTo(scrollTop: number): void
-        }
-      }
-    }
-  ).root.transcriptScroll
-  scroll.scrollBy(-20)
-  const anchored = scroll.scrollTop
+  h.app.scrollTranscriptBy(-20)
+  const anchored = h.app.transcriptScrollTop
   assert.ok(anchored > 0)
-  assert.equal(scroll.isFollowingEnd, false)
+  assert.equal(h.app.transcriptFollowingEnd, false)
 
   oldAgent.status = 'running'
   oldAgent.acceptInbox({
@@ -467,23 +440,23 @@ test('a failed switch leaves the old scroll position and live pending rows untou
     throw new Error('commit failed')
   }
   h.hold()
-  const switching = (h.app as unknown as { switchSession(id?: string): Promise<void> }).switchSession('session-b')
+  const switching = h.app.switchSession('session-b')
   await waitFor(() => h.waiters.length > 0)
   h.tui.renderNow(true)
-  assert.equal(scroll.scrollTop, anchored, 'hydration never moves the old viewport')
-  assert.equal(scroll.isFollowingEnd, false)
+  assert.equal(h.app.transcriptScrollTop, anchored, 'hydration never moves the old viewport')
+  assert.equal(h.app.transcriptFollowingEnd, false)
   assert.doesNotMatch(h.screen(), /target line/u)
   h.release()
   await switching
   await new Promise((resolve) => setTimeout(resolve, 0))
   h.tui.renderNow(true)
 
-  assert.equal(scroll.scrollTop, anchored, 'failed commit keeps the old viewport position')
-  assert.equal(scroll.isFollowingEnd, false)
+  assert.equal(h.app.transcriptScrollTop, anchored, 'failed commit keeps the old viewport position')
+  assert.equal(h.app.transcriptFollowingEnd, false)
   assert.doesNotMatch(h.screen(), /target line/u)
   assert.match(h.screen(), /old line/)
 
-  scroll.scrollTo(100_000)
+  h.app.scrollTranscriptTo(100_000)
   h.tui.renderNow(true)
   assert.match(h.screen(), /old pending text/, 'the old adapter pending row stayed live')
   await h.app.quit(0)
@@ -510,7 +483,7 @@ test('status chrome stays on the old session while loading and switches on commi
   assert.match(h.screen(), /old-model/)
 
   h.hold()
-  const switching = (h.app as unknown as { switchSession(id?: string): Promise<void> }).switchSession('session-b')
+  const switching = h.app.switchSession('session-b')
   await waitFor(() => h.waiters.length > 0)
   h.tui.renderNow(true)
   const pendingScreen = h.screen()
@@ -518,7 +491,7 @@ test('status chrome stays on the old session while loading and switches on commi
   assert.match(pendingScreen, /old-model/)
   assert.doesNotMatch(pendingScreen, /fake-model/)
   assert.doesNotMatch(pendingScreen, /target message/u)
-  assert.equal((h.app as unknown as { isRunning(): boolean }).isRunning(), true)
+  assert.equal(h.app.isRunning(), true)
 
   h.release()
   await switching
@@ -528,7 +501,7 @@ test('status chrome stays on the old session while loading and switches on commi
   assert.match(committed, /target message 2/)
   assert.match(committed, /fake-model/)
   assert.doesNotMatch(committed, /old-model/)
-  assert.equal((h.app as unknown as { isRunning(): boolean }).isRunning(), false)
+  assert.equal(h.app.isRunning(), false)
   await h.app.quit(0)
 })
 
@@ -543,7 +516,7 @@ test('returning to a parked session paints only the final page without resuming'
   const parked = h.registry.agents.get('session-a')
   assert.ok(parked !== undefined)
   parked.status = 'running'
-  const switchSession = (h.app as unknown as { switchSession(id?: string): Promise<void> }).switchSession.bind(h.app)
+  const switchSession = h.app.switchSession.bind(h.app)
   await switchSession('session-b')
   h.tui.renderNow(true)
   assert.match(h.screen(), /other session marker/)

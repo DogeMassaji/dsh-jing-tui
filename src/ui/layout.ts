@@ -157,6 +157,24 @@ export class AppLayout extends VStack {
     return this.transcriptScroll.isFollowingEnd
   }
 
+  /** Current transcript scroll offset for read-only view diagnostics. */
+  get transcriptScrollTop(): number {
+    return this.transcriptScroll.scrollTop
+  }
+
+  /** Whether the transcript is following its newest line. */
+  get isTranscriptFollowingEnd(): boolean {
+    return this.transcriptScroll.isFollowingEnd
+  }
+
+  scrollTranscriptBy(lines: number): number {
+    return this.transcriptScroll.scrollBy(lines)
+  }
+
+  scrollTranscriptTo(top: number): void {
+    this.transcriptScroll.scrollTo(top)
+  }
+
   /** Whether the transcript's auto scrollbar is currently painted. */
   get isTranscriptScrollbarVisible(): boolean {
     return this.transcriptScroll.isScrollbarVisible

@@ -153,8 +153,7 @@ async function renderHarness(
     theme: createTheme('256color'),
     onExit: () => {},
   })
-  const switchTo = (id: string): Promise<void> =>
-    (app as unknown as { switchSession(sessionId?: string): Promise<void> }).switchSession(id)
+  const switchTo = (id: string): Promise<void> => app.switchSession(id)
   return {
     app,
     tui,
@@ -177,12 +176,16 @@ async function renderHarness(
     screen: () => stripTerminalSequences(tui.getScreenLines().join('\n')),
     screenLines: () => tui.getScreenLines().map(stripTerminalSequences),
     rawLines: () => tui.getScreenLines(),
-    scroll: () =>
-      (
-        app as unknown as {
-          root: { transcriptScroll: ScrollHandle }
-        }
-      ).root.transcriptScroll,
+    scroll: (): ScrollHandle => ({
+      get scrollTop() {
+        return app.transcriptScrollTop
+      },
+      get isFollowingEnd() {
+        return app.transcriptFollowingEnd
+      },
+      scrollTo: (scrollTop) => app.scrollTranscriptTo(scrollTop),
+      scrollBy: (lines) => app.scrollTranscriptBy(lines),
+    }),
   }
 }
 

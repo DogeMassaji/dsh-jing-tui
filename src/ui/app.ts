@@ -192,6 +192,7 @@ export class App {
   private removeProviderListener: (() => void) | undefined
   private dockGroupsStopped = false
   private localSeq = 0
+  private viewResetCount = 0
   private quitting = false
   private shutdownPromise: Promise<void> | undefined
   private exitReported = false
@@ -214,6 +215,46 @@ export class App {
   /** Whether a session transition is in flight. */
   get sessionBusy(): boolean {
     return this.sessionFsm.busy
+  }
+
+  /** Current committed session id, if any. */
+  get currentSessionId(): string | undefined {
+    return this.adapter?.sessionId
+  }
+
+  /** Current editor draft text (view seam for behavior tests). */
+  get editorText(): string {
+    return this.editor.text
+  }
+
+  /** Number of committed view resets in this instance (single-frame final page guard). */
+  get transcriptResetCount(): number {
+    return this.viewResetCount
+  }
+
+  /** Current transcript render counters for deterministic performance assertions. */
+  get transcriptRenderStats(): {
+    readonly blocks: number
+    readonly renderedBlocks: number
+    readonly reusedBlocks: number
+  } {
+    return this.transcriptView.renderStats
+  }
+
+  get transcriptScrollTop(): number {
+    return this.root.transcriptScrollTop
+  }
+
+  get transcriptFollowingEnd(): boolean {
+    return this.root.isTranscriptFollowingEnd
+  }
+
+  scrollTranscriptBy(lines: number): number {
+    return this.root.scrollTranscriptBy(lines)
+  }
+
+  scrollTranscriptTo(top: number): void {
+    this.root.scrollTranscriptTo(top)
   }
 
   constructor(options: AppOptions) {
@@ -970,6 +1011,7 @@ export class App {
       this.pendingEntries.clear()
       this.pendingSubmissions = []
       this.mergedState = undefined
+      this.viewResetCount += 1
       this.transcriptView.reset()
       this.transcriptState = created.state
       this.draft = created.currentDraft
@@ -1740,7 +1782,7 @@ export class App {
     this.statusTimer = undefined
   }
 
-  private isRunning(): boolean {
+  isRunning(): boolean {
     return (
       this.statusSnapshot?.phase === 'running' ||
       this.statusSnapshot?.phase === 'cancelling' ||
