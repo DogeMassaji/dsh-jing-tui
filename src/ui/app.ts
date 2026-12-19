@@ -881,7 +881,7 @@ export class App {
   }
 
   private async submit(text: string): Promise<void> {
-    if (this.quitting || this.switching) throw new Error('TUI is busy')
+    if (this.quitting || this.switching || !this.started) throw new Error('TUI is busy')
     const images = [...this.pendingImages]
     if (text.startsWith('/')) {
       const handled = await this.commands?.execute(text, new AbortController().signal)
@@ -1053,6 +1053,10 @@ export class App {
       }
       return undefined
     }
+
+    // Before the initial session is ready, the editor accepts and preserves
+    // pre-input, but App-level commands/shortcuts must not run or clear it.
+    if (!this.started) return undefined
 
     if (matchesKey(data, 'escape') && this.started && this.editor.editor.focused) {
       // The first Esc keeps its editor meaning. A second one within the window

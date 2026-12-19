@@ -1057,10 +1057,11 @@ test('startup keeps input closed and hints starting until begin opens the dock',
   tui.renderNow(true)
   assert.match(screen(), /DSH started\./)
 
-  terminal.input('hello')
+  // The pre-input stayed in the editor and is sent on the first post-ready Enter.
   terminal.input('\r')
   await tick(30)
   assert.equal(registry.agent?.followups.length, 1)
+  assert.match(JSON.stringify(registry.agent?.followups[0]), /hello/u)
 
   await tick(60)
   tui.renderNow(true)
@@ -1634,5 +1635,26 @@ test('a failed workspace switch rolls back, detaches the new session and keeps t
   assert.equal((app as unknown as { currentCwd: string }).currentCwd, oldCwd)
   terminal.input('x')
   await tick(30)
+  await app.quit(0)
+})
+
+test('startup shortcuts do not clear pre-input or quit before the session is ready', async () => {
+  const { app, tui, terminal, registry, screen } = await harness(120, 40, 0, {}, { mountOnly: true })
+  tui.renderNow(true)
+
+  terminal.input('draft text')
+  terminal.input('\u0003') // Ctrl+C must not clear the draft during startup
+  terminal.input('\u0004') // Ctrl+D must not quit during startup
+  terminal.input('\u0014') // Ctrl+T must not persist settings before ready
+  await tick(20)
+  tui.renderNow(true)
+  assert.match(screen(), /draft text/u)
+
+  await app.begin()
+  tui.renderNow(true)
+  terminal.input('\r')
+  await tick(30)
+  assert.equal(registry.agent?.followups.length, 1)
+  assert.match(JSON.stringify(registry.agent?.followups[0]), /draft text/u)
   await app.quit(0)
 })
