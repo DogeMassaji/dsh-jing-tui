@@ -93,13 +93,16 @@ test('the first hydrated chunk is painted before the whole history finishes', as
 class StagedRegistry implements AgentRegistryLike {
   readonly agents = new Map<string, FakeAgent>()
   readonly disposed: string[] = []
+  readonly resumed: string[] = []
 
   async create(options: Parameters<AgentRegistryLike['create']>[0]): Promise<AgentHandle> {
     return this.openAgent(String(options.sessionId), options.setup)
   }
 
   async resume(options: Parameters<AgentRegistryLike['resume']>[0]): Promise<AgentHandle> {
-    return this.openAgent(String(options.resumeSessionId), options.setup)
+    const id = String(options.resumeSessionId)
+    this.resumed.push(id)
+    return this.openAgent(id, options.setup)
   }
 
   get(id: Parameters<AgentRegistryLike['get']>[0]): Agent | undefined {
@@ -269,6 +272,17 @@ test('switching to a long session stages its first chunk and ignores the old ses
   h.tui.renderNow(true)
   assert.match(h.screen(), /old session marker/)
 
+  const view = (
+    h.app as unknown as {
+      transcriptView: { reset(): void; renderStats: { renderedBlocks: number; reusedBlocks: number } }
+    }
+  ).transcriptView
+  let resets = 0
+  const originalReset = view.reset.bind(view)
+  view.reset = () => {
+    resets += 1
+    originalReset()
+  }
   h.hold()
   let switched = false
   const switching = (h.app as unknown as { switchSession(id?: string): Promise<void> }).switchSession('session-b')
@@ -298,12 +312,7 @@ test('switching to a long session stages its first chunk and ignores the old ses
   assert.doesNotMatch(full, /old session marker/)
   assert.doesNotMatch(full, /old late event/)
   assert.equal(switched, true)
-  h.tui.renderNow(true)
-  const view = (
-    h.app as unknown as { transcriptView: { renderStats: { renderedBlocks: number; reusedBlocks: number } } }
-  ).transcriptView
-  assert.equal(view.renderStats.renderedBlocks, 0, 'commit reuses the progressively rendered blocks')
-  assert.ok(view.renderStats.reusedBlocks >= 3)
+  assert.equal(resets, 1, 'staging resets the view once on its first frame and never again on commit')
   await h.app.quit(0)
 })
 
@@ -402,5 +411,140 @@ test('/bg openSession action stages the selected session progressively', async (
   await new Promise((resolve) => setTimeout(resolve, 0))
   h.tui.renderNow(true)
   assert.match(h.screen(), /target message 2/)
+  await h.app.quit(0)
+})
+
+test('a failed staged switch restores the old scroll position and current pending rows', async () => {
+  resetFixtureSeq()
+  const oldEvents = Array.from({ length: 60 }, (_, index) => userLine(`old line ${index}`, index))
+  const h = await stagedHarness({
+    'session-a': oldEvents,
+    'session-b': [userLine('target message 0', 0), userLine('target message 1', 1)],
+  })
+  await h.app.start('session-a')
+  h.tui.renderNow(true)
+  const oldAgent = h.registry.agents.get('session-a')
+  assert.ok(oldAgent !== undefined)
+  const scroll = (
+    h.app as unknown as {
+      root: {
+        transcriptScroll: {
+          readonly scrollTop: number
+          readonly isFollowingEnd: boolean
+          scrollBy(lines: number): number
+          scrollTo(scrollTop: number): void
+        }
+      }
+    }
+  ).root.transcriptScroll
+  scroll.scrollBy(-20)
+  const anchored = scroll.scrollTop
+  assert.ok(anchored > 0)
+  assert.equal(scroll.isFollowingEnd, false)
+
+  oldAgent.status = 'running'
+  oldAgent.acceptInbox({
+    id: 'pending-1',
+    role: 'user',
+    content: [{ type: 'text', text: 'old pending text' }],
+    source: { kind: 'user' },
+  } as never)
+  h.runtime.commit = async () => {
+    throw new Error('commit failed')
+  }
+  h.hold()
+  const switching = (h.app as unknown as { switchSession(id?: string): Promise<void> }).switchSession('session-b')
+  await waitFor(() => h.waiters.length > 0)
+  h.tui.renderNow(true)
+  assert.match(h.screen(), /target message 0/)
+  h.release()
+  await switching
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  h.tui.renderNow(true)
+
+  assert.equal(scroll.scrollTop, anchored, 'rollback keeps the old viewport position')
+  assert.equal(scroll.isFollowingEnd, false)
+  assert.doesNotMatch(h.screen(), /target message 0/)
+  assert.match(h.screen(), /old line/)
+
+  scroll.scrollTo(100_000)
+  h.tui.renderNow(true)
+  assert.match(h.screen(), /old pending text/, 'rollback rebuilds pending rows from the live old adapter')
+  await h.app.quit(0)
+})
+
+test('staging reads status chrome and running state from the staged adapter', async () => {
+  resetFixtureSeq()
+  const h = await stagedHarness({
+    'session-a': [userLine('old session marker', 0)],
+    'session-b': [userLine('target message 0', 0), userLine('target message 1', 1), userLine('target message 2', 2)],
+  })
+  await h.app.start('session-a')
+  const oldAgent = h.registry.agents.get('session-a')
+  assert.ok(oldAgent !== undefined)
+  oldAgent.emitSession({
+    type: 'model/selection',
+    seq: 1,
+    time: 2,
+    data: { model: 'old-model' },
+  } as unknown as SessionEvent)
+  oldAgent.status = 'running'
+  oldAgent.emitStatus('running')
+  h.tui.renderNow(true)
+  assert.match(h.screen(), /old-model/)
+
+  h.hold()
+  const switching = (h.app as unknown as { switchSession(id?: string): Promise<void> }).switchSession('session-b')
+  await waitFor(() => h.waiters.length > 0)
+  h.tui.renderNow(true)
+  const partial = h.screen()
+  assert.match(partial, /target message 0/)
+  assert.match(partial, /fake-model/, 'the status bar shows the staged session model')
+  assert.doesNotMatch(partial, /old-model/)
+  assert.equal(
+    (h.app as unknown as { isRunning(): boolean }).isRunning(),
+    false,
+    'the staged idle session is not reported as running',
+  )
+  h.release()
+  await switching
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  h.tui.renderNow(true)
+  assert.match(h.screen(), /target message 2/)
+  await h.app.quit(0)
+})
+
+test('returning to a parked session still stages progressive frames without resuming', async () => {
+  resetFixtureSeq()
+  const parkedEvents = [userLine('parked line 0', 0), userLine('parked line 1', 1), userLine('parked line 2', 2)]
+  const h = await stagedHarness({
+    'session-a': parkedEvents,
+    'session-b': [userLine('other session marker', 0)],
+  })
+  await h.app.start('session-a')
+  const parked = h.registry.agents.get('session-a')
+  assert.ok(parked !== undefined)
+  parked.status = 'running'
+  const switchSession = (h.app as unknown as { switchSession(id?: string): Promise<void> }).switchSession.bind(h.app)
+  await switchSession('session-b')
+  h.tui.renderNow(true)
+  assert.match(h.screen(), /other session marker/)
+  assert.equal(h.registry.agents.has('session-a'), true, 'the running old session stays parked')
+  assert.deepEqual(h.registry.resumed, ['session-a', 'session-b'])
+
+  h.hold()
+  const returning = switchSession('session-a')
+  await waitFor(() => h.waiters.length > 0)
+  h.tui.renderNow(true)
+  const partial = h.screen()
+  assert.match(partial, /parked line 0/)
+  assert.doesNotMatch(partial, /parked line 2/)
+  assert.doesNotMatch(partial, /other session marker/)
+  h.release()
+  await returning
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  h.tui.renderNow(true)
+  assert.match(h.screen(), /parked line 2/)
+  assert.deepEqual(h.registry.resumed, ['session-a', 'session-b'], 'returning from parked never resumes')
   await h.app.quit(0)
 })
