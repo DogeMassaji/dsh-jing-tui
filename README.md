@@ -79,7 +79,7 @@ TUI 不写死 provider / model。模型路由由 profile 决定；例如：
 
 把 provider / model 换成你的 DSH 环境里可用的路由。凭据沿用 `$DSH_HOME/.credentials.yaml` 或环境变量，TUI 不另建登录。
 
-TUI 软探测以下可选服务，缺失时对应能力降级为空态或诊断，不影响主对话：`workspaceFiles`（`@` 补全，由本 bundle 的 patch 挂载 `@deepseek-ai/dsh-api-workspace-files`）、`sessionTitle`（`/rename`）、`llm`（`/model`）。
+启动硬门只有 `agents` 与 `agentLoop`；其余服务（`commands`、`sessionQuery`、`sessionProjectionCache`、`sessionTitle`、`agentDefaultModel`、`llm`、`tools`、`tokenMeter`、`workspaceFiles`、`workspaceRegistry`、`permissionPresets`、`jingTuiAgentPresets`、`attachments`、`jobs`、`subagents`、`agentTeams` 等）均为可选能力，缺失时对应功能降级为空态、诊断或明确提示，不阻塞启动与主对话。`workspaceFiles`（`@` 补全）由本 bundle 的 patch 挂载 `@deepseek-ai/dsh-api-workspace-files`。
 
 ## 启动
 
@@ -87,11 +87,13 @@ TUI 软探测以下可选服务，缺失时对应能力降级为空态或诊断�
 dsh --profile dsh-jing-tui
 ```
 
-进入项目目录后启动，新建会话的 `cwd` 就是当前目录。
+进入项目目录后启动，启动创建的新会话 `cwd` 取启动时所在目录或配置的 `cwd`；之后 `/new` 继承当前会话 `cwd`（从其他工作区 resume 后仍留在该工作区），`/bg` 的 `Ctrl+N` 使用显式选中的工作区，fork/resume 使用各自会话记录。
+
+启动先进入 fullscreen 画出外壳（`DSH starting…`）再等待 `agents`/`agentLoop`，整个启动只有一个从进入插件起算的 10 秒预算；核心能力超时会清理资源、恢复终端与 stderr 后列出缺失项并以非零退出。启动未就绪时键入内容保留在编辑器作为预输入，但不会发送消息或执行命令，App 级快捷键也不生效。
 
 启动即创建并进入一个真实会话：状态栏、preset、技能目录与 `@` 补全都直接来自这个会话，不再有“无会话”的草稿态。若创建后没有发送任何消息就退出，或在 `/new`、`/resume`、`/bg` 新建/切换时被替换，这条未使用的会话会在句柄释放后自动删除（判据：零 turn、无消息、无标题，只含 permission/preset 等自动事件）；删除失败只记日志，不阻断退出。崩溃或强杀留下的残留不会自动扫描，继续用 `npm run prune` 清理。运行期间这条空会话对其他客户端（web / dsh-tui）可见，退出后消失。启动与新建的会话会 best-effort 登记到其 cwd 对应的已登记工作区（`attachSession`）；本进程创建且未使用的会话被回收时同步移除登记（`detachSession`），避免工作区留下幽灵条目；工作区服务晚到或登记失败只提示，不影响会话可用。
 
-fullscreen 期间宿主写入 stderr 的日志会改道到 `$DSH_HOME/logs/dsh-jing-tui.log`，避免撕裂画面。
+fullscreen 期间宿主写入 stderr 的日志会改道到 `$DSH_HOME/logs/dsh-jing-tui.log`，避免撕裂画面；退出或卸载时只由仍持有 wrapper 的当前激活代次恢复 stderr/终端。
 
 ### 快捷键
 
@@ -134,7 +136,7 @@ transcript 区支持以下鼠标左键操作（不抢编辑器焦点，不写入
 
 `/new`、`/resume`、`/model`、`/provider`、`/effort`、`/bg`、`/tree`、`/jobs`、`/team`、`/subagents`、`/permission`、`/preset`、`/settings`、`/rename <title>`、`/compact`、`/help`、`/quit`。`/compact` 与已注册的 DSH 远端命令交给 DSH 命令服务；本地命令优先。不匹配本地命令或远端命令的 `/` 行会作为普通消息发给 Agent，而不是报「未知命令」——用户调用技能（`~/.dsh/skills/` 等技能根目录中的 `SKILL.md`）就是靠这条通道：`/dev`、`/rush` 这类行由 `dsh-tool-skill` 的用户手势注入技能，并非 DSH 命令。`/new` 会立即创建下一条会话并把当前会话按需 park 或释放（运行中的 turn、job 或 subagent 都会让旧会话驻留；不驻留的切换 / 退出会先 drain 子代理树，drain 失败只记日志、不阻断切换 / 退出），新会话重置为全局默认。`/` 补全会列出 agent 作用域的 user-invocable 技能（`ctx.skills`，含 `~/.dsh/skills/`、项目 `.dsh/skills/` 与内置技能），以 `/name` 形式补全；会话启动后立即可用，技能发现失败时静默保留上一份列表，不影响命令补全。`/permission` 与 `/preset` 无参时打开 dock 列表，输入可过滤，方向键选择、Enter 应用到当前会话、Esc 取消；带参时直接切换。`/settings` 打开设置列表：输入检索，`↑`/`↓` 选项，`←`/`→` 直接改 `steps view` / `thinking view` / `tools view` / `send while running` 并立即持久化，提示区解释当前项与取值；`Ctrl+T` / `Ctrl+O` 的会话内切换也会写入同一份设置。`steps view` 支持 `after turn`（默认，轮结束收起）、`always fold`（进行中只留一行）与 `always show`（始终逐条显示）。`send while running` 默认 `interject`：运行中的输入在下一个步骤边界插话；切到 `queue` 则排到下一轮。待发送消息会在 transcript 中显示 `Interjection` / `Queued · pending` 状态条，按 `Ctrl+Z` 撤销最新一条；消息被 DSH 消费后状态条消失。
 
-`/provider` 先选 provider、再选该 provider 下的模型与 effort，选择结果同时写入全局默认；`/effort` 只改当前模型的推理强度，并持久化为全局默认。`/bg` 打开后台视图（workspace 可写，jobs / subagents / team 只读）：workspace 标签是单列可折叠树，接入 DSH 原生工作区注册表（与 web 共用同一份数据），支持工作区重命名、登记已有目录、移除登记，以及会话打开、在光标所在工作区新建会话、归档 / 取消归档、置顶 / 取消置顶；检索覆盖工作区名与会话名，打开时自动展开当前工作区并选中当前会话；`/jobs`、`/team` 与 `/subagents` 复用同一视图并直接落在对应标签。归档只把会话从列表隐藏，不删除日志；物理删除会话与跨工作区移动会话不提供。
+`/provider` 先选 provider、再选该 provider 下的模型与 effort，选择结果同时写入全局默认（编辑 Base URL 保留原始 query，手工模型输入与发现模型共用 256 字符/1000 条上限，多 flow 删除清理该 route 全部 OAuth 记录）；`/logout` 在 flow 登录中时先取消并等待收敛再删记录，超时不删除并提示；`/effort` 只改当前模型的推理强度，并持久化为全局默认。`/bg` 打开后台视图（workspace 可写，jobs / subagents / team 只读）：workspace 标签是单列可折叠树，接入 DSH 原生工作区注册表（与 web 共用同一份数据），支持工作区重命名、登记已有目录、移除登记，以及会话打开、在光标所在工作区新建会话、归档 / 取消归档、置顶 / 取消置顶；检索覆盖工作区名与会话名，打开时自动展开当前工作区并选中当前会话；`/jobs`、`/team` 与 `/subagents` 复用同一视图并直接落在对应标签。归档只把会话从列表隐藏，不删除日志；物理删除会话与跨工作区移动会话不提供。
 
 `jobs` 与 `team` 是两个不同来源：`jobs` 合并 DSH 的内存 registry 与当前会话 append-only 日志里的 `job/registered` / `job/settled`。live 行以 `ctx.jobs.list(sessionId)` 的状态与 progress 为准；registry 在 owner dispose 时丢弃的已结束行从日志恢复，所以切走再切回、或退出后用 `/resume` 回到同一会话，仍能看到这些历史行。日志只保留 `owner` 等于当前会话的事件，fork 复制来的父会话 job 不显示，同一 jobId 只显示一行。普通前台 bash 调用会被 DSH 临时注册为 job，但 dock 与 `/bg` 历史都会按 tool result 过滤掉；只有 `run_in_background` 或超时转后台（promoted）的 bash 才显示。行内显示 id、状态、label、progress / detail，行尾弱色显示时间：running 显示已运行时长，已结束行显示完成时间，只有 registered、没有 settled 的记录显示 `interrupted`（红点），不会伪装成 running。`/jobs` 不显示 job 输出；列表不设条数上限，用 `↑` / `↓`、`PgUp` / `PgDn` 与 `(n/N)` pager 浏览，检索同时匹配 id、label 与时间文本。`team` 读取 Agent Teams 的任务板，只有该会话启用 Team 模式后才有数据。`subagents` 读取当前会话的持久子代理目录，显示全部后代与 durable 的 completed / failed 结果；dock 只用本进程观察到的状态，不合并这份 durable 历史。三者都只读。
 
@@ -151,7 +153,7 @@ transcript 区支持以下鼠标左键操作（不抢编辑器焦点，不写入
 `preset`、`permission`、`model+effort` 都有全局默认，新会话按默认值创建：
 
 - `/preset` 与 `/permission` 列表里，`·` 表示当前会话值，`(default)` 表示全局默认；Enter 应用到当前会话，Shift+Enter 把它设为全局默认（不改变当前会话）。
-- 初始默认是 preset `standard`、permission `workspace-write`；两者持久化在 `$DSH_HOME/dsh-jing-tui.defaults.json`（默认 `~/.dsh/dsh-jing-tui.defaults.json`）。
+- 初始默认是 preset `standard`、permission `workspace-write`；两者持久化在 `$DSH_HOME/dsh-jing-tui.defaults.json`（默认 `~/.dsh/dsh-jing-tui.defaults.json`）。多进程共享该文件：写入经跨进程文件锁重读并按字段合并（保留未知顶层与 `settings` 嵌套字段），唯一临时文件原子替换；不同字段并发均保留，同字段并发后获取锁者胜，锁超时/陈旧锁可恢复，写入失败只提示。
 - `steps view` / `thinking view` / `tools view` 存在同一文件的 `settings` 字段：`steps view` 初始 `afterTurn`，两个 view 初始 `fold`；`/settings`、`Ctrl+E`（临时）、`Ctrl+T` / `Ctrl+O` 与鼠标点击标题行产生的临时 override 共用这套显示状态；单条点击 override 不持久化，全局设置变化或切换会话时清空。
 - `send while running` 存在同一 `settings` 字段，初始 `interject`；可选 `queue`。它只影响 Agent 运行中的提交，空闲时仍按普通轮发送。
 - `model+effort` 走 DSH 的全局默认模型设置，但没有初始默认；选择模型时强制选 effort，所选即默认，之后模型列表与 effort 步骤会标 `(default)`。
@@ -235,6 +237,11 @@ fenced code block 按语言高亮：TypeScript / JavaScript / JSON / Python / Go
 - 基线起点：初始 HEAD `ae8c2a2`（P0 实施前；SPEC 提交为 `7cb6d5a`）；验证环境 Node `v24.22.3`、npm `12.2.3`、DSH `0.2.2-rc.5`、pi-tui `1.6.1`。
 - P0 前：`npm run typecheck` 仅覆盖 `src`；`npm test` 1,106 用例（1,105 pass / 1 skip），带 7 条 YAML `!!js` 告警与 1 条 `MaxListenersExceededWarning`；测试/脚本严格类型检查 140 个错误（36 个测试文件）；`dist` 含陈旧 `ui/hint-bar`，且 `dist/dsh/runtime.js` 运行时依赖未声明的宿主包；lockfile 指向镜像源；无 lint/format/CI。
 - P0 后：`npm run typecheck` 覆盖 `src`、`test`、`scripts` 全绿；`npm test` 1,125 用例全绿（0 fail / 0 skip / 无未预期告警）；`npm run lint`、`npm run format:check`、`npm run arch:check`、`npm run pack:check` 全绿（tarball 解包后最小依赖解析通过）；`npm ci` 可从官方源复现；`dist/**/*.js` 无静态宿主包 import；支持矩阵统一为 Node `>=24.9.0` 与已验证 DSH `0.2.2-rc.5`。
+## 质量基线（P1，2026-12-19）
+
+- P1 后：`npm run typecheck`、`npm run lint`、`npm run format:check`、`npm run arch:check`、`npm run pack:check` 全绿；`npm test` 1,194 用例（1,194 pass / 0 fail / 0 skip，约 8.4 秒），无未预期告警。
+- 可靠性新增：外壳先行+从 apply 起算的单一 10 秒启动预算、仅 `agents`/`agentLoop` 硬门与可选能力降级矩阵、激活代次与终端/stderr 所有权租约、统一 App teardown 与幂等 shutdown、jobs 异常保守驻留、公共弹层外部文本清洗、Provider/凭证边界快修、defaults 跨进程锁内合并、五入口新会话 cwd 纯决策、启动预输入保留且禁提交、preset-host 取消与 fiber 清理、剪贴板后端可注入契约测试。
+
 - Biome 规则按范围豁免：`test/**` 关闭 `noNonNullAssertion`（存量测试断言）、`noAdjacentSpacesInRegex`（测试对对齐空格的断言）；`src/**` 与 `test/**` 关闭 `noControlCharactersInRegex`（终端控制序列解析与 ANSI 断言领域）；`scripts/**` 不受这些豁免影响。
 
 ## 手工验收清单
