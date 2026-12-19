@@ -18,6 +18,8 @@ import type {
   WorkspaceRegistryLike,
 } from '../src/dsh/services.js'
 import { SessionStatusStore } from '../src/dsh/session-status.js'
+import { FakeAgent, FakeSessionQuery } from './fake-dsh.js'
+import { userMessage } from './fixtures/events.js'
 import { FakeTerminal } from './fake-terminal.js'
 
 function fakeAgent(
@@ -1252,4 +1254,119 @@ test('an attach failure warns but keeps the forked child usable', async () => {
   assert.match(prepared.attachWarning ?? '', /workspace offline/u)
   assert.equal(registry.created.length, 1)
   await runtime.rollback(prepared)
+})
+
+class AdapterRegistry implements AgentRegistryLike {
+  readonly agents: FakeAgent[] = []
+  readonly disposed: string[] = []
+
+  async create(options: Parameters<AgentRegistryLike['create']>[0]): Promise<AgentHandle> {
+    const agent = new FakeAgent(String(options.sessionId))
+    this.agents.push(agent)
+    return {
+      agent: agent.asAgent(),
+      dispose: async () => {
+        this.disposed.push(agent.id)
+      },
+    }
+  }
+
+  async resume(options: Parameters<AgentRegistryLike['resume']>[0]): Promise<AgentHandle> {
+    return this.create({ sessionId: options.resumeSessionId })
+  }
+
+  get(): Agent | undefined {
+    return undefined
+  }
+}
+
+function adapterCallbacks(): {
+  clock: () => number
+  onState: () => void
+  onDraft: () => void
+  onStatus: () => void
+} {
+  return { clock: () => 0, onState: () => {}, onDraft: () => {}, onStatus: () => {} }
+}
+
+function seq(event: ReturnType<typeof userMessage>, value: number): SessionEvent {
+  return { ...event, seq: value } as SessionEvent
+}
+
+test('committed adapter content marks the created session used and skips reclaim', async () => {
+  const reclaimed: string[] = []
+  const agents = new AdapterRegistry()
+  const query = new FakeSessionQuery()
+  const runtime = new DshRuntime(
+    { agents, sessionQuery: query.asQuery(), cwd: '/tmp/project' },
+    {
+      reclaim: async (id) => {
+        reclaimed.push(id)
+        return { status: 'removed' }
+      },
+    },
+  )
+  const prepared = await runtime.prepare()
+  const id = String(prepared.agent.id)
+  const adapter = runtime.createSessionAdapter(prepared, adapterCallbacks())
+  const loading = adapter.load()
+  query.pending.get(id)?.([])
+  await loading
+  assert.equal(adapter.hasContent, false)
+  await runtime.commit(prepared)
+  agents.agents[0]?.emitSession(seq(userMessage('hello'), 1))
+  assert.equal(adapter.hasContent, true)
+
+  await runtime.dispose()
+  assert.deepEqual(reclaimed, [])
+})
+
+test('content folded while staging marks used only after a successful commit', async () => {
+  const reclaimed: string[] = []
+  const agents = new AdapterRegistry()
+  const query = new FakeSessionQuery()
+  const runtime = new DshRuntime(
+    { agents, sessionQuery: query.asQuery(), cwd: '/tmp/project' },
+    {
+      reclaim: async (id) => {
+        reclaimed.push(id)
+        return { status: 'removed' }
+      },
+    },
+  )
+  const prepared = await runtime.prepare()
+  const id = String(prepared.agent.id)
+  const adapter = runtime.createSessionAdapter(prepared, adapterCallbacks())
+  const loading = adapter.load()
+  query.pending.get(id)?.([seq(userMessage('seed content'), 1)])
+  await loading
+  assert.equal(adapter.hasContent, true, 'staging content is visible to the adapter')
+  await runtime.commit(prepared)
+  await runtime.dispose()
+  assert.deepEqual(reclaimed, [], 'committed content skips the reclaim scan')
+})
+
+test('rolled-back staged content is not marked used and still reclaims', async () => {
+  const reclaimed: string[] = []
+  const agents = new AdapterRegistry()
+  const query = new FakeSessionQuery()
+  const runtime = new DshRuntime(
+    { agents, sessionQuery: query.asQuery(), cwd: '/tmp/project' },
+    {
+      reclaim: async (id) => {
+        reclaimed.push(id)
+        return { status: 'removed' }
+      },
+    },
+  )
+  const prepared = await runtime.prepare()
+  const id = String(prepared.agent.id)
+  const adapter = runtime.createSessionAdapter(prepared, adapterCallbacks())
+  const loading = adapter.load()
+  query.pending.get(id)?.([seq(userMessage('failed fork seed'), 1)])
+  await loading
+  assert.equal(adapter.hasContent, true)
+  assert.equal(reclaimed.includes(id), false, 'staging content never marks used')
+  await runtime.rollback(prepared)
+  assert.deepEqual(reclaimed, [id], 'a rolled-back candidate still goes through reclaim')
 })

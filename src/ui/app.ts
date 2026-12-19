@@ -59,7 +59,7 @@ import type { QuestionHost, QuestionPrompt } from '../dsh/question-broker.js'
 import { QuestionBroker } from '../dsh/question-broker.js'
 import type { DshRuntime, PreparedSession } from '../dsh/runtime.js'
 import type { JobLike, LlmReasoningEffortLike } from '../dsh/services.js'
-import { type PendingSubmission, SessionAdapter } from '../dsh/session-adapter.js'
+import type { PendingSubmission, SessionAdapter } from '../dsh/session-adapter.js'
 import { orderByVisit, SessionBrowser, type SessionRow } from '../dsh/session-browser.js'
 import { statusFromTranscript } from '../dsh/session-status.js'
 import { forkSessionTitle, validateSessionTitle } from '../dsh/session-title.js'
@@ -708,17 +708,8 @@ export class App {
     let committed = false
     try {
       let created!: SessionAdapter
-      created = new SessionAdapter({
-        agent: prepared.agent,
-        ...(this.options.runtime.tools === undefined ? {} : { tools: this.options.runtime.tools }),
-        ...(this.options.runtime.sessionQuery === undefined ? {} : { sessionQuery: this.options.runtime.sessionQuery }),
-        ...(this.options.runtime.tokenMeter === undefined ? {} : { tokenMeter: this.options.runtime.tokenMeter }),
-        attachments: () => this.options.runtime.attachments,
-        llm: () => this.options.runtime.llm,
+      created = this.options.runtime.createSessionAdapter(prepared, {
         clock: this.clock,
-        ...(this.options.runtime.defaultModel === undefined
-          ? {}
-          : { defaultModel: this.options.runtime.defaultModel() }),
         ...(this.options.loadChunkSize === undefined ? {} : { loadChunkSize: this.options.loadChunkSize }),
         ...(this.options.yieldToLoop === undefined ? {} : { yieldToLoop: this.options.yieldToLoop }),
         // Long histories hydrate out of view; the TUI paints only the final
@@ -727,9 +718,6 @@ export class App {
         submissionMode: () => this.sendWhileRunning,
         onState: (state) => {
           if (!this.acceptsAdapterUpdate(created)) return
-          if (state.entries.some((entry) => entry.kind !== 'notice')) {
-            this.options.runtime.markUsed(created.sessionId)
-          }
           const previousTitle = this.lastTitle
           this.transcriptState = state
           this.mergedState = undefined

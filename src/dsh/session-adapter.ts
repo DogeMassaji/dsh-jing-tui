@@ -96,6 +96,8 @@ export interface SessionAdapterOptions {
   onPending?: (pending: readonly PendingSubmission[]) => void
   /** Called after a live tool result may have changed foreground-bash filtering. */
   onJobHistoryChange?: () => void
+  /** Called once when a non-notice transcript entry first appears. */
+  onContent?: () => void
 }
 
 /**
@@ -118,6 +120,7 @@ export class SessionAdapter {
   private readonly jobHistory: JobHistory
   private hydrated = false
   private emitting = true
+  private contentSeen = false
   private stopped = false
   private noticeSeq = 0
   private interactions?: SessionInteractions
@@ -171,6 +174,11 @@ export class SessionAdapter {
   /** True once the initial durable observation has been folded. */
   get isHydrated(): boolean {
     return this.hydrated
+  }
+
+  /** True once the transcript contains any durable entry beyond local notices. */
+  get hasContent(): boolean {
+    return this.contentSeen
   }
 
   /** Session whose title `sessionTitle.rename` expects. */
@@ -606,6 +614,7 @@ export class SessionAdapter {
     // transcript event cannot apply the same job event twice.
     this.jobHistory.apply(fresh)
     for (const event of fresh) this.project(event)
+    this.noteContent()
   }
 
   private acceptSingle(event: SessionEvent): void {
@@ -619,6 +628,7 @@ export class SessionAdapter {
     }
     this.jobHistory.apply([event])
     this.project(event)
+    this.noteContent()
   }
 
   private project(event: SessionEvent): void {
@@ -689,6 +699,17 @@ export class SessionAdapter {
         },
       ],
       ...(turn === undefined ? {} : { turnIndexByKey }),
+    }
+  }
+
+  private noteContent(): void {
+    if (this.contentSeen) return
+    if (!this.transcript.entries.some((entry) => entry.kind !== 'notice')) return
+    this.contentSeen = true
+    try {
+      this.options.onContent?.()
+    } catch {
+      // Content tracking must not break transcript folding.
     }
   }
 

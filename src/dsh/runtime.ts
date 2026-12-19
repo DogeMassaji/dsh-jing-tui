@@ -27,6 +27,7 @@ import type {
 } from './services.js'
 import type { ContextPressureService } from './session-adapter.js'
 import type { ReclaimResult } from './session-reclaim.js'
+import { SessionAdapter, type SessionAdapterOptions } from './session-adapter.js'
 import type { SessionStatusStore } from './session-status.js'
 import type { ToolRegistryLike } from './tool-presenters.js'
 
@@ -189,6 +190,8 @@ export class DshRuntime {
   private readonly created = new Set<string>()
   /** Created sessions that recorded content, so reclaim skips the disk scan. */
   private readonly used = new Set<string>()
+  /** Adapters waiting for commit, keyed by their prepared handle for used-marking. */
+  private readonly pendingAdapters = new Map<AgentHandle, SessionAdapter>()
   /** Sessions this process attached to a workspace, for detach on reclaim. */
   private readonly attached = new Map<string, WorkspaceEntityLike>()
   /** Created sessions waiting for a late workspace registry. */
@@ -604,18 +607,27 @@ export class DshRuntime {
   }
 
   async commit(prepared: PreparedSession, options: CommitOptions = {}): Promise<void> {
+    const adapter = this.pendingAdapters.get(prepared.handle)
+    this.pendingAdapters.delete(prepared.handle)
     const previous = this.handle
     const previousOwned = this.owned
     this.handle = prepared.handle
     this.owned = prepared.owned
-    if (previous === undefined || !previousOwned) return
+    if (previous === undefined || !previousOwned) {
+      this.markCommittedContent(prepared, adapter)
+      return
+    }
     // Same-handle commit (the no-op switch above) must never dispose the agent
     // that is still bound to the UI.
-    if (previous === prepared.handle) return
+    if (previous === prepared.handle) {
+      this.markCommittedContent(prepared, adapter)
+      return
+    }
     if (options.park === true) {
       // Keep the old agent live without owning the UI; ownership moves into the
       // parked map so a later prepare or dispose still releases it exactly once.
       this.parked.set(String(previous.agent.id), previous)
+      this.markCommittedContent(prepared, adapter)
       return
     }
     // A drain failure must not leave the previous session current with its
@@ -635,10 +647,12 @@ export class DshRuntime {
       )
       throw error
     }
+    this.markCommittedContent(prepared, adapter)
     await this.reclaimUnused(String(previous.agent.id))
   }
 
   async rollback(prepared: PreparedSession): Promise<void> {
+    this.pendingAdapters.delete(prepared.handle)
     // The UI never took ownership of a claimed parked session, and a same-id
     // prepare is still the current binding: return it untouched.
     if (prepared.handle === this.handle) return
@@ -675,6 +689,38 @@ export class DshRuntime {
     return this.open(sessionId)
   }
 
+  /** Options supplied by the UI shell; services and agent wiring stay here. */
+  createSessionAdapter(
+    prepared: PreparedSession,
+    options: Omit<
+      SessionAdapterOptions,
+      'agent' | 'tools' | 'sessionQuery' | 'tokenMeter' | 'attachments' | 'llm' | 'defaultModel' | 'onContent'
+    >,
+  ): SessionAdapter {
+    const id = String(prepared.agent.id)
+    const adapter = new SessionAdapter({
+      ...options,
+      agent: prepared.agent,
+      ...(this.tools === undefined ? {} : { tools: this.tools }),
+      ...(this.sessionQuery === undefined ? {} : { sessionQuery: this.sessionQuery }),
+      ...(this.tokenMeter === undefined ? {} : { tokenMeter: this.tokenMeter }),
+      attachments: () => this.attachments,
+      llm: () => this.llm,
+      ...(this.defaultModel() === undefined ? {} : { defaultModel: this.defaultModel() }),
+      onContent: () => {
+        if (this.handle === prepared.handle && this.created.has(id)) this.used.add(id)
+      },
+    })
+    this.pendingAdapters.set(prepared.handle, adapter)
+    return adapter
+  }
+
+  private markCommittedContent(prepared: PreparedSession, adapter: SessionAdapter | undefined): void {
+    if (adapter === undefined || !adapter.hasContent) return
+    const id = String(prepared.agent.id)
+    if (this.created.has(id)) this.used.add(id)
+  }
+
   /**
    * Remember that a created session already carries content. Reclaim already
    * keeps such sessions, and knowing that here avoids decompressing and
@@ -702,6 +748,7 @@ export class DshRuntime {
     const owned = this.owned
     this.handle = undefined
     this.owned = false
+    if (handle !== undefined) this.pendingAdapters.delete(handle)
     if (handle === undefined || !owned) return
     if (options.park === true) {
       this.parked.set(String(handle.agent.id), handle)
@@ -724,6 +771,7 @@ export class DshRuntime {
   }
 
   async dispose(): Promise<void> {
+    this.pendingAdapters.clear()
     // Teardown is best effort: one handle that fails to dispose must not strand
     // the rest, and an exit path should not reject because of it.
     try {

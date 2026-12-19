@@ -1032,3 +1032,38 @@ test('keeps image submissions in order when admission is slow', async () => {
   assert.equal(agent.followups[0]?.content[0]?.type, 'image')
   assert.equal(agent.followups[1]?.content[0]?.type, 'text')
 })
+
+test('content marker flips once when the first non-notice entry appears', async () => {
+  const agent = new FakeAgent()
+  let contentCalls = 0
+  const { adapter } = createAdapter(agent, undefined, undefined, {
+    onContent: () => {
+      contentCalls += 1
+    },
+  })
+  await adapter.load()
+  assert.equal(adapter.hasContent, false, 'a notice-only transcript is not content')
+  assert.equal(contentCalls, 0)
+
+  agent.emitSession(atSeq(userMessage('hello'), 1))
+  assert.equal(adapter.hasContent, true)
+  assert.equal(contentCalls, 1)
+  agent.emitSession(atSeq(userMessage('again'), 2))
+  assert.equal(contentCalls, 1, 'content is reported only once')
+})
+
+test('content marker reports historical entries folded during hydration', async () => {
+  const agent = new FakeAgent()
+  const query = new FakeSessionQuery()
+  let contentCalls = 0
+  const { adapter } = createAdapter(agent, query, undefined, {
+    onContent: () => {
+      contentCalls += 1
+    },
+  })
+  const loading = adapter.load()
+  query.pending.get('session-test')?.([atSeq(userMessage('from history'), 1)])
+  await loading
+  assert.equal(adapter.hasContent, true)
+  assert.equal(contentCalls, 1)
+})
