@@ -472,3 +472,80 @@ test('resolveHostModules follows a real package layout under the install anchor'
     rmSync(root, { recursive: true, force: true })
   }
 })
+
+test('dispose during loadDefinitions releases mounted fibers and waits for unwind', async () => {
+  const ctx = new FakeContext()
+  ctx.services.set('profileContext', { installAnchor: '/opt/dsh/package.json' })
+  let entered: (() => void) | undefined
+  const enteredPromise = new Promise<void>((resolve) => {
+    entered = resolve
+  })
+  apply(
+    ctx.asContext(),
+    { default: 'standard' },
+    {
+      resolveHostModules: async () => fakeModules(),
+      loadDefinitions: () => {
+        entered?.()
+        return new Promise(() => {})
+      },
+    },
+  )
+  await enteredPromise
+  const child = ctx.children[0]
+  assert.ok(child !== undefined)
+  assert.equal(child.pluginDisposals, 0)
+  await ctx.dispose()
+  assert.equal(child.pluginDisposals, 1, 'the mounted registry fiber is released on dispose')
+  assert.equal(child.injectionDisposals, 1, 'the injection fiber is released on dispose')
+})
+
+test('dispose during a hanging register call releases mounted fibers and waits for unwind', async () => {
+  class HangingRegistry extends FakeRegistry {
+    constructor(ctx: FakeContext, config: HostConfig) {
+      super(ctx, config)
+      entered?.()
+    }
+
+    override async register(
+      _definition: Parameters<NonNullable<PresetRegistryLike['register']>>[0],
+    ): Promise<() => Promise<void>> {
+      return new Promise<() => Promise<void>>(() => {})
+    }
+  }
+  let entered: (() => void) | undefined
+  const enteredPromise = new Promise<void>((resolve) => {
+    entered = resolve
+  })
+  const ctx = new FakeContext()
+  ctx.services.set('profileContext', { installAnchor: '/opt/dsh/package.json' })
+  apply(
+    ctx.asContext(),
+    { default: 'standard' },
+    {
+      resolveHostModules: async () => ({
+        AgentPresetRegistry: HangingRegistry as unknown as HostModules['AgentPresetRegistry'],
+        parseYaml: (text: string) => JSON.parse(text),
+      }),
+      loadDefinitions: async () => ({
+        presets: [
+          {
+            id: 'standard',
+            name: 'Standard mode',
+            source: 'builtin',
+            path: '/pkg/presets/standard/agent.cordis.yml',
+            plugins: [],
+          },
+        ],
+        diagnostics: [],
+      }),
+    },
+  )
+  await enteredPromise
+  const child = ctx.children[0]
+  assert.ok(child !== undefined)
+  const adapter = adapterOf(ctx) as AgentPresetsLike & { dispose(): Promise<void> }
+  await adapter.dispose()
+  assert.equal(child.pluginDisposals, 1)
+  assert.equal(child.injectionDisposals, 1)
+})

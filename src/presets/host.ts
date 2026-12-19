@@ -125,8 +125,9 @@ export function defaultPackageRoot(): string {
 interface InitializedPresetHost {
   readonly registry: PresetRegistryLike
   readonly diagnostics: readonly AgentPresetDiagnostic[]
-  readonly release: () => void | Promise<void>
 }
+
+type AttachRelease = (release: () => Promise<void>) => void
 
 class HostPresetAdapter implements AgentPresetsLike {
   available = false
@@ -138,10 +139,11 @@ class HostPresetAdapter implements AgentPresetsLike {
   private readonly diagnosticsPromise: Promise<readonly AgentPresetDiagnostic[]>
   private finishDiagnostics!: (rows: readonly AgentPresetDiagnostic[]) => void
   private release: (() => void | Promise<void>) | undefined
+  private initializePromise: Promise<void> | undefined
   private disposePromise: Promise<void> | undefined
   private disposed = false
 
-  constructor(initialize?: (signal: AbortSignal) => Promise<InitializedPresetHost>) {
+  constructor(initialize?: (signal: AbortSignal, attachRelease: AttachRelease) => Promise<InitializedPresetHost>) {
     this.readyPromise = new Promise<void>((resolve) => {
       this.finish = resolve
     })
@@ -153,14 +155,22 @@ class HostPresetAdapter implements AgentPresetsLike {
       this.finishDiagnostics([])
       return
     }
-    void initialize(this.abort.signal).then(
+    const attachRelease: AttachRelease = (release) => {
+      if (this.disposed) {
+        void releaseSafely(release)
+        return
+      }
+      this.release = release
+    }
+    this.initializePromise = initialize(this.abort.signal, attachRelease).then(
       (result) => {
         if (this.disposed || this.abort.signal.aborted) {
-          void releaseSafely(result.release)
+          const release = this.release
+          this.release = undefined
+          void releaseSafely(release)
           this.markUnavailable('preset host was disposed')
           return
         }
-        this.release = result.release
         this.registry = result.registry
         this.available = true
         this.finishDiagnostics(result.diagnostics)
@@ -201,11 +211,15 @@ class HostPresetAdapter implements AgentPresetsLike {
     this.available = false
     this.reason ??= 'preset host was disposed'
     this.registry = undefined
-    const release = this.release
-    this.release = undefined
     this.finishDiagnostics([])
     this.finish()
-    this.disposePromise = releaseSafely(release)
+    this.disposePromise = (async () => {
+      // Wait for aborted initialization to unwind and release what it mounted.
+      await this.initializePromise?.catch(() => {})
+      const release = this.release
+      this.release = undefined
+      await releaseSafely(release)
+    })()
     return this.disposePromise
   }
 
@@ -290,7 +304,9 @@ export function apply(
     default:
       typeof config?.default === 'string' && config.default.trim() !== '' ? config.default.trim() : DEFAULT_PRESET_ID,
   }
-  const adapter = new HostPresetAdapter((signal) => initialize(ctx, resolvedConfig, deps, signal))
+  const adapter = new HostPresetAdapter((signal, attachRelease) =>
+    initialize(ctx, resolvedConfig, deps, signal, attachRelease),
+  )
   ctx.provide('jingTuiAgentPresets', adapter)
   registerDisposeEffect(ctx, adapter)
 }
@@ -315,11 +331,33 @@ function throwIfAborted(signal: AbortSignal): void {
   if (signal.aborted) throw abortError()
 }
 
+function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(abortError())
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = (): void => {
+      signal.removeEventListener('abort', onAbort)
+      reject(abortError())
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(value)
+      },
+      (error: unknown) => {
+        signal.removeEventListener('abort', onAbort)
+        reject(error)
+      },
+    )
+  })
+}
+
 async function initialize(
   ctx: Context,
   config: HostConfig,
   deps: PresetHostDeps,
   signal: AbortSignal,
+  attachRelease: AttachRelease,
 ): Promise<InitializedPresetHost> {
   throwIfAborted(signal)
   const profileContext = ctx.get('profileContext') as { installAnchor?: unknown } | undefined
@@ -328,7 +366,7 @@ async function initialize(
     throw new Error('the profile context does not provide an install anchor')
   }
 
-  const modules = await (deps.resolveHostModules ?? resolveHostModules)(installAnchor)
+  const modules = await abortable((deps.resolveHostModules ?? resolveHostModules)(installAnchor), signal)
   throwIfAborted(signal)
   const child = ctx.extend({ baseUrl: hostBaseUrl(installAnchor) })
   const mounted = await mountRegistry(
@@ -338,13 +376,17 @@ async function initialize(
     signal,
     deps.registryReadyTimeoutMs ?? REGISTRY_READY_TIMEOUT_MS,
   )
-  let release: (() => Promise<void>) | undefined = mounted.release
+  const release: () => Promise<void> = mounted.release
+  attachRelease(release)
   try {
-    const loaded = await (deps.loadDefinitions ?? loadPresetDefinitions)({
-      packageRoot: deps.packageRoot ?? defaultPackageRoot(),
-      home: deps.home ?? defaultDshHome(),
-      parseYaml: modules.parseYaml,
-    })
+    const loaded = await abortable(
+      (deps.loadDefinitions ?? loadPresetDefinitions)({
+        packageRoot: deps.packageRoot ?? defaultPackageRoot(),
+        home: deps.home ?? defaultDshHome(),
+        parseYaml: modules.parseYaml,
+      }),
+      signal,
+    )
     throwIfAborted(signal)
     const diagnostics: AgentPresetDiagnostic[] = loaded.diagnostics.map((row: PresetDiagnostic) => ({
       id: row.id,
@@ -355,13 +397,16 @@ async function initialize(
       throwIfAborted(signal)
       if (mounted.registry.register !== undefined) {
         try {
-          await mounted.registry.register({
-            id: preset.id,
-            ...(preset.name === undefined ? {} : { name: preset.name }),
-            ...(preset.description === undefined ? {} : { description: preset.description }),
-            ...(preset.order === undefined ? {} : { order: preset.order }),
-            plugins: preset.plugins,
-          })
+          await abortable(
+            mounted.registry.register({
+              id: preset.id,
+              ...(preset.name === undefined ? {} : { name: preset.name }),
+              ...(preset.description === undefined ? {} : { description: preset.description }),
+              ...(preset.order === undefined ? {} : { order: preset.order }),
+              plugins: preset.plugins,
+            }),
+            signal,
+          )
           throwIfAborted(signal)
         } catch (error) {
           if (signal.aborted) throw error
@@ -376,12 +421,9 @@ async function initialize(
       }
     }
 
-    const releaseFn = release
-    release = undefined
     return {
       registry: mounted.registry,
       diagnostics,
-      release: () => releaseFn?.() ?? Promise.resolve(),
     }
   } catch (error) {
     await releaseSafely(release)
