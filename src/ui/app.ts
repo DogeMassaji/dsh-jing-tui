@@ -48,6 +48,7 @@ import type { I18n } from '../i18n/index.js'
 import { resolveNewSessionContext } from '../shared/new-session-context.js'
 import { createSystemScheduler, type ScheduledTimer, type Scheduler } from '../shared/scheduler.js'
 import { DialogHost } from '../app/dialog-host.js'
+import { type SessionPhase, SessionStateMachine, type SessionTransition } from '../app/session-state-machine.js'
 import { NoticeService } from '../app/notice-service.js'
 import { AttachmentStrip } from './attachment-strip.js'
 import { BackgroundController } from './background-controller.js'
@@ -196,11 +197,9 @@ export class App {
   private quitting = false
   private shutdownPromise: Promise<void> | undefined
   private exitReported = false
-  private switching = false
-  /** True while a fork request is creating its child session. */
-  private branching = false
   /** Timestamp of the previous lone Escape; lets the next one form a double press. */
   private lastEscapeAt: number | undefined
+  private readonly sessionFsm = new SessionStateMachine()
   private mounted = false
   private started = false
   private beginPromise: Promise<void> | undefined
@@ -208,6 +207,16 @@ export class App {
   private lastTitle: string | undefined
   private stepsView: StepsViewSetting = DEFAULT_SETTINGS.stepsView
   private sendWhileRunning: SendWhileRunning = DEFAULT_SETTINGS.sendWhileRunning
+
+  /** Current session transition phase (stable when no transition is active). */
+  get sessionPhase(): SessionPhase {
+    return this.sessionFsm.phase
+  }
+
+  /** Whether a session transition is in flight. */
+  get sessionBusy(): boolean {
+    return this.sessionFsm.busy
+  }
 
   constructor(options: AppOptions) {
     this.options = options
@@ -248,7 +257,7 @@ export class App {
       currentAgent: () => this.adapter?.agent,
       isRunning: () => this.isRunning(),
       isQuitting: () => this.quitting,
-      canRunFlow: () => !this.quitting && !this.switching,
+      canRunFlow: () => !this.quitting && !this.sessionFsm.busy,
       applySessionModel: (selection, model) => {
         const adapter = this.adapter
         if (adapter === undefined) throw new Error('No live session')
@@ -506,9 +515,13 @@ export class App {
     // Create the picker before the session opens so live title events and
     // `/rename` during the first turn still reach its in-memory title map.
     this.ensureSessionBrowser()
+    const token = this.sessionFsm.begin('startup')
+    if (token === undefined) return
     try {
-      await this.openSession(sessionId)
+      await this.openSession(sessionId, {}, token)
+      this.finishTransition(token, true)
     } catch (error) {
+      this.finishTransition(token, false)
       // `started` stays false so a caller can retry; a lingering "starting"
       // hint would otherwise contradict the enabled editor.
       this.clearStartupHint()
@@ -654,6 +667,7 @@ export class App {
 
   private async runShutdown(options: { exit: boolean; code: number }): Promise<void> {
     this.quitting = true
+    this.sessionFsm.cancelActive()
     this.stopSpinnerTimer()
     // Flush before any teardown that could throw, so the last visit order
     // survives even if a service shutdown fails below.
@@ -729,7 +743,28 @@ export class App {
     }
   }
 
-  private async openSession(sessionId?: string, options: { cwd?: string } = {}): Promise<void> {
+  private transitionCancelled(token: SessionTransition): boolean {
+    return token.cancelled || this.quitting
+  }
+
+  private finishTransition(token: SessionTransition, succeeded: boolean): void {
+    if (!succeeded && (token.phase === 'preparing' || token.phase === 'committing')) {
+      this.sessionFsm.toRollingBack(token)
+    }
+    if (token.phase === 'preparing') {
+      this.sessionFsm.toRollingBack(token)
+    }
+    if (token.phase === 'committing' || token.phase === 'rollingBack') {
+      this.sessionFsm.settle(token)
+    }
+    this.syncEditor()
+  }
+
+  private async openSession(
+    sessionId: string | undefined,
+    options: { cwd?: string },
+    token: SessionTransition,
+  ): Promise<void> {
     const cwd =
       options.cwd ??
       (sessionId === undefined
@@ -742,7 +777,11 @@ export class App {
     const prepared = await this.options.runtime.prepare(sessionId, {
       ...(cwd === undefined ? {} : { cwd }),
     })
-    await this.openPreparedSession(prepared)
+    if (this.transitionCancelled(token)) {
+      await this.options.runtime.rollback(prepared)
+      throw new Error('TUI is quitting')
+    }
+    await this.openPreparedSession(prepared, token)
   }
 
   /** Cwd the prepared session's UI should present while it opens. */
@@ -781,8 +820,8 @@ export class App {
    * then publish it to the UI. Plain switches and forks share this path so
    * rollback, access history and status refresh cannot drift apart.
    */
-  private async openPreparedSession(prepared: PreparedSession): Promise<void> {
-    if (this.quitting) {
+  private async openPreparedSession(prepared: PreparedSession, token: SessionTransition): Promise<void> {
+    if (this.transitionCancelled(token)) {
       // A quit during creation must not leave an owned handle behind.
       await this.options.runtime.rollback(prepared)
       throw new Error('TUI is quitting')
@@ -846,7 +885,7 @@ export class App {
         },
       })
       await created.load()
-      if (this.quitting) throw new Error('TUI is quitting')
+      if (this.transitionCancelled(token)) throw new Error('TUI is quitting')
 
       const previousAdapter = this.adapter
       // A session that still has work keeps running after the switch; one that
@@ -857,9 +896,11 @@ export class App {
         previousAdapter !== undefined &&
         previousAdapter.agent !== prepared.agent &&
         (await this.options.runtime.shouldParkCurrent())
+      if (this.transitionCancelled(token)) throw new Error('TUI is quitting')
+      if (!this.sessionFsm.toCommitting(token)) throw new Error('TUI is quitting')
       await this.options.runtime.commit(prepared, { park: parkPrevious })
       committed = true
-      if (this.quitting) {
+      if (this.transitionCancelled(token)) {
         // The commit won the race: release the freshly bound handle, then let
         // the quit path stop the UI without ever sending the first message.
         this.staging = undefined
@@ -991,24 +1032,23 @@ export class App {
     })
   }
 
-  private async switchSession(sessionId?: string, cwd?: string): Promise<void> {
-    if (this.switching) return
+  async switchSession(sessionId?: string, cwd?: string): Promise<void> {
+    const token = this.sessionFsm.begin(sessionId === undefined ? 'new' : 'switch')
+    if (token === undefined) return
     // A picker holds a command's awaited promise; switching sessions must
     // settle it instead of leaving an orphan modal over the new session.
     this.dialogs.closeAll('session-switch')
-    this.switching = true
     this.setPendingImages([])
-    this.editor.setDisabled(true)
+    this.syncEditor()
     try {
-      await this.openSession(sessionId, {
-        ...(cwd === undefined ? {} : { cwd }),
-      })
+      await this.openSession(sessionId, { ...(cwd === undefined ? {} : { cwd }) }, token)
+      this.finishTransition(token, true)
     } catch (error) {
+      this.finishTransition(token, false)
       this.pushNotice('error', 'error.resume', { reason: errorMessage(error) })
     } finally {
-      this.switching = false
-      this.editor.setDisabled(false)
-      this.focusChat()
+      this.syncEditor()
+      if (!this.quitting) this.focusChat()
       // The committed session already requested a normal frame; a forced
       // repaint here would flash the whole screen on every switch.
       this.tui.requestRender()
@@ -1031,7 +1071,7 @@ export class App {
   }
 
   private async submit(text: string): Promise<void> {
-    if (this.quitting || this.switching || !this.started) throw new Error('TUI is busy')
+    if (this.quitting || this.sessionFsm.busy || !this.started) throw new Error('TUI is busy')
     const images = [...this.pendingImages]
     if (text.startsWith('/')) {
       const handled = await this.commands?.execute(text, new AbortController().signal)
@@ -1077,7 +1117,7 @@ export class App {
     this.attachmentStrip.setImages(images)
     // Removing the last image hides the focused strip; keep the keyboard on a
     // visible component instead of leaving focus on a zero-row attachment bar.
-    if (images.length === 0 && this.attachmentStrip.focused && !this.switching && !this.quitting) {
+    if (images.length === 0 && this.attachmentStrip.focused && !this.sessionFsm.busy && !this.quitting) {
       this.focusChat()
     }
     this.tui.requestRender()
@@ -1097,14 +1137,14 @@ export class App {
    * model can still read the image with `read_image`.
    */
   private async pasteFromClipboard(): Promise<void> {
-    if (!this.started || this.quitting || this.switching) return
+    if (!this.started || this.quitting || this.sessionFsm.busy) return
     const generation = ++this.pasteGeneration
     this.pasteAbort?.abort()
     const controller = new AbortController()
     this.pasteAbort = controller
     try {
       const paste = await this.clipboard.read(controller.signal)
-      if (generation !== this.pasteGeneration || this.quitting || this.switching) return
+      if (generation !== this.pasteGeneration || this.quitting || this.sessionFsm.busy) return
       if (paste === null) return
       if (this.dialogs.hasOpen || !this.editor.editor.focused) return
       if (paste.kind === 'image' && this.options.runtime.attachments !== undefined) {
@@ -1137,7 +1177,7 @@ export class App {
       if (
         generation !== this.pasteGeneration ||
         this.quitting ||
-        this.switching ||
+        this.sessionFsm.busy ||
         this.dialogs.hasOpen ||
         !this.editor.editor.focused
       )
@@ -1176,7 +1216,7 @@ export class App {
       !this.dialogs.hasOpen &&
       this.started &&
       !this.quitting &&
-      !this.switching &&
+      !this.sessionFsm.busy &&
       this.editor.editor.focused &&
       this.pendingImages.length > 0 &&
       matchesKey(data, 'shift+tab')
@@ -1231,7 +1271,7 @@ export class App {
     }
 
     if (matchesKey(data, 'ctrl+z')) {
-      if (this.quitting || this.switching || this.pendingSubmissions.length === 0) return undefined
+      if (this.quitting || this.sessionFsm.busy || this.pendingSubmissions.length === 0) return undefined
       this.undoPending()
       return { consume: true }
     }
@@ -1264,7 +1304,7 @@ export class App {
     }
     if (matchesKey(data, 'ctrl+c')) {
       // A switch/quit in flight owns the session; do not race it with another quit.
-      if (this.quitting || this.switching) return { consume: true }
+      if (this.quitting || this.sessionFsm.busy) return { consume: true }
       if (this.isRunning()) {
         try {
           this.adapter?.cancel()
@@ -1292,7 +1332,7 @@ export class App {
       // turn is running; only an idle, empty prompt turns it into an exit.
       if (
         this.isRunning() ||
-        this.switching ||
+        this.sessionFsm.busy ||
         this.quitting ||
         this.editor.text !== '' ||
         this.pendingImages.length > 0
@@ -1326,7 +1366,7 @@ export class App {
       this.syncEditor()
       // While switching or quitting the editor must stay unfocused; the
       // switch/quit path restores focus once the session is settled.
-      if (!this.quitting && !this.switching) this.focusChat()
+      if (!this.quitting && !this.sessionFsm.busy) this.focusChat()
     } else {
       this.root.setModal(top.view as Component)
       this.syncEditor()
@@ -1336,7 +1376,7 @@ export class App {
   }
 
   private syncEditor(): void {
-    this.editor.setDisabled(this.quitting || this.switching || this.dialogs.hasOpen)
+    this.editor.setDisabled(this.quitting || this.sessionFsm.busy || this.dialogs.hasOpen)
   }
 
   /**
@@ -1730,8 +1770,7 @@ export class App {
     return (
       this.started &&
       !this.quitting &&
-      !this.switching &&
-      !this.branching &&
+      !this.sessionFsm.busy &&
       !this.dialogs.hasOpen &&
       !this.isRunning() &&
       this.pendingSubmissions.length === 0 &&
@@ -1771,7 +1810,7 @@ export class App {
    * The picker stays open until the switch succeeds, so a failure loses nothing.
    */
   private async branchFromRow(row: TreeRow): Promise<void> {
-    if (this.branching || this.switching || this.quitting) return
+    if (this.sessionFsm.busy || this.quitting) return
     if (this.isRunning() || this.pendingSubmissions.length > 0) {
       this.pushNotice('warn', 'notice.branch.busy')
       return
@@ -1780,20 +1819,25 @@ export class App {
     if (seq === undefined) return
     const boundary = row.kind === 'assistant' ? seq : seq - 1
     const refill = row.kind === 'user' ? this.branchText(row) : undefined
-    this.branching = true
-    this.switching = true
-    this.editor.setDisabled(true)
+    const token = this.sessionFsm.begin('fork')
+    if (token === undefined) return
+    this.syncEditor()
     try {
       const prepared = await this.options.runtime.prepareFork(boundary < 0 ? null : boundary)
+      if (this.transitionCancelled(token)) {
+        await this.options.runtime.rollback(prepared)
+        throw new Error('TUI is quitting')
+      }
       this.renameForkedSession(prepared.agent.session)
-      await this.openPreparedSession(prepared)
+      await this.openPreparedSession(prepared, token)
       this.dialogs.closeAll('session-switch')
       if (refill !== undefined) this.editor.setText(refill)
+      this.finishTransition(token, true)
     } catch (error) {
+      this.finishTransition(token, false)
       this.pushNotice('error', 'error.fork', { reason: errorMessage(error) })
     } finally {
-      this.branching = false
-      this.switching = false
+      this.syncEditor()
       // A failed fork keeps its picker open: hand focus back to the modal
       // instead of the editor, or Esc/Enter would silently go to the prompt.
       this.renderDialogs()
