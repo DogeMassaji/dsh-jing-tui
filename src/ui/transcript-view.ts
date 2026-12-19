@@ -12,6 +12,7 @@ import type { TranscriptEntry, TranscriptState } from '../dsh/types.js'
 import type { Scheduler, ScheduledTimer } from '../shared/scheduler.js'
 import { systemScheduler } from '../shared/scheduler.js'
 import type { I18n } from '../i18n/index.js'
+import { formatMessageTime } from './format.js'
 import type { ImageBlockRenderer } from './image-render.js'
 import {
   type CachedMarkdown,
@@ -67,6 +68,8 @@ interface CachedBlock {
   showThinking: boolean
   /** Whether the label row currently paints `[copy]`. */
   copyShown: boolean
+  /** Completed-turn clock shown after the Assistant label, when this entry owns it. */
+  labelTime?: number
   /** Plan-dependent inputs such as the step summary or label grouping. */
   planKey: string
   /** Coarse time bucket for running tool cards / streaming thinking. */
@@ -132,19 +135,30 @@ function renderAssistantLabel(
   theme: Theme,
   width: number,
   showCopy = true,
+  time = '',
 ): { line: string; copyButton?: CopyButtonSpan } {
   const badge = ` ${theme.assistantLabel(` ${i18n.t('transcript.assistantLabel')} `)}`
+  const timePart = time === '' ? '' : ` ${theme.muted(time)}`
   if (!showCopy) {
-    return { line: truncateToWidth(badge, Math.max(1, width), '…') }
+    return { line: truncateToWidth(`${badge}${timePart}`, Math.max(1, width), '…') }
   }
   const button = renderCopyButton(i18n, theme)
-  const start = visibleWidth(badge)
-  const end = start + button.width
-  const text = `${badge}${button.text}`
-  if (width < end) {
-    return { line: truncateToWidth(text, Math.max(1, width), '…') }
+  const prefixWidth = visibleWidth(badge)
+  const buttonGap = time === '' ? 0 : 1
+  if (width < prefixWidth + buttonGap + button.width) {
+    return { line: truncateToWidth(`${badge}${timePart}`, Math.max(1, width), '…') }
   }
-  return { line: text, copyButton: { start, end } }
+  let shownTime = timePart
+  if (time !== '') {
+    const timeBudget = width - prefixWidth - buttonGap - button.width
+    if (visibleWidth(timePart) > timeBudget) {
+      shownTime = timeBudget > 0 ? truncateToWidth(timePart, timeBudget, '…') : ''
+    }
+  }
+  const beforeButton = time === '' ? badge : `${badge}${shownTime}${shownTime === '' ? '' : ' '}`
+  const start = visibleWidth(beforeButton)
+  const end = start + button.width
+  return { line: `${beforeButton}${button.text}`, copyButton: { start, end } }
 }
 
 /** Numeric local calendar day, used to expire same-day-only clocks at midnight. */
@@ -218,8 +232,14 @@ export class TranscriptView implements Component {
   private readonly pendingHoverEntries = new Set<string>()
   private renderedHoverRegions: TranscriptHoverRegion[] = []
   private assistantLabelCache:
-    | { state: TranscriptState | undefined; signature: string; map: ReadonlyMap<string, string> }
+    | {
+        state: TranscriptState | undefined
+        signature: string
+        map: ReadonlyMap<string, string>
+        times: ReadonlyMap<string, number>
+      }
     | undefined
+  private previousLabelTimes: ReadonlyMap<string, number> = new Map()
 
   constructor(
     private readonly i18n: I18n,
@@ -544,12 +564,13 @@ export class TranscriptView implements Component {
     return region !== undefined && y < region.endY ? region.labelId : undefined
   }
 
-  private assistantLabelIds(plan: StepPlan): ReadonlyMap<string, string> {
+  private assistantLabels(plan: StepPlan): { map: ReadonlyMap<string, string>; times: ReadonlyMap<string, number> } {
     const cached = this.assistantLabelCache
     if (cached !== undefined && cached.state === this.state && cached.signature === plan.signature) {
-      return cached.map
+      return cached
     }
     const map = new Map<string, string>()
+    const times = new Map<string, number>()
     const state = this.state
     if (state !== undefined) {
       const hiddenTools = plan.hiddenTools
@@ -580,9 +601,50 @@ export class TranscriptView implements Component {
         if (entry.kind === 'tool' && hiddenTools.has(entry.key)) continue
         active = undefined
       }
+      // Completed-turn clocks attach to the last visible Assistant label of
+      // that turn, which is also the shared label in collapsed step groups.
+      const completedEnd = new Map<number, number>()
+      const lastLabelByTurn = new Map<number, string>()
+      for (const entry of state.entries) {
+        const turn = state.turnIndexByKey.get(entry.key)
+        if (turn === undefined) continue
+        if (entry.kind === 'turn' && entry.outcome === 'completed' && entry.endedAt !== undefined) {
+          completedEnd.set(turn, entry.endedAt)
+        } else if (entry.kind === 'assistant') {
+          const labelId = map.get(entry.key)
+          if (labelId !== undefined) lastLabelByTurn.set(turn, labelId)
+        }
+      }
+      for (const [turn, labelId] of lastLabelByTurn) {
+        const endedAt = completedEnd.get(turn)
+        if (endedAt !== undefined) times.set(labelId, endedAt)
+      }
     }
-    this.assistantLabelCache = { state: this.state, signature: plan.signature, map }
-    return map
+    this.assistantLabelCache = { state: this.state, signature: plan.signature, map, times }
+    return this.assistantLabelCache
+  }
+
+  private assistantLabelIds(plan: StepPlan): ReadonlyMap<string, string> {
+    return this.assistantLabels(plan).map
+  }
+
+  /** Earliest turn whose Assistant completion clock changed, or `null` for a full invalidation. */
+  private changedCompletionTurn(next: ReadonlyMap<string, number>): number | undefined | null {
+    const previous = this.previousLabelTimes
+    let earliest: number | undefined
+    for (const [labelId, time] of next) {
+      if (previous.get(labelId) === time) continue
+      const turn = this.state?.turnIndexByKey.get(labelId)
+      if (turn === undefined) return null
+      earliest = earliest === undefined ? turn : Math.min(earliest, turn)
+    }
+    for (const labelId of previous.keys()) {
+      if (next.has(labelId)) continue
+      const turn = this.state?.turnIndexByKey.get(labelId)
+      if (turn === undefined) return null
+      earliest = earliest === undefined ? turn : Math.min(earliest, turn)
+    }
+    return earliest
   }
 
   private buildHoverRegions(plan: StepPlan): TranscriptHoverRegion[] {
@@ -677,6 +739,7 @@ export class TranscriptView implements Component {
     this.cancelHoverClear()
     this.hoveredLabelId = undefined
     this.assistantLabelCache = undefined
+    this.previousLabelTimes = new Map()
     this.invalidate()
   }
 
@@ -704,6 +767,11 @@ export class TranscriptView implements Component {
       this.invalidate()
     }
     const plan = this.stepPlan()
+    const labelInfo = this.assistantLabels(plan)
+    const completionTurn = this.changedCompletionTurn(labelInfo.times)
+    if (completionTurn === null) this.invalidate()
+    else if (completionTurn !== undefined) this.invalidateFromTurn(completionTurn)
+    this.previousLabelTimes = labelInfo.times
     if (plan.signature !== this.planSignature) {
       const dirtyTurn = this.changedTurn(this.previousPlan, plan)
       this.planSignature = plan.signature
@@ -1024,6 +1092,7 @@ export class TranscriptView implements Component {
       entry.text.trim() !== '' &&
       (entry.kind === 'user' || !plan.assistantContinuations.has(entry.key)) &&
       this.shouldShowCopy(entry.key)
+    const labelTime = entry.kind === 'assistant' ? this.assistantLabels(plan).times.get(entry.key) : undefined
 
     const cacheable = entry.kind !== 'tool' || entry.tool.status !== 'running'
     const cached = this.blockCache.get(entry)
@@ -1034,6 +1103,7 @@ export class TranscriptView implements Component {
       cached.tools === toolsExpanded &&
       cached.showThinking === showThinking &&
       cached.copyShown === copyShown &&
+      cached.labelTime === labelTime &&
       cached.planKey === planKey
     ) {
       if (cacheable || cached.bucket === bucket) {
@@ -1101,7 +1171,8 @@ export class TranscriptView implements Component {
       })
       const labelText = !plan.assistantContinuations.has(entry.key)
       const insertLabel = detailed.textOffset !== undefined && labelText
-      const label = insertLabel ? renderAssistantLabel(this.i18n, this.theme, width, copyShown) : undefined
+      const labelClock = labelTime === undefined ? '' : formatMessageTime(labelTime, now)
+      const label = insertLabel ? renderAssistantLabel(this.i18n, this.theme, width, copyShown, labelClock) : undefined
       const labelLines = label === undefined ? [] : [label.line]
       const thinkingHeight = divider.length
       const textShift = divider.length + (insertLabel ? 2 : 0)
@@ -1140,7 +1211,7 @@ export class TranscriptView implements Component {
       toolTitleOffset = toolLines.length > 0 ? divider.length : undefined
       lines = [...divider, ...toolLines]
     } else if (entry.kind === 'turn') {
-      lines = [...divider, ...renderTurnEntry(entry, width, this.i18n, this.theme, now)]
+      lines = [...divider, ...renderTurnEntry(entry, width, this.i18n, this.theme)]
     } else {
       lines = [...divider, ...renderNoticeEntry(entry, width, this.i18n, this.theme)]
     }
@@ -1153,6 +1224,7 @@ export class TranscriptView implements Component {
       tools: toolsExpanded,
       showThinking,
       copyShown,
+      ...(labelTime === undefined ? {} : { labelTime }),
       planKey,
       bucket,
       lines: safe,

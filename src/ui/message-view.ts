@@ -177,7 +177,6 @@ export function renderTurnEntry(
   width: number,
   i18n: I18n,
   theme: Theme,
-  now: number,
 ): string[] {
   let text: string
   if (entry.outcome === 'stopped') {
@@ -185,12 +184,10 @@ export function renderTurnEntry(
   } else if (entry.outcome === 'failed') {
     text = i18n.t('transcript.turnFailed')
   } else {
-    const base =
+    text =
       entry.durationMs === undefined
         ? i18n.t('transcript.turnCompletedPlain')
         : i18n.t('transcript.turnCompleted', { duration: formatDuration(entry.durationMs) })
-    const clock = entry.endedAt === undefined ? '' : formatMessageTime(entry.endedAt, now)
-    text = clock === '' ? base : `${base} · ${clock}`
   }
   return [truncateToWidth(` ${theme.muted(text)}`, Math.max(1, width), '…')]
 }

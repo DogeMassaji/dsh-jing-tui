@@ -66,7 +66,7 @@ test('You and Assistant label rows render [copy] and keep 80/120 columns bounded
     const lines = view.render(width)
     const text = textOf(lines)
     assert.match(text, /You\s+.*?\[copy\]/u)
-    assert.match(text, /Assistant \[copy\]/u)
+    assert.match(text, /Assistant\s+.*?\[copy\]/u)
     for (const line of lines) {
       assert.ok(stripTerminalSequences(line).length <= width)
     }
@@ -79,7 +79,7 @@ test('colours disabled keeps copy buttons plain and width-bounded', () => {
   view.setState(continuationState(), undefined)
   const lines = view.render(80)
   assert.match(textOf(lines), /You\s+.*?\[copy\]/u)
-  assert.match(textOf(lines), /Assistant \[copy\]/u)
+  assert.match(textOf(lines), /Assistant\s+.*?\[copy\]/u)
   for (const line of lines) assert.doesNotMatch(line, /\u001b/u)
 })
 
@@ -89,7 +89,7 @@ test('clicking copy buttons emits pure payloads; clicking the label itself does 
   view.setState(continuationState(), undefined)
   let lines = view.render(100)
   const userRow = lines.findIndex((line) => plain(line).includes('You') && plain(line).includes('[copy]'))
-  const assistantRow = lines.findIndex((line) => plain(line).trim() === 'Assistant [copy]')
+  const assistantRow = lines.findIndex((line) => plain(line).includes('Assistant') && plain(line).includes('[copy]'))
   assert.ok(userRow >= 0 && assistantRow >= 0)
 
   assert.equal(view.handleMouse(click(0, userRow)), undefined)
@@ -168,6 +168,23 @@ test('narrow user header truncates the clock to keep [copy] visible', () => {
   assert.equal(rendered.copyButton?.end, 18)
 })
 
+test('narrow assistant header truncates the clock to keep [copy] visible', () => {
+  resetFixtureSeq()
+  const completedAt = new Date(2026, 11, 15, 17, 42, 5).getTime()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, turnStart(completedAt - 1_000))
+  state = applySessionEvent(state, assistantMessage('hello'))
+  state = applySessionEvent(state, turnEnd('completed', completedAt))
+  const view = new TranscriptView(i18n, theme, () => completedAt)
+  view.setState(state, undefined)
+  const lines = view.render(24)
+  const row = lines.findIndex((line) => plain(line).includes('Assistant') && plain(line).includes('[copy]'))
+  assert.ok(row >= 0)
+  assert.equal(stripTerminalSequences(lines[row] ?? '').length, 24)
+  assert.doesNotMatch(plain(lines[row] ?? ''), /17:42:05/)
+  assert.match(plain(lines[row] ?? ''), /Assistant\s+.*?\[copy\]/u)
+})
+
 test('assistant copy button stays clickable on its label row with expanded thinking', () => {
   resetFixtureSeq()
   let state = emptyTranscriptState()
@@ -217,7 +234,7 @@ test('hover mode shows [copy] only over the matching text and forgets labels whe
   assert.deepEqual(view.handleMouse(hover(2, userBodyRow)), { handled: true, render: true })
   lines = view.render(100)
   assert.match(textOf(lines), /You\s+.*?\[copy\]/u)
-  assert.doesNotMatch(textOf(lines), /Assistant \[copy\]/u)
+  assert.doesNotMatch(textOf(lines), /Assistant\b[^\n]*\[copy\]/u)
   assert.ok(view.renderStats.renderedBlocks < view.renderStats.blocks, 'hovering only repaints affected blocks')
   assert.ok(view.renderStats.reusedBlocks > 0, 'later blocks hit the cache')
   assert.deepEqual(
@@ -229,14 +246,14 @@ test('hover mode shows [copy] only over the matching text and forgets labels whe
   const assistantRow = rowOf(lines, 'first part')
   assert.deepEqual(view.handleMouse(hover(2, assistantRow)), { handled: true, render: true })
   lines = view.render(100)
-  assert.match(textOf(lines), /Assistant \[copy\]/u)
+  assert.match(textOf(lines), /Assistant\s+.*?\[copy\]/u)
   assert.doesNotMatch(textOf(lines), /You\s+.*?\[copy\]/u)
   assert.ok(view.renderStats.renderedBlocks < view.renderStats.blocks)
   assert.ok(view.renderStats.reusedBlocks > 0)
 
   const continuationRow = rowOf(lines, 'second part')
   assert.deepEqual(view.handleMouse(hover(2, continuationRow)), { handled: true, render: false })
-  assert.match(textOf(view.render(100)), /Assistant \[copy\]/u)
+  assert.match(textOf(view.render(100)), /Assistant\s+.*?\[copy\]/u)
 
   // The turn divider is not message content: leaving the block clears the icon.
   assert.deepEqual(view.handleMouse(hover(2, 0)), { handled: true, render: true })

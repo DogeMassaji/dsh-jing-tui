@@ -213,7 +213,10 @@ function multiStepTurn() {
 }
 
 const assistantBadgeCount = (lines: readonly string[]): number =>
-  lines.filter((line) => plainText(line).trim() === 'Assistant [copy]').length
+  lines.filter((line) => {
+    const text = plainText(line).trim()
+    return text.startsWith('Assistant') && text.endsWith('[copy]')
+  }).length
 
 test('collapsed steps show one assistant badge for adjacent outputs without moving the outputs', () => {
   const state = multiStepTurn()
@@ -724,7 +727,7 @@ test('an empty banner view keeps its banner when the first entry arrives', () =>
   assert.ok(lines.findIndex((line) => line.includes('first answer')) > 1)
 })
 
-test('renders the turn footer with duration, end time and outcome, width-bounded', () => {
+test('renders the turn footer with duration and outcome, width-bounded', () => {
   resetFixtureSeq()
   const completedAt = new Date(2026, 11, 15, 17, 42, 5).getTime()
   const now = new Date(2026, 11, 15, 18, 0, 0).getTime()
@@ -735,7 +738,8 @@ test('renders the turn footer with duration, end time and outcome, width-bounded
   const view = new TranscriptView(i18n, theme, () => now)
   view.setState(completed, undefined)
   const text = plain(view.render(80)).join('\n')
-  assert.match(text, /Completed in 35s · 17:42:05/)
+  assert.match(text, /Completed in 35s/)
+  assert.doesNotMatch(text, /Completed in 35s · 17:42:05/, 'the completion clock moved to the Assistant label')
   for (const width of [20, 80, 120]) {
     for (const line of view.render(width)) assert.ok(visibleWidth(line) <= width)
   }
@@ -758,7 +762,7 @@ test('renders the turn footer with duration, end time and outcome, width-bounded
   assert.doesNotMatch(failedText, /Failed ·/)
 })
 
-test('turn footer without a start keeps the end time and degrades under no colour', () => {
+test('turn footer without a start renders only the outcome and degrades under no colour', () => {
   resetFixtureSeq()
   const completedAt = new Date(2026, 11, 15, 17, 42, 5).getTime()
   const now = new Date(2026, 11, 15, 18, 0, 0).getTime()
@@ -769,7 +773,7 @@ test('turn footer without a start keeps the end time and degrades under no colou
   const rows = view.render(80)
   assert.equal(rows.length, 2)
   assert.match(stripTerminalSequences(rows[0] ?? ''), /turn 1/u)
-  assert.equal(plain(rows)[1]?.trim(), 'Completed · 17:42:05')
+  assert.equal(plain(rows)[1]?.trim(), 'Completed')
   const muted = /^\u001b\[[0-9;]+m/u.exec(theme.muted('x'))?.[0]
   assert.ok(muted !== undefined)
   assert.ok((rows[1] ?? '').includes(muted), 'footer is muted')
@@ -780,7 +784,7 @@ test('turn footer without a start keeps the end time and degrades under no colou
   const plainRows = plainView.render(80)
   assert.equal(plainRows.length, 2)
   assert.match(stripTerminalSequences(plainRows[0] ?? ''), /turn 1/u)
-  assert.equal(plain(plainRows)[1]?.trim(), 'Completed · 17:42:05')
+  assert.equal(plain(plainRows)[1]?.trim(), 'Completed')
   assert.doesNotMatch(plainRows.join('\n'), /\u001b\[/)
 
   let stopped = emptyTranscriptState()
@@ -790,7 +794,7 @@ test('turn footer without a start keeps the end time and degrades under no colou
   assert.match(plain(view.render(80)).join('\n'), /Stopped/)
 })
 
-test('Completed footer renders cross-day timestamps and omits missing or invalid end times', () => {
+test('Completed footer renders duration only without a clock', () => {
   const base = {
     kind: 'turn' as const,
     key: 'turn:1',
@@ -798,41 +802,67 @@ test('Completed footer renders cross-day timestamps and omits missing or invalid
     outcome: 'completed' as const,
     durationMs: 5_000,
   }
-  const now = new Date(2026, 11, 15, 18, 0, 0).getTime()
-  assert.equal(plain(renderTurnEntry(base, 80, i18n, theme, now))[0]?.trim(), 'Completed in 5.0s')
+  assert.equal(plain(renderTurnEntry(base, 80, i18n, theme))[0]?.trim(), 'Completed in 5.0s')
   assert.equal(
-    plain(renderTurnEntry({ ...base, endedAt: Number.NaN }, 80, i18n, theme, now))[0]?.trim(),
+    plain(renderTurnEntry({ ...base, endedAt: Number.NaN }, 80, i18n, theme))[0]?.trim(),
     'Completed in 5.0s',
   )
   assert.equal(
     plain(
-      renderTurnEntry({ ...base, endedAt: new Date(2026, 11, 15, 17, 42, 5).getTime() }, 80, i18n, theme, now),
+      renderTurnEntry({ ...base, endedAt: new Date(2026, 11, 15, 17, 42, 5).getTime() }, 80, i18n, theme),
     )[0]?.trim(),
-    'Completed in 5.0s · 17:42:05',
+    'Completed in 5.0s',
   )
-  assert.equal(
-    plain(
-      renderTurnEntry({ ...base, endedAt: new Date(2026, 11, 14, 17, 42, 5).getTime() }, 80, i18n, theme, now),
-    )[0]?.trim(),
-    'Completed in 5.0s · 2026/12/14 17:42:05',
-  )
-  assert.equal(
-    plain(
-      renderTurnEntry(
-        { ...base, durationMs: undefined, endedAt: new Date(2026, 11, 15, 17, 42, 5).getTime() },
-        80,
-        i18n,
-        theme,
-        now,
-      ),
-    )[0]?.trim(),
-    'Completed · 17:42:05',
-  )
+  assert.equal(plain(renderTurnEntry({ ...base, durationMs: undefined }, 80, i18n, theme))[0]?.trim(), 'Completed')
   const stopped = { ...base, endedAt: new Date(2026, 11, 15, 17, 42, 5).getTime(), outcome: 'stopped' as const }
-  assert.equal(plain(renderTurnEntry(stopped, 80, i18n, theme, now))[0]?.trim(), 'Stopped')
+  assert.equal(plain(renderTurnEntry(stopped, 80, i18n, theme))[0]?.trim(), 'Stopped')
 })
 
-test('Completed cross-day timestamps repaint when the local day rolls over', () => {
+test('assistant label shows the completed-turn clock before [copy]', () => {
+  resetFixtureSeq()
+  const completedAt = new Date(2026, 11, 15, 17, 42, 5).getTime()
+  const now = new Date(2026, 11, 15, 18, 0, 0).getTime()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, userMessage('question'))
+  state = applySessionEvent(state, turnStart(completedAt - 5_000))
+  state = applySessionEvent(state, assistantMessage('answer'))
+  state = applySessionEvent(state, turnEnd('completed', completedAt))
+  const view = new TranscriptView(i18n, theme, () => now)
+  view.setState(state, undefined)
+  const lines = view.render(80)
+  const plainLines = plain(lines)
+  const label = plainLines.find((line) => line.includes('Assistant'))
+  assert.ok(label !== undefined)
+  assert.equal(label.trim(), 'Assistant  17:42:05 [copy]')
+  const rawLabel = lines.find((line) => plainText(line).includes('Assistant')) ?? ''
+  const muted = /^\u001b\[[0-9;]+m/u.exec(theme.muted('x'))?.[0]
+  assert.ok(muted !== undefined)
+  assert.ok(rawLabel.includes(muted), 'the assistant clock is muted like the You clock')
+  assert.equal(plainLines.at(-1)?.trim(), 'Completed in 5.0s')
+})
+
+test('assistant label has no clock before the turn completes or when the turn is not completed', () => {
+  resetFixtureSeq()
+  let running = emptyTranscriptState()
+  running = applySessionEvent(running, turnStart(1_000))
+  running = applySessionEvent(running, assistantMessage('streaming answer'))
+  const view = new TranscriptView(i18n, theme, () => new Date(2026, 11, 15, 18, 0, 0).getTime())
+  view.setState(running, undefined)
+  const runningLabel = plain(view.render(80)).find((line) => line.trim().startsWith('Assistant'))
+  assert.equal(runningLabel?.trim(), 'Assistant [copy]')
+
+  let stopped = emptyTranscriptState()
+  stopped = applySessionEvent(stopped, turnStart(1_000))
+  stopped = applySessionEvent(stopped, assistantMessage('partial'))
+  stopped = applySessionEvent(stopped, turnEnd('aborted', 2_000))
+  view.setState(stopped, undefined)
+  const stoppedText = plain(view.render(80)).join('\n')
+  assert.match(stoppedText, /Assistant \[copy\]/)
+  assert.doesNotMatch(stoppedText, /Assistant\s+\d{2}:\d{2}:\d{2}/)
+  assert.match(stoppedText, /Stopped/)
+})
+
+test('completed-turn assistant clocks repaint cross-day when the local day rolls over', () => {
   resetFixtureSeq()
   const endedAt = new Date(2026, 11, 15, 23, 59, 50).getTime()
   const sameDayNow = new Date(2026, 11, 15, 23, 59, 55).getTime()
@@ -840,14 +870,58 @@ test('Completed cross-day timestamps repaint when the local day rolls over', () 
   let now = sameDayNow
   let state = emptyTranscriptState()
   state = applySessionEvent(state, turnStart(endedAt - 5_000))
+  state = applySessionEvent(state, assistantMessage('answer'))
   state = applySessionEvent(state, turnEnd('completed', endedAt))
   const view = new TranscriptView(i18n, theme, () => now)
   view.setState(state, undefined)
-  assert.match(plain(view.render(80)).join('\n'), /Completed in 5.0s · 23:59:50/)
+  assert.match(plain(view.render(80)).join('\n'), /Assistant +23:59:50 \[copy\]/)
   now = nextDayNow
   const next = plain(view.render(80)).join('\n')
-  assert.match(next, /Completed in 5.0s · 2026\/12\/15 23:59:50/)
-  assert.ok(view.renderStats.renderedBlocks > 0, 'day rollover rebuilds cached turn blocks')
+  assert.match(next, /Assistant +2026\/12\/15 23:59:50 \[copy\]/)
+  assert.doesNotMatch(next, /Completed in 5.0s ·/)
+  assert.ok(view.renderStats.renderedBlocks > 0, 'day rollover rebuilds cached assistant blocks')
+})
+
+test('the last visible Assistant label of a multi-step turn owns the completion clock', () => {
+  resetFixtureSeq()
+  const completedAt = new Date(2026, 11, 15, 17, 42, 5).getTime()
+  const now = new Date(2026, 11, 15, 18, 0, 0).getTime()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, turnStart(completedAt - 5_000))
+  state = applySessionEvent(state, assistantMessage('first'))
+  state = applySessionEvent(state, toolCall('call-1', 'bash', '{"command":"true"}'))
+  state = applySessionEvent(state, toolResult('call-1', 'ok'))
+  state = applySessionEvent(state, assistantMessage('second'))
+  state = applySessionEvent(state, turnEnd('completed', completedAt))
+
+  const collapsed = new TranscriptView(i18n, theme, () => now)
+  collapsed.setState(state, undefined)
+  const collapsedLines = plain(collapsed.render(80))
+  const collapsedLabels = collapsedLines.filter((line) => line.trim().startsWith('Assistant'))
+  assert.equal(collapsedLabels.length, 1)
+  assert.equal(collapsedLabels[0]?.trim(), 'Assistant  17:42:05 [copy]', 'the shared label carries the clock')
+
+  const expanded = new TranscriptView(i18n, theme, () => now)
+  expanded.setStepsView('expand')
+  expanded.setState(state, undefined)
+  const expandedLabels = plain(expanded.render(80)).filter((line) => line.trim().startsWith('Assistant'))
+  assert.equal(expandedLabels.length, 2)
+  assert.equal(expandedLabels[0]?.trim(), 'Assistant [copy]')
+  assert.equal(expandedLabels[1]?.trim(), 'Assistant  17:42:05 [copy]')
+})
+
+test('a completed turn updates an already rendered Assistant label', () => {
+  resetFixtureSeq()
+  const endedAt = new Date(2026, 11, 15, 17, 42, 5).getTime()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, turnStart(endedAt - 1_000))
+  state = applySessionEvent(state, assistantMessage('answer'))
+  const view = new TranscriptView(i18n, theme, () => endedAt)
+  view.setState(state, undefined)
+  assert.match(plain(view.render(80)).join('\n'), /Assistant \[copy\]/)
+  const completed = applySessionEvent(state, turnEnd('completed', endedAt))
+  view.setState(completed, undefined)
+  assert.match(plain(view.render(80)).join('\n'), /Assistant +17:42:05 \[copy\]/)
 })
 
 test('renders a centered turn divider with the turn number', () => {

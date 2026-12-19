@@ -93,7 +93,7 @@ test('afterTurn keeps running steps and collapses them at turn end', () => {
   assert.match(after, /\n\n ▸ Show steps/u, 'one blank row separates the prompt from the summary')
   assert.match(
     after,
-    /▸ Show steps[^\n]*\n\n  Assistant \[copy\]\n\n done/u,
+    /▸ Show steps[^\n]*\n\n  Assistant [^\n]*\[copy\]\n\n done/u,
     'one blank row separates the summary from the badge and the badge from the answer',
   )
 })

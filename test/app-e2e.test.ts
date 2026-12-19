@@ -345,7 +345,7 @@ test('Ctrl+O expands tool output and collapses it again', async () => {
   await app.quit(0)
 })
 
-test('turn end appends the footer line', async () => {
+test('turn end moves the completion clock to the Assistant label and appends the footer line', async () => {
   resetFixtureSeq()
   const terminal = new FakeTerminal()
   const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
@@ -369,12 +369,16 @@ test('turn end appends the footer line', async () => {
   agent.emitSession(turnStart(completedAt - 35_000))
   agent.emitSession(assistantMessage('done'))
   tui.renderNow(true)
-  assert.doesNotMatch(stripTerminalSequences(tui.getScreenLines().join('\n')), /Completed in/)
+  const before = stripTerminalSequences(tui.getScreenLines().join('\n'))
+  assert.doesNotMatch(before, /Completed in/)
+  assert.doesNotMatch(before, /Assistant\s+17:42:05/)
 
   agent.emitSession(turnEnd('completed', completedAt))
   tui.renderNow(true)
   const screen = stripTerminalSequences(tui.getScreenLines().join('\n'))
-  assert.match(screen, /Completed in 35s · 17:42:05/)
+  assert.match(screen, /Assistant\s+17:42:05/)
+  assert.match(screen, /Completed in 35s\n/)
+  assert.doesNotMatch(screen, /Completed in 35s ·/)
   await app.quit(0)
 })
 
