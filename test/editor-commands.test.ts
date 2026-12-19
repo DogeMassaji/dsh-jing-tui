@@ -2,92 +2,86 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { CommandDescriptor, CommandExecution, CommandRuntime } from '@deepseek-ai/dsh-commands'
 import { stripTerminalSequences, type TUI } from '@earendil-works/pi-tui'
-import {
-  type CommandChoice,
-  CommandController,
-  type CommandDefaults,
-  type CommandHost,
-  parseSlashCommand,
-} from '../src/dsh/commands.js'
+import { DialogHost } from '../src/app/dialog-host.js'
+import { NoticeService } from '../src/app/notice-service.js'
+import { CommandGateway } from '../src/dsh/command-gateway.js'
+import { type CommandChoice, parseSlashCommand } from '../src/dsh/commands.js'
+import { DEFAULT_SETTINGS } from '../src/dsh/defaults.js'
 import type { AgentPresetSummary, AgentPresetsLike } from '../src/dsh/services.js'
 import { en } from '../src/i18n/en.js'
 import { I18n } from '../src/i18n/index.js'
 import { SlashCommandProvider } from '../src/ui/autocomplete.js'
+import { type LocalCommandHandler, CommandRouter } from '../src/ui/command-router.js'
 import { EditorPane } from '../src/ui/editor-pane.js'
+import { type PreferencesDefaults, PreferencesController } from '../src/ui/preferences-controller.js'
 import { createTheme } from '../src/ui/theme.js'
 import { FakeAgent } from './fake-dsh.js'
 
 const i18n = new I18n(en)
 const theme = createTheme('256color')
 
-function createHost(): CommandHost & {
+interface TestHost {
   calls: string[]
   notices: Array<{ key: string; level: string; params?: Readonly<Record<string, string | number>> }>
   outputs: string[]
   choices: CommandChoice[]
   answers: Array<string | undefined>
-} {
-  const calls: string[] = []
-  const notices: Array<{ key: string; level: string; params?: Readonly<Record<string, string | number>> }> = []
-  const outputs: string[] = []
-  const choices: CommandChoice[] = []
-  const answers: Array<string | undefined> = []
-  return {
-    calls,
-    notices,
-    outputs,
-    choices,
-    answers,
-    newSession: async () => {
-      calls.push('new')
+}
+
+function createHost(): TestHost {
+  return { calls: [], notices: [], outputs: [], choices: [], answers: [] }
+}
+
+function noticesFor(host: TestHost): NoticeService {
+  return new NoticeService({
+    notice: (level, key, params) => host.notices.push({ key, level, ...(params === undefined ? {} : { params }) }),
+    output: (text) => host.outputs.push(text),
+  })
+}
+
+function routerFor(
+  host: TestHost,
+  options: {
+    runtime?: CommandRuntime
+    skills?: { list(): Promise<Array<{ name: string; description: string; invocation?: { userInvocable: boolean } }>> }
+    handlers?: Readonly<Record<string, LocalCommandHandler>>
+  } = {},
+): CommandRouter {
+  const agent = new FakeAgent()
+  const push =
+    (name: string): LocalCommandHandler =>
+    () => {
+      host.calls.push(name)
+    }
+  const handlers: Record<string, LocalCommandHandler> = {
+    new: push('new'),
+    resume: push('resume'),
+    model: push('model'),
+    provider: push('provider'),
+    login: push('login'),
+    logout: push('logout'),
+    effort: push('effort'),
+    permission: push('permission'),
+    preset: push('preset'),
+    settings: push('settings'),
+    bg: push('background:workspace'),
+    jobs: push('background:jobs'),
+    team: push('background:team'),
+    subagents: push('background:subagents'),
+    tree: push('tree'),
+    fork: push('fork'),
+    rename: ({ rawInput }) => {
+      host.calls.push(`rename:${rawInput}`)
     },
-    resumeSession: async () => {
-      calls.push('resume')
-    },
-    chooseModel: async () => {
-      calls.push('model')
-    },
-    chooseProvider: async () => {
-      calls.push('provider')
-    },
-    login: async () => {
-      calls.push('login')
-    },
-    logout: async () => {
-      calls.push('logout')
-    },
-    chooseEffort: async () => {
-      calls.push('effort')
-    },
-    choose: async (choice) => {
-      choices.push(choice)
-      return answers.shift()
-    },
-    renameSession: async (title) => {
-      calls.push(`rename:${title}`)
-    },
-    settings: async () => {
-      calls.push('settings')
-    },
-    tree: () => {
-      calls.push('tree')
-    },
-    fork: () => {
-      calls.push('fork')
-    },
-    background: async (tab) => {
-      calls.push(`background:${tab}`)
-    },
-    quit: () => {
-      calls.push('quit')
-    },
-    notice: (level, messageKey, params) => {
-      notices.push({ key: messageKey, level, ...(params === undefined ? {} : { params }) })
-    },
-    output: (text) => {
-      outputs.push(text)
-    },
+    quit: push('quit'),
+    ...options.handlers,
   }
+  const gateway = new CommandGateway({
+    agent: agent.asAgent(),
+    ...(options.runtime === undefined ? {} : { commands: options.runtime }),
+    ...(options.skills === undefined ? {} : { skills: options.skills }),
+  })
+  return new CommandRouter({ i18n, notice: noticesFor(host), gateway, handlers })
 }
 
 class FakePresets implements AgentPresetsLike {
@@ -147,7 +141,6 @@ test('parses slash commands without normalizing trailing input', () => {
 
 test('dispatches local commands and lists remote descriptors', async () => {
   const host = createHost()
-  const agent = new FakeAgent()
   const remote: CommandDescriptor[] = [
     { name: 'compact', description: 'remote compact' },
     { name: 'goal', description: 'goal' },
@@ -156,7 +149,7 @@ test('dispatches local commands and lists remote descriptors', async () => {
     list: () => remote,
     execute: async () => undefined,
   } as unknown as CommandRuntime
-  const controller = new CommandController({ agent: agent.asAgent(), commands: runtime, i18n, host })
+  const controller = routerFor(host, { runtime })
 
   assert.equal(await controller.execute('/new', new AbortController().signal), true)
   assert.equal(await controller.execute('/resume', new AbortController().signal), true)
@@ -227,7 +220,6 @@ test('dispatches local commands and lists remote descriptors', async () => {
 
 test('delegates remote commands and lets unknown slash lines fall through as prompts', async () => {
   const host = createHost()
-  const agent = new FakeAgent()
   const executed: string[] = []
   const runtime = {
     list: () => [{ name: 'compact', description: 'compact' }],
@@ -239,7 +231,7 @@ test('delegates remote commands and lets unknown slash lines fall through as pro
       }
     },
   } as unknown as CommandRuntime
-  const controller = new CommandController({ agent: agent.asAgent(), commands: runtime, i18n, host })
+  const controller = routerFor(host, { runtime })
 
   assert.equal(await controller.execute('/compact', new AbortController().signal), true)
   assert.deepEqual(executed, ['/compact'])
@@ -259,23 +251,19 @@ test('delegates remote commands and lets unknown slash lines fall through as pro
 
 test('the slash menu adds user-invocable skills while /help stays commands-only', async () => {
   const host = createHost()
-  const agent = new FakeAgent()
   const rows = [
     { name: 'dev', description: 'Engineering workflow', invocation: { userInvocable: true } },
     { name: 'system-only', description: 'Model only', invocation: { userInvocable: false } },
     { name: 'model', description: 'Shadowed by a command', invocation: { userInvocable: true } },
   ]
   let fail = false
-  const controller = new CommandController({
-    agent: agent.asAgent(),
+  const controller = routerFor(host, {
     skills: {
       list: async () => {
         if (fail) throw new Error('discovery unavailable')
         return rows
       },
     },
-    i18n,
-    host,
   })
 
   await controller.refreshSkills()
@@ -430,16 +418,33 @@ test('an unfocused editor hides the fake cursor without hiding its text', () => 
 
 function presetController(
   presets: AgentPresetsLike | undefined,
-  options: { blank?: boolean; defaults?: CommandDefaults } = {},
-): { host: ReturnType<typeof createHost>; controller: CommandController } {
+  options: { blank?: boolean | undefined; defaults?: PreferencesDefaults } = {},
+): { host: TestHost; controller: PreferencesController } {
   const host = createHost()
-  const controller = new CommandController({
-    agent: new FakeAgent().asAgent(),
-    ...(presets === undefined ? {} : { presets }),
-    ...(options.defaults === undefined ? {} : { defaults: options.defaults }),
-    isBlankSession: () => options.blank ?? true,
+  const agent = new FakeAgent()
+  const controller = new PreferencesController({
+    dialogs: new DialogHost(),
+    prompts: {
+      choose: async (choice) => {
+        host.choices.push(choice)
+        return host.answers.shift()
+      },
+    },
+    notices: noticesFor(host),
     i18n,
-    host,
+    theme,
+    modalMaxRows: () => 20,
+    requestRender: () => {},
+    currentAgent: () => agent.asAgent(),
+    presets: () => presets,
+    permissions: () => undefined,
+    defaults: () => options.defaults,
+    isBlankSession: () => ('blank' in options ? options.blank : true),
+    remote: async () => false,
+    viewSettings: {
+      read: () => ({ ...DEFAULT_SETTINGS }),
+      apply: () => {},
+    },
   })
   return { host, controller }
 }
@@ -454,7 +459,7 @@ test('/preset opens a picker with ids, default marker, broken and diagnostic row
   )
   const { host, controller } = presetController(presets)
   host.answers.push(undefined)
-  await controller.execute('/preset', new AbortController().signal)
+  await controller.executePreset('')
 
   assert.equal(host.outputs.length, 0)
   assert.equal(host.choices.length, 1)
@@ -477,17 +482,18 @@ test('/preset opens a picker with ids, default marker, broken and diagnostic row
 test('/preset Shift+Enter persists the default without switching', async () => {
   const presets = new FakePresets([{ id: 'standard' }, { id: 'ptc' }])
   let defaultPreset = 'standard'
-  const defaults: CommandDefaults = {
+  const defaults: PreferencesDefaults = {
     preset: () => defaultPreset,
     permission: () => 'workspace-write',
     setPreset: (id) => {
       defaultPreset = id
     },
     setPermission: () => {},
+    setSettings: () => {},
   }
   const { host, controller } = presetController(presets, { defaults })
   host.answers.push(undefined)
-  await controller.execute('/preset', new AbortController().signal)
+  await controller.executePreset('')
 
   const choice = host.choices[0]
   choice?.onDefault?.('ptc')
@@ -504,7 +510,7 @@ test('/preset applies the picker choice on a blank session', async () => {
   const presets = new FakePresets([{ id: 'standard' }, { id: 'ptc', name: 'PTC mode' }])
   const { host, controller } = presetController(presets)
   host.answers.push('ptc')
-  await controller.execute('/preset', new AbortController().signal)
+  await controller.executePreset('')
 
   assert.deepEqual(presets.selects, [{ id: 'ptc' }])
   assert.deepEqual(
@@ -525,10 +531,11 @@ test('/preset keeps the roster usable for defaults but refuses Enter once starte
         defaultPreset = id
       },
       setPermission: () => {},
+      setSettings: () => {},
     },
   })
   host.answers.push('ptc')
-  await controller.execute('/preset', new AbortController().signal)
+  await controller.executePreset('')
 
   const choice = host.choices[0]
   assert.ok(choice !== undefined)
@@ -555,7 +562,7 @@ test('/preset keeps the roster usable for defaults but refuses Enter once starte
 test('/preset <id> selects on a blank session and reports the result', async () => {
   const presets = new FakePresets([{ id: 'standard' }, { id: 'ptc', name: 'PTC mode' }])
   const { host, controller } = presetController(presets)
-  await controller.execute('/preset ptc', new AbortController().signal)
+  await controller.executePreset('ptc')
 
   assert.deepEqual(presets.selects, [{ id: 'ptc' }])
   assert.deepEqual(
@@ -569,7 +576,7 @@ test('/preset <id> selects on a blank session and reports the result', async () 
 test('/preset <id> refuses a session that already started', async () => {
   const presets = new FakePresets([{ id: 'standard' }, { id: 'ptc' }])
   const { host, controller } = presetController(presets, { blank: false })
-  await controller.execute('/preset ptc', new AbortController().signal)
+  await controller.executePreset('ptc')
 
   assert.deepEqual(presets.selects, [])
   assert.deepEqual(
@@ -580,15 +587,8 @@ test('/preset <id> refuses a session that already started', async () => {
 
 test('/preset <id> defers to the registry when the turn boundary is unknown', async () => {
   const presets = new FakePresets([{ id: 'standard' }, { id: 'ptc' }])
-  const host = createHost()
-  const controller = new CommandController({
-    agent: new FakeAgent().asAgent(),
-    presets,
-    isBlankSession: () => undefined,
-    i18n,
-    host,
-  })
-  await controller.execute('/preset ptc', new AbortController().signal)
+  const { host, controller } = presetController(presets, { blank: undefined })
+  await controller.executePreset('ptc')
 
   assert.deepEqual(presets.selects, [{ id: 'ptc' }])
   assert.deepEqual(
@@ -600,7 +600,7 @@ test('/preset <id> defers to the registry when the turn boundary is unknown', as
 test('/preset <id> reports an unknown id with the available values', async () => {
   const presets = new FakePresets([{ id: 'standard' }, { id: 'ptc' }])
   const { host, controller } = presetController(presets)
-  await controller.execute('/preset nope', new AbortController().signal)
+  await controller.executePreset('nope')
 
   assert.deepEqual(presets.selects, [])
   assert.deepEqual(
@@ -613,7 +613,7 @@ test('/preset <id> reports an unknown id with the available values', async () =>
 
 test('/preset reports an unavailable registry with and without a reason', async () => {
   const missing = presetController(undefined)
-  await missing.controller.execute('/preset', new AbortController().signal)
+  await missing.controller.executePreset('')
   assert.deepEqual(
     missing.host.notices.map((notice) => notice.key),
     ['command.preset.unavailable'],
@@ -623,7 +623,7 @@ test('/preset reports an unavailable registry with and without a reason', async 
   unavailable.available = false
   unavailable.reason = 'no installer anchor'
   const { host, controller } = presetController(unavailable)
-  await controller.execute('/preset standard', new AbortController().signal)
+  await controller.executePreset('standard')
   assert.deepEqual(
     host.notices.map((notice) => notice.key),
     ['command.preset.unavailableReason'],
@@ -637,7 +637,7 @@ test('/preset translates a racing agent-preset/locked failure', async () => {
     code: 'agent-preset/locked',
   })
   const { host, controller } = presetController(presets)
-  await controller.execute('/preset ptc', new AbortController().signal)
+  await controller.executePreset('ptc')
 
   assert.deepEqual(
     host.notices.map((notice) => notice.key),
