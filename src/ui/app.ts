@@ -1360,6 +1360,7 @@ export class App {
   }
 
   private refreshTranscript(): void {
+    if (this.quitting) return
     const state = this.transcriptState
     if (state === undefined) return
     if (this.mergedState === undefined) {

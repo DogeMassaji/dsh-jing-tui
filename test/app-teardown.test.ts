@@ -182,3 +182,15 @@ test('agents emitting a turn end before teardown leave no status timer behind', 
   assert.equal((h.app as unknown as { statusTimer: unknown }).statusTimer, undefined)
   assert.equal((h.app as unknown as { shutdownPromise: Promise<void> | undefined }).shutdownPromise !== undefined, true)
 })
+
+test('refreshTranscript after teardown does not schedule repaints', async () => {
+  const h = await harness({ releaseTerminal: () => {} })
+  let renders = 0
+  h.tui.requestRender = () => {
+    renders += 1
+  }
+  await h.app.dispose()
+  const after = renders
+  ;(h.app as unknown as { refreshTranscript(): void }).refreshTranscript()
+  assert.equal(renders, after)
+})
