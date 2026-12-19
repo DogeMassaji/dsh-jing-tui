@@ -226,6 +226,11 @@ export class App {
     return this.editor.text
   }
 
+  /** Number of queued/interjected messages still pending in the live session. */
+  get pendingSubmissionCount(): number {
+    return this.pendingSubmissions.length
+  }
+
   /** Number of committed view resets in this instance (single-frame final page guard). */
   get transcriptResetCount(): number {
     return this.viewResetCount
