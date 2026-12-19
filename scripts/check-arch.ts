@@ -139,6 +139,17 @@ export const BASELINE: Readonly<Record<string, readonly string[]>> = {
   ],
   // P2 transition: router will move to app/core command ports in P3.
   'src/ui/command-router.ts': ['../dsh/command-gateway.js', '../dsh/commands.js'],
+  // P2 transition: provider controller owns existing DSH provider/model flows; P3 moves it to app/adapters.
+  'src/ui/provider-controller.ts': [
+    '@deepseek-ai/dsh-agent',
+    '../dsh/commands.js',
+    '../dsh/model-catalog.js',
+    '../dsh/provider-admin.js',
+    '../dsh/provider-auth.js',
+    '../dsh/provider-wizard.js',
+    '../dsh/runtime.js',
+    '../dsh/services.js',
+  ],
   'src/ui/model-modal.ts': ['../dsh/model-catalog.js'],
   'src/ui/pending-image-preview.ts': ['../dsh/image-attachments.js'],
   'src/ui/provider-modal.ts': ['../dsh/provider-admin.js', '../dsh/provider-auth.js'],

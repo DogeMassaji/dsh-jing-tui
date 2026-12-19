@@ -1,0 +1,371 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { stripTerminalSequences } from '@earendil-works/pi-tui'
+import { DialogHost } from '../src/app/dialog-host.js'
+import { NoticeService } from '../src/app/notice-service.js'
+import type {
+  ProviderAdminHost,
+  ProviderFlowView,
+  ProviderRouteView,
+  ProviderSnapshot,
+} from '../src/dsh/provider-admin.js'
+import { applyModelSelection } from '../src/dsh/model-catalog.js'
+import type { AgentDefaultModelService } from '../src/dsh/runtime.js'
+import type { LlmLike } from '../src/dsh/services.js'
+import { en } from '../src/i18n/en.js'
+import { I18n } from '../src/i18n/index.js'
+import { ProviderController, type ProviderControllerDeps } from '../src/ui/provider-controller.js'
+import { PromptService } from '../src/ui/prompt-service.js'
+import { createTheme } from '../src/ui/theme.js'
+import { FakeAgent } from './fake-dsh.js'
+import { FakeScheduler } from './fake-scheduler.js'
+
+const i18n = new I18n(en)
+const theme = createTheme('256color')
+const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
+
+async function waitFor(predicate: () => boolean, timeoutMs = 1_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs
+  while (!predicate()) {
+    if (Date.now() > deadline) throw new Error('timed out waiting for condition')
+    await tick()
+  }
+}
+
+function route(overrides: Partial<ProviderRouteView> = {}): ProviderRouteView {
+  return {
+    route: 'openai',
+    displayName: 'OpenAI',
+    active: true,
+    configurable: true,
+    declared: false,
+    settingsNs: 'llm-pi-ai',
+    settingsPath: ['providers', 'openai'],
+    configured: true,
+    userConfigured: true,
+    baseConfigured: false,
+    auth: { source: 'api-key', configured: true, origin: 'stored' },
+    current: false,
+    default: false,
+    ...overrides,
+  }
+}
+
+function flow(overrides: Partial<ProviderFlowView> = {}): ProviderFlowView {
+  return {
+    key: 'openai',
+    label: 'OpenAI',
+    methods: [{ id: 'token', label: 'Token' }],
+    inFlight: false,
+    configured: false,
+    route: 'openai',
+    ...overrides,
+  }
+}
+
+function snapshot(overrides: Partial<ProviderSnapshot> = {}): ProviderSnapshot {
+  return {
+    routes: [route({ current: true, default: true })],
+    namespaces: [],
+    flows: [],
+    writable: true,
+    capabilities: {
+      llm: true,
+      settings: true,
+      credentials: true,
+      authorization: true,
+      deepseekAccount: false,
+      discovery: true,
+    },
+    ...overrides,
+  }
+}
+
+interface Harness {
+  controller: ProviderController
+  host: DialogHost
+  scheduler: FakeScheduler
+  agent: FakeAgent
+  notices: Array<{ level: string; key: string; params?: Readonly<Record<string, string | number>> }>
+  saved: Array<Record<string, unknown>>
+  applied: Array<{ selection: Record<string, unknown>; model: string }>
+  providerHost: ProviderAdminHost & {
+    snapshots: ProviderSnapshot[]
+    describes: number
+    deleted: string[]
+    cancelled: string[]
+  }
+  statusChanges: number
+  hostChanges: number
+}
+
+function harness(
+  options: { agent?: FakeAgent; providerHost?: ProviderAdminHost | null; llm?: LlmLike | null } = {},
+): Harness {
+  const host = new DialogHost()
+  const scheduler = new FakeScheduler(1_000)
+  const notices: Harness['notices'] = []
+  const saved: Harness['saved'] = []
+  const applied: Harness['applied'] = []
+  const agent = options.agent ?? new FakeAgent()
+  const providerHostState = {
+    snapshots: [snapshot()],
+    describes: 0,
+    deleted: [] as string[],
+    cancelled: [] as string[],
+  }
+  const providerHost: ProviderAdminHost & {
+    snapshots: ProviderSnapshot[]
+    describes: number
+    deleted: string[]
+    cancelled: string[]
+  } = {
+    ...providerHostState,
+    snapshots: providerHostState.snapshots,
+    describes: 0,
+    deleted: providerHostState.deleted,
+    cancelled: providerHostState.cancelled,
+    async describe() {
+      this.describes += 1
+      return this.snapshots.at(-1) ?? snapshot()
+    },
+    async mutate() {
+      return { kind: 'written' }
+    },
+    async setCredential() {
+      return { kind: 'ok' }
+    },
+    async removeCredential() {
+      return { kind: 'ok' }
+    },
+    async resolveCredential() {
+      return undefined
+    },
+    async deleteRecord(key: string) {
+      this.deleted.push(key)
+      return { kind: 'ok' }
+    },
+    async discoverModels() {
+      return { kind: 'unavailable', message: 'unused' }
+    },
+    async beginAuthorization() {
+      return { kind: 'authorized' }
+    },
+    cancelAuthorization(key: string) {
+      this.cancelled.push(key)
+    },
+    async waitForAuthorizationSettled() {
+      return true
+    },
+  }
+  const llm: LlmLike | undefined =
+    options.llm === null
+      ? undefined
+      : (options.llm ?? {
+          listProviders: () => [{ id: 'fake', name: 'Fake' }],
+          listModels: async () => [{ provider: 'fake', id: 'm1', name: 'Model 1' }],
+          resolveModelInfo: async (provider: string, model: string) => ({
+            provider,
+            id: model,
+            name: 'Model 1',
+            context: { contextWindow: 1_000 },
+            reasoning: {
+              efforts: [
+                { id: 'low', name: 'Low' },
+                { id: 'high', name: 'High' },
+              ],
+              defaultEffort: 'high',
+            },
+          }),
+        })
+  const defaultModel: AgentDefaultModelService = {
+    currentSelection: () => ({ provider: 'fake', model: 'm1' }),
+    saveSelection: async (selection) => {
+      saved.push(selection as Record<string, unknown>)
+    },
+  }
+  const state: Harness = {
+    controller: undefined as never,
+    host,
+    scheduler,
+    agent,
+    notices,
+    saved,
+    applied,
+    providerHost,
+    statusChanges: 0,
+    hostChanges: 0,
+  }
+  const prompts = new PromptService({
+    dialogs: host,
+    i18n,
+    theme,
+    modalMaxRows: () => 20,
+    dockWindowSize: () => 8,
+  })
+  const deps: ProviderControllerDeps = {
+    dialogs: host,
+    prompts,
+    notices: new NoticeService({
+      notice: (level, key, params) => notices.push({ level, key, ...(params === undefined ? {} : { params }) }),
+      output: () => {},
+    }),
+    i18n,
+    theme,
+    scheduler,
+    modalMaxRows: () => 20,
+    dockWindowSize: () => 8,
+    requestRender: () => {},
+    providerAdmin: () => (options.providerHost === null ? undefined : providerHost),
+    llm: () => llm,
+    agentDefaultModel: () => defaultModel,
+    currentAgent: () => agent.asAgent(),
+    isRunning: () => false,
+    isQuitting: () => false,
+    canRunFlow: () => true,
+    applySessionModel: (selection, model) => {
+      applyModelSelection(agent.asAgent(), selection)
+      applied.push({ selection: selection as unknown as Record<string, unknown>, model })
+    },
+    onStatusChanged: () => {
+      state.statusChanges += 1
+    },
+    onHostChanged: () => {
+      state.hostChanges += 1
+    },
+  }
+  state.controller = new ProviderController(deps)
+  return state
+}
+
+function topText(host: DialogHost): string {
+  const view = host.top?.view
+  return view === undefined ? '' : stripTerminalSequences(view.render(80).join('\n'))
+}
+
+test('showModel applies a model and effort and persists the default selection', async () => {
+  const h = harness()
+  const pending = h.controller.showModel()
+  await waitFor(() => topText(h.host).includes('m1'))
+  const modal = h.host.top?.view
+  assert.ok(modal !== undefined)
+  modal.handleInput('\r')
+  await tick()
+  assert.match(topText(h.host), /Reasoning effort/u)
+  modal.handleInput('\r')
+  await pending
+  assert.deepEqual(h.agent.selections.at(-1), { provider: 'fake', model: 'm1', reasoningEffort: 'high' })
+  assert.deepEqual(h.saved.at(-1), { provider: 'fake', model: 'm1', reasoningEffort: 'high' })
+  assert.deepEqual(h.applied.at(-1), {
+    selection: { provider: 'fake', model: 'm1', reasoningEffort: 'high' },
+    model: 'm1',
+  })
+  assert.equal(h.statusChanges > 0, true)
+})
+
+test('resolveEffectiveEffort reads the model default and refreshes status', async () => {
+  const h = harness()
+  h.controller.resolveEffectiveEffort()
+  await tick()
+  assert.equal(h.controller.effectiveEffort, 'high')
+  assert.equal(h.statusChanges, 1)
+  assert.equal(h.notices.length, 0)
+})
+
+test('showEffort applies only the effort and persists it', async () => {
+  const h = harness()
+  h.agent.currentModel = { provider: 'fake', model: 'm1', reasoningEffort: 'low' }
+  const pending = h.controller.showEffort()
+  await waitFor(() => topText(h.host).includes('Reasoning effort'))
+  const modal = h.host.top?.view
+  assert.ok(modal !== undefined)
+  modal.handleInput('\u001b[B')
+  modal.handleInput('\r')
+  await pending
+  assert.deepEqual(h.agent.selections.at(-1), { provider: 'fake', model: 'm1', reasoningEffort: 'high' })
+  assert.deepEqual(h.saved.at(-1), { provider: 'fake', model: 'm1', reasoningEffort: 'high' })
+})
+
+test('provider list shows routes, refreshes on host events and cancels cleanly', async () => {
+  const h = harness()
+  const pending = h.controller.showProvider()
+  await waitFor(() => topText(h.host).includes('OpenAI'))
+  const initialDescribes = h.providerHost.describes
+  h.controller.onHostEvent('credentials')
+  assert.equal(h.hostChanges, 1)
+  assert.equal(h.scheduler.activeCount, 1)
+  h.scheduler.advance(0)
+  await tick()
+  assert.equal(h.providerHost.describes, initialDescribes + 1)
+  const modal = h.host.top?.view
+  assert.ok(modal !== undefined)
+  modal.handleInput('\u001b')
+  await pending
+  assert.equal(h.host.size, 0)
+})
+
+test('describe failures degrade to a notice and provider host absence falls back to legacy picker', async () => {
+  const failing = harness()
+  failing.providerHost.describe = async () => {
+    throw new Error('host offline')
+  }
+  await failing.controller.showProvider()
+  assert.deepEqual(failing.notices.at(-1), {
+    level: 'warn',
+    key: 'error.providerSnapshot',
+    params: { reason: 'host offline' },
+  })
+  assert.equal(failing.host.size, 0)
+
+  const legacy = harness({ providerHost: null })
+  const pending = legacy.controller.showProvider()
+  await waitFor(() => topText(legacy.host).includes('Fake'))
+  legacy.host.top?.view.handleInput('\u001b')
+  await pending
+  assert.equal(legacy.host.size, 0)
+})
+
+test('login picks a flow and method, runs authorization and reports success', async () => {
+  const h = harness()
+  h.providerHost.snapshots = [snapshot({ routes: [route({ configured: false })], flows: [flow()] })]
+  const pending = h.controller.showLogin()
+  await waitFor(() => topText(h.host).includes('OpenAI'))
+  // Flow picker -> method picker -> authorization modal, which closes itself.
+  h.host.top?.view.handleInput('\r')
+  await waitFor(() => topText(h.host).includes('Token'))
+  h.host.top?.view.handleInput('\r')
+  await pending
+  assert.equal(h.host.size, 0)
+  assert.ok(h.notices.some((notice) => notice.key === 'notice.provider.authSuccess'))
+})
+
+test('an in-flight login offers only cancellation and notifies', async () => {
+  const h = harness()
+  h.providerHost.snapshots = [snapshot({ routes: [route({ configured: false })], flows: [flow({ inFlight: true })] })]
+  const pending = h.controller.showLogin()
+  await waitFor(() => topText(h.host).includes('OpenAI'))
+  h.host.top?.view.handleInput('\r')
+  await waitFor(() => topText(h.host).includes('Cancel sign-in'))
+  h.host.top?.view.handleInput('\r')
+  await pending
+  assert.deepEqual(h.providerHost.cancelled, ['openai'])
+  assert.ok(h.notices.some((notice) => notice.key === 'notice.provider.authCancelRequested'))
+})
+
+test('logout removes the configured flow record and reports success', async () => {
+  const h = harness()
+  h.providerHost.snapshots = [snapshot({ routes: [route()], flows: [flow({ configured: true })] })]
+  const pending = h.controller.showLogout()
+  await waitFor(() => topText(h.host).includes('OpenAI'))
+  h.host.top?.view.handleInput('\r')
+  await pending
+  assert.deepEqual(h.providerHost.deleted, ['openai'])
+  assert.ok(h.notices.some((notice) => notice.key === 'notice.provider.loggedOut'))
+})
+
+test('model picker reports a missing llm catalog without opening a modal', async () => {
+  const h = harness({ llm: null })
+  await h.controller.showModel()
+  assert.equal(h.host.size, 0)
+  assert.deepEqual(h.notices.at(-1), { level: 'warn', key: 'error.modelCatalog' })
+})
