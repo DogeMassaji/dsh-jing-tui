@@ -145,7 +145,7 @@ export class App {
   private readonly notices: NoticeService
   private readonly prompts: PromptService
   private readonly providerController: ProviderController
-  readonly backgroundController: BackgroundController
+  private readonly backgroundController: BackgroundController
   private readonly preferencesController: PreferencesController
   private readonly removeInputListener: () => void
   private pasteGeneration = 0
@@ -229,6 +229,11 @@ export class App {
   /** Number of queued/interjected messages still pending in the live session. */
   get pendingSubmissionCount(): number {
     return this.pendingSubmissions.length
+  }
+
+  /** Narrow seam for the background workspace action dispatch (no controller reference). */
+  backgroundWorkspaceActions(): ReturnType<BackgroundController['workspaceActions']> {
+    return this.backgroundController.workspaceActions()
   }
 
   /** Number of committed view resets in this instance (single-frame final page guard). */

@@ -395,7 +395,7 @@ test('/bg openSession action hydrates out of view and paints only the final page
   })
   await h.app.start('session-a')
   h.hold()
-  const openSession = h.app.backgroundController.workspaceActions()?.openSession
+  const openSession = h.app.backgroundWorkspaceActions()?.openSession
   assert.ok(openSession !== undefined)
   const switching = Promise.resolve(
     openSession({ id: 'session-b', createdAt: 0, current: false, archived: false, pinned: false }),
