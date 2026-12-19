@@ -15,26 +15,12 @@ import type {
   AskUserQuestionRequest,
 } from '../dsh/types.js'
 import type { I18n } from '../i18n/index.js'
+import { sanitizeModalLine } from './modal-primitives.js'
 import { sanitizeLine } from './sanitize.js'
 import type { Theme } from './theme.js'
 
 function fit(value: string, width: number): string {
   return truncateToWidth(value, Math.max(1, width), '…')
-}
-
-/** pi-tui's zero-width cursor/fake-cursor APC markers inside Input renders. */
-const TRUSTED_CURSOR_MARKERS = /\u001b_pi:(?:c|\/?fc)\u0007/g
-
-function sanitizeModalLine(value: string): string {
-  let out = ''
-  let last = 0
-  for (const match of value.matchAll(TRUSTED_CURSOR_MARKERS)) {
-    const index = match.index ?? 0
-    out += sanitizeLine(value.slice(last, index))
-    out += match[0]
-    last = index + match[0].length
-  }
-  return out + sanitizeLine(value.slice(last))
 }
 
 function wrap(value: string, width: number): string[] {

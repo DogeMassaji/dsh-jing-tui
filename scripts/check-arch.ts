@@ -128,6 +128,8 @@ export const BASELINE: Readonly<Record<string, readonly string[]>> = {
   'src/ui/image-render.ts': ['@deepseek-ai/dsh-attachment'],
   'src/ui/message-view.ts': ['../dsh/messages.js', '../dsh/provider-admin.js', '../dsh/types.js'],
   'src/ui/modal.ts': ['../dsh/approval-broker.js', '../dsh/types.js'],
+  // P2 transition: shared modal sanitization delegates secret redaction; P3 moves it behind a core port.
+  'src/ui/modal-primitives.ts': ['../dsh/provider-admin.js'],
   'src/ui/model-modal.ts': ['../dsh/model-catalog.js'],
   'src/ui/pending-image-preview.ts': ['../dsh/image-attachments.js'],
   'src/ui/provider-modal.ts': ['../dsh/provider-admin.js', '../dsh/provider-auth.js'],
