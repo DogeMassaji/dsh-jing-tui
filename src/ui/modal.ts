@@ -15,10 +15,26 @@ import type {
   AskUserQuestionRequest,
 } from '../dsh/types.js'
 import type { I18n } from '../i18n/index.js'
+import { sanitizeLine } from './sanitize.js'
 import type { Theme } from './theme.js'
 
 function fit(value: string, width: number): string {
   return truncateToWidth(value, Math.max(1, width), '…')
+}
+
+/** pi-tui's zero-width fake-cursor APC markers inside Input renders. */
+const TRUSTED_CURSOR_MARKERS = /\u001b_pi:\/?fc\u0007/g
+
+function sanitizeModalLine(value: string): string {
+  let out = ''
+  let last = 0
+  for (const match of value.matchAll(TRUSTED_CURSOR_MARKERS)) {
+    const index = match.index ?? 0
+    out += sanitizeLine(value.slice(last, index))
+    out += match[0]
+    last = index + match[0].length
+  }
+  return out + sanitizeLine(value.slice(last))
 }
 
 function wrap(value: string, width: number): string[] {
@@ -47,11 +63,16 @@ export function modalRows(
 ): string[] {
   if (width <= 0) return ['']
   const rule = theme.border('─'.repeat(width))
+  const safeTitle = sanitizeModalLine(title)
+  const safeAside = aside === undefined ? undefined : sanitizeModalLine(aside)
   // Too narrow for a margin on both sides: fall back to the rule and the title.
-  if (width < 8) return [rule, theme.bold(fit(title, width))]
+  if (width < 8) return [rule, theme.bold(fit(safeTitle, width))]
   const inner = width - 2
-  const titleLine = titleRow(title, aside, inner, theme)
-  return [rule, ...[titleLine, '', ...body.map((line) => fit(line, inner))].map((line) => ` ${line}`)]
+  const titleLine = titleRow(safeTitle, safeAside, inner, theme)
+  return [
+    rule,
+    ...[titleLine, '', ...body.map((line) => fit(sanitizeModalLine(line), inner))].map((line) => ` ${line}`),
+  ]
 }
 
 /** Title, a vertical separator and the aside, clipped to `width` columns. */
@@ -118,11 +139,14 @@ export class ApprovalModal implements Component, Focusable {
     const reasonLines =
       this.prompt.reason === undefined
         ? []
-        : wrap(this.i18n.t('modal.approval.reason', { reason: this.prompt.reason }), Math.max(1, width - 4))
+        : wrap(
+            this.i18n.t('modal.approval.reason', { reason: sanitizeLine(this.prompt.reason) }),
+            Math.max(1, width - 4),
+          )
     // tool line + blank + options + hint are fixed; the reason absorbs the rest.
     const reasonBudget = this.maxRows === undefined ? reasonLines.length : this.maxRows() - MODAL_CHROME_ROWS - 4
     const body = [
-      this.theme.muted(this.i18n.t('modal.approval.tool', { tool: this.prompt.toolName })),
+      this.theme.muted(this.i18n.t('modal.approval.tool', { tool: sanitizeLine(this.prompt.toolName) })),
       ...clampLines(reasonLines, reasonBudget),
       '',
       optionLine,
@@ -247,10 +271,10 @@ export class QuestionModal implements Component, Focusable {
     const body: string[] = []
 
     const header: string[] = []
-    if (question.header !== undefined) header.push(this.theme.muted(question.header))
-    header.push(...wrap(question.question, inner))
+    if (question.header !== undefined) header.push(this.theme.muted(sanitizeLine(question.header)))
+    header.push(...wrap(sanitizeLine(question.question), inner))
     if (question.detail !== undefined)
-      header.push(...wrap(question.detail, inner).map((line) => this.theme.muted(line)))
+      header.push(...wrap(sanitizeLine(question.detail), inner).map((line) => this.theme.muted(line)))
     if (options.length === 0) header.push(this.theme.muted(this.i18n.t('modal.question.noOptions')))
 
     const hintLines = this.customMode
@@ -289,11 +313,13 @@ export class QuestionModal implements Component, Focusable {
       // column, not a second pointer.
       const pointer = active ? '❯ ' : '  '
       const checkbox = question.multiSelect === true ? `${chosen.has(option.label) ? '[x]' : '[ ]'} ` : ''
-      const line = `${pointer}${checkbox}${option.label}${option.description === undefined ? '' : ` — ${option.description}`}`
+      const label = sanitizeLine(option.label)
+      const description = option.description === undefined ? undefined : sanitizeLine(option.description)
+      const line = `${pointer}${checkbox}${label}${description === undefined ? '' : ` — ${description}`}`
       body.push(active ? this.theme.selected(fit(line, inner)) : fit(line, inner))
     }
 
-    const custom = this.customs.get(this.index) ?? ''
+    const custom = sanitizeLine(this.customs.get(this.index) ?? '')
     const customActive = this.selected === options.length
     const customLine = `${customActive ? '❯ ' : '  '}${this.i18n.t('modal.question.customOption')}${custom === '' ? '' : `: ${custom}`}`
     body.push(customActive ? this.theme.selected(fit(customLine, inner)) : this.theme.muted(fit(customLine, inner)))

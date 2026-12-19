@@ -9,6 +9,7 @@ import {
 } from '@earendil-works/pi-tui'
 import type { I18n } from '../i18n/index.js'
 import { modalRows } from './modal.js'
+import { sanitizeLine } from './sanitize.js'
 import type { Theme } from './theme.js'
 
 /** Rule + title + blank, search, blank, blank and the pager row. */
@@ -49,6 +50,9 @@ export class ChoiceModal implements Component, Focusable {
   private selected = 0
   private readonly maxVisible: number | (() => number)
   private readonly maxRows: (() => number) | undefined
+  private readonly title: string
+  private readonly items: readonly ChoiceItem[]
+  private readonly hint: string
   private readonly emptyText: string | undefined
   private readonly maxHintLines: number
   private readonly onDefault: ((item: ChoiceItem) => boolean) | undefined
@@ -60,16 +64,23 @@ export class ChoiceModal implements Component, Focusable {
   constructor(
     private readonly i18n: I18n,
     private readonly theme: Theme,
-    private readonly title: string,
-    private readonly items: readonly ChoiceItem[],
-    private readonly hint: string,
+    title: string,
+    items: readonly ChoiceItem[],
+    hint: string,
     private readonly onSelect: (item: ChoiceItem) => void,
     private readonly onCancel: () => void,
     options: ChoiceModalOptions = {},
   ) {
+    this.title = sanitizeLine(title)
+    this.hint = sanitizeLine(hint)
+    this.items = items.map((item) => ({
+      ...item,
+      label: sanitizeLine(item.label),
+      ...(item.description === undefined ? {} : { description: sanitizeLine(item.description) }),
+    }))
     this.maxVisible = options.maxVisible ?? 8
     this.maxRows = options.maxRows
-    this.emptyText = options.emptyText
+    this.emptyText = options.emptyText === undefined ? undefined : sanitizeLine(options.emptyText)
     this.maxHintLines = Math.max(1, Math.floor(options.maxHintLines ?? 4))
     this.onDefault = options.onDefault
     this.searchable = options.searchable ?? true

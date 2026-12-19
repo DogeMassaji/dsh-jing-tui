@@ -10,6 +10,7 @@ import type { ModelChoice, ModelSelectionChoice } from '../dsh/model-catalog.js'
 import { sameSelection } from '../dsh/model-catalog.js'
 import type { I18n } from '../i18n/index.js'
 import { modalRows } from './modal.js'
+import { sanitizeLine } from './sanitize.js'
 import type { Theme } from './theme.js'
 
 export interface ModelModalOptions {
@@ -56,7 +57,7 @@ export class ModelModal implements Component, Focusable {
   private readonly current: ModelSelectionChoice | undefined
 
   constructor(private readonly options: ModelModalOptions) {
-    this.rows = options.rows
+    this.rows = sanitizeModelChoices(options.rows)
     this.loading = options.rows.length === 0
     this.maxVisible = options.maxVisible ?? 8
     this.current = options.current
@@ -89,14 +90,14 @@ export class ModelModal implements Component, Focusable {
   }
 
   setRows(rows: readonly ModelChoice[]): void {
-    this.rows = rows
+    this.rows = sanitizeModelChoices(rows)
     this.loading = false
     this.recompute()
     this.syncSelectionToCurrent()
   }
 
   setError(error: string | undefined): void {
-    this.error = error
+    this.error = error === undefined ? undefined : sanitizeLine(error)
     this.loading = false
   }
 
@@ -321,6 +322,17 @@ export class ModelModal implements Component, Focusable {
       if (index >= 0) this.selected = index
     }
   }
+}
+
+function sanitizeModelChoices(rows: readonly ModelChoice[]): ModelChoice[] {
+  return rows.map((row) => ({
+    ...row,
+    provider: sanitizeLine(row.provider),
+    providerName: sanitizeLine(row.providerName),
+    model: sanitizeLine(row.model),
+    name: sanitizeLine(row.name),
+    efforts: row.efforts.map((effort) => ({ ...effort, name: sanitizeLine(effort.name) })),
+  }))
 }
 
 function fit(value: string, width: number): string {
