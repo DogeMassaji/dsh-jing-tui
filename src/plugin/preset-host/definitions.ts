@@ -1,6 +1,6 @@
 import { access, readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { defaultDshHome } from '../adapters/platform/paths.js'
+import { defaultDshHome } from '../../adapters/platform/paths.js'
 import type {
   PresetDefinitionRow,
   PresetDiagnostic,

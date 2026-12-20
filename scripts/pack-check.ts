@@ -40,7 +40,7 @@ export const ALLOWED_DSH_DEPENDENCIES: Readonly<Record<string, string>> = {
 
 /** The only emitted module allowed to resolve host packages dynamically, with its reason. */
 export const DYNAMIC_HOST_ALLOW: Readonly<Record<string, string>> = {
-  'presets/host.js':
+  'plugin/preset-host/host.js':
     'resolves the DSH preset registry, include YAML dialect and js-yaml from profileContext.installAnchor',
 }
 
@@ -133,7 +133,7 @@ export function validateDistImports(imports: DistImports, manifest: PackageManif
       const kind = classifyRuntimeImport(specifier, manifest)
       if (kind === 'forbidden-host') {
         errors.push(
-          `${file}: runtime import of host package ${specifier} (implement locally or resolve dynamically in presets/host.js)`,
+          `${file}: runtime import of host package ${specifier} (implement locally or resolve dynamically in plugin/preset-host/host.js)`,
         )
       } else if (kind === 'missing-dependency') {
         errors.push(`${file}: runtime import ${specifier} is not declared in dependencies`)
@@ -224,7 +224,7 @@ export function validatePackFiles(files: readonly string[]): string[] {
     'README.md',
     'dist/index.js',
     'dist/index.d.ts',
-    'dist/presets/host.js',
+    'dist/plugin/preset-host/host.js',
     ...['standard', 'ptc', 'minimal', 'cordis'].flatMap((id) => [
       `presets/${id}/preset.yml`,
       `presets/${id}/agent.cordis.yml`,

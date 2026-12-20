@@ -7,7 +7,7 @@ import { type AgentRegistryLike, DshRuntime } from '../src/adapters/dsh/session-
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import { en } from '../src/i18n/en.js'
 import { I18n } from '../src/i18n/index.js'
-import { App } from '../src/ui/app.js'
+import { App } from '../src/app/tui-app.js'
 import { createTheme } from '../src/ui/theme.js'
 import { FakeAgent } from './fake-dsh.js'
 import { FakeTerminal } from './fake-terminal.js'

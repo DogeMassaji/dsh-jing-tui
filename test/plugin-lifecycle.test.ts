@@ -7,7 +7,7 @@ import { Context } from '@deepseek-ai/cordis'
 import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
 import { type Terminal, TuiAltScreen } from '@earendil-works/pi-tui'
 import type { AgentRegistryLike } from '../src/adapters/dsh/session-host.js'
-import { type LifecycleDeps, Lifecycle } from '../src/plugin.js'
+import { type LifecycleDeps, Lifecycle } from '../src/plugin/lifecycle.js'
 import { FakeAgent } from './fake-dsh.js'
 import { FakeTerminal } from './fake-terminal.js'
 

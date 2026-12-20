@@ -14,12 +14,7 @@ import type {
   SessionHost,
   TuiSessionHost,
 } from '../src/core/ports/session.js'
-import type {
-  ApprovalHost,
-  ApprovalPrompt,
-  QuestionHost,
-  QuestionPrompt,
-} from '../src/core/interaction/types.js'
+import type { ApprovalHost, ApprovalPrompt, QuestionHost, QuestionPrompt } from '../src/core/interaction/types.js'
 import { createStreamDraft } from '../src/core/transcript/stream-draft.js'
 import type { TranscriptState } from '../src/core/transcript/types.js'
 

@@ -6,8 +6,8 @@ import {
   BUILTIN_PRESETS_DIR,
   type LoadPresetDefinitionsOptions,
   loadPresetDefinitions,
-} from '../src/presets/definitions.js'
-import type { PresetFileSystem } from '../src/presets/types.js'
+} from '../src/plugin/preset-host/definitions.js'
+import type { PresetFileSystem } from '../src/plugin/preset-host/types.js'
 
 /** In-memory file tree: path -> contents; directories exist when a file is below them. */
 function fakeFs(files: Readonly<Record<string, string>>): PresetFileSystem & { dirs: Set<string> } {

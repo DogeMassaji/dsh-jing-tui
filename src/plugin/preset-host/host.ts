@@ -16,8 +16,8 @@ import { createRequire } from 'node:module'
 import { dirname } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
-import type { AgentPresetDiagnostic, AgentPresetSummary, AgentPresetsLike } from '../core/ports/services.js'
-import { defaultDshHome } from '../adapters/platform/paths.js'
+import type { AgentPresetDiagnostic, AgentPresetSummary, AgentPresetsLike } from '../../core/ports/services.js'
+import { defaultDshHome } from '../../adapters/platform/paths.js'
 import type { LoadPresetDefinitionsOptions } from './definitions.js'
 import { loadPresetDefinitions } from './definitions.js'
 import type { PresetDiagnostic, PresetLoadResult, PresetYamlParser } from './types.js'
@@ -121,9 +121,9 @@ export function hostBaseUrl(installAnchor: string): string {
   return pathToFileURL(`${dirname(installAnchor)}/`).href
 }
 
-/** Package root that contains `presets/` (this file lives in `<root>/src|dist/presets`). */
+/** Package root that contains `presets/` (this file lives in `<root>/src|dist/plugin/preset-host`). */
 export function defaultPackageRoot(): string {
-  return fileURLToPath(new URL('../../', import.meta.url))
+  return fileURLToPath(new URL('../../../', import.meta.url))
 }
 
 interface InitializedPresetHost {

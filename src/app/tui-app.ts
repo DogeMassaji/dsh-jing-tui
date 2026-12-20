@@ -6,12 +6,7 @@ import {
   type TuiAltScreen,
   type TuiInputListenerResult,
 } from '@earendil-works/pi-tui'
-import type {
-  LastActivityIndexLike,
-  SessionBrowserLike,
-  SessionFeed,
-  TuiSessionHost,
-} from '../core/ports/session.js'
+import type { LastActivityIndexLike, SessionBrowserLike, SessionFeed, TuiSessionHost } from '../core/ports/session.js'
 import type { ClipboardImage, ClipboardPasteSource, ImageCodec } from '../core/ports/platform.js'
 import type { ImageLineCodec } from '../core/text/sanitize.js'
 import { extensionForImageMimeType, hasUnsafePathCharacters } from '../core/attachment/clipboard.js'
@@ -23,7 +18,7 @@ import {
   type StepsViewSetting,
 } from '../core/preferences/settings.js'
 import { buildDockGroups, type DockGroups } from '../core/session/dock.js'
-import { FileCompletionProvider } from './file-completion.js'
+import { FileCompletionProvider } from '../ui/file-completion.js'
 import {
   ImageAttachmentsUnavailableError,
   ImageRejectedError,
@@ -38,36 +33,36 @@ import { validateSessionTitle } from '../core/session/title.js'
 import { dockWorkspaceName } from '../core/session/workspaces.js'
 import type { I18n } from '../i18n/index.js'
 import type { ScheduledTimer, Scheduler } from '../core/ports/scheduler.js'
-import { createFallbackScheduler, fallbackImageLineCodec } from './runtime-defaults.js'
-import { DialogHost } from '../app/dialog-host.js'
-import type { SessionPhase } from '../app/session-state-machine.js'
-import { NoticeService } from '../app/notice-service.js'
-import { InteractionRouter } from '../app/interaction-router.js'
-import { SessionCoordinator } from '../app/session-coordinator.js'
-import { SessionPresentationStore } from '../app/session-presentation-store.js'
-import { AttachmentStrip } from './attachment-strip.js'
-import { BackgroundController } from '../app/background-controller.js'
-import { BranchController } from '../app/branch-controller.js'
-import { SlashCommandProvider, TuiAutocompleteProvider } from './autocomplete.js'
-import { type ClipboardTextWriter, createSystemClipboardTextWriter } from './clipboard-text.js'
-import { EditorPane } from './editor-pane.js'
-import { AttachmentImageCache, createImageBlockRenderer, type ImageBlockRenderer } from './image-render.js'
-import { createLayout } from './layout.js'
-import { defaultCopyButtonMode } from './mouse-mode.js'
-import { createPendingImagePreview } from './pending-image-preview.js'
-import { CommandRouter } from '../app/command-router.js'
-import { PreferencesController } from '../app/preferences-controller.js'
-import { PromptService } from '../app/prompt-service.js'
-import { ProviderController } from '../app/provider-controller.js'
-import { ResumeModal } from './resume-modal.js'
-import type { StartupBannerData } from './startup-banner.js'
-import { StatusBar, type StatusBarData } from './status-bar.js'
-import type { Theme } from './theme.js'
-import { SPINNER_FRAME_MS } from './tool-card-view.js'
+import { createFallbackScheduler, fallbackImageLineCodec } from '../ui/runtime-defaults.js'
+import { DialogHost } from './dialog-host.js'
+import type { SessionPhase } from './session-state-machine.js'
+import { NoticeService } from './notice-service.js'
+import { InteractionRouter } from './interaction-router.js'
+import { SessionCoordinator } from './session-coordinator.js'
+import { SessionPresentationStore } from './session-presentation-store.js'
+import { AttachmentStrip } from '../ui/attachment-strip.js'
+import { BackgroundController } from './background-controller.js'
+import { BranchController } from './branch-controller.js'
+import { SlashCommandProvider, TuiAutocompleteProvider } from '../ui/autocomplete.js'
+import { type ClipboardTextWriter, createSystemClipboardTextWriter } from '../ui/clipboard-text.js'
+import { EditorPane } from '../ui/editor-pane.js'
+import { AttachmentImageCache, createImageBlockRenderer, type ImageBlockRenderer } from '../ui/image-render.js'
+import { createLayout } from '../ui/layout.js'
+import { defaultCopyButtonMode } from '../ui/mouse-mode.js'
+import { createPendingImagePreview } from '../ui/pending-image-preview.js'
+import { CommandRouter } from './command-router.js'
+import { PreferencesController } from './preferences-controller.js'
+import { PromptService } from './prompt-service.js'
+import { ProviderController } from './provider-controller.js'
+import { ResumeModal } from '../ui/resume-modal.js'
+import type { StartupBannerData } from '../ui/startup-banner.js'
+import { StatusBar, type StatusBarData } from '../ui/status-bar.js'
+import type { Theme } from '../ui/theme.js'
+import { SPINNER_FRAME_MS } from '../ui/tool-card-view.js'
 import type { LabelCopyPayload } from '../core/transcript/copy.js'
-import { renderJumpToLatestHint } from './transcript-scroll.js'
-import { type CopyButtonMode, TranscriptView } from './transcript-view.js'
-import { WorkingLabel } from './working-label.js'
+import { renderJumpToLatestHint } from '../ui/transcript-scroll.js'
+import { type CopyButtonMode, TranscriptView } from '../ui/transcript-view.js'
+import { WorkingLabel } from '../ui/working-label.js'
 
 export interface AppOptions {
   tui: TuiAltScreen
@@ -105,6 +100,8 @@ export interface AppOptions {
   imageCodec?: ImageCodec
   /** Best-effort browser opener for authorization URLs; defaults to the system opener. */
   openUrl?: (url: string) => void | Promise<void>
+  /** Home directory used to shorten workspace paths; injected from the plugin environment. */
+  home?: string
   /** Clock/timer source; defaults to the system scheduler (with `clock` as its now). */
   scheduler?: Scheduler
   /** Provider model-discovery timeout; defaults to 15000 ms. */
@@ -119,7 +116,7 @@ const NO_CLIPBOARD: ClipboardPasteSource = { read: async () => null }
  * The interactive terminal frontend. It owns the view state, the current
  * SessionAdapter, the interaction brokers and the pi-tui renderer.
  */
-export class App {
+export class TuiApp {
   private readonly options: AppOptions
   private readonly tui: TuiAltScreen
   private readonly i18n: I18n
@@ -369,7 +366,7 @@ export class App {
       notices: this.notices,
       i18n: this.i18n,
       theme: this.theme,
-      ...(process.env.HOME === undefined ? {} : { home: process.env.HOME }),
+      ...(options.home === undefined ? {} : { home: options.home }),
       modalMaxRows: () => this.modalMaxRows(),
       dockWindowSize: () => this.dockWindowSize(),
       now: this.clock,
@@ -1537,10 +1534,12 @@ export class App {
         modal = new ResumeModal({
           rows: resumeRows(browser.currentRows),
           now: this.clock(),
-          ...(this.coordinator.currentSessionId === undefined ? {} : { currentSessionId: this.coordinator.currentSessionId }),
+          ...(this.coordinator.currentSessionId === undefined
+            ? {}
+            : { currentSessionId: this.coordinator.currentSessionId }),
           i18n: this.i18n,
           theme: this.theme,
-          home: process.env.HOME,
+          ...(this.options.home === undefined ? {} : { home: this.options.home }),
           workspaceNameOf: (cwd) => this.workspaceNameOf(cwd),
           ...(this.options.runtime.sessionStatus === undefined ? {} : { status: this.options.runtime.sessionStatus }),
           maxVisible: () => this.dockWindowSize(),
@@ -1659,3 +1658,5 @@ function attempt<T>(read: () => T | undefined): T | undefined {
     return undefined
   }
 }
+
+export { TuiApp as App }

@@ -18,7 +18,7 @@ import { applySessionEvents, emptyTranscriptState } from '../src/adapters/dsh/tr
 import type { TranscriptState } from '../src/core/transcript/types.js'
 import { en } from '../src/i18n/en.js'
 import { I18n } from '../src/i18n/index.js'
-import { App } from '../src/ui/app.js'
+import { App } from '../src/app/tui-app.js'
 import { createTheme } from '../src/ui/theme.js'
 import { TranscriptView } from '../src/ui/transcript-view.js'
 import { FakeAgent } from '../test/fake-dsh.js'

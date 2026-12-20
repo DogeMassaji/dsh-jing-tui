@@ -1,5 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
-import { type Config, startPlugin } from './plugin.js'
+import { type Config, startPlugin } from './plugin/index.js'
 
 export const name = 'dsh-jing-tui'
 export type { Config }

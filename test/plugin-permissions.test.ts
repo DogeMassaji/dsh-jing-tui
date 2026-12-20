@@ -3,7 +3,7 @@ import test from 'node:test'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { PermissionPresetsLike } from '../src/core/ports/services.js'
-import { permissionPresetsProbe } from '../src/plugin.js'
+import { permissionPresetsProbe } from '../src/plugin/capabilities.js'
 
 function fakeContext(service: () => unknown): Context {
   return {

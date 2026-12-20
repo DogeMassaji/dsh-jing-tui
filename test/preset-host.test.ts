@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -16,7 +16,7 @@ import {
   type PresetHostDeps,
   type PresetRegistryLike,
   resolveHostModules,
-} from '../src/presets/host.js'
+} from '../src/plugin/preset-host/host.js'
 
 class FakeContext {
   baseUrl: string | undefined
@@ -318,6 +318,7 @@ test('hostBaseUrl and defaultPackageRoot are absolute anchors', () => {
     'file:///opt/dsh/node_modules/@deepseek-ai/dsh/',
   )
   assert.equal(fileURLToPath(new URL('../', import.meta.url)), defaultPackageRoot())
+  assert.equal(existsSync(join(defaultPackageRoot(), 'presets', 'standard', 'preset.yml')), true)
 })
 
 test('dispose cancels initialization after an awaited module resolution', async () => {

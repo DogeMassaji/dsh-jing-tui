@@ -21,7 +21,7 @@
       name: '@deepseek-ai/dsh-api-workspace-files'
       disabled: !!js "[...ctx.loader.entries()].some(entry => entry.options.id === 'workspace-files' && entry.options.name === '@deepseek-ai/dsh-api-workspace-files' && !entry.disabled)"
     - id: preset-host
-      name: './dist/presets/host.js'
+      name: './dist/plugin/preset-host/host.js'
       config:
         default: standard
     - id: dsh-jing-tui

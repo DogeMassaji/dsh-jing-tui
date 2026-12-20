@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import { parse } from 'yaml'
-import { diagnoseMissingServices, sanitizeLog, startPlugin } from '../src/plugin.js'
+import { diagnoseMissingServices, sanitizeLog, startPlugin } from '../src/plugin/index.js'
 import { jsYaml } from './fixtures/yaml.js'
 
 test('package exposes a DSH bundle and pi-tui runtime dependency', async () => {
@@ -68,7 +68,7 @@ test('bundle patch inserts workspace services, the preset host, then the TUI row
             "[...ctx.loader.entries()].some(entry => entry.options.id === 'workspace-files' && entry.options.name === '@deepseek-ai/dsh-api-workspace-files' && !entry.disabled)",
         },
       },
-      { id: 'preset-host', name: './dist/presets/host.js', config: { default: 'standard' } },
+      { id: 'preset-host', name: './dist/plugin/preset-host/host.js', config: { default: 'standard' } },
       { id: 'dsh-jing-tui', name: 'dsh-jing-tui' },
     ],
   })

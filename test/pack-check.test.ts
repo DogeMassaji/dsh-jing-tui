@@ -64,7 +64,7 @@ test('dist validation catches forbidden host imports, missing deps and dynamic h
       ]),
       hostReferences: new Map([
         ['main.js', ['@deepseek-ai/dsh-agent-preset-registry']],
-        ['presets/host.js', ['@deepseek-ai/dsh-agent-preset-registry']],
+        ['plugin/preset-host/host.js', ['@deepseek-ai/dsh-agent-preset-registry']],
       ]),
     }),
     manifest,
@@ -73,7 +73,7 @@ test('dist validation catches forbidden host imports, missing deps and dynamic h
   assert.ok(errors.some((error) => error.includes('runtime import left-pad is not declared')))
   assert.ok(errors.some((error) => error.includes('main.js: dynamic host package reference')))
   assert.equal(
-    errors.some((error) => error.includes('presets/host.js: dynamic host')),
+    errors.some((error) => error.includes('plugin/preset-host/host.js: dynamic host')),
     false,
   )
 })
@@ -115,7 +115,7 @@ test('pack file validation rejects stale, development and unexpected files', () 
     'README.md',
     'dist/index.js',
     'dist/index.d.ts',
-    'dist/presets/host.js',
+    'dist/plugin/preset-host/host.js',
     ...['standard', 'ptc', 'minimal', 'cordis'].flatMap((id) => [
       `presets/${id}/preset.yml`,
       `presets/${id}/agent.cordis.yml`,

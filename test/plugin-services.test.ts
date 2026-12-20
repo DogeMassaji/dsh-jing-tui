@@ -10,7 +10,7 @@ import type {
   SessionTitleLike,
 } from '../src/core/ports/services.js'
 import { SessionBrowser } from '../src/adapters/dsh/session-browser.js'
-import { runtimeServices } from '../src/plugin.js'
+import { runtimeServices } from '../src/plugin/capabilities.js'
 
 interface Host {
   [name: string]: unknown
