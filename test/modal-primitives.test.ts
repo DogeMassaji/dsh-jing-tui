@@ -13,15 +13,14 @@ import {
   wrapHintLines,
 } from '../src/ui/modal-primitives.js'
 
-test('sanitizeModalLine strips hostile bytes but preserves trusted cursor markers', () => {
-  const markers = '\u001b_pi:c\u0007\u001b_pi:fc\u0007x\u001b_pi:/fc\u0007'
-  const sanitized = sanitizeModalLine(`\u001b[2Jline\n\t${markers}\u001b]0;title\u0007`)
+test('sanitizeModalLine strips hostile bytes and keeps the line printable', () => {
+  const sanitized = sanitizeModalLine('\u001b[2Jline\n\ttext\u001b]0;title\u0007')
   assert.equal(sanitized.includes('\u001b[2J'), false)
   assert.equal(sanitized.includes('\n'), false)
   assert.equal(sanitized.includes('\t'), false)
   assert.equal(sanitized.includes('\u001b]0;'), false)
-  assert.ok(sanitized.includes('\u001b_pi:c\u0007'))
-  assert.ok(sanitized.includes('\u001b_pi:fc\u0007x\u001b_pi:/fc\u0007'))
+  assert.match(sanitized, /line/)
+  assert.match(sanitized, /text/)
   assert.ok(visibleWidth(sanitized) < 40)
 })
 

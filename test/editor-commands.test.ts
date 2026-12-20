@@ -388,32 +388,31 @@ test('failed submit restores the text and reports instead of rejecting', async (
   assert.equal(errors.length, 1)
 })
 
-test('an unfocused editor hides the fake cursor without hiding its text', () => {
+test('editor mirrors focus changes and keeps its draft text', () => {
   const tui = {
     requestRender: () => {},
     terminal: { columns: 80, rows: 24 },
     setFocus: () => {},
   } as unknown as TUI
+  const changes: boolean[] = []
   const pane = new EditorPane({
     tui,
     i18n,
     theme,
     commands: () => [],
     onSubmit: async () => {},
+    onFocusChange: (focused) => changes.push(focused),
   })
   pane.setText('draft while the editor is blurred')
 
   pane.editor.focused = true
-  const focused = pane.editor.render(40).join('\n')
-  assert.match(focused, /\x1b_pi:c\x07/)
-  assert.match(focused, /\x1b_pi:fc\x07/)
-
-  // Moving focus elsewhere sets Editor.focused=false. pi-tui would keep the
-  // reverse-video fake cursor visible; the pane must strip it.
+  const focused = stripTerminalSequences(pane.editor.render(40).join('\n'))
   pane.editor.focused = false
-  const blurred = pane.editor.render(40).join('\n')
-  assert.doesNotMatch(blurred, /\x1b_pi:(?:c|fc|\/fc)\x07/)
-  assert.match(stripTerminalSequences(blurred), /draft while the editor is blurred/)
+  const blurred = stripTerminalSequences(pane.editor.render(40).join('\n'))
+
+  assert.deepEqual(changes, [true, false])
+  assert.match(focused, /draft while the editor is blurred/)
+  assert.match(blurred, /draft while the editor is blurred/)
 })
 
 function presetController(

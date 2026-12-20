@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { isBuiltin } from 'node:module'
-import { posix, join, relative, sep } from 'node:path'
+import { join, posix, relative, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import * as ts from 'typescript'
 
@@ -274,6 +274,50 @@ export function findCoreImpurities(files: readonly SourceFile[]): string[] {
   return found
 }
 
+const PI_TUI_COMPAT_FILE = 'src/ui/runtime/pi-tui-compat.ts'
+const PI_TUI_PRIVATE_IDENTIFIERS = new Set(['createAutocompleteList', 'tryTriggerAutocomplete', 'doRender'])
+
+/** Find pi-tui private protocol/method dependencies outside the compat module. */
+export function findPiTuiPrivateUsage(files: readonly SourceFile[]): string[] {
+  const found: string[] = []
+  for (const file of files) {
+    if (normalizedPath(file.path) === PI_TUI_COMPAT_FILE) continue
+    const source = parseSource(file)
+    const report = (node: ts.Node, reason: string): void => {
+      const position = source.getLineAndCharacterOfPosition(node.getStart(source))
+      found.push(`${file.path}:${position.line + 1}: ${reason}`)
+    }
+    const visit = (node: ts.Node): void => {
+      if (ts.isIdentifier(node) && PI_TUI_PRIVATE_IDENTIFIERS.has(node.text)) {
+        report(node, `pi-tui private member ${node.text}`)
+      } else if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
+        const raw = node.getText(source)
+        if (
+          raw.includes('\\x1b_pi:') ||
+          raw.includes('\\x1B_pi:') ||
+          raw.includes('\\u001b_pi:') ||
+          raw.includes('\\u001B_pi:') ||
+          node.text.includes('\x1b_pi:')
+        ) {
+          report(node, 'pi-tui private cursor marker')
+        }
+      } else if (
+        ts.isCallExpression(node) &&
+        ts.isPropertyAccessExpression(node.expression) &&
+        node.expression.getText(source) === 'Object.defineProperty'
+      ) {
+        const nameArg = node.arguments[1]
+        if (nameArg !== undefined && ts.isStringLiteral(nameArg) && nameArg.text === 'focused') {
+          report(node, 'focused property mirror')
+        }
+      }
+      ts.forEachChild(node, visit)
+    }
+    visit(source)
+  }
+  return found
+}
+
 function sourceFiles(directory: string): SourceFile[] {
   const files: SourceFile[] = []
   for (const entry of readdirSync(directory)) {
@@ -290,6 +334,7 @@ function main(): void {
   const errors = newViolations(scanViolations(source))
   errors.push(...findCoreImpurities(source).map((where) => `${where}: core impurity`))
   errors.push(...findExplicitAny(allFiles).map((where) => `${where}: explicit any is forbidden in src/test/scripts`))
+  errors.push(...findPiTuiPrivateUsage(source).map((where) => `${where}: pi-tui private usage outside compat`))
   if (errors.length > 0) {
     for (const error of errors) process.stderr.write(`arch check: ${error}\n`)
     process.exitCode = 1

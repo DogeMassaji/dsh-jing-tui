@@ -4,6 +4,7 @@ import * as arch from '../scripts/check-arch.js'
 import {
   findCoreImpurities,
   findExplicitAny,
+  findPiTuiPrivateUsage,
   layerOf,
   newViolations,
   type SourceFile,
@@ -225,4 +226,42 @@ test('explicit any is rejected by AST scan while comments and strings are ignore
   const anyLocations = findExplicitAny([bad])
   assert.equal(anyLocations.length, 3)
   assert.deepEqual(findExplicitAny([good]), [])
+})
+
+test('pi-tui private protocols and methods are allowed only in the compat module', () => {
+  const compat: SourceFile = {
+    path: 'src/ui/runtime/pi-tui-compat.ts',
+    text: [
+      "export const marker = '\\x1b_pi:fc\\x07'",
+      'export function wrap(editor: { createAutocompleteList?: () => void; tryTriggerAutocomplete?: () => void }) {',
+      '  Object.defineProperty(editor, "focused", { value: true })',
+      '  editor.createAutocompleteList?.()',
+      '  editor.tryTriggerAutocomplete?.()',
+      '}',
+    ].join('\n'),
+  }
+  assert.deepEqual(findPiTuiPrivateUsage([compat]), [])
+
+  const business: SourceFile = {
+    path: 'src/ui/editor-pane.ts',
+    text: [
+      "export const fake = '\\x1b_pi:fc\\x07'",
+      'export function wrap(editor: { createAutocompleteList?: () => void }) {',
+      '  Object.defineProperty(editor, "focused", { value: true })',
+      '  editor.createAutocompleteList?.()',
+      '  editor.tryTriggerAutocomplete?.()',
+      '  editor.doRender?.()',
+      '}',
+      '// comments mentioning \\x1b_pi:fc, createAutocompleteList and doRender are fine',
+    ].join('\n'),
+  }
+  const found = findPiTuiPrivateUsage([business])
+  const joined = found.join('\n')
+  assert.ok(found.length >= 5)
+  assert.match(joined, /private cursor marker/u)
+  assert.match(joined, /focused property mirror/u)
+  assert.match(joined, /private member createAutocompleteList/u)
+  assert.match(joined, /private member tryTriggerAutocomplete/u)
+  assert.match(joined, /private member doRender/u)
+  assert.equal(joined.includes('comments'), false)
 })
