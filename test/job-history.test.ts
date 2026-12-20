@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { isLiveJobStatus, JobHistory, type JobHistoryRow, mergeJobRows } from '../src/adapters/dsh/jobs.js'
+import {
+  BACKGROUND_JOB_TEXT_VERSION,
+  confirmsBackgroundJob,
+  DEFAULT_MAX_PENDING_JOB_ENTRIES,
+  isLiveJobStatus,
+  JobHistory,
+  type JobHistoryRow,
+  mergeJobRows,
+} from '../src/adapters/dsh/jobs.js'
 import { event, toolResult } from './fixtures/events.js'
 
 function registered(
@@ -336,4 +344,83 @@ test('live status helper only accepts running and stopping', () => {
   assert.equal(isLiveJobStatus('failed'), false)
   assert.equal(isLiveJobStatus('interrupted'), false)
   assert.equal(isLiveJobStatus('future'), false)
+})
+
+test('background notice text contract is versioned and job-id specific', () => {
+  assert.equal(BACKGROUND_JOB_TEXT_VERSION, 1)
+  assert.equal(DEFAULT_MAX_PENDING_JOB_ENTRIES, 256)
+  assert.equal(confirmsBackgroundJob('started background job bash-1', 'bash-1'), true)
+  assert.equal(confirmsBackgroundJob('output\nmoved to background job bash-1]', 'bash-1'), true)
+  assert.equal(confirmsBackgroundJob('started background job bash-2', 'bash-1'), false)
+  assert.equal(confirmsBackgroundJob('command output without a job id', 'bash-1'), false)
+  assert.equal(confirmsBackgroundJob('started background job ', ''), false)
+})
+
+test('buffers only bounded pending results and evicts the oldest registration path', () => {
+  const fold = new JobHistory('s1', { maxPendingResults: 2 })
+  fold.apply([
+    toolResult('call-a', 'started background job bash-a'),
+    toolResult('call-b', 'started background job bash-b'),
+    toolResult('call-c', 'started background job bash-c'),
+  ])
+  assert.equal(fold.pendingResultCount, 2, 'the oldest pending result is evicted')
+  assert.equal(fold.pendingCallCount, 0)
+
+  fold.apply([
+    registered('bash-a', 's1', { callId: 'call-a' }),
+    registered('bash-b', 's1', { callId: 'call-b' }),
+    registered('bash-c', 's1', { callId: 'call-c' }),
+  ])
+  assert.deepEqual(
+    fold.rows.map((row) => row.id),
+    ['bash-b', 'bash-c'],
+  )
+  assert.equal(fold.pendingResultCount, 0, 'matched results are released')
+  assert.equal(fold.pendingCallCount, 1, 'only the evicted registration still awaits a result')
+})
+
+test('releases unrelated and classified results immediately', () => {
+  const fold = new JobHistory('s1')
+  fold.apply([toolResult('call-fg', 'command output without a job id')])
+  assert.equal(fold.pendingResultCount, 0, 'unrelated text is never retained')
+
+  fold.apply([registered('bash-1', 's1', { callId: 'call-1' })])
+  assert.equal(fold.pendingCallCount, 1)
+  fold.apply([toolResult('call-1', 'started background job bash-1')])
+  assert.equal(fold.pendingCallCount, 0)
+  assert.equal(fold.pendingResultCount, 0)
+  assert.equal(fold.isVisible('bash-1'), true)
+
+  fold.apply([settled('bash-1', 's1', { callId: 'call-1' })])
+  assert.equal(fold.isVisible('bash-1'), true, 'settlement keeps the confirmed background flag')
+  assert.equal(fold.pendingCallCount, 0)
+  assert.equal(fold.pendingResultCount, 0)
+
+  const resultFirst = new JobHistory('s1')
+  resultFirst.apply([toolResult('call-late', 'started background job bash-late')])
+  assert.equal(resultFirst.pendingResultCount, 1)
+  resultFirst.apply([registered('bash-late', 's1', { callId: 'call-late' })])
+  assert.equal(resultFirst.pendingResultCount, 0, 'late registration consumes the buffered result')
+  assert.equal(resultFirst.pendingCallCount, 0)
+  assert.equal(resultFirst.isVisible('bash-late'), true)
+})
+
+test('bounds pending bash call links and releases them when the result arrives', () => {
+  const fold = new JobHistory('s1', { maxPendingCalls: 2 })
+  fold.apply([
+    registered('bash-1', 's1', { callId: 'call-1' }),
+    registered('bash-2', 's1', { callId: 'call-2' }),
+    registered('bash-3', 's1', { callId: 'call-3' }),
+  ])
+  assert.equal(fold.pendingCallCount, 2)
+
+  fold.apply([toolResult('call-3', 'started background job bash-3')])
+  assert.equal(fold.pendingCallCount, 1, 'the classified call link is released')
+  assert.equal(fold.isVisible('bash-3'), true)
+
+  fold.apply([toolResult('call-1', 'started background job bash-1')])
+  assert.equal(fold.isVisible('bash-1'), false, 'the oldest evicted call cannot classify its job')
+  fold.apply([toolResult('call-2', 'started background job bash-2')])
+  assert.equal(fold.pendingCallCount, 0)
+  assert.equal(fold.isVisible('bash-2'), true)
 })

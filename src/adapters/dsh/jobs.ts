@@ -32,6 +32,8 @@ interface JobMeta {
   readonly kind: string | undefined
   readonly callId: string | undefined
   background: boolean
+  /** Whether `background` was derived from a confirmed result or settled as foreground. */
+  classified: boolean
 }
 
 function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
@@ -89,13 +91,42 @@ function readToolResult(data: unknown): ToolResultData | undefined {
   return { callId, text }
 }
 
+/** Background-notice phrasing contract for `dsh-tool-bash` (`0.2.2-rc.5`). */
+export const BACKGROUND_JOB_TEXT_VERSION = 1
+const BACKGROUND_JOB_PREFIXES = ['started background job ', 'moved to background job '] as const
+
+/** Whether a tool result carries any background-job notice at all. */
+function mentionsBackgroundJobNotice(text: string): boolean {
+  for (const prefix of BACKGROUND_JOB_PREFIXES) {
+    if (text.includes(prefix)) return true
+  }
+  return false
+}
+
 /**
  * `dsh-tool-bash` exposes the job id only when the command stays background:
  * `started background job <id>` or `moved to background job <id>`. A
  * foreground call returns its command output and never mentions the id.
+ *
+ * Text contract version {@link BACKGROUND_JOB_TEXT_VERSION}; keep every
+ * English phrase match in this module behind the shared prefix table.
  */
-function confirmsBackgroundJob(text: string, jobId: string): boolean {
-  return text.includes(`started background job ${jobId}`) || text.includes(`moved to background job ${jobId}`)
+export function confirmsBackgroundJob(text: string, jobId: string): boolean {
+  if (jobId === '') return false
+  for (const prefix of BACKGROUND_JOB_PREFIXES) {
+    if (text.includes(`${prefix}${jobId}`)) return true
+  }
+  return false
+}
+
+/** Default bound for buffered tool results and pending bash call links. */
+export const DEFAULT_MAX_PENDING_JOB_ENTRIES = 256
+
+export interface JobHistoryOptions {
+  /** Tool results retained for registrations that have not arrived yet. */
+  readonly maxPendingResults?: number
+  /** Pending `toolCallId -> jobId` links awaiting their tool result. */
+  readonly maxPendingCalls?: number
 }
 
 /** Parse a settlement event; unknown terminal states are ignored, never guessed. */
@@ -134,13 +165,27 @@ export class JobHistory {
   private readonly sessionId: string
   private readonly byId = new Map<string, JobHistoryRow>()
   private readonly meta = new Map<string, JobMeta>()
-  /** Tool result text by call id, kept for registrations that arrive late. */
+  /** Bounded LRU of tool results kept for registrations that arrive late. */
   private readonly callResults = new Map<string, string>()
-  /** Job ids created by each tool call. */
+  /** Bounded LRU of `toolCallId -> pending bash job ids` awaiting a result. */
   private readonly callJobs = new Map<string, Set<string>>()
+  private readonly maxPendingResults: number
+  private readonly maxPendingCalls: number
 
-  constructor(sessionId: string) {
+  constructor(sessionId: string, options: JobHistoryOptions = {}) {
     this.sessionId = sessionId
+    this.maxPendingResults = Math.max(1, Math.floor(options.maxPendingResults ?? DEFAULT_MAX_PENDING_JOB_ENTRIES))
+    this.maxPendingCalls = Math.max(1, Math.floor(options.maxPendingCalls ?? DEFAULT_MAX_PENDING_JOB_ENTRIES))
+  }
+
+  /** Buffered tool results not yet matched to a bash job (diagnostic/test seam). */
+  get pendingResultCount(): number {
+    return this.callResults.size
+  }
+
+  /** Pending bash call links waiting for their tool result (diagnostic/test seam). */
+  get pendingCallCount(): number {
+    return this.callJobs.size
   }
 
   /** Fold a batch; transcript and job folds are independent. */
@@ -198,29 +243,66 @@ export class JobHistory {
     const existing = this.meta.get(row.id)
     const kind = data.kind ?? existing?.kind
     const callId = data.callId ?? existing?.callId
-    const result = callId === undefined ? undefined : this.callResults.get(callId)
-    const background = result !== undefined ? confirmsBackgroundJob(result, row.id) : (existing?.background ?? false)
-    this.meta.set(row.id, { kind, callId, background })
-    if (callId !== undefined) {
-      let ids = this.callJobs.get(callId)
-      if (ids === undefined) {
-        ids = new Set()
-        this.callJobs.set(callId, ids)
+    let background = existing?.background ?? false
+    let classified = existing?.classified ?? false
+    if (!classified && callId !== undefined) {
+      const result = this.callResults.get(callId)
+      if (result !== undefined) {
+        background = confirmsBackgroundJob(result, row.id)
+        classified = true
+        // A classified result is never retained; the boolean is enough.
+        this.callResults.delete(callId)
       }
-      ids.add(row.id)
+    }
+    if (!classified && kind === 'bash' && callId !== undefined) {
+      this.linkPendingCall(callId, row.id)
+    }
+    this.meta.set(row.id, { kind, callId, background, classified })
+  }
+
+  /** Remember a pending bash call until its result releases the link. */
+  private linkPendingCall(callId: string, jobId: string): void {
+    let ids = this.callJobs.get(callId)
+    if (ids === undefined) {
+      ids = new Set()
+      this.callJobs.set(callId, ids)
+    }
+    ids.add(jobId)
+    while (this.callJobs.size > this.maxPendingCalls) {
+      const oldest = this.callJobs.keys().next().value
+      if (oldest === undefined) break
+      this.callJobs.delete(oldest)
+    }
+  }
+
+  /** Buffer a result only when it can still confirm a late registration. */
+  private rememberPendingResult(callId: string, text: string): void {
+    if (!mentionsBackgroundJobNotice(text)) return
+    this.callResults.delete(callId)
+    this.callResults.set(callId, text)
+    while (this.callResults.size > this.maxPendingResults) {
+      const oldest = this.callResults.keys().next().value
+      if (oldest === undefined) break
+      this.callResults.delete(oldest)
     }
   }
 
   private applyToolResult(data: unknown): void {
     const result = readToolResult(data)
     if (result === undefined) return
-    this.callResults.set(result.callId, result.text)
     const ids = this.callJobs.get(result.callId)
-    if (ids === undefined) return
+    if (ids === undefined) {
+      this.rememberPendingResult(result.callId, result.text)
+      return
+    }
+    // The call's jobs are classified by this single result; release both maps.
+    this.callJobs.delete(result.callId)
+    this.callResults.delete(result.callId)
     for (const id of ids) {
       const meta = this.meta.get(id)
       if (meta === undefined) continue
       meta.background = confirmsBackgroundJob(result.text, id)
+      meta.classified = true
     }
   }
 }
