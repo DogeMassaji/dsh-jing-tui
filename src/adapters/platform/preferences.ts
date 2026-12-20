@@ -124,22 +124,24 @@ export class DefaultsStore {
 
   setPreset(id: string): void {
     const preset = requireId(id)
-    this.mutate((raw) => ({ ...raw, ...normalizedBase(raw), preset }))
+    const raw = this.readRaw()
+    if ((readId(raw, 'preset') ?? DEFAULT_AGENT_PRESET) === preset) return
+    this.mutate((current) => ({ ...current, ...normalizedBase(current), preset }))
   }
 
   setPermission(id: string): void {
     const permission = requireId(id)
-    this.mutate((raw) => ({ ...raw, ...normalizedBase(raw), permission }))
+    const raw = this.readRaw()
+    if ((readId(raw, 'permission') ?? DEFAULT_PERMISSION_PRESET) === permission) return
+    this.mutate((current) => ({ ...current, ...normalizedBase(current), permission }))
   }
 
   /** Merge into the persisted settings; other file fields stay untouched. */
   setSettings(next: Partial<GlobalSettings>): void {
-    this.mutate((raw) => {
-      const previousRaw = isRecord(raw.settings) ? raw.settings : {}
-      const previous = readSettings(raw).settings ?? DEFAULT_SETTINGS
-      const merged = { ...previousRaw, ...previous, ...next }
-      return { ...raw, ...normalizedBase(raw), settings: merged }
-    })
+    const raw = this.readRaw()
+    const current = readSettings(raw).settings ?? DEFAULT_SETTINGS
+    if (sameJson(current, { ...current, ...next })) return
+    this.mutate((currentRaw) => mergeSettingsPayload(currentRaw, next))
   }
 
   /**
@@ -176,6 +178,7 @@ export class DefaultsStore {
       // after this store last loaded, and a stale in-memory copy would drop them.
       const raw = this.readRaw(true)
       const payload = update(raw)
+      if (sameJson(raw, payload)) return
       const temporary = `${this.path}.${this.pid}.${randomUUID()}.tmp`
       try {
         writeFileSync(temporary, `${JSON.stringify(payload, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 })
@@ -330,6 +333,26 @@ export class DefaultsStore {
   }
 }
 
+function mergeSettingsPayload(raw: Record<string, unknown>, next: Partial<GlobalSettings>): Record<string, unknown> {
+  const previousRaw = isRecord(raw.settings) ? raw.settings : {}
+  const previous = readSettings(raw).settings ?? DEFAULT_SETTINGS
+  const merged = { ...previousRaw, ...previous, ...next }
+  return { ...raw, ...normalizedBase(raw), settings: merged }
+}
+
+function sameJson(left: unknown, right: unknown): boolean {
+  if (left === right) return true
+  if (Array.isArray(left) || Array.isArray(right)) {
+    if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false
+    return left.every((value, index) => sameJson(value, right[index]))
+  }
+  if (!isRecord(left) || !isRecord(right)) return false
+  const leftKeys = Object.keys(left)
+  const rightKeys = Object.keys(right)
+  if (leftKeys.length !== rightKeys.length) return false
+  return leftKeys.every((key) => Object.hasOwn(right, key) && sameJson(left[key], right[key]))
+}
+
 function isEexist(error: unknown): boolean {
   return (error as { code?: unknown } | undefined)?.code === 'EEXIST'
 }
@@ -337,3 +360,5 @@ function isEexist(error: unknown): boolean {
 function isEnoent(error: unknown): boolean {
   return (error as { code?: unknown } | undefined)?.code === 'ENOENT'
 }
+
+export { DefaultsStore as PreferencesStore }

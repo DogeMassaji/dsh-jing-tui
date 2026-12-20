@@ -1,5 +1,15 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -9,6 +19,7 @@ import {
   DEFAULT_SETTINGS,
   DefaultsStore,
   type GlobalSettings,
+  PreferencesStore,
   RESUME_HISTORY_LIMIT,
 } from '../src/adapters/platform/preferences.js'
 
@@ -166,6 +177,47 @@ test('resume history round-trips trimmed ids in visit order', () => {
       'gamma',
     ])
   })
+})
+
+test('unchanged preset, permission and settings skip lock, temp files and directory touches', () => {
+  withStore((store, dir) => {
+    assert.equal(PreferencesStore, DefaultsStore)
+    store.setPreset('ptc')
+    store.setPermission('read-only')
+    store.setSettings({ thinkingView: 'expand' })
+    const lockPath = `${store.path}.lock`
+    writeFileSync(lockPath, 'other:token', 'utf8')
+    const old = new Date(Date.now() - 60_000)
+    utimesSync(store.path, old, old)
+    const blocked = new DefaultsStore({ path: store.path, lockTimeoutMs: 5, staleLockMs: 60_000 })
+
+    blocked.setPreset(' ptc ')
+    blocked.setPermission('read-only')
+    blocked.setSettings({ thinkingView: 'expand' })
+
+    assert.equal(statSync(store.path).mtimeMs, old.getTime())
+    assert.equal(statSync(lockPath).size, 'other:token'.length)
+    assert.deepEqual(
+      readdirSync(dir).filter((name) => name !== 'defaults.json' && name !== 'defaults.json.lock'),
+      [],
+    )
+  })
+})
+
+test('unchanged writes on a fresh directory do not create the directory', () => {
+  const parent = mkdtempSync(join(tmpdir(), 'jing-defaults-parent-'))
+  try {
+    const path = join(parent, 'missing', 'defaults.json')
+    const store = new DefaultsStore({ path })
+    store.setPreset(DEFAULT_AGENT_PRESET)
+    store.setPermission(DEFAULT_PERMISSION_PRESET)
+    store.setSettings(DEFAULT_SETTINGS)
+    store.setResumeHistory([])
+    assert.deepEqual(readdirSync(parent), [])
+    assert.equal(existsSync(path), false)
+  } finally {
+    rmSync(parent, { recursive: true, force: true })
+  }
 })
 
 test('unchanged resume history skips the lock and file rewrite', () => {
