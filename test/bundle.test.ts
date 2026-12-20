@@ -14,7 +14,10 @@ test('package exposes a DSH bundle and pi-tui runtime dependency', async () => {
   assert.deepEqual(manifest.dsh, { bundle: { patch: './cordis.patch.yml' } })
   assert.deepEqual(manifest.exports, {
     '.': { types: './dist/index.d.ts', default: './dist/index.js' },
+    './locale/*.json': './locale/*.json',
+    './icon': './icon.png',
   })
+  assert.deepEqual(manifest.files, ['dist', 'cordis.patch.yml', 'README.md', 'presets', 'locale', 'icon.png'])
   assert.equal((manifest.engines as Record<string, string>).node, '>=24.9.0')
   assert.equal((manifest.dependencies as Record<string, string>)['@earendil-works/pi-tui'], '1.6.1')
   assert.equal((manifest.dependencies as Record<string, string>)['@deepseek-ai/dsh-api-workspace-files'], '0.2.2-rc.5')
@@ -96,12 +99,18 @@ test('host-layer tool rows the presets own are disabled', async () => {
   for (const id of HOST_OWNED_ROWS) assert.ok(declared.has(id), `standard re-declares ${id}`)
 })
 
-test('built entry exports the plugin surface and no runtime DSH imports', async () => {
+test('built entry exports the plugin surface, Config schema and no runtime DSH imports', async () => {
   // Use a URL so typechecking works before `dist/` has been built.
   const entry = (await import(new URL('../dist/index.js', import.meta.url).href)) as Record<string, unknown>
   assert.equal(entry.name, 'dsh-jing-tui')
   assert.equal(entry.inject, undefined)
   assert.equal(typeof entry.apply, 'function')
+  const schema = entry.Config as {
+    '~standard'?: { version?: number; vendor?: string; validate?: (value: unknown) => unknown }
+  }
+  assert.equal(schema['~standard']?.version, 1)
+  assert.equal(schema['~standard']?.vendor, 'dsh-jing-tui')
+  assert.deepEqual(schema['~standard']?.validate?.({ cwd: '/tmp/project' }), { value: { cwd: '/tmp/project' } })
 })
 
 test('non-TTY startup reports a diagnostic and calls appExit', () => {
