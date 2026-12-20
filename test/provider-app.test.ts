@@ -9,12 +9,14 @@ import type {
   ProviderRouteView,
   ProviderSnapshot,
 } from '../src/core/provider/admin.js'
+import type { ProviderApplyOutcome, ProviderPlan } from '../src/core/provider/plan.js'
 import { type AgentRegistryLike, DshRuntime } from '../src/adapters/dsh/session-host.js'
 import type { LlmLike } from '../src/core/ports/services.js'
 import { en } from '../src/i18n/en.js'
 import { I18n } from '../src/i18n/index.js'
 import { App } from '../src/app/tui-app.js'
 import { createTheme } from '../src/ui/theme.js'
+import { applyPlanWithFake } from './fakes/provider-gateway.js'
 import { FakeAgent } from './fake-dsh.js'
 import { FakeTerminal } from './fake-terminal.js'
 
@@ -103,17 +105,25 @@ class FakeProviderHost implements ProviderAdminHost {
   readonly describedContexts: Array<Record<string, unknown> | undefined> = []
   readonly cancelled: string[] = []
   readonly listeners = new Set<(event: ProviderHostEvent) => void>()
-  snapshot: ProviderSnapshot
+  view: ProviderSnapshot
   failDescribe: Error | undefined
 
   constructor(view: ProviderSnapshot) {
-    this.snapshot = view
+    this.view = view
   }
 
   async describe(context?: { currentRoute?: string; defaultRoute?: string }): Promise<ProviderSnapshot> {
     this.describedContexts.push(context as Record<string, unknown> | undefined)
     if (this.failDescribe !== undefined) throw this.failDescribe
-    return this.snapshot
+    return this.view
+  }
+
+  async snapshot(context?: { currentRoute?: string; defaultRoute?: string }): Promise<ProviderSnapshot> {
+    return this.describe(context)
+  }
+
+  async applyPlan(plan: ProviderPlan): Promise<ProviderApplyOutcome> {
+    return applyPlanWithFake(this, plan)
   }
 
   async mutate(): Promise<{ kind: 'written' }> {
@@ -424,7 +434,7 @@ test('provider host events refresh the open list and invalidate the model catalo
   harness.tui.renderNow(true)
   assert.match(harness.screen(), /openai — OpenAI/u)
 
-  harness.host.snapshot = snapshot([
+  harness.host.view = snapshot([
     route({
       current: true,
       displayName: 'OpenAI Updated',

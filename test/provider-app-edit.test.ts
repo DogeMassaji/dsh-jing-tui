@@ -12,6 +12,7 @@ import type {
   ProviderSnapshot,
   ProviderWriteOutcome,
 } from '../src/core/provider/admin.js'
+import type { ProviderApplyOutcome, ProviderPlan } from '../src/core/provider/plan.js'
 import { type AgentRegistryLike, DshRuntime } from '../src/adapters/dsh/session-host.js'
 import type {
   CredentialInfoLike,
@@ -24,6 +25,7 @@ import { App } from '../src/app/tui-app.js'
 import { createTheme } from '../src/ui/theme.js'
 import { FakeAgent } from './fake-dsh.js'
 import { FakeTerminal } from './fake-terminal.js'
+import { applyPlanWithFake } from './fakes/provider-gateway.js'
 
 const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
 
@@ -138,7 +140,7 @@ class FakeProviderHost implements ProviderAdminHost {
   readonly deletedRecords: string[] = []
   readonly credentialInfo: Record<string, CredentialInfoLike | undefined>
   readonly resolved: Record<string, ResolvedCredentialLike | undefined>
-  snapshot: ProviderSnapshot
+  view: ProviderSnapshot
   mutateOutcome: ProviderWriteOutcome = { kind: 'written' }
   deleteRecordOutcome: ProviderCredentialOutcome = { kind: 'ok' }
   readonly listeners = new Set<(event: ProviderHostEvent) => void>()
@@ -150,13 +152,21 @@ class FakeProviderHost implements ProviderAdminHost {
       resolved?: Record<string, ResolvedCredentialLike | undefined>
     } = {},
   ) {
-    this.snapshot = view
+    this.view = view
     this.credentialInfo = options.credentialInfo ?? {}
     this.resolved = options.resolved ?? {}
   }
 
   async describe(): Promise<ProviderSnapshot> {
-    return this.snapshot
+    return this.view
+  }
+
+  async snapshot(): Promise<ProviderSnapshot> {
+    return this.view
+  }
+
+  async applyPlan(plan: ProviderPlan): Promise<ProviderApplyOutcome> {
+    return applyPlanWithFake(this, plan)
   }
 
   async mutate(ns: string, ops: readonly unknown[], revision: number | undefined): Promise<ProviderWriteOutcome> {
