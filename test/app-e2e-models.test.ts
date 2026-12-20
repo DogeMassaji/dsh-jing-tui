@@ -18,6 +18,7 @@ import { FakeTerminal } from './fake-terminal.js'
 import { resetFixtureSeq, turnEnd, turnStart } from './fixtures/events.js'
 import {
   assertFits,
+  createAppHarness,
   fakeLlm,
   fakePermissionCommands,
   fakePresets,
@@ -33,9 +34,6 @@ test('status bar reports permission, branch and composed preset, and follows /pe
   mkdirSync(join(root, '.git'))
   writeFileSync(join(root, '.git', 'HEAD'), 'ref: refs/heads/main\n')
   try {
-    const terminal = new FakeTerminal()
-    terminal.columns = 120
-    const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
     const registry = new Registry()
     const permission = { preset: 'workspace-write' }
     const runtime = new DshRuntime({
@@ -46,16 +44,13 @@ test('status bar reports permission, branch and composed preset, and follows /pe
       agentPresets: fakePresets(),
       cwd: root,
     })
-    const app = new App({
-      tui,
-      terminal,
+    const h = createAppHarness({
+      columns: 120,
       runtime,
-      i18n: new I18n(en),
-      theme: createTheme('256color'),
-      onExit: () => {},
-      readGitBranch,
+      registry,
+      app: { readGitBranch },
     })
-    const screen = (): string => stripTerminalSequences(tui.getScreenLines().join('\n'))
+    const { terminal, tui, app, screen } = h
 
     await app.start()
     await startLive(terminal, registry)
@@ -564,10 +559,11 @@ test('/effort lists the model efforts, applies the pick and persists it', async 
 
 test('/effort warns when the session has no model at all', async () => {
   resetFixtureSeq()
+  const registry = new Registry()
   const terminal = new FakeTerminal()
   const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
   const runtime = new DshRuntime({
-    agents: new Registry(),
+    agents: registry,
     sessionQuery: fakeQuery(),
     llm: fakeLlm(),
     cwd: '/tmp/project',
@@ -584,7 +580,7 @@ test('/effort warns when the session has no model at all', async () => {
 
   await app.start()
   // A live session normally has a route; clear it to exercise the warning.
-  const agent = (runtime as unknown as { agent?: { currentModel?: unknown } }).agent
+  const agent = registry.agent
   assert.ok(agent !== undefined)
   agent.currentModel = undefined
   terminal.input('/effort')

@@ -277,6 +277,16 @@ export function findCoreImpurities(files: readonly SourceFile[]): string[] {
 const PI_TUI_COMPAT_FILE = 'src/ui/runtime/pi-tui-compat.ts'
 const PI_TUI_PRIVATE_IDENTIFIERS = new Set(['createAutocompleteList', 'tryTriggerAutocomplete', 'doRender'])
 
+function hasPrivateCursorLiteral(text: string): boolean {
+  return (
+    text.includes('\\x1b_pi:') ||
+    text.includes('\\x1B_pi:') ||
+    text.includes('\\u001b_pi:') ||
+    text.includes('\\u001B_pi:') ||
+    text.includes('\x1b_pi:')
+  )
+}
+
 /** Find pi-tui private protocol/method dependencies outside the compat module. */
 export function findPiTuiPrivateUsage(files: readonly SourceFile[]): string[] {
   const found: string[] = []
@@ -290,21 +300,20 @@ export function findPiTuiPrivateUsage(files: readonly SourceFile[]): string[] {
     const visit = (node: ts.Node): void => {
       if (ts.isIdentifier(node) && PI_TUI_PRIVATE_IDENTIFIERS.has(node.text)) {
         report(node, `pi-tui private member ${node.text}`)
-      } else if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
-        const raw = node.getText(source)
-        if (
-          raw.includes('\\x1b_pi:') ||
-          raw.includes('\\x1B_pi:') ||
-          raw.includes('\\u001b_pi:') ||
-          raw.includes('\\u001B_pi:') ||
-          node.text.includes('\x1b_pi:')
-        ) {
+      } else if (
+        ts.isStringLiteral(node) ||
+        ts.isNoSubstitutionTemplateLiteral(node) ||
+        ts.isTemplateExpression(node) ||
+        ts.isRegularExpressionLiteral(node)
+      ) {
+        if (hasPrivateCursorLiteral(node.getText(source)) || node.getText(source).includes('\x1b_pi:')) {
           report(node, 'pi-tui private cursor marker')
         }
       } else if (
         ts.isCallExpression(node) &&
         ts.isPropertyAccessExpression(node.expression) &&
-        node.expression.getText(source) === 'Object.defineProperty'
+        (node.expression.getText(source) === 'Object.defineProperty' ||
+          node.expression.getText(source) === 'Reflect.defineProperty')
       ) {
         const nameArg = node.arguments[1]
         if (nameArg !== undefined && ts.isStringLiteral(nameArg) && nameArg.text === 'focused') {
@@ -320,6 +329,31 @@ export function findPiTuiPrivateUsage(files: readonly SourceFile[]): string[] {
 
 const TERMINAL_OWNER_FILE = 'src/plugin/terminal-host.ts'
 const TERMINAL_CONSTRUCTORS = new Set(['ProcessTerminal', 'TuiAltScreen'])
+
+function isStderrTarget(node: ts.Expression, source: ts.SourceFile): boolean {
+  const text = node.getText(source)
+  return /^(?:globalThis\.)?process\.stderr$/u.test(text)
+}
+
+function isStderrWriteLeft(node: ts.Expression, source: ts.SourceFile): boolean {
+  const text = node.getText(source)
+  return (
+    /^(?:globalThis\.)?process\.stderr\.write$/u.test(text) ||
+    /^(?:globalThis\.)?process\.stderr\[['"]write['"]\]$/u.test(text)
+  )
+}
+
+function isStderrPropertyCall(node: ts.CallExpression, source: ts.SourceFile): boolean {
+  const callee = node.expression.getText(source)
+  if (callee !== 'Object.defineProperty' && callee !== 'Reflect.defineProperty' && callee !== 'Reflect.set') {
+    return false
+  }
+  const target = node.arguments[0]
+  const property = node.arguments[1]
+  if (target === undefined || !isStderrTarget(target, source)) return false
+  if (property === undefined || !ts.isStringLiteral(property) || property.text !== 'write') return false
+  return true
+}
 
 /** Only the plugin terminal host may construct the real terminal or install the stderr wrapper. */
 export function findTerminalOwnerViolations(files: readonly SourceFile[]): string[] {
@@ -338,10 +372,11 @@ export function findTerminalOwnerViolations(files: readonly SourceFile[]): strin
           report(node, `terminal construction ${name} is owned by plugin/terminal-host`)
         }
       } else if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
-        const left = node.left.getText(source)
-        if (left === 'process.stderr.write' || left === 'globalThis.process.stderr.write') {
+        if (isStderrWriteLeft(node.left, source)) {
           report(node, 'stderr wrapper assignment is owned by plugin/terminal-host')
         }
+      } else if (ts.isCallExpression(node) && isStderrPropertyCall(node, source)) {
+        report(node, 'stderr wrapper assignment is owned by plugin/terminal-host')
       }
       ts.forEachChild(node, visit)
     }

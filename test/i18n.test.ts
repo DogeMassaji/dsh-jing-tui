@@ -126,6 +126,7 @@ const ENGLISH_HARDCODE_WHITELIST = new Set([
   'clipboard image writer is unavailable',
   '[dsh-jing-tui] pi-tui compat:',
   'focus property is not configurable; focus notifications are skipped',
+  'focus property is an accessor without get/set; focus notifications are skipped',
   'autocomplete list hook is unavailable; using pi-tui defaults',
   'autocomplete retrigger is unavailable; skipping',
   'render hook is unavailable; render tap is disabled',

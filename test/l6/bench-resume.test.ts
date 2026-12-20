@@ -1,38 +1,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import type { SessionEvent } from '@deepseek-ai/dsh-session'
-import { measureComponents, measureSwitchTimeline, parseSessionLog } from '../../scripts/bench-resume.js'
-
-function syntheticEvents(count: number): SessionEvent[] {
-  const events: SessionEvent[] = []
-  for (let index = 0; index < count; index += 1) {
-    const isUser = index % 2 === 0
-    events.push({
-      type: isUser ? 'user/message' : 'assistant/message',
-      seq: index,
-      time: 1_000 + index,
-      data: isUser
-        ? {
-            id: `user-${index}`,
-            role: 'user',
-            content: [{ type: 'text', text: `target message ${index}` }],
-            source: { kind: 'user' },
-          }
-        : {
-            turn: Math.floor(index / 20) + 1,
-            step: 1,
-            message: {
-              id: `assistant-${index}`,
-              role: 'assistant',
-              content: [{ type: 'text', text: `answer ${index}` }],
-              source: { kind: 'model' },
-            },
-            stream: [],
-          },
-    } as unknown as SessionEvent)
-  }
-  return events
-}
+import {
+  measureComponents,
+  measureSwitchTimeline,
+  parseBenchArgs,
+  parseSessionLog,
+  syntheticEvents,
+} from '../../scripts/bench-resume.js'
 
 test('parseSessionLog reads one header line and the event lines', () => {
   const lines = [
@@ -103,4 +77,17 @@ test('component and switch benchmarks include memory trend samples', async () =>
   const timeline = await measureSwitchTimeline(events, { chunkSize: 10 })
   assert.ok(timeline.memory.rssAfter > 0)
   assert.equal(Number.isFinite(timeline.memory.rssDelta), true)
+})
+
+test('parseBenchArgs separates synthetic, file and usage inputs', () => {
+  assert.deepEqual(parseBenchArgs(['--synthetic', '42'], {}), { kind: 'synthetic', count: 42 })
+  assert.equal(parseBenchArgs(['--synthetic', '0'], {}).kind, 'usage')
+  assert.equal(parseBenchArgs(['--synthetic', 'nope'], {}).kind, 'usage')
+  assert.equal(parseBenchArgs(['--synthetic'], {}).kind, 'usage')
+  assert.deepEqual(parseBenchArgs(['session.v4.jsonl'], {}), { kind: 'file', path: 'session.v4.jsonl' })
+  assert.deepEqual(parseBenchArgs([], { BENCH_SESSION_LOG: 'env.v4.jsonl.zstd' }), {
+    kind: 'file',
+    path: 'env.v4.jsonl.zstd',
+  })
+  assert.equal(parseBenchArgs([], {}).kind, 'usage')
 })

@@ -412,31 +412,51 @@ export async function measureSwitchTimeline(
   return timeline
 }
 
-async function main(): Promise<void> {
-  const args = process.argv.slice(2)
-  let file: string
-  let sessionId: unknown
-  let events: SessionEvent[]
+export type BenchArguments =
+  | { readonly kind: 'synthetic'; readonly count: number }
+  | { readonly kind: 'file'; readonly path: string }
+  | { readonly kind: 'usage'; readonly message: string }
+
+/** Parse the L6 benchmark CLI without starting a renderer or reading files. */
+export function parseBenchArgs(
+  args: readonly string[],
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): BenchArguments {
   if (args[0] === '--synthetic') {
     const count = Number.parseInt(args[1] ?? '', 10)
     if (!Number.isFinite(count) || count <= 0) {
-      process.stderr.write('usage: tsx scripts/bench-resume.ts --synthetic <event-count>\n')
-      process.exitCode = 2
-      return
+      return { kind: 'usage', message: 'usage: tsx scripts/bench-resume.ts --synthetic <event-count>\n' }
     }
-    events = syntheticEvents(count)
+    return { kind: 'synthetic', count }
+  }
+  const path = args[0] ?? env.BENCH_SESSION_LOG
+  if (path === undefined || path === '') {
+    return {
+      kind: 'usage',
+      message: 'usage: tsx scripts/bench-resume.ts <session.v4.jsonl[.zstd]> | --synthetic <event-count>\n',
+    }
+  }
+  return { kind: 'file', path }
+}
+
+async function main(): Promise<void> {
+  const parsedArgs = parseBenchArgs(process.argv.slice(2))
+  if (parsedArgs.kind === 'usage') {
+    process.stderr.write(parsedArgs.message)
+    process.exitCode = 2
+    return
+  }
+  let file: string
+  let sessionId: unknown
+  let events: SessionEvent[]
+  if (parsedArgs.kind === 'synthetic') {
+    events = syntheticEvents(parsedArgs.count)
     file = 'synthetic'
     sessionId = 'synthetic'
   } else {
-    const path = args[0] ?? process.env.BENCH_SESSION_LOG
-    if (path === undefined || path === '') {
-      process.stderr.write('usage: tsx scripts/bench-resume.ts <session.v4.jsonl[.zstd]> | --synthetic <event-count>\n')
-      process.exitCode = 2
-      return
-    }
-    const parsed = readSessionEvents(path)
+    const parsed = readSessionEvents(parsedArgs.path)
     events = parsed.events
-    file = basename(path)
+    file = basename(parsedArgs.path)
     sessionId = parsed.header.id
   }
   const components = measureComponents(events)

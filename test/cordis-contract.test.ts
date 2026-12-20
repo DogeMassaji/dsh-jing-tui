@@ -10,6 +10,7 @@ import type { AgentRegistryLike } from '../src/adapters/dsh/session-host.js'
 import { startPlugin } from '../src/plugin/lifecycle.js'
 import { FakeAgent } from './fake-dsh.js'
 import { FakeTerminal } from './fake-terminal.js'
+import { fakeWorkspaceRegistry } from './harness/app-harness.js'
 
 class Registry implements AgentRegistryLike {
   readonly created: string[] = []
@@ -69,6 +70,9 @@ test('the plugin mounts through a real Cordis context and cleans up on fiber dis
   const originalWrite = process.stderr.write
   const ctx = new Context()
   const registry = new Registry()
+  const workspaces = fakeWorkspaceRegistry({
+    workspaces: [{ id: 'w1', path: home, title: 'home', sessionIds: [] }],
+  })
   const terminal = new FakeTerminal()
   let fiber: { dispose(): Promise<void> } | undefined
   try {
@@ -83,6 +87,15 @@ test('the plugin mounts through a real Cordis context and cleans up on fiber dis
     await waitFor(() => registry.created.length === 1 && terminal.started)
     assert.equal(terminal.started, true)
     assert.notEqual(process.stderr.write, originalWrite, 'the plugin owns the stderr wrapper while active')
+
+    // Real Cordis injection: a late workspaceRegistry triggers the pending attach.
+    ctx.provide('workspaceRegistry', workspaces.registry)
+    await waitFor(() => workspaces.state.attached.includes(registry.created[0] ?? ''))
+    assert.deepEqual(
+      workspaces.state.attached,
+      [registry.created[0]],
+      'ctx.inject flushes the pending workspace attach',
+    )
 
     await fiber.dispose()
     fiber = undefined

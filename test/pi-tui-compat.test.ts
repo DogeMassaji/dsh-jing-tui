@@ -262,3 +262,43 @@ test('tapRender degrades to a no-op with one diagnostic when the render hook is 
   assert.equal(diagnostics.length, 1)
   assert.match(diagnostics[0] ?? '', /doRender/u)
 })
+
+test('compat preserves existing focus accessors instead of overwriting them', () => {
+  let backing = false
+  let sets = 0
+  const target = {
+    get focused() {
+      return backing
+    },
+    set focused(value: boolean) {
+      sets += 1
+      backing = value
+    },
+  }
+  const changes: boolean[] = []
+  const diagnostics: string[] = []
+  installEditorCompat(target, {
+    onFocusChange: (value) => changes.push(value),
+    onDiagnostic: (message) => diagnostics.push(message),
+  })
+  target.focused = true
+  target.focused = true
+  assert.equal(backing, true)
+  assert.equal(sets, 2, 'the original setter still runs on every write')
+  assert.deepEqual(changes, [true], 'focus changes are reported once per actual change')
+  assert.deepEqual(
+    diagnostics.filter((message) => message.includes('Editor.focused')),
+    [],
+  )
+})
+
+test('compat degrades when an accessor focus property lacks a setter', () => {
+  const diagnostics: string[] = []
+  const target = Object.defineProperty({} as { focused: boolean }, 'focused', {
+    configurable: true,
+    get: () => true,
+  })
+  const handle = installEditorCompat(target, { onDiagnostic: (message) => diagnostics.push(message) })
+  assert.equal(handle.triggerAutocomplete instanceof Function, true)
+  assert.ok(diagnostics.some((message) => message.includes('Editor.focused')))
+})

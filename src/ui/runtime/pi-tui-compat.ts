@@ -109,16 +109,51 @@ function isCompatAutocompleteList(value: unknown): value is CompatAutocompleteLi
   return typeof (value as { render?: unknown }).render === 'function'
 }
 
+function findFocusDescriptor(editor: EditorCompatTarget): PropertyDescriptor | undefined {
+  let target: object | null = editor
+  while (target !== null && target !== Object.prototype) {
+    const descriptor = Object.getOwnPropertyDescriptor(target, 'focused')
+    if (descriptor !== undefined) return descriptor
+    target = Object.getPrototypeOf(target)
+  }
+  return undefined
+}
+
 function installFocusMirror(editor: EditorCompatTarget, options: EditorCompatOptions, report: CompatReporter): void {
   let descriptor: PropertyDescriptor | undefined
   try {
-    descriptor = Object.getOwnPropertyDescriptor(editor, 'focused')
+    descriptor = findFocusDescriptor(editor)
   } catch (error) {
     report('Editor.focused', `could not inspect the focus property (${describeError(error)})`)
     return
   }
-  if (descriptor !== undefined && descriptor.configurable !== true) {
+  const ownDescriptor = Object.getOwnPropertyDescriptor(editor, 'focused')
+  if (ownDescriptor !== undefined && ownDescriptor.configurable !== true) {
     report('Editor.focused', 'focus property is not configurable; focus notifications are skipped')
+    return
+  }
+  if (descriptor !== undefined && (descriptor.get !== undefined || descriptor.set !== undefined)) {
+    const getter = descriptor.get
+    const setter = descriptor.set
+    if (typeof getter !== 'function' || typeof setter !== 'function') {
+      report('Editor.focused', 'focus property is an accessor without get/set; focus notifications are skipped')
+      return
+    }
+    try {
+      Object.defineProperty(editor, 'focused', {
+        configurable: true,
+        enumerable: descriptor.enumerable ?? true,
+        get: () => getter.call(editor),
+        set: (value: boolean) => {
+          const previous = getter.call(editor)
+          setter.call(editor, value)
+          const next = getter.call(editor)
+          if (next !== previous) options.onFocusChange?.(next)
+        },
+      })
+    } catch (error) {
+      report('Editor.focused', `focus property could not be mirrored (${describeError(error)})`)
+    }
     return
   }
   let focused: boolean

@@ -27,7 +27,7 @@ import {
   turnStart,
   userMessage,
 } from './fixtures/events.js'
-import { fakeQuery, Registry, startLive, tick } from './harness/app-harness.js'
+import { createAppHarness, fakeQuery, Registry, startLive, tick } from './harness/app-harness.js'
 
 const LOGO_URL = new URL('../docs/assets/Jing-logo.png', import.meta.url)
 
@@ -42,25 +42,22 @@ async function waitUntil(predicate: () => boolean, timeoutMs = 3_000): Promise<b
 
 test('Ctrl+V writes a clipboard image to a temp path and submits that path', async () => {
   resetFixtureSeq()
-  const terminal = new FakeTerminal()
-  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
   const registry = new Registry()
   const runtime = new DshRuntime({ agents: registry, sessionQuery: fakeQuery(), cwd: '/tmp' })
   const directory = mkdtempSync(join(tmpdir(), 'jing-paste-'))
   const imageBytes = new Uint8Array(readFileSync(LOGO_URL))
-  const app = new App({
-    tui,
-    terminal,
+  const h = createAppHarness({
     runtime,
-    i18n: new I18n(en),
-    theme: createTheme('256color'),
-    onExit: () => {},
-    clipboard: {
-      read: async () => ({ kind: 'image', image: { data: imageBytes, mediaType: 'image/png' } }),
+    registry,
+    app: {
+      clipboard: {
+        read: async () => ({ kind: 'image', image: { data: imageBytes, mediaType: 'image/png' } }),
+      },
+      pasteDirectory: directory,
+      writeClipboardImage,
     },
-    pasteDirectory: directory,
-    writeClipboardImage,
   })
+  const { terminal, tui, app } = h
   try {
     await app.start()
     tui.renderNow(true)

@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
 import type { CommandRuntime } from '@deepseek-ai/dsh-commands'
 import type { SessionQueryEngine, SessionRecord } from '@deepseek-ai/dsh-session-query'
 import { stripTerminalSequences, TuiAltScreen, visibleWidth } from '@earendil-works/pi-tui'
-import type { AgentRegistryLike, RuntimeServices } from '../../src/adapters/dsh/session-host.js'
+import type { AgentRegistryLike } from '../../src/adapters/dsh/session-host.js'
 import { DshRuntime } from '../../src/adapters/dsh/session-host.js'
 import { App, type AppOptions } from '../../src/app/tui-app.js'
 import type { AgentPresetsLike, WorkspaceEntityLike, WorkspaceRegistryLike } from '../../src/core/ports/services.js'
@@ -311,8 +314,10 @@ export interface AppHarnessOptions {
   query?: SessionQueryEngine
   runtime?: DshRuntime
   services?: Omit<Partial<RuntimeOptions>, 'agents' | 'sessionQuery' | 'cwd'>
-  app?: Omit<Partial<AppOptions>, 'tui' | 'terminal' | 'runtime' | 'i18n' | 'theme' | 'onExit'>
+  app?: Omit<Partial<AppOptions>, 'tui' | 'terminal' | 'runtime' | 'i18n' | 'theme'>
   onExit?: (code: number) => void
+  /** Create an isolated temporary home/cwd directory and remove it on dispose(). */
+  tempDir?: boolean
 }
 
 export interface AppHarness {
@@ -321,12 +326,15 @@ export interface AppHarness {
   readonly registry: Registry
   readonly runtime: DshRuntime
   readonly app: App
+  readonly dir: string | undefined
   screen(): string
   render(): void
   settle(steps?: number): Promise<void>
   start(sessionId?: string): Promise<void>
   quit(code?: number): Promise<void>
   live(): Promise<FakeAgent>
+  input(data: string): void
+  dispose(): Promise<void>
 }
 
 /** Shared headless end-to-end harness: fake DSH services, terminal, TUI and App. */
@@ -337,7 +345,8 @@ export function createAppHarness(options: AppHarnessOptions = {}): AppHarness {
   const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
   const registry = options.registry ?? new Registry()
   const query = options.query ?? fakeQuery()
-  const cwd = options.cwd ?? '/tmp/project'
+  const dir = options.tempDir === true ? mkdtempSync(join(tmpdir(), 'jing-harness-')) : undefined
+  const cwd = options.cwd ?? dir ?? '/tmp/project'
   const runtime =
     options.runtime ??
     new DshRuntime({
@@ -348,12 +357,13 @@ export function createAppHarness(options: AppHarnessOptions = {}): AppHarness {
     })
   const app = new App({
     ...(options.app ?? {}),
+    ...(options.app?.home === undefined && dir !== undefined ? { home: dir } : {}),
     tui,
     terminal,
     runtime,
     i18n: new I18n(en),
     theme: createTheme('256color'),
-    onExit: options.onExit ?? (() => {}),
+    onExit: options.onExit ?? options.app?.onExit ?? (() => {}),
   })
   const settle = async (steps = 4): Promise<void> => {
     for (let step = 0; step < steps; step += 1) await tick()
@@ -375,13 +385,16 @@ export function createAppHarness(options: AppHarnessOptions = {}): AppHarness {
       await app.quit(code)
     },
     live: () => startLive(terminal, registry),
+    dir,
+    input: (data: string) => {
+      terminal.input(data)
+    },
+    dispose: async () => {
+      try {
+        await app.dispose()
+      } finally {
+        if (dir !== undefined) rmSync(dir, { recursive: true, force: true })
+      }
+    },
   }
 }
-
-/** Capture calls to pi-tui's private render hook in opt-in/L6 scripts. */
-export function screenText(tui: TuiAltScreen): string {
-  return stripTerminalSequences(tui.getScreenLines().join('\n'))
-}
-
-/** Unused type guard kept out of runtime code: runtime services use structural interfaces. */
-export type HarnessRuntimeServices = Partial<RuntimeServices>

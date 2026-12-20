@@ -28,26 +28,30 @@ import {
   turnStart,
   userMessage,
 } from './fixtures/events.js'
-import { fakeQuery, fakeWorkspaceRegistry, liveObservation, Registry, startLive, tick } from './harness/app-harness.js'
+import {
+  createAppHarness,
+  fakeQuery,
+  fakeWorkspaceRegistry,
+  liveObservation,
+  Registry,
+  startLive,
+  tick,
+} from './harness/app-harness.js'
 
 test('app boots, streams, shows cards, resolves approval, cancels and restores the terminal', async () => {
   resetFixtureSeq()
-  const terminal = new FakeTerminal()
-  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
   const registry = new Registry()
   const runtime = new DshRuntime({ agents: registry, sessionQuery: fakeQuery(), cwd: join(tmpdir(), 'dsh-jing-tui') })
   let exitCode: number | undefined
-  const app = new App({
-    tui,
-    terminal,
+  const h = createAppHarness({
     runtime,
-    i18n: new I18n(en),
-    theme: createTheme('256color'),
+    registry,
     onExit: (code) => {
       exitCode = code
     },
-    startupHintMs: 0,
+    app: { startupHintMs: 0 },
   })
+  const { terminal, tui, app } = h
 
   await app.start()
   tui.renderNow(true)

@@ -253,18 +253,26 @@ test('pi-tui private protocols and methods are allowed only in the compat module
       '  editor.tryTriggerAutocomplete?.()',
       '  editor.doRender?.()',
       '}',
+      'const re = /\\u001b_pi:fc/',
+      'const tpl = `head \\x1b_pi:/fc tail`',
       '// comments mentioning \\x1b_pi:fc, createAutocompleteList and doRender are fine',
     ].join('\n'),
   }
   const found = findPiTuiPrivateUsage([business])
-  const joined = found.join('\n')
-  assert.ok(found.length >= 5)
-  assert.match(joined, /private cursor marker/u)
-  assert.match(joined, /focused property mirror/u)
-  assert.match(joined, /private member createAutocompleteList/u)
-  assert.match(joined, /private member tryTriggerAutocomplete/u)
-  assert.match(joined, /private member doRender/u)
-  assert.equal(joined.includes('comments'), false)
+  assert.deepEqual(found, [
+    'src/ui/editor-pane.ts:1: pi-tui private cursor marker',
+    'src/ui/editor-pane.ts:2: pi-tui private member createAutocompleteList',
+    'src/ui/editor-pane.ts:3: focused property mirror',
+    'src/ui/editor-pane.ts:4: pi-tui private member createAutocompleteList',
+    'src/ui/editor-pane.ts:5: pi-tui private member tryTriggerAutocomplete',
+    'src/ui/editor-pane.ts:6: pi-tui private member doRender',
+    'src/ui/editor-pane.ts:8: pi-tui private cursor marker',
+    'src/ui/editor-pane.ts:9: pi-tui private cursor marker',
+  ])
+  assert.equal(
+    found.some((where) => where.endsWith(':11: pi-tui private cursor marker')),
+    false,
+  )
 })
 
 test('terminal construction and stderr wrapper assignment stay in the plugin terminal host', () => {
@@ -288,13 +296,15 @@ test('terminal construction and stderr wrapper assignment stay in the plugin ter
       '  const terminal = new ProcessTerminal()',
       '  const tui = new TuiAltScreen(terminal, false)',
       '  process.stderr.write = () => true',
+      '  process.stderr["write"] = () => true',
+      '  Object.defineProperty(process.stderr, "write", { value: () => true })',
       '  process.stderr.write("diagnostic only is allowed")',
       '}',
       '// new ProcessTerminal() and process.stderr.write = in comments are fine',
     ].join('\n'),
   }
   const found = findTerminalOwnerViolations([business])
-  assert.equal(found.length, 3)
+  assert.equal(found.length, 5)
   const joined = found.join('\n')
   assert.match(joined, /terminal construction ProcessTerminal/u)
   assert.match(joined, /terminal construction TuiAltScreen/u)
