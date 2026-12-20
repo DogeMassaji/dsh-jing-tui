@@ -30,3 +30,21 @@ export function redactSecretText(text: string, extraSecrets: readonly string[] =
   }
   return out
 }
+
+/** Injectable redaction boundary for logs, notices and provider outcomes. */
+export class SecretRedactor {
+  private readonly knownSecrets: readonly string[]
+
+  constructor(knownSecrets: readonly string[] = []) {
+    this.knownSecrets = [...knownSecrets]
+  }
+
+  redact(text: string, knownSecrets: readonly string[] = []): string {
+    return redactSecretText(text, [...this.knownSecrets, ...knownSecrets])
+  }
+}
+
+/** Factory form for composition roots and tests. */
+export function createSecretRedactor(knownSecrets: readonly string[] = []): SecretRedactor {
+  return new SecretRedactor(knownSecrets)
+}

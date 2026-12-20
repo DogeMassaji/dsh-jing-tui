@@ -6,6 +6,7 @@
  * through {@link ProviderAdminHost}. The real host lazily probes the context on
  * every call so late-initialised services stay visible; tests inject a fake.
  */
+import type { AppError } from '../errors.js'
 import type {
   AuthorizationInteractionLike,
   AuthorizationLike,
@@ -112,16 +113,21 @@ export interface ProviderSnapshot {
 
 export type ProviderSettingsOp = SettingsPathOpLike
 
+export interface ProviderDiscoveryRequest extends LlmModelDiscoveryRequestLike {
+  /** Reference to a stored credential the gateway resolves internally. */
+  readonly credentialRef?: string
+}
+
 export type ProviderWriteOutcome =
   | { readonly kind: 'written' }
-  | { readonly kind: 'conflict'; readonly message: string }
-  | { readonly kind: 'refused'; readonly message: string }
-  | { readonly kind: 'unavailable'; readonly message: string }
+  | { readonly kind: 'conflict'; readonly message: string; readonly error?: AppError; readonly detail?: string }
+  | { readonly kind: 'refused'; readonly message: string; readonly error?: AppError; readonly detail?: string }
+  | { readonly kind: 'unavailable'; readonly message: string; readonly error?: AppError; readonly detail?: string }
 
 export type ProviderCredentialOutcome =
   | { readonly kind: 'ok' }
-  | { readonly kind: 'refused'; readonly message: string }
-  | { readonly kind: 'unavailable'; readonly message: string }
+  | { readonly kind: 'refused'; readonly message: string; readonly error?: AppError; readonly detail?: string }
+  | { readonly kind: 'unavailable'; readonly message: string; readonly error?: AppError; readonly detail?: string }
 
 /** Why a credential lookup could not produce a value. Missing is `undefined` from `resolveCredential`. */
 export type CredentialResolveFailureKind = 'unavailable' | 'error'
@@ -138,15 +144,36 @@ export class CredentialResolveError extends Error {
 }
 
 export type ProviderDiscoveryOutcome =
-  | { readonly kind: 'found'; readonly models: readonly LlmDiscoveredModelLike[] }
-  | { readonly kind: 'refused'; readonly message: string }
-  | { readonly kind: 'unavailable'; readonly message: string }
+  | {
+      readonly kind: 'found'
+      readonly models: readonly LlmDiscoveredModelLike[]
+      readonly error?: AppError
+      readonly detail?: string
+    }
+  | {
+      readonly kind: 'refused'
+      readonly message: string
+      readonly error?: AppError
+      readonly detail?: string
+    }
+  | {
+      readonly kind: 'unavailable'
+      readonly message: string
+      readonly error?: AppError
+      readonly detail?: string
+    }
 
 export type ProviderAuthorizationOutcome =
   | { readonly kind: 'authorized' }
   | { readonly kind: 'cancelled' }
-  | { readonly kind: 'failed'; readonly message: string; readonly code?: string }
-  | { readonly kind: 'unavailable'; readonly message: string }
+  | {
+      readonly kind: 'failed'
+      readonly message: string
+      readonly code?: string
+      readonly error?: AppError
+      readonly detail?: string
+    }
+  | { readonly kind: 'unavailable'; readonly message: string; readonly error?: AppError; readonly detail?: string }
 
 export type ProviderHostEvent = 'credentials' | 'authorization' | 'settings' | 'llm'
 
@@ -169,11 +196,7 @@ export interface ProviderAdminHost {
   describeCredential?(ref: string): Promise<CredentialInfoLike | undefined>
   resolveCredential(ref: string): Promise<{ readonly value: string; readonly source?: string } | undefined>
   deleteRecord(key: string): Promise<ProviderCredentialOutcome>
-  discoverModels(
-    ns: string,
-    request: LlmModelDiscoveryRequestLike,
-    signal?: AbortSignal,
-  ): Promise<ProviderDiscoveryOutcome>
+  discoverModels(ns: string, request: ProviderDiscoveryRequest, signal?: AbortSignal): Promise<ProviderDiscoveryOutcome>
   beginAuthorization(request: {
     readonly key: string
     readonly method?: string

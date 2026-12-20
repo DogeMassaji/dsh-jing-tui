@@ -9,6 +9,7 @@ export type {
   ProviderDeepSeekAccountView,
   ProviderDescribeContext,
   ProviderDiscoveryOutcome,
+  ProviderDiscoveryRequest,
   ProviderFlowView,
   ProviderHostEvent,
   ProviderProtocol,
@@ -16,6 +17,18 @@ export type {
   ProviderSnapshot,
   ProviderWriteOutcome,
 } from '../provider/admin.js'
+export type {
+  ProviderApplyOptions,
+  ProviderApplyOutcome,
+  ProviderCredentialOp,
+  ProviderGateway,
+  ProviderPlan,
+  ProviderPlanKind,
+  ProviderPlanReviewRow,
+  ProviderPlanSettings,
+  ProviderPlanWarning,
+  ProviderPlanWarningCode,
+} from '../provider/plan.js'
 export type {
   AgentPresetDiagnostic,
   AgentPresetSummary,
