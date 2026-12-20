@@ -65,6 +65,14 @@ test('provider plan flags distinguish transactions and record deletes', () => {
   assert.equal(isCredentialWrite({ op: 'replace', ref: 'A', value: 'x', shared: false }), true)
   assert.equal(isCredentialWrite({ op: 'remove', ref: 'A', shared: false }), false)
   assert.equal(isCredentialWrite({ op: 'deleteRecord', key: 'a/b' }), false)
+  assert.deepEqual(
+    planFlags({
+      kind: 'delete',
+      beforeSettings: [{ op: 'deleteRecord', key: 'llm/first' }],
+      afterSettings: [{ op: 'deleteRecord', key: 'llm/second' }],
+    }).deletesRecords,
+    ['llm/first', 'llm/second'],
+  )
 })
 
 test('core wizard and auth never call low-level credential or settings writes directly', () => {

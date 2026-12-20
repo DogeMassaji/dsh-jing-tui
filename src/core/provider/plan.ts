@@ -133,7 +133,7 @@ export function planFlags(plan: ProviderPlan): {
     hasSettings: plan.settings !== undefined && plan.settings.ops.length > 0,
     hasBeforeSettings: (plan.beforeSettings?.length ?? 0) > 0,
     hasAfterSettings: (plan.afterSettings?.length ?? 0) > 0,
-    deletesRecords: (plan.afterSettings ?? [])
+    deletesRecords: [...(plan.beforeSettings ?? []), ...(plan.afterSettings ?? [])]
       .filter((op): op is Extract<ProviderCredentialOp, { op: 'deleteRecord' }> => op.op === 'deleteRecord')
       .map((op) => op.key),
   }
