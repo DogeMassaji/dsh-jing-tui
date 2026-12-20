@@ -1,3 +1,5 @@
+export type { MessageKey } from './en.js'
+
 export type Catalog = Readonly<Record<string, string>>
 
 /**

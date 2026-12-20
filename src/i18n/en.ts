@@ -660,4 +660,6 @@ export const en = {
   'time.hoursAgo': '{count}h ago',
   'time.yesterday': 'yesterday',
   'time.daysAgo': '{count}d ago',
-} satisfies Catalog
+} as const satisfies Catalog
+
+export type MessageKey = keyof typeof en
