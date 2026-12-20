@@ -27,6 +27,7 @@ import {
   workspaceKey,
 } from '../core/session/workspaces.js'
 import type { Scheduler } from '../core/ports/scheduler.js'
+import type { NoticeMessageKey } from '../core/transcript/types.js'
 import type { I18n } from '../i18n/index.js'
 import { BackgroundController, type BackgroundTabState } from './background-controller.js'
 import { formatJobClock, formatJobElapsed, formatRelativeTime } from '../ui/format.js'
@@ -116,7 +117,7 @@ export interface BackgroundModalOptions {
   /** Called after an async read settles so the dock can repaint. */
   onChange?: () => void
   /** Read-only notice sink for actions a degraded composition cannot serve. */
-  notify?: (messageKey: string) => void
+  notify?: (messageKey: NoticeMessageKey) => void
   /** Live status of the sessions this process observes. */
   status?: SessionStatusSource
   /** Clock for relative timestamps; injectable for tests. */

@@ -20,6 +20,7 @@ import type { ProviderGateway } from '../provider/plan.js'
 import type { ApprovalHost, QuestionHost } from '../interaction/types.js'
 import type { CommandGateway } from './command.js'
 import type { SendWhileRunning } from '../preferences/settings.js'
+import type { NoticeMessageKey } from '../transcript/types.js'
 import type { StreamDraft } from '../transcript/stream-draft.js'
 import type { StatusSnapshot } from '../transcript/status.js'
 import type { TranscriptState } from '../transcript/types.js'
@@ -44,7 +45,11 @@ export interface SessionEventLike {
 /** Structured, one-shot degradation reported when preparing a session. */
 export type SessionWarning =
   | { readonly kind: 'workspace-attach'; readonly reason: string }
-  | { readonly kind: 'preset'; readonly key: string; readonly params?: Readonly<Record<string, string | number>> }
+  | {
+      readonly kind: 'preset'
+      readonly key: NoticeMessageKey
+      readonly params?: Readonly<Record<string, string | number>>
+    }
   | { readonly kind: 'permission'; readonly reason: string }
 
 /** One prepared session binding before commit/rollback. */

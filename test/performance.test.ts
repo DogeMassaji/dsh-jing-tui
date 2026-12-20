@@ -228,7 +228,7 @@ test('base-unchanged overlay cache avoids re-merge on draft and status updates',
   const store = new SessionPresentationStore()
   const base = stateWith(1_000)
   store.setBaseState(base)
-  store.appendNotice('info', 'notice.cached')
+  store.appendNotice('info', 'notice.attempt')
   const merged = store.state
   assert.ok(merged !== undefined)
   const once = store.stats

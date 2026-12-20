@@ -10,6 +10,7 @@ import {
 } from '../core/provider/model-catalog.js'
 import type { AgentDefaultModelPort } from '../core/ports/session.js'
 import { ModelCatalogController } from './model-catalog-controller.js'
+import type { ProviderMessageKey } from '../core/provider/keys.js'
 import {
   cancelAuthorizationSafely,
   type ProviderFlowView,
@@ -40,6 +41,7 @@ import {
   type WizardSubmitResult,
 } from '../core/provider/wizard.js'
 import type { LlmLike, LlmReasoningEffortLike } from '../core/ports/services.js'
+import type { NoticeMessageKey } from '../core/transcript/types.js'
 import type { I18n } from '../i18n/index.js'
 import { ChoiceModal } from '../ui/choice-modal.js'
 import { AuthorizationModal, PROVIDER_ADD_ID, ProviderModal } from '../ui/provider-modal.js'
@@ -173,7 +175,7 @@ export class ProviderController {
 
   private pushNotice(
     level: 'info' | 'warn' | 'error',
-    messageKey: string,
+    messageKey: NoticeMessageKey,
     params?: Readonly<Record<string, string | number>>,
   ): void {
     this.notices.notice(level, messageKey, params)
@@ -518,11 +520,11 @@ export class ProviderController {
       | {
           readonly kind: 'noop'
           readonly warnings: readonly {
-            readonly key: string
+            readonly key: ProviderMessageKey
             readonly params?: Readonly<Record<string, string | number>>
           }[]
         },
-    successKey = 'notice.provider.added',
+    successKey: NoticeMessageKey = 'notice.provider.added',
     routeFallback?: string,
   ): void {
     if (result.kind === 'applied') {

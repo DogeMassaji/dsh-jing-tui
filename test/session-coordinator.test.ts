@@ -268,7 +268,7 @@ test('coordinator disables hydration frames and clears overlay with one reset pe
   assert.equal(calls.filter((call) => call === 'reset').length, 1)
   assert.equal(calls.filter((call) => call === 'scroll').length, 1)
 
-  presentation.appendNotice('info', 'notice.beforeSwitch')
+  presentation.appendNotice('info', 'notice.attempt')
   assert.equal(presentation.localEntries.length, 1)
   await coordinator.switchSession('next')
   const nextFeed = runtime.feeds.get('next')

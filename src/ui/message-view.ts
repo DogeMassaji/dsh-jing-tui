@@ -2,7 +2,7 @@ import { Markdown, truncateToWidth, visibleWidth, wrapTextWithAnsi } from '@eare
 import { formatDuration } from '../core/transcript/messages.js'
 import { redactSecretText } from '../core/security/redact.js'
 import type { TranscriptEntry } from '../core/transcript/types.js'
-import type { I18n } from '../i18n/index.js'
+import type { I18n, MessageKey } from '../i18n/index.js'
 import { formatMessageTime } from './format.js'
 import { type ImageBlockRenderer, renderImageFallback } from './image-render.js'
 import { sanitizeLine } from '../core/text/sanitize.js'
@@ -12,6 +12,11 @@ export interface CachedMarkdown {
   text: string
   width: number
   component: Markdown
+}
+
+const PENDING_MODE_KEYS: Readonly<Record<'interject' | 'queue', MessageKey>> = {
+  interject: 'transcript.pending.interject',
+  queue: 'transcript.pending.queue',
 }
 
 export interface CopyButtonSpan {
@@ -130,7 +135,7 @@ function renderUserHeader(
   const time = entry.time === undefined ? '' : formatMessageTime(entry.time, now)
   let pending = ''
   if (entry.pending !== undefined && i18n !== undefined) {
-    const state = `${i18n.t(`transcript.pending.${entry.pending.mode}`)} · ${i18n.t('transcript.pending.status')} · ${i18n.t('transcript.pending.undo', { key: 'Ctrl+Z' })}`
+    const state = `${i18n.t(PENDING_MODE_KEYS[entry.pending.mode])} · ${i18n.t('transcript.pending.status')} · ${i18n.t('transcript.pending.undo', { key: 'Ctrl+Z' })}`
     pending = ` ${theme.muted(`· ${state}`)}`
   }
   const prefix = ` ${theme.userLabel(` ${label} `)}`
@@ -198,7 +203,9 @@ export function renderNoticeEntry(
   i18n: I18n,
   theme: Theme,
 ): string[] {
-  const text = sanitizeLine(redactSecretText(entry.text ?? i18n.t(entry.messageKey ?? '', entry.params)))
+  const text = sanitizeLine(
+    redactSecretText(entry.text ?? (entry.messageKey === undefined ? '' : i18n.t(entry.messageKey, entry.params))),
+  )
   const marker =
     entry.level === 'error' ? theme.error('!') : entry.level === 'warn' ? theme.warning('!') : theme.muted('·')
   const paint = entry.level === 'error' ? theme.error : entry.level === 'warn' ? theme.warning : theme.muted

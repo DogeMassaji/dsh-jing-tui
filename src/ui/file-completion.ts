@@ -1,5 +1,6 @@
 import type { AutocompleteItem, AutocompleteSuggestions } from '@earendil-works/pi-tui'
 import type { I18n } from '../i18n/index.js'
+import type { NoticeMessageKey } from '../core/transcript/types.js'
 import type { WorkspaceEntryType, WorkspaceFileScope, WorkspaceFilesLike } from '../core/ports/services.js'
 import { applyFileCompletion, findFileToken, rankFileEntries } from '../core/completion/completion.js'
 
@@ -28,7 +29,7 @@ export interface FileCompletionOptions {
   now?: () => number
   onDiagnostic?: (
     level: 'info' | 'warn' | 'error',
-    messageKey: string,
+    messageKey: NoticeMessageKey,
     params?: Readonly<Record<string, string | number>>,
   ) => void
 }
@@ -194,7 +195,7 @@ export class FileCompletionProvider {
 
   private diagnose(
     level: 'info' | 'warn' | 'error',
-    messageKey: string,
+    messageKey: NoticeMessageKey,
     params?: Readonly<Record<string, string | number>>,
   ): void {
     if (this.diagnosed) return

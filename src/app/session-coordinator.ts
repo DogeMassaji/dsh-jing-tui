@@ -9,6 +9,7 @@ import type { SendWhileRunning } from '../core/preferences/settings.js'
 import { resolveNewSessionContext } from '../core/session/new-session-context.js'
 import { statusFromTranscript } from '../core/session/status.js'
 import type { BranchForkInput, BranchForkOutcome } from './branch-controller.js'
+import type { NoticeMessageKey } from '../core/transcript/types.js'
 import type { InteractionRouter } from './interaction-router.js'
 import type { SessionPresentationStore } from './session-presentation-store.js'
 import {
@@ -31,7 +32,7 @@ export interface SessionCoordinatorOptions {
   readonly closeDialogs?: (reason: 'session-switch') => void
   readonly notice?: (
     level: 'info' | 'warn' | 'error',
-    messageKey: string,
+    messageKey: NoticeMessageKey,
     params?: Readonly<Record<string, string | number>>,
   ) => void
   readonly onBeforePublish?: () => void

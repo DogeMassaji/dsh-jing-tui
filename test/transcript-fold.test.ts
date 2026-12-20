@@ -144,7 +144,7 @@ test('turn start/end records duration and cancels running tools on abort', () =>
     assert.equal(turn.durationMs, undefined)
     assert.equal(turn.endedAt, 4_000)
   }
-  assert.ok(!state.entries.some((item) => item.kind === 'notice' && item.messageKey === 'notice.turnInterrupted'))
+  assert.ok(!state.entries.some((item) => item.kind === 'notice' && item.messageKey === 'notice.branch.busy'))
 })
 
 test('assigns turn numbers for user-first and turn-start-first event orders', () => {

@@ -28,6 +28,7 @@ import type { BackgroundData } from '../../core/session/background.js'
 import { buildForkSeed, SessionLogOffset, SessionSeq } from './fork-seed.js'
 import { decidePark, type JobsFact, type OpenTurnFact, type SubagentsFact } from '../../core/session/park-decision.js'
 import type { ProviderGateway } from '../../core/provider/plan.js'
+import type { NoticeMessageKey } from '../../core/transcript/types.js'
 import type {
   AgentPresetsLike,
   AgentTeamsLike,
@@ -992,7 +993,7 @@ export class DshSessionHost implements TuiSessionHost {
 
   private warnPreset(
     warnings: SessionWarning[],
-    warning: { readonly key: string; readonly params?: Readonly<Record<string, string | number>> },
+    warning: { readonly key: NoticeMessageKey; readonly params?: Readonly<Record<string, string | number>> },
   ): void {
     if (warnings.some((row) => row.kind === 'preset')) return
     warnings.push({

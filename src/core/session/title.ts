@@ -12,7 +12,9 @@ function utf8ByteLength(value: string): number {
   }
   return bytes
 }
-export type TitleValidation = { ok: true; title: string } | { ok: false; messageKey: string }
+export type TitleValidation =
+  | { ok: true; title: string }
+  | { ok: false; messageKey: 'command.rename.empty' | 'command.rename.control' | 'command.rename.tooLong' }
 
 /**
  * Validate a user-supplied session title before it reaches the DSH title

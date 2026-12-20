@@ -38,7 +38,7 @@ test('merged state is cached by base reference and overlay version', () => {
   assert.equal(store.state, base)
   assert.deepEqual(store.stats, before, 'draft/status/same-base updates do not re-merge')
 
-  store.appendNotice('info', 'notice.test', { value: 1 })
+  store.appendNotice('info', 'notice.attempt', { value: 1 })
   const merged = store.state
   assert.ok(merged !== undefined)
   assert.notEqual(merged, base)
@@ -64,7 +64,7 @@ test('base-unchanged overlay merge is reused across draft/status updates and sam
   const store = new SessionPresentationStore()
   const base = runnableState()
   store.setBaseState(base)
-  store.appendNotice('info', 'notice.one')
+  store.appendNotice('info', 'notice.attempt')
   const merged = store.state
   const once = store.stats
   assert.equal(once.mergeCount, 1)
@@ -105,7 +105,7 @@ test('overlay reset clears local and pending rows and starts the new base clean'
   const store = new SessionPresentationStore()
   const oldBase = runnableState()
   store.setBaseState(oldBase)
-  store.appendNotice('warn', 'notice.old')
+  store.appendNotice('warn', 'notice.attempt')
   store.syncPending([pending('m1', 'queued')])
   const version = store.overlayVersion
   assert.equal(store.state?.entries.length, oldBase.entries.length + 2)
@@ -130,7 +130,7 @@ test('failed-switch rollback preserves the previous snapshot, overlay and pendin
   const base = runnableState()
   store.setBaseState(base)
   store.syncPending([pending('m1', 'queued')])
-  store.appendNotice('info', 'notice.kept')
+  store.appendNotice('info', 'notice.attempt')
   const before = store.snapshot()
   const mergedBefore = store.state
 
@@ -208,7 +208,7 @@ test('local overlay rows and used-session tracking are bounded and releasable', 
     maxUsedSessions: 2,
   })
   store.setBaseState(runnableState())
-  for (let index = 0; index < 5; index += 1) store.appendNotice('info', `notice.${index}`)
+  for (let index = 0; index < 5; index += 1) store.appendNotice('info', 'notice.attempt')
   assert.equal(store.localEntries.length, 3)
   assert.equal(store.state?.entries.filter((entry) => entry.kind === 'notice').length, 3)
 

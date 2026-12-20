@@ -42,7 +42,7 @@ import {
 import { noteTokenRate, startTokenRate, stopTokenRate, streamChunkTokens } from '../../core/transcript/token-rate.js'
 import { createToolResolvers, type ToolRegistryLike } from './tool-presenters.js'
 import { applySessionEvent, applySessionEvents, emptyTranscriptState } from '../dsh/transcript-fold.js'
-import type { TranscriptState } from '../../core/transcript/types.js'
+import type { NoticeMessageKey, TranscriptState } from '../../core/transcript/types.js'
 
 export interface ContextPressureService {
   contextPressure(session: Agent['session']): ContextPressure
@@ -708,7 +708,7 @@ export class SessionAdapter {
 
   private pushNotice(
     level: 'info' | 'warn' | 'error',
-    messageKey: string,
+    messageKey: NoticeMessageKey,
     params?: Readonly<Record<string, string | number>>,
   ): void {
     this.noticeSeq += 1

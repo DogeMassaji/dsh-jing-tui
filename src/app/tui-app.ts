@@ -60,6 +60,7 @@ import { StatusBar, type StatusBarData } from '../ui/status-bar.js'
 import type { Theme } from '../ui/theme.js'
 import { SPINNER_FRAME_MS } from '../ui/tool-card-view.js'
 import type { LabelCopyPayload } from '../core/transcript/copy.js'
+import type { NoticeMessageKey } from '../core/transcript/types.js'
 import { renderJumpToLatestHint } from '../ui/transcript-scroll.js'
 import { type CopyButtonMode, TranscriptView } from '../ui/transcript-view.js'
 import { WorkingLabel } from '../ui/working-label.js'
@@ -1669,7 +1670,7 @@ export class TuiApp {
 
   private pushNotice(
     level: 'info' | 'warn' | 'error',
-    messageKey: string,
+    messageKey: NoticeMessageKey,
     params?: Readonly<Record<string, string | number>>,
   ): void {
     this.presentation.appendNotice(level, messageKey, params)

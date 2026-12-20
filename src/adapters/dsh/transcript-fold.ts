@@ -2,6 +2,7 @@ import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import { contentImages, contentText, parseToolArguments, reasoningText } from '../../core/transcript/messages.js'
 import type {
   ContentBlock,
+  NoticeMessageKey,
   SubCallSlot,
   TodoItem,
   ToolCallView,
@@ -30,7 +31,7 @@ export function emptyTranscriptState(): TranscriptState {
 function notice(
   seq: number,
   level: 'info' | 'warn' | 'error',
-  messageKey: string,
+  messageKey: NoticeMessageKey,
   params?: Readonly<Record<string, string | number>>,
 ): TranscriptEntry {
   return { kind: 'notice', key: `notice:${seq}`, seq, level, messageKey, ...(params === undefined ? {} : { params }) }

@@ -1,5 +1,6 @@
 import type { DialogHost } from './dialog-host.js'
 import type { NoticeService } from './notice-service.js'
+import type { NoticeMessageKey } from '../core/transcript/types.js'
 import type { I18n } from '../i18n/index.js'
 import { resolveNewSessionContext } from '../core/session/new-session-context.js'
 import type { Scheduler, ScheduledTimer } from '../core/ports/scheduler.js'
@@ -165,7 +166,7 @@ export class BackgroundController {
 
   private pushNotice(
     level: 'info' | 'warn' | 'error',
-    messageKey: string,
+    messageKey: NoticeMessageKey,
     params?: Readonly<Record<string, string | number>>,
   ): void {
     this.options.notices?.notice(level, messageKey, params)

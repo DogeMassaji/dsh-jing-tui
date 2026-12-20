@@ -1,8 +1,10 @@
+import type { NoticeMessageKey } from '../core/transcript/types.js'
+
 export type NoticeLevel = 'info' | 'warn' | 'error'
 
 /** Sink that records local notices and command output in the shell. */
 export interface NoticeSink {
-  notice(level: NoticeLevel, messageKey: string, params?: Readonly<Record<string, string | number>>): void
+  notice(level: NoticeLevel, messageKey: NoticeMessageKey, params?: Readonly<Record<string, string | number>>): void
   output(text: string): void
 }
 
@@ -16,19 +18,19 @@ export interface NoticeSink {
 export class NoticeService {
   constructor(private readonly sink: NoticeSink) {}
 
-  info(messageKey: string, params?: Readonly<Record<string, string | number>>): void {
+  info(messageKey: NoticeMessageKey, params?: Readonly<Record<string, string | number>>): void {
     this.emit('info', messageKey, params)
   }
 
-  warn(messageKey: string, params?: Readonly<Record<string, string | number>>): void {
+  warn(messageKey: NoticeMessageKey, params?: Readonly<Record<string, string | number>>): void {
     this.emit('warn', messageKey, params)
   }
 
-  error(messageKey: string, params?: Readonly<Record<string, string | number>>): void {
+  error(messageKey: NoticeMessageKey, params?: Readonly<Record<string, string | number>>): void {
     this.emit('error', messageKey, params)
   }
 
-  notice(level: NoticeLevel, messageKey: string, params?: Readonly<Record<string, string | number>>): void {
+  notice(level: NoticeLevel, messageKey: NoticeMessageKey, params?: Readonly<Record<string, string | number>>): void {
     this.emit(level, messageKey, params)
   }
 
@@ -40,7 +42,11 @@ export class NoticeService {
     }
   }
 
-  private emit(level: NoticeLevel, messageKey: string, params?: Readonly<Record<string, string | number>>): void {
+  private emit(
+    level: NoticeLevel,
+    messageKey: NoticeMessageKey,
+    params?: Readonly<Record<string, string | number>>,
+  ): void {
     try {
       this.sink.notice(level, messageKey, params)
     } catch {

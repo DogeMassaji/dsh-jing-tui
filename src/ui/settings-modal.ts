@@ -8,13 +8,49 @@ import {
 } from '@earendil-works/pi-tui'
 import type { GlobalSettings, SettingsKey, StepsViewSetting, ToggleSetting } from '../core/preferences/settings.js'
 import { DEFAULT_SETTINGS } from '../core/preferences/settings.js'
-import type { I18n } from '../i18n/index.js'
+import type { I18n, MessageKey } from '../i18n/index.js'
 import { MODAL_CHROME_ROWS, modalRows } from './modal.js'
 import { capLines, wrapHintLines } from './modal-primitives.js'
 import type { Theme } from './theme.js'
 
 /** Group-level step display first, then the two body-level view toggles and submission. */
 const SETTINGS_ROWS: readonly SettingsKey[] = ['stepsView', 'thinkingView', 'toolsView', 'sendWhileRunning']
+
+const SETTING_LABEL_KEYS: Readonly<Record<SettingsKey, MessageKey>> = {
+  stepsView: 'modal.settings.stepsView',
+  thinkingView: 'modal.settings.thinkingView',
+  toolsView: 'modal.settings.toolsView',
+  sendWhileRunning: 'modal.settings.sendWhileRunning',
+}
+
+const SETTING_DESCRIPTION_KEYS: Readonly<Record<SettingsKey, MessageKey>> = {
+  stepsView: 'modal.settings.stepsView.description',
+  thinkingView: 'modal.settings.thinkingView.description',
+  toolsView: 'modal.settings.toolsView.description',
+  sendWhileRunning: 'modal.settings.sendWhileRunning.description',
+}
+
+const STEPS_VALUE_KEYS: Readonly<Record<StepsViewSetting, MessageKey>> = {
+  afterTurn: 'modal.settings.afterTurn',
+  fold: 'modal.settings.alwaysFold',
+  expand: 'modal.settings.alwaysShow',
+}
+
+const TOGGLE_VALUE_KEYS: Readonly<Record<ToggleSetting, MessageKey>> = {
+  fold: 'modal.settings.fold',
+  expand: 'modal.settings.expand',
+}
+
+const SEND_VALUE_KEYS: Readonly<Record<'interject' | 'queue', MessageKey>> = {
+  interject: 'modal.settings.interject',
+  queue: 'modal.settings.queue',
+}
+
+function settingValueKey(key: SettingsKey, values: GlobalSettings): MessageKey {
+  if (key === 'stepsView') return STEPS_VALUE_KEYS[values.stepsView]
+  if (key === 'sendWhileRunning') return SEND_VALUE_KEYS[values.sendWhileRunning]
+  return TOGGLE_VALUE_KEYS[values[key]]
+}
 
 export interface SettingsModalOptions {
   /** Current values; missing keys fall back to defaults inside the modal. */
@@ -107,12 +143,12 @@ export class SettingsModal implements Component, Focusable {
     } else {
       // One label column keeps every value aligned, so the two settings read as
       // a key/value table instead of ragged sentences.
-      const labelWidth = Math.max(...SETTINGS_ROWS.map((key) => visibleWidth(i18n.t(`modal.settings.${key}`))))
+      const labelWidth = Math.max(...SETTINGS_ROWS.map((key) => visibleWidth(i18n.t(SETTING_LABEL_KEYS[key]))))
       for (let index = 0; index < this.filtered.length; index += 1) {
         const key = this.filtered[index]
         if (key === undefined) continue
         const active = index === this.rowIndex
-        const label = i18n.t(`modal.settings.${key}`)
+        const label = i18n.t(SETTING_LABEL_KEYS[key])
         const gap = ' '.repeat(Math.max(1, labelWidth - visibleWidth(label) + 2))
         const line = fit(`${active ? '❯ ' : '  '}${label}${gap}${this.valueLabel(key)}`, inner)
         body.push(active ? theme.selected(line) : line)
@@ -132,7 +168,7 @@ export class SettingsModal implements Component, Focusable {
   private hintLines(inner: number): string[] {
     const i18n = this.options.i18n
     const key = this.filtered[this.rowIndex]
-    const description = key === undefined ? [] : wrap(i18n.t(`modal.settings.${key}.description`), inner)
+    const description = key === undefined ? [] : wrap(i18n.t(SETTING_DESCRIPTION_KEYS[key]), inner)
     const valuesKey =
       key === 'stepsView'
         ? 'modal.settings.stepsValues'
@@ -153,12 +189,7 @@ export class SettingsModal implements Component, Focusable {
   }
 
   private valueLabel(key: SettingsKey): string {
-    if (key === 'stepsView') {
-      const value = this.values.stepsView
-      const label = value === 'afterTurn' ? 'afterTurn' : value === 'fold' ? 'alwaysFold' : 'alwaysShow'
-      return this.options.i18n.t(`modal.settings.${label}`)
-    }
-    return this.options.i18n.t(`modal.settings.${this.values[key]}`)
+    return this.options.i18n.t(settingValueKey(key, this.values))
   }
 
   private moveRow(direction: number): void {
@@ -194,8 +225,8 @@ export class SettingsModal implements Component, Focusable {
       query === ''
         ? [...SETTINGS_ROWS]
         : SETTINGS_ROWS.filter((key) => {
-            const label = this.options.i18n.t(`modal.settings.${key}`)
-            const description = this.options.i18n.t(`modal.settings.${key}.description`)
+            const label = this.options.i18n.t(SETTING_LABEL_KEYS[key])
+            const description = this.options.i18n.t(SETTING_DESCRIPTION_KEYS[key])
             return `${label} ${description}`.toLocaleLowerCase().includes(query)
           })
     this.filtered.length = 0

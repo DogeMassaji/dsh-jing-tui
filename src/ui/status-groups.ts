@@ -11,8 +11,14 @@
  */
 import { visibleWidth } from '@earendil-works/pi-tui'
 import type { DockGroupCount, DockGroupKey, DockGroups } from '../core/session/dock.js'
-import type { I18n } from '../i18n/index.js'
+import type { I18n, MessageKey } from '../i18n/index.js'
 import type { Theme } from './theme.js'
+
+const GROUP_LABEL_KEYS: Readonly<Record<DockGroupKey, MessageKey>> = {
+  sessions: 'status.groups.sessions',
+  subagents: 'status.groups.subagents',
+  jobs: 'status.groups.jobs',
+}
 
 /** One rendered group; `text` already contains its theme escapes. */
 export interface DockGroupSegment {
@@ -45,7 +51,7 @@ export function renderDockGroup(key: DockGroupKey, count: DockGroupCount, i18n: 
   if (count.failed > 0) {
     parts.push(`${theme.error(DOT)}${theme.muted(`:${count.failed}`)}`)
   }
-  const label = theme.muted(i18n.t(`status.groups.${key}`))
+  const label = theme.muted(i18n.t(GROUP_LABEL_KEYS[key]))
   return `${label}${theme.muted('(')}${parts.join(theme.muted('|'))}${theme.muted(')')}`
 }
 

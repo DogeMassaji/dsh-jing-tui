@@ -2,7 +2,7 @@ import type { PendingSubmission } from '../core/ports/session.js'
 import { type LocalTranscriptEntry, mergeLocalEntries } from '../core/transcript/overlay.js'
 import type { StatusSnapshot } from '../core/transcript/status.js'
 import type { StreamDraft } from '../core/transcript/stream-draft.js'
-import type { TranscriptEntry, TranscriptState } from '../core/transcript/types.js'
+import type { NoticeMessageKey, TranscriptEntry, TranscriptState } from '../core/transcript/types.js'
 import type { NoticeLevel } from './notice-service.js'
 
 /** Immutable read-only presentation selector returned by the store. */
@@ -233,7 +233,11 @@ export class SessionPresentationStore {
   }
 
   /** Append one local notice row pinned at the current fold point. */
-  appendNotice(level: NoticeLevel, messageKey: string, params?: Readonly<Record<string, string | number>>): void {
+  appendNotice(
+    level: NoticeLevel,
+    messageKey: NoticeMessageKey,
+    params?: Readonly<Record<string, string | number>>,
+  ): void {
     this.localSeq += 1
     this.appendLocal({
       kind: 'notice',

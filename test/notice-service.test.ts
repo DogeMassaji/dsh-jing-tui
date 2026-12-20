@@ -14,17 +14,17 @@ test('notice service forwards levels, keys, params and output to its sink', () =
     },
   }
   const service = new NoticeService(sink)
-  service.info('notice.a')
-  service.warn('notice.b', { reason: 'x' })
-  service.error('notice.c', { count: 2 })
-  service.notice('warn', 'notice.d', { path: '/tmp' })
+  service.info('notice.attempt')
+  service.warn('notice.compaction', { reason: 'x' })
+  service.error('notice.orphanToolResult', { count: 2 })
+  service.notice('warn', 'notice.turnError', { path: '/tmp' })
   service.output('command output')
 
   assert.deepEqual(notices, [
-    { level: 'info', key: 'notice.a' },
-    { level: 'warn', key: 'notice.b', params: { reason: 'x' } },
-    { level: 'error', key: 'notice.c', params: { count: 2 } },
-    { level: 'warn', key: 'notice.d', params: { path: '/tmp' } },
+    { level: 'info', key: 'notice.attempt' },
+    { level: 'warn', key: 'notice.compaction', params: { reason: 'x' } },
+    { level: 'error', key: 'notice.orphanToolResult', params: { count: 2 } },
+    { level: 'warn', key: 'notice.turnError', params: { path: '/tmp' } },
   ])
   assert.deepEqual(outputs, ['command output'])
 })
@@ -38,9 +38,9 @@ test('a throwing notice sink never breaks the caller', () => {
       throw new Error('output failed')
     },
   })
-  assert.doesNotThrow(() => service.info('notice.a'))
-  assert.doesNotThrow(() => service.warn('notice.b', { reason: 'x' }))
-  assert.doesNotThrow(() => service.error('notice.c'))
-  assert.doesNotThrow(() => service.notice('info', 'notice.d'))
+  assert.doesNotThrow(() => service.info('notice.attempt'))
+  assert.doesNotThrow(() => service.warn('notice.compaction', { reason: 'x' }))
+  assert.doesNotThrow(() => service.error('notice.orphanToolResult'))
+  assert.doesNotThrow(() => service.notice('info', 'notice.turnError'))
   assert.doesNotThrow(() => service.output('text'))
 })
