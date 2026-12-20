@@ -10,6 +10,8 @@ import {
   dynamicHostReferences,
   validateDistImports,
   validateHostDependencies,
+  validateIconBytes,
+  validateLocaleMetadata,
   validatePackFiles,
   validatePatchDependencies,
   validateResolvedImports,
@@ -113,6 +115,8 @@ test('pack file validation rejects stale, development and unexpected files', () 
     'package.json',
     'cordis.patch.yml',
     'README.md',
+    'icon.png',
+    'locale/en.json',
     'dist/index.js',
     'dist/index.d.ts',
     'dist/plugin/preset-host/host.js',
@@ -127,6 +131,29 @@ test('pack file validation rejects stale, development and unexpected files', () 
   assert.ok(errors.some((error) => error.includes('stale build artifact')))
   assert.ok(errors.some((error) => error.includes('unexpected path notes.txt')))
   assert.ok(validatePackFiles(['package.json']).some((error) => error.includes('missing')))
+  const missingMetadata = validatePackFiles(good.filter((file) => file !== 'icon.png' && file !== 'locale/en.json'))
+  assert.ok(missingMetadata.some((error) => error.includes('icon.png')))
+  assert.ok(missingMetadata.some((error) => error.includes('locale/en.json')))
+  assert.ok(
+    validatePackFiles([...good, 'locale/readme.txt']).some((error) =>
+      error.includes('unexpected path locale/readme.txt'),
+    ),
+  )
+})
+
+test('packaged icon and locale metadata validators reject malformed assets', () => {
+  const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00])
+  assert.deepEqual(validateIconBytes(png), [])
+  assert.ok(validateIconBytes(new Uint8Array()).some((error) => error.includes('empty')))
+  assert.ok(validateIconBytes(Uint8Array.from([1, 2, 3])).some((error) => error.includes('PNG')))
+  assert.ok(validateIconBytes(new Uint8Array(256 * 1024 + 1)).some((error) => error.includes('exceeds')))
+
+  assert.deepEqual(validateLocaleMetadata('{"meta":{"title":"Jing TUI","description":"A TUI."}}'), [])
+  assert.ok(validateLocaleMetadata('not json').some((error) => error.includes('valid JSON')))
+  assert.ok(validateLocaleMetadata('{}').some((error) => error.includes('missing meta')))
+  assert.ok(
+    validateLocaleMetadata('{"meta":{"title":"","description":""}}').some((error) => error.includes('meta.title')),
+  )
 })
 
 test('minimal-profile resolution checks declared dependencies and internal files', () => {

@@ -210,6 +210,8 @@ export function validatePackFiles(files: readonly string[]): string[] {
         file === 'package.json' ||
         file === 'cordis.patch.yml' ||
         file === 'README.md' ||
+        file === 'icon.png' ||
+        (file.startsWith('locale/') && file.endsWith('.json')) ||
         file.startsWith('dist/') ||
         file.startsWith('presets/')
       )
@@ -222,6 +224,8 @@ export function validatePackFiles(files: readonly string[]): string[] {
     'package.json',
     'cordis.patch.yml',
     'README.md',
+    'icon.png',
+    'locale/en.json',
     'dist/index.js',
     'dist/index.d.ts',
     'dist/plugin/preset-host/host.js',
@@ -231,6 +235,41 @@ export function validatePackFiles(files: readonly string[]): string[] {
     ]),
   ]) {
     if (!normalized.includes(required)) errors.push(`tarball is missing ${required}`)
+  }
+  return errors
+}
+
+const MAX_ICON_BYTES = 256 * 1024
+const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] as const
+
+/** Validate the packaged icon bytes (PNG, bounded size). */
+export function validateIconBytes(bytes: Uint8Array): string[] {
+  const errors: string[] = []
+  if (bytes.length === 0) errors.push('icon.png is empty')
+  if (bytes.length > MAX_ICON_BYTES) errors.push(`icon.png exceeds ${MAX_ICON_BYTES} bytes`)
+  if (bytes.length < PNG_SIGNATURE.length || !PNG_SIGNATURE.every((value, index) => bytes[index] === value)) {
+    errors.push('icon.png is not a valid PNG image')
+  }
+  return errors
+}
+
+/** Validate the bundle display metadata exported for Plugin Manager. */
+export function validateLocaleMetadata(text: string): string[] {
+  const errors: string[] = []
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    return ['locale/en.json is not valid JSON']
+  }
+  const meta = typeof parsed === 'object' && parsed !== null ? (parsed as { meta?: unknown }).meta : undefined
+  const record = typeof meta === 'object' && meta !== null ? (meta as Record<string, unknown>) : undefined
+  if (record === undefined) return ['locale/en.json is missing meta']
+  if (typeof record.title !== 'string' || record.title.trim() === '') {
+    errors.push('locale/en.json meta.title must be a non-empty string')
+  }
+  if (typeof record.description !== 'string' || record.description.trim() === '') {
+    errors.push('locale/en.json meta.description must be a non-empty string')
   }
   return errors
 }
@@ -354,6 +393,8 @@ function main(): void {
     errors.push(...validateResolvedImports(extractedRoot, imports, manifest))
     errors.push(...validateHostDependencies(manifest))
     errors.push(...validatePatchDependencies(readFileSync('cordis.patch.yml', 'utf8'), manifest))
+    errors.push(...validateIconBytes(readFileSync(join(extractedRoot, 'icon.png'))))
+    errors.push(...validateLocaleMetadata(readFileSync(join(extractedRoot, 'locale', 'en.json'), 'utf8')))
   } finally {
     rmSync(tempDir, { recursive: true, force: true })
   }

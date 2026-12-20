@@ -10,13 +10,17 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
-    }
+    },
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.png"
   },
   "files": [
     "dist",
     "cordis.patch.yml",
     "README.md",
-    "presets"
+    "presets",
+    "locale",
+    "icon.png"
   ],
   "engines": {
     "node": ">=24.9.0"

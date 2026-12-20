@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Jing TUI",
+    "description": "A pi-tui terminal frontend for DeepSeek Harness. Chat with agents, review tool cards, switch sessions, manage providers and model defaults, and use background jobs and subagents from the terminal. Requires an interactive TTY and the DSH host services; optional services degrade with notices instead of blocking startup."
+  }
+}
