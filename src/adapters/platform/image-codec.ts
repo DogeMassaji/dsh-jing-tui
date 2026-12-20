@@ -68,5 +68,5 @@ export function ensurePngTranscoder(onRegistered: () => void): void {
 
 /** Build the core image codec port backed by lazy Photon loading. */
 export function createImageCodec(): ImageCodec {
-  return { convertImageBytesToPng }
+  return { convertImageBytesToPng, ensurePngTranscoder }
 }

@@ -1,11 +1,20 @@
 import type { ImageAttachmentRef } from '../core/attachment/types.js'
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from '@earendil-works/pi-tui'
 import { formatDuration } from '../core/transcript/messages.js'
-import type { FileDiff, ReadResultView, SearchResultView, ToolCallView, ToolCardData, ToolResultView, ToolStatus, WebResultView } from '../core/transcript/types.js'
+import type {
+  FileDiff,
+  ReadResultView,
+  SearchResultView,
+  ToolCallView,
+  ToolCardData,
+  ToolResultView,
+  ToolStatus,
+  WebResultView,
+} from '../core/transcript/types.js'
 import { MAX_SUB_CALL_DEPTH } from '../core/transcript/types.js'
 import type { I18n } from '../i18n/index.js'
 import { type ImageBlockRenderer, renderImageFallback } from './image-render.js'
-import { isMarkedImageLine, sanitizeLine } from './sanitize.js'
+import { IMAGE_LINE_PREFIX, sanitizeLine } from '../core/text/sanitize.js'
 import type { Theme } from './theme.js'
 
 /** Collapsed fallback titles keep at most this many characters of arguments. */
@@ -374,7 +383,7 @@ function renderSubCalls(
     for (const row of renderToolCard(child, childWidth, i18n, theme, now, true, depth + 1, images, frame)) {
       // Image rows are terminal-cell placements, not text; a gutter would both
       // hide the private marker and shift the image off its own coordinates.
-      rows.push(isMarkedImageLine(row) ? row : `${gutter}${row}`)
+      rows.push(row.startsWith(IMAGE_LINE_PREFIX) ? row : `${gutter}${row}`)
     }
   }
   return rows

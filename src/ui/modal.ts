@@ -16,7 +16,7 @@ import type {
 } from '../core/interaction/types.js'
 import type { I18n } from '../i18n/index.js'
 import { sanitizeModalLine } from './modal-primitives.js'
-import { sanitizeLine } from './sanitize.js'
+import { sanitizeLine } from '../core/text/sanitize.js'
 import type { Theme } from './theme.js'
 
 function fit(value: string, width: number): string {

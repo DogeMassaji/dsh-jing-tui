@@ -4,17 +4,22 @@
  *
  * @module dsh/workspaces
  */
-import type { SessionRecord } from '@deepseek-ai/dsh-session-query'
 import type { SessionProjectionCacheLike, WorkspaceRegistryLike } from './services.js'
-import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
+import type { SessionQueryEngineLike, SessionRecordLike } from '../../core/ports/session.js'
 import { cachedTitleOf } from './session-browser.js'
-import { type WorkspaceBoard, type WorkspaceRow, type WorkspaceSessionRow, workspaceKey, workspaceName } from '../../core/session/workspaces.js'
+import {
+  type WorkspaceBoard,
+  type WorkspaceRow,
+  type WorkspaceSessionRow,
+  workspaceKey,
+  workspaceName,
+} from '../../core/session/workspaces.js'
 
 export type { WorkspaceBoard, WorkspaceRow, WorkspaceSessionRow } from '../../core/session/workspaces.js'
 
 export interface WorkspaceBoardOptions {
   registry?: WorkspaceRegistryLike
-  query?: SessionQueryEngine
+  query?: SessionQueryEngineLike
   cache?: SessionProjectionCacheLike
   currentSessionId?: string
   currentCwd: string
@@ -34,7 +39,7 @@ export { dockWorkspaceName, workspaceKey, workspaceName } from '../../core/sessi
  */
 export async function loadWorkspaceBoard(options: WorkspaceBoardOptions): Promise<WorkspaceBoard> {
   const records = options.query === undefined ? [] : await options.query.listSessions(options.signal)
-  const byId = new Map<string, SessionRecord>()
+  const byId = new Map<string, SessionRecordLike>()
   for (const record of records) byId.set(String(record.header.id), record)
   const currentSessionId = options.currentSessionId
   const currentRecord = currentSessionId === undefined ? undefined : byId.get(currentSessionId)
@@ -59,7 +64,7 @@ export async function loadWorkspaceBoard(options: WorkspaceBoardOptions): Promis
     currentWorkspaceId = undefined
   }
 
-  const byCwd = new Map<string, SessionRecord[]>()
+  const byCwd = new Map<string, SessionRecordLike[]>()
   for (const record of records) {
     const path = record.header.cwd
     if (path === undefined || path === '') continue
@@ -112,9 +117,9 @@ export async function loadWorkspaceBoard(options: WorkspaceBoardOptions): Promis
 }
 
 interface JoinContext {
-  records: readonly SessionRecord[]
-  byId: ReadonlyMap<string, SessionRecord>
-  byCwd: ReadonlyMap<string, readonly SessionRecord[]>
+  records: readonly SessionRecordLike[]
+  byId: ReadonlyMap<string, SessionRecordLike>
+  byCwd: ReadonlyMap<string, readonly SessionRecordLike[]>
   cache?: SessionProjectionCacheLike
   currentSessionId?: string
   archived: ReadonlySet<string>
@@ -168,7 +173,7 @@ function createdAtOf(context: JoinContext, id: string): number {
   return context.byId.get(id)?.header.createdAt ?? 0
 }
 
-function sessionRow(record: SessionRecord, id: string, context: JoinContext): WorkspaceSessionRow {
+function sessionRow(record: SessionRecordLike, id: string, context: JoinContext): WorkspaceSessionRow {
   const title = cachedTitleOf(context.cache, record.header)
   const lastActivityAt = context.lastActivity?.get(id)
   return {
@@ -190,7 +195,7 @@ interface FallbackOptions {
 
 /** The pre-registry behaviour: one row per cwd, newest workspace first. */
 function fallbackBoard(
-  records: readonly SessionRecord[],
+  records: readonly SessionRecordLike[],
   options: FallbackOptions,
   lastActivity?: ReadonlyMap<string, number>,
 ): WorkspaceBoard {
@@ -247,7 +252,7 @@ function fallbackBoard(
  */
 async function resolveLastActivity(
   options: WorkspaceBoardOptions,
-  records: readonly SessionRecord[],
+  records: readonly SessionRecordLike[],
 ): Promise<ReadonlyMap<string, number> | undefined> {
   if (options.lastActivity === undefined) return undefined
   try {

@@ -3,62 +3,28 @@
  *
  * @module dsh/background
  */
-import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import { type JobHistoryRow, mergeJobRows } from '../../core/session/jobs.js'
-import type {
-  AgentTeamsLike,
-  JobsLike,
-  SessionProjectionCacheLike,
-  SubagentDescendantLike,
-  SubagentsLike,
-  WorkspaceRegistryLike,
-} from './services.js'
-import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
+import { mergeJobRows } from '../../core/session/jobs.js'
+import type { SubagentDescendantLike } from './services.js'
+import type { SessionQueryEngineLike } from '../../core/ports/session.js'
+import type { BackgroundLoadOptions } from '../../core/ports/background.js'
 import { loadWorkspaceBoard } from './workspace.js'
-import { type BackgroundData, type BackgroundTab, summarizeSubagents, summarizeTasks } from '../../core/session/background.js'
+import { type BackgroundData, summarizeSubagents, summarizeTasks } from '../../core/session/background.js'
 
+export type { BackgroundLoadOptions } from '../../core/ports/background.js'
 export type { JobSummary } from '../../core/session/jobs.js'
 export type { BackgroundData, BackgroundTab, SubagentSummary, TaskSummary } from '../../core/session/background.js'
-export { BACKGROUND_TABS, jobRunState, summarizeJobs, summarizeSubagents, summarizeTasks, taskRunState } from '../../core/session/background.js'
+export {
+  BACKGROUND_TABS,
+  jobRunState,
+  summarizeJobs,
+  summarizeSubagents,
+  summarizeTasks,
+  taskRunState,
+} from '../../core/session/background.js'
 
 /** Cap concurrent cold observations so a large subagent tree cannot burst disk reads. */
 const SUBAGENT_READ_CONCURRENCY = 4
-
-export interface BackgroundLoadOptions {
-  tab: BackgroundTab
-  query?: SessionQueryEngine
-  cache?: SessionProjectionCacheLike
-  jobs?: JobsLike
-  /**
-   * Current session's durable job rows plus whether hydration finished. Read
-   * per load so a modal refresh always sees the adapter's latest fold.
-   * `isVisible` filters live foreground bash rows, which DSH registers and
-   * removes around the tool call; absent for a live-only test double.
-   */
-  jobHistory?: () => {
-    readonly rows: readonly JobHistoryRow[]
-    readonly hydrated: boolean
-    readonly isVisible?: (id: string) => boolean
-  }
-  agentTeams?: AgentTeamsLike
-  subagents?: SubagentsLike
-  /** Live agent for the Team task board. */
-  agent?: Agent
-  /** Root session id for the subagent catalog walk and the jobs roster. */
-  sessionId?: string
-  /** Durable workspace registry; absent in a TUI-only composition without it. */
-  workspaceRegistry?: WorkspaceRegistryLike
-  /** Session on screen, marked in the workspace board. */
-  currentSessionId?: string
-  /** Directory used when there is no live session yet (draft). */
-  currentCwd?: string
-  /** Per-modal cache so a refresh does not re-read every inactive child. */
-  subagentOutcomeCache?: Map<string, 'completed' | 'failed' | 'none'>
-  /** Resolve cold-session activity for the workspace board. */
-  lastActivity?: (ids: readonly string[]) => Promise<ReadonlyMap<string, number>>
-  signal?: AbortSignal
-}
 
 /**
  * Read one tab. Service failures propagate so the modal can show an error row
@@ -120,7 +86,7 @@ export async function loadBackgroundData(options: BackgroundLoadOptions): Promis
  */
 async function readSubagentOutcomes(
   rows: readonly SubagentDescendantLike[],
-  query: SessionQueryEngine | undefined,
+  query: SessionQueryEngineLike | undefined,
   cache: Map<string, 'completed' | 'failed' | 'none'> | undefined,
   signal?: AbortSignal,
 ): Promise<ReadonlyMap<string, 'completed' | 'failed'>> {

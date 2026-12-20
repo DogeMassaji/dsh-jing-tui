@@ -1,10 +1,15 @@
 import type { DialogHost } from '../app/dialog-host.js'
 import type { NoticeService } from '../app/notice-service.js'
 import type { ScheduledTimer, Scheduler } from '../core/ports/scheduler.js'
-import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { CommandChoice, CommandChoiceItem } from '../core/command/commands.js'
-import { type ModelChoice, ModelCatalog, type ModelSelectionChoice, currentSelection } from '../core/provider/model-catalog.js'
-import type { AgentDefaultModelService } from '../adapters/dsh/session-host.js'
+import {
+  type ModelAgentLike,
+  type ModelChoice,
+  ModelCatalog,
+  type ModelSelectionChoice,
+  currentSelection,
+} from '../core/provider/model-catalog.js'
+import type { AgentDefaultModelPort } from '../core/ports/session.js'
 import {
   cancelAuthorizationSafely,
   type ProviderAdminHost,
@@ -40,7 +45,7 @@ import { ChoiceModal } from './choice-modal.js'
 import { AuthorizationModal, PROVIDER_ADD_ID, ProviderModal } from './provider-modal.js'
 import { ModelModal } from './model-modal.js'
 import { sanitizeExternalText } from './modal-primitives.js'
-import { sanitizeLine } from './sanitize.js'
+import { sanitizeLine } from '../core/text/sanitize.js'
 import type { PromptService } from './prompt-service.js'
 import type { Theme } from './theme.js'
 import { ownPackageVersion } from '../version.js'
@@ -57,8 +62,8 @@ export interface ProviderControllerDeps {
   readonly requestRender: (force?: boolean) => void
   readonly providerAdmin: () => ProviderAdminHost | undefined
   readonly llm: () => LlmLike | undefined
-  readonly agentDefaultModel: () => AgentDefaultModelService | undefined
-  readonly currentAgent: () => Agent | undefined
+  readonly agentDefaultModel: () => AgentDefaultModelPort | undefined
+  readonly currentAgent: () => ModelAgentLike | undefined
   readonly isRunning: () => boolean
   readonly isQuitting: () => boolean
   readonly canRunFlow: () => boolean
@@ -135,7 +140,7 @@ export class ProviderController {
     return this.deps.llm()
   }
 
-  private agentDefaultModel(): AgentDefaultModelService | undefined {
+  private agentDefaultModel(): AgentDefaultModelPort | undefined {
     return this.deps.agentDefaultModel()
   }
 
@@ -177,7 +182,7 @@ export class ProviderController {
     this.deps.requestRender(force)
   }
 
-  private safeCurrentSelection(): ReturnType<NonNullable<AgentDefaultModelService['currentSelection']>> | undefined {
+  private safeCurrentSelection(): ReturnType<NonNullable<AgentDefaultModelPort['currentSelection']>> | undefined {
     try {
       return this.agentDefaultModel()?.currentSelection()
     } catch {

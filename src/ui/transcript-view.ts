@@ -10,7 +10,8 @@ import type { StreamDraft } from '../core/transcript/stream-draft.js'
 import { hasVisibleDraft } from '../core/transcript/stream-draft.js'
 import type { TranscriptEntry, TranscriptState } from '../core/transcript/types.js'
 import type { Scheduler, ScheduledTimer } from '../core/ports/scheduler.js'
-import { systemScheduler } from '../adapters/platform/scheduler.js'
+import { type ImageLineCodec, sanitizeLine } from '../core/text/sanitize.js'
+import { fallbackScheduler } from './runtime-defaults.js'
 import type { I18n } from '../i18n/index.js'
 import { formatMessageTime } from './format.js'
 import type { ImageBlockRenderer } from './image-render.js'
@@ -25,12 +26,18 @@ import {
   renderTurnEntry,
   renderUserEntryDetailed,
 } from './message-view.js'
-import { sanitizeLines } from './sanitize.js'
 import { renderStartupBanner, type StartupBannerData } from './startup-banner.js'
 import { buildStepPlan, type StepPlan } from '../core/transcript/step-view.js'
 import type { Theme } from './theme.js'
 import { renderToolCard, SPINNER_FRAME_MS, spinnerFrame } from './tool-card-view.js'
-import { DRAFT_LABEL_ID, hitTestTranscriptMouse, type LabelCopyPayload, resolveDraftLabelCopyPayload, resolveLabelCopyPayload, type TranscriptHitRegion } from '../core/transcript/copy.js'
+import {
+  DRAFT_LABEL_ID,
+  hitTestTranscriptMouse,
+  type LabelCopyPayload,
+  resolveDraftLabelCopyPayload,
+  resolveLabelCopyPayload,
+  type TranscriptHitRegion,
+} from '../core/transcript/copy.js'
 
 export type CopyButtonMode = 'always' | 'hover'
 
@@ -39,6 +46,8 @@ export const COPY_HOVER_KEEP_MS = 2_000
 export interface TranscriptViewOptions {
   /** `always` keeps `[copy]` visible; `hover` reveals it only over the matching text. */
   copyButtonMode?: CopyButtonMode
+  /** Live image-line marker codec injected by the composition root. */
+  imageLineCodec?: ImageLineCodec
   /** How long `[copy]` stays after the pointer leaves the text; defaults to 2000 ms. */
   copyHoverKeepMs?: number
   /** Repaint hook used when the delayed hover clear fires. */
@@ -220,6 +229,7 @@ export class TranscriptView implements Component {
   private readonly copyHoverKeepMs: number
   private readonly onHoverChange: (() => void) | undefined
   private readonly scheduler: Scheduler
+  private readonly imageLineCodec: ImageLineCodec | undefined
   private hoveredLabelId: string | undefined
   private hoverClearTimer: ScheduledTimer | undefined
   private readonly pendingHoverEntries = new Set<string>()
@@ -245,7 +255,12 @@ export class TranscriptView implements Component {
     this.copyButtonMode = options.copyButtonMode ?? 'always'
     this.copyHoverKeepMs = Math.max(0, options.copyHoverKeepMs ?? COPY_HOVER_KEEP_MS)
     this.onHoverChange = options.onHoverChange
-    this.scheduler = options.scheduler ?? systemScheduler
+    this.scheduler = options.scheduler ?? fallbackScheduler
+    this.imageLineCodec = options.imageLineCodec
+  }
+
+  private sanitizeLines(lines: readonly string[]): string[] {
+    return this.imageLineCodec === undefined ? lines.map(sanitizeLine) : this.imageLineCodec.sanitizeLines(lines)
   }
 
   setState(state: TranscriptState, draft: StreamDraft | undefined): void {
@@ -1042,7 +1057,7 @@ export class TranscriptView implements Component {
     if (this.startupBanner === undefined) return []
     const cached = this.bannerCache
     if (cached !== undefined && cached.width === width) return cached.lines
-    const lines = sanitizeLines(renderStartupBanner(this.startupBanner, width, this.i18n, this.theme))
+    const lines = this.sanitizeLines(renderStartupBanner(this.startupBanner, width, this.i18n, this.theme))
     this.bannerCache = { width, lines }
     return lines
   }
@@ -1062,7 +1077,7 @@ export class TranscriptView implements Component {
         : []
 
     if (entry.kind === 'tool' && plan.hiddenTools.has(entry.key)) {
-      return { source: entry, lines: sanitizeLines(divider), reused: false }
+      return { source: entry, lines: this.sanitizeLines(divider), reused: false }
     }
     const forcedCollapsed = this.isForcedCollapsed(entry.key)
     const thinkingExpanded = forcedCollapsed ? false : this.effectiveThinkingExpanded(entry.key)
@@ -1210,7 +1225,7 @@ export class TranscriptView implements Component {
     }
     // Never let a block emit cursor-moving bytes: a stray newline or escape
     // writes into the rows below, which the frame diff skips when unchanged.
-    const safe = sanitizeLines(lines)
+    const safe = this.sanitizeLines(lines)
     this.blockCache.set(entry, {
       width,
       thinking: thinkingExpanded,
@@ -1291,7 +1306,7 @@ export class TranscriptView implements Component {
     const label =
       detailed.textOffset !== undefined ? renderAssistantLabel(this.i18n, this.theme, width, copyShown) : undefined
     const labelLines = label === undefined ? [] : [label.line]
-    const safe = sanitizeLines(
+    const safe = this.sanitizeLines(
       detailed.textOffset === undefined
         ? detailed.lines
         : [

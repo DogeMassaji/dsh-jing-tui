@@ -12,7 +12,7 @@ import {
   resumeActivityAt,
   resumeSessionRows,
 } from './resume-view.js'
-import { sanitizeLine } from './sanitize.js'
+import { sanitizeLine } from '../core/text/sanitize.js'
 import { statusDot } from './status-dot.js'
 import type { Theme } from './theme.js'
 import { layoutSessionBody, layoutWorkspaceBody } from './workspace-row.js'

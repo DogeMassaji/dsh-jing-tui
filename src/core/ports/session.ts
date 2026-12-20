@@ -1,11 +1,33 @@
 /** Session host/feed ports and shared structural bridge types. */
-import type { AgentLike } from './services.js'
+import type {
+  AgentLike,
+  AgentPresetsLike,
+  AgentTeamsLike,
+  AttachmentsLike,
+  JobsLike,
+  LlmLike,
+  PermissionPresetsLike,
+  SessionPersistenceLike,
+  SessionProjectionCacheLike,
+  SubagentsLike,
+  WorkspaceFilesLike,
+  WorkspaceRegistryLike,
+} from './services.js'
+import type { DefaultsStorePort } from './preferences.js'
+import type { BackgroundLoadOptions } from './background.js'
+import type { BackgroundData } from '../session/background.js'
+import type { ProviderAdminHost } from '../provider/admin.js'
+import type { ApprovalHost, QuestionHost } from '../interaction/types.js'
+import type { CommandGateway } from './command.js'
 import type { SendWhileRunning } from '../preferences/settings.js'
 import type { StreamDraft } from '../transcript/stream-draft.js'
 import type { StatusSnapshot } from '../transcript/status.js'
 import type { TranscriptState } from '../transcript/types.js'
-import type { ImageAttachmentRef } from '../attachment/types.js'
+import type { ImageAttachmentRef, OutgoingImage } from '../attachment/types.js'
 import type { JobHistoryRowLike, JobSummaryLike } from './background-types.js'
+import type { ObservedSession, SessionRunState, SessionStatusSource } from '../session/status.js'
+import type { SessionRow } from '../session/catalog.js'
+import type { ModelAgentLike } from '../provider/model-catalog.js'
 
 export type { AgentLike, SessionLike } from './services.js'
 export type { JobHistoryRowLike, JobSummaryLike }
@@ -26,8 +48,14 @@ export type SessionWarning =
   | { readonly kind: 'permission'; readonly reason: string }
 
 /** One prepared session binding before commit/rollback. */
+export type LiveAgentLike = AgentLike &
+  ModelAgentLike & {
+    readonly status?: string
+    readonly session?: { readonly header?: { readonly cwd?: string; readonly origin?: string } }
+  }
+
 export interface PreparedSession {
-  readonly agent: AgentLike
+  readonly agent: LiveAgentLike
   readonly owned: boolean
   /** Working directory resolved for this entry; the UI binds it on commit. */
   readonly contextCwd?: string
@@ -68,9 +96,70 @@ export interface RuntimePresetWarning {
   readonly params?: Readonly<Record<string, string | number>>
 }
 
+/** One live/durable session observation cut used by query adapters. */
+export interface SessionObservationLike {
+  readonly projections?: { readonly values?: Readonly<Record<string, unknown>> }
+  [Symbol.dispose](): void
+}
+
+/** One corpus row header the browser/workspace adapters join on. */
+export interface SessionRecordLike {
+  readonly header: {
+    readonly id: string
+    readonly cwd?: string
+    readonly createdAt: number
+    readonly origin?: string
+    readonly agentPreset?: string
+  }
+  readonly live?: boolean
+}
+
+/** Structural session corpus engine consumed by browser/workspace adapters. */
+export interface SessionQueryEngineLike {
+  observeSession(
+    id: string,
+    options?: { readonly projectionMode?: 'none' | 'all'; readonly signal?: AbortSignal },
+  ): Promise<SessionObservationLike>
+  listSessions(signal?: AbortSignal): Promise<readonly SessionRecordLike[]>
+}
+
+/** Live status store shape used by shell/dock wiring. */
+export interface SessionStatusStoreLike extends SessionStatusSource {
+  topLevelSessions(): readonly ObservedSession[]
+  observe(sessionId: string, header?: { readonly origin?: string }): void
+  seed(sessionId: string, state: SessionRunState | undefined): void
+  set(sessionId: string, state: SessionRunState | undefined): boolean
+}
+
+/** Persisted default-model service port. */
+export interface AgentDefaultModelPort {
+  currentSelection(): { provider?: string; model?: string; reasoningEffort?: string } | undefined
+  saveSelection(selection: { provider: string; model: string; reasoningEffort?: string }): Promise<void>
+}
+
+/** Adapter-shaped callbacks passed when constructing a live session feed. */
+export interface SessionAdapterOptionsLike {
+  clock?: () => number
+  loadChunkSize?: number
+  yieldToLoop?: () => Promise<void>
+  emitHydrationFrames?: boolean
+  submissionMode?: () => SendWhileRunning
+  onState: (state: TranscriptState) => void
+  onDraft: (draft: StreamDraft | undefined) => void
+  onStatus: (status: StatusSnapshot) => void
+  onPending?: (pending: readonly PendingSubmission[]) => void
+  onJobHistoryChange?: () => void
+}
+
+export interface SessionInteractionsLike {
+  close(): void
+}
+
 /** Structural session feed consumed by views/controllers. */
 export interface SessionFeed {
   readonly sessionId: string
+  readonly agent: LiveAgentLike
+  readonly session: unknown
   readonly state: TranscriptState
   readonly currentDraft: StreamDraft
   readonly currentStatus: StatusSnapshot
@@ -79,31 +168,85 @@ export interface SessionFeed {
   readonly hasContent: boolean
   readonly pendingSubmissions: readonly PendingSubmission[]
   load(): Promise<void>
-  send(text: string, images?: readonly unknown[]): Promise<void>
+  send(text: string, images?: readonly OutgoingImage[]): Promise<void>
   cancel(): void
   modelChanged(model: string, pending: boolean): void
   detach(): void
   shutdown(): void
   removePending(messageId: string): boolean
+  isJobVisible(id: string): boolean
+  setInteractions(interactions: SessionInteractionsLike): void
+}
+
+export interface InteractionBrokerLike {
+  close(): void
+}
+
+export interface SessionBrowserLike {
+  readonly currentRows: readonly SessionRow[]
+  readonly hasError: boolean
+  readonly error: string | undefined
+  subscribe(listener: (rows: readonly SessionRow[]) => void): () => void
+  setCwd(cwd: string): void
+  load(onlySessionIds?: readonly string[]): Promise<readonly SessionRow[]>
+  applyTitle(sessionId: string, title: string): void
+  dispose(): void
+}
+
+export interface LastActivityIndexLike {
+  resolve(ids: readonly string[]): Promise<ReadonlyMap<string, number>>
+  clear(): void
 }
 
 /** Narrow host-owned session lifecycle port. */
 export interface SessionHost {
-  prepare(sessionId?: string, overrides?: Readonly<Record<string, unknown>>): Promise<PreparedSession>
+  prepare(sessionId?: string, overrides?: NewSessionOverrides): Promise<PreparedSession>
+  prepareFork(boundary: number | null): Promise<PreparedSession>
   commit(prepared: PreparedSession, options?: CommitOptions): Promise<void>
   rollback(prepared: PreparedSession): Promise<void>
   releaseCurrent(options?: CommitOptions): Promise<void>
+  closeCurrent(): Promise<void>
   dispose(): Promise<void>
   markUsed(sessionId: string): void
   defaultModel(): string | undefined
+  isBlankSession(agent: AgentLike): boolean | undefined
+  shouldPark(agent: AgentLike): Promise<boolean>
+  shouldParkCurrent(): Promise<boolean>
+  flushPendingAttachments(): Promise<string | undefined>
+  createSessionAdapter(prepared: PreparedSession, options: SessionAdapterOptionsLike): SessionFeed
+  createApprovalBroker(agent: AgentLike, host: ApprovalHost): InteractionBrokerLike
+  createQuestionBroker(agent: AgentLike, host: QuestionHost): InteractionBrokerLike
+  createCommandGateway(agent: AgentLike): CommandGateway
+  createSessionBrowser(options: {
+    readonly cwd: string
+    readonly lastActivity?: (ids: readonly string[]) => Promise<ReadonlyMap<string, number>>
+  }): SessionBrowserLike | undefined
+  createLastActivityIndex(): LastActivityIndexLike
+  loadBackgroundData(options: BackgroundLoadOptions): Promise<BackgroundData>
 }
 
-/** Structural session corpus engine consumed by browser/workspace adapters. */
-export interface SessionQueryEngineLike {
-  observeSession?(id: string, options?: Readonly<Record<string, unknown>>): Promise<unknown>
-  listSessions?(signal?: AbortSignal): Promise<readonly unknown[]>
-  readSession?(id: string): Promise<unknown>
-  readTitleSnapshots?(): Promise<readonly unknown[]>
+/** Service surface the interactive shell consumes from the composition root. */
+export interface TuiSessionHost extends SessionHost {
+  readonly cwd: string
+  readonly agent?: LiveAgentLike
+  readonly sessionQuery?: SessionQueryEngineLike
+  readonly sessionPersistence?: SessionPersistenceLike
+  readonly sessionProjectionCache?: SessionProjectionCacheLike
+  readonly sessionTitle?: SessionTitleServiceLike
+  readonly sessionStatus?: SessionStatusStoreLike
+  readonly defaults?: DefaultsStorePort
+  readonly providerAdmin?: ProviderAdminHost
+  readonly workspaceRegistry?: WorkspaceRegistryLike
+  readonly workspaceFiles?: WorkspaceFilesLike
+  readonly commands?: unknown
+  readonly agentPresets?: AgentPresetsLike
+  readonly permissionPresets?: PermissionPresetsLike
+  readonly agentDefaultModel?: AgentDefaultModelPort
+  readonly llm?: LlmLike
+  readonly attachments?: AttachmentsLike
+  readonly jobs?: JobsLike
+  readonly agentTeams?: AgentTeamsLike
+  readonly subagents?: SubagentsLike
 }
 
 /** Structural session title service used by rename flows. */

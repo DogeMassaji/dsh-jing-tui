@@ -1,6 +1,6 @@
 import { getCapabilities, getPngDimensions, Image } from '@earendil-works/pi-tui'
 import type { PendingImage } from '../core/attachment/types.js'
-import { ensurePngTranscoder } from '../adapters/platform/image-codec.js'
+import type { ImageCodec } from '../core/ports/platform.js'
 import { isImageLine } from './image-line.js'
 import type { Theme } from './theme.js'
 
@@ -10,6 +10,8 @@ export type PendingImagePreviewRenderer = (image: PendingImage, width: number) =
 export interface PendingImagePreviewOptions {
   maxWidthCells?: number
   maxHeightCells?: number
+  /** Lazy Photon transcoder port injected by the composition root. */
+  imageCodec?: ImageCodec
 }
 
 interface PreviewEntry {
@@ -59,7 +61,7 @@ export function createPendingImagePreview(
     }
 
     if (image.mediaType !== 'image/png') {
-      ensurePngTranscoder(() => {
+      options.imageCodec?.ensurePngTranscoder?.(() => {
         entry?.component.invalidate()
         onChange()
       })

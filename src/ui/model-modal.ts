@@ -10,7 +10,7 @@ import type { ModelChoice, ModelSelectionChoice } from '../core/provider/model-c
 import { sameSelection } from '../core/provider/model-catalog.js'
 import type { I18n } from '../i18n/index.js'
 import { modalRows } from './modal.js'
-import { sanitizeLine } from './sanitize.js'
+import { sanitizeLine } from '../core/text/sanitize.js'
 import type { Theme } from './theme.js'
 
 export interface ModelModalOptions {

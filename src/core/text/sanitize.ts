@@ -54,9 +54,12 @@ export interface ImageLineCodec {
  * sanitizer. The nonce comes from the application composition root so tool
  * text cannot smuggle a forged image row past sanitation.
  */
+/** Shared prefix of every trusted image-line marker; the private nonce follows it. */
+export const IMAGE_LINE_PREFIX = '\u0000jing:image:'
+
 export function createImageLineCodec(nonce: string): ImageLineCodec {
   if (nonce === '' || nonce.includes('\u0000')) throw new Error('invalid image line nonce')
-  const marker = `\u0000jing:image:${nonce}\u0000`
+  const marker = `${IMAGE_LINE_PREFIX}${nonce}\u0000`
   const sanitizeRenderedLine = (value: string): string => {
     if (value.startsWith(marker)) {
       const line = value.slice(marker.length)

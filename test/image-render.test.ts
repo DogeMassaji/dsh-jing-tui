@@ -7,12 +7,14 @@ import { applySessionEvent, emptyTranscriptState } from '../src/adapters/dsh/tra
 import { en } from '../src/i18n/en.js'
 import { I18n } from '../src/i18n/index.js'
 import { AttachmentImageCache, createImageBlockRenderer } from '../src/ui/image-render.js'
-import { markImageLine, sanitizeLines } from '../src/ui/sanitize.js'
+import { createImageLineCodec } from '../src/core/text/sanitize.js'
 import { createTheme } from '../src/ui/theme.js'
 import { TranscriptView } from '../src/ui/transcript-view.js'
 import { toolCall, toolResult } from './fixtures/events.js'
 
 const PNG = new Uint8Array(readFileSync(new URL('../docs/assets/Jing-logo.png', import.meta.url)))
+const codec = createImageLineCodec('01234567-89ab-cdef-0123-456789abcdef')
+const imageOptions = { imageLineCodec: codec }
 const REF: ImageAttachmentRef = {
   attachmentId: 'image-1' as ImageAttachmentRef['attachmentId'],
   mediaType: 'image/png',
@@ -41,7 +43,7 @@ test('renders a loaded attachment with Kitty and reuses its image id', async () 
     }),
     () => {},
   )
-  const render = createImageBlockRenderer(cache, theme)
+  const render = createImageBlockRenderer(cache, theme, imageOptions)
   assert.match(render([REF], 40)[0] ?? '', /\[Image:/, 'first paint is a text fallback')
 
   await tick()
@@ -64,14 +66,14 @@ test('renders iTerm2 rows and text fallback without image support', async () => 
     () => ({ readImage: async (ref) => ({ ref, data: PNG }) }),
     () => {},
   )
-  const render = createImageBlockRenderer(cache, theme)
+  const render = createImageBlockRenderer(cache, theme, imageOptions)
   render([REF], 40)
   await tick()
   const iterm = render([REF], 40).join('\n')
   assert.match(iterm, /\u001b\]1337;File=/)
 
   capabilities(null)
-  const fallback = createImageBlockRenderer(cache, theme)([REF], 40).join('\n')
+  const fallback = createImageBlockRenderer(cache, theme, imageOptions)([REF], 40).join('\n')
   assert.match(fallback, /\[Image:/)
   assert.doesNotMatch(fallback, /\u001b_G|\u001b\]1337/)
 })
@@ -89,7 +91,7 @@ test('falls back when the attachment read fails', async () => {
       changes += 1
     },
   )
-  const render = createImageBlockRenderer(cache, theme)
+  const render = createImageBlockRenderer(cache, theme, imageOptions)
   assert.match(render([REF], 40).join('\n'), /\[Image:/)
   await tick()
   assert.equal(changes, 1)
@@ -102,7 +104,7 @@ test('falls back when no attachment store is mounted', async () => {
     () => undefined,
     () => {},
   )
-  const render = createImageBlockRenderer(cache, theme)
+  const render = createImageBlockRenderer(cache, theme, imageOptions)
   assert.match(render([REF], 40).join('\n'), /\[Image:/)
   await tick()
   assert.match(render([REF], 40).join('\n'), /\[Image:/)
@@ -112,14 +114,14 @@ test('sanitize preserves only marked, structurally valid image rows', () => {
   const kitty = '\u001b_Ga=T,f=100,q=2,i=1;AAAA\u001b\\'
   const chunked = `${kitty}\u001b_Gm=0;BBBB\u001b\\`
   const iterm = '\u001b]1337;File=inline=1:AAAA\u0007'
-  assert.deepEqual(sanitizeLines([markImageLine(kitty), markImageLine(iterm)]), [kitty, iterm])
-  assert.deepEqual(sanitizeLines([markImageLine(chunked)]), [chunked])
-  assert.deepEqual(sanitizeLines([kitty, iterm]), ['', ''])
-  const forged = sanitizeLines([markImageLine(`${kitty}\nmore`)])
+  assert.deepEqual(codec.sanitizeLines([codec.mark(kitty), codec.mark(iterm)]), [kitty, iterm])
+  assert.deepEqual(codec.sanitizeLines([codec.mark(chunked)]), [chunked])
+  assert.deepEqual(codec.sanitizeLines([kitty, iterm]), ['', ''])
+  const forged = codec.sanitizeLines([codec.mark(`${kitty}\nmore`)])
   assert.equal(forged.length, 1)
   assert.doesNotMatch(forged[0] ?? '', /\u001b|\n/u)
   assert.match(forged[0] ?? '', /more/u)
-  assert.deepEqual(sanitizeLines([markImageLine('\u001b_Gnot-an-end')]), [''])
+  assert.deepEqual(codec.sanitizeLines([codec.mark('\u001b_Gnot-an-end')]), [''])
 })
 
 test('restores capabilities for the rest of the process', () => {
@@ -145,7 +147,14 @@ test('a folded tool result paints its durable image into the transcript', async 
       view.invalidate()
     },
   )
-  const view = new TranscriptView(new I18n(en), theme, () => 1_000, createImageBlockRenderer(cache, theme))
+  const view = new TranscriptView(
+    new I18n(en),
+    theme,
+    () => 1_000,
+    createImageBlockRenderer(cache, theme, imageOptions),
+    undefined,
+    imageOptions,
+  )
   view.setState(state, undefined)
   assert.doesNotMatch(view.render(80).join('\n'), /\u001b_G/)
   await tick()
@@ -179,7 +188,14 @@ test('a user message with an image block renders inline above the composer', asy
       view.invalidate()
     },
   )
-  const view = new TranscriptView(new I18n(en), theme, () => 1_000, createImageBlockRenderer(cache, theme))
+  const view = new TranscriptView(
+    new I18n(en),
+    theme,
+    () => 1_000,
+    createImageBlockRenderer(cache, theme, imageOptions),
+    undefined,
+    imageOptions,
+  )
   view.setState(state, undefined)
   assert.doesNotMatch(view.render(80).join('\n'), /\u001b_G/)
   await tick()

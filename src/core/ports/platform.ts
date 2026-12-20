@@ -37,6 +37,8 @@ export interface NonceSource {
 /** Image transcoding port; the platform implementation lazily loads Photon. */
 export interface ImageCodec {
   convertImageBytesToPng(bytes: Uint8Array): Promise<Uint8Array | undefined>
+  /** Register the synchronous PNG transcoder used by Kitty-capable renderers. */
+  ensurePngTranscoder?(onRegistered: () => void): void
 }
 
 /** Optional image capability probe used by renderers. */

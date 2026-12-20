@@ -4,12 +4,13 @@ import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type { ToolCardData } from '../src/core/transcript/types.js'
 import { en } from '../src/i18n/en.js'
 import { I18n } from '../src/i18n/index.js'
-import { markImageLine } from '../src/ui/sanitize.js'
+import { createImageLineCodec } from '../src/core/text/sanitize.js'
 import { createTheme } from '../src/ui/theme.js'
 import { renderToolCard } from '../src/ui/tool-card-view.js'
 
 const i18n = new I18n(en)
 const theme = createTheme('256color')
+const codec = createImageLineCodec('test-nonce')
 const IMAGE: ImageAttachmentRef = {
   attachmentId: 'image-1' as ImageAttachmentRef['attachmentId'],
   mediaType: 'image/png',
@@ -35,7 +36,7 @@ function tool(overrides: Partial<ToolCardData> = {}): ToolCardData {
 }
 
 test('renders tool images through the injected renderer even when collapsed', () => {
-  const row = markImageLine('\u001b_Ga=T,f=100,q=2;AAAA\u001b\\')
+  const row = codec.mark('\u001b_Ga=T,f=100,q=2;AAAA\u001b\\')
   let calls = 0
   const lines = renderToolCard(tool(), 60, i18n, theme, 2, false, 0, (images, width) => {
     calls += 1
@@ -56,7 +57,7 @@ test('falls back to the image text when no renderer is available', () => {
 })
 
 test('renders images in the expanded card too', () => {
-  const row = markImageLine('\u001b_Ga=T,f=100,q=2;AAAA\u001b\\')
+  const row = codec.mark('\u001b_Ga=T,f=100,q=2;AAAA\u001b\\')
   const lines = renderToolCard(tool(), 60, i18n, theme, 2, true, 0, () => [row])
   assert.equal(lines.at(-1), row)
   assert.equal(lines.at(-2), '')

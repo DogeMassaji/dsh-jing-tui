@@ -1,6 +1,6 @@
 import { stripTerminalSequences, truncateToWidth, wrapTextWithAnsi } from '@earendil-works/pi-tui'
 import { redactSecretText } from '../core/security/redact.js'
-import { sanitizeLine } from './sanitize.js'
+import { sanitizeLine } from '../core/text/sanitize.js'
 
 /** pi-tui's zero-width cursor/fake-cursor APC markers inside Input renders. */
 const TRUSTED_CURSOR_MARKERS = /\u001b_pi:(?:c|\/?fc)\u0007/g

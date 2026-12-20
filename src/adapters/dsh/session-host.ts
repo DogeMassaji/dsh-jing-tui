@@ -5,7 +5,26 @@ import type { SessionEvent, SessionHeader, SessionId } from '@deepseek-ai/dsh-se
 import type { SessionObservation, SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import { resolveNewSessionContext } from '../../core/session/new-session-context.js'
 import type { DefaultsStorePort } from '../../core/ports/preferences.js'
-import type { NewSessionOverrides, SessionWarning } from '../../core/ports/session.js'
+import type {
+  AgentLike,
+  InteractionBrokerLike,
+  LastActivityIndexLike,
+  NewSessionOverrides,
+  SessionBrowserLike,
+  SessionWarning,
+  TuiSessionHost,
+} from '../../core/ports/session.js'
+import type { ApprovalHost, QuestionHost } from '../../core/interaction/types.js'
+import type { CommandGateway as CommandGatewayPort } from '../../core/ports/command.js'
+import { ApprovalBroker } from './interactions/approval-broker.js'
+import { QuestionBroker } from './interactions/question-broker.js'
+import { CommandGateway } from './command-gateway.js'
+import { skillCatalogForAgent } from './skill-catalog.js'
+import { SessionBrowser } from './session-browser.js'
+import { LastActivityIndex } from './last-activity.js'
+import { loadBackgroundData as loadDshBackgroundData } from './background.js'
+import type { BackgroundLoadOptions } from '../../core/ports/background.js'
+import type { BackgroundData } from '../../core/session/background.js'
 import { buildForkSeed, SessionLogOffset, SessionSeq } from './fork-seed.js'
 import { decidePark, type JobsFact, type OpenTurnFact, type SubagentsFact } from '../../core/session/park-decision.js'
 import type { ProviderAdminHost } from '../../core/provider/admin.js'
@@ -177,7 +196,7 @@ function presetValue(value: unknown): string | undefined {
  * A handle returned by create/resume is owned; a live agent obtained with
  * agents.get() is borrowed and is never disposed by this runtime.
  */
-export class DshSessionHost {
+export class DshSessionHost implements TuiSessionHost {
   /**
    * The service source, not a snapshot: DSH services finish async init after
    * the TUI starts, and a health check can only gate input if the runtime
@@ -507,7 +526,8 @@ export class DshSessionHost {
    * projection); the caller then defers to the registry instead of claiming
    * the session already started.
    */
-  isBlankSession(agent: Agent): boolean | undefined {
+  isBlankSession(agentInput: AgentLike): boolean | undefined {
+    const agent = agentInput as Agent
     const turnBoundaryOf = this.agents.turnBoundaryOf
     if (turnBoundaryOf === undefined) return undefined
     try {
@@ -525,7 +545,8 @@ export class DshSessionHost {
    * descendant whose completion notice needs a resident parent. Evaluated once
    * per switch; nothing observes later transitions.
    */
-  async shouldPark(agent: Agent): Promise<boolean> {
+  async shouldPark(agentInput: AgentLike): Promise<boolean> {
+    const agent = agentInput as Agent
     const sessionId = String(agent.id)
     const openTurn = this.openTurnFact(agent)
     const jobs = this.jobsFact(sessionId)
@@ -700,6 +721,46 @@ export class DshSessionHost {
 
   async resume(sessionId: string): Promise<RuntimeSession> {
     return this.open(sessionId)
+  }
+
+  createApprovalBroker(agent: AgentLike, host: ApprovalHost): InteractionBrokerLike {
+    return new ApprovalBroker(agent as Agent, host)
+  }
+
+  createQuestionBroker(agent: AgentLike, host: QuestionHost): InteractionBrokerLike {
+    return new QuestionBroker(agent as Agent, host)
+  }
+
+  createCommandGateway(agent: AgentLike): CommandGatewayPort {
+    const liveAgent = agent as Agent
+    const skills = skillCatalogForAgent(liveAgent, this.cwd)
+    return new CommandGateway({
+      agent: liveAgent,
+      ...(this.commands === undefined ? {} : { commands: this.commands }),
+      ...(skills === undefined ? {} : { skills }),
+    })
+  }
+
+  createSessionBrowser(options: {
+    readonly cwd: string
+    readonly lastActivity?: (ids: readonly string[]) => Promise<ReadonlyMap<string, number>>
+  }): SessionBrowserLike | undefined {
+    const query = this.sessionQuery
+    if (query === undefined) return undefined
+    return new SessionBrowser({
+      query,
+      cwd: options.cwd,
+      ...(this.sessionProjectionCache === undefined ? {} : { cache: this.sessionProjectionCache }),
+      ...(options.lastActivity === undefined ? {} : { lastActivity: options.lastActivity }),
+    })
+  }
+
+  createLastActivityIndex(): LastActivityIndexLike {
+    return new LastActivityIndex({ persistence: () => this.sessionPersistence })
+  }
+
+  loadBackgroundData(options: BackgroundLoadOptions): Promise<BackgroundData> {
+    return loadDshBackgroundData(options)
   }
 
   /** Options supplied by the UI shell; services and agent wiring stay here. */
@@ -934,7 +995,11 @@ export class DshSessionHost {
     warning: { readonly key: string; readonly params?: Readonly<Record<string, string | number>> },
   ): void {
     if (warnings.some((row) => row.kind === 'preset')) return
-    warnings.push({ kind: 'preset', key: warning.key, ...(warning.params === undefined ? {} : { params: warning.params }) })
+    warnings.push({
+      kind: 'preset',
+      key: warning.key,
+      ...(warning.params === undefined ? {} : { params: warning.params }),
+    })
   }
 
   /** Prefer the id recorded by the session log; fall back to the default. */
@@ -945,7 +1010,10 @@ export class DshSessionHost {
   }
 
   /** Apply a recorded preset or produce the existing one-shot fallback warning. */
-  private async applyRecordedPreset(recorded: string | undefined, warnings: SessionWarning[]): Promise<string | undefined> {
+  private async applyRecordedPreset(
+    recorded: string | undefined,
+    warnings: SessionWarning[],
+  ): Promise<string | undefined> {
     if (recorded !== undefined && (await this.presetUsable(recorded))) return recorded
     const fallback = await this.defaultPresetId(warnings)
     if (recorded !== undefined && fallback !== undefined) {

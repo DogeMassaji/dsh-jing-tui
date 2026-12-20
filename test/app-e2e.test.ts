@@ -19,6 +19,8 @@ import {
 } from '@earendil-works/pi-tui'
 import { DialogHost } from '../src/app/dialog-host.js'
 import { PromptService } from '../src/ui/prompt-service.js'
+import { writeClipboardImage } from '../src/adapters/platform/clipboard.js'
+import { readGitBranch } from '../src/adapters/platform/git.js'
 import { DefaultsStore } from '../src/adapters/platform/preferences.js'
 import { type AgentRegistryLike, DshRuntime } from '../src/adapters/dsh/session-host.js'
 import type {
@@ -562,6 +564,7 @@ test('status bar reports permission, branch and composed preset, and follows /pe
       i18n: new I18n(en),
       theme: createTheme('256color'),
       onExit: () => {},
+      readGitBranch,
     })
     const screen = (): string => stripTerminalSequences(tui.getScreenLines().join('\n'))
 
@@ -3443,6 +3446,7 @@ test('Ctrl+V writes a clipboard image to a temp path and submits that path', asy
       read: async () => ({ kind: 'image', image: { data: imageBytes, mediaType: 'image/png' } }),
     },
     pasteDirectory: directory,
+    writeClipboardImage,
   })
   try {
     await app.start()

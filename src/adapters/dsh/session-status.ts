@@ -40,7 +40,7 @@ export class SessionStatusStore implements SessionStatusSource {
    * with `origin: 'subagent'`; every other session (including ordinary forks)
    * counts as top-level. Omitting the header keeps the top-level default.
    */
-  observe(sessionId: string, header?: { readonly origin?: 'subagent' }): void {
+  observe(sessionId: string, header?: { readonly origin?: string }): void {
     if (header?.origin === 'subagent') this.subagentSessions.add(sessionId)
     else this.subagentSessions.delete(sessionId)
   }
@@ -122,4 +122,3 @@ export class SessionStatusStore implements SessionStatusSource {
     }
   }
 }
-

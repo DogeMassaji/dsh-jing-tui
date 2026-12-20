@@ -14,7 +14,7 @@
  * @module ui/session-tree-layout
  */
 import { sliceByColumn, visibleWidth } from '@earendil-works/pi-tui'
-import { sanitizeLine } from './sanitize.js'
+import { sanitizeLine } from '../core/text/sanitize.js'
 import type { TreeRow } from './session-tree.js'
 
 export const TREE_LABEL_MAX_WIDTH = 12

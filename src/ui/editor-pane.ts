@@ -12,7 +12,7 @@ import {
 import type { CommandItem } from '../core/command/commands.js'
 import type { I18n } from '../i18n/index.js'
 import { SlashCommandProvider } from './autocomplete.js'
-import { sanitizeLine } from './sanitize.js'
+import { sanitizeLine } from '../core/text/sanitize.js'
 import type { Theme } from './theme.js'
 
 // pi-tui draws a reverse-video fake cursor even for an unfocused Editor; the

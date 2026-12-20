@@ -1,8 +1,9 @@
 import type { ImageAttachmentRef } from '../core/attachment/types.js'
 import { getCapabilities, Image, imageFallback, truncateToWidth } from '@earendil-works/pi-tui'
-import { ensurePngTranscoder } from '../adapters/platform/image-codec.js'
+import type { ImageCodec } from '../core/ports/platform.js'
+import type { ImageLineCodec } from '../core/text/sanitize.js'
 import { isImageLine } from './image-line.js'
-import { markImageLine } from './sanitize.js'
+import { fallbackImageLineCodec } from './runtime-defaults.js'
 import type { Theme } from './theme.js'
 
 /** Narrow face of `ctx.attachments` used by the transcript renderer. */
@@ -106,6 +107,10 @@ export class AttachmentImageCache {
 export interface ImageRendererOptions {
   maxWidthCells?: number
   maxHeightCells?: number
+  /** Per-process marker codec injected by the composition root. */
+  imageLineCodec?: ImageLineCodec
+  /** Lazy Photon transcoder port injected by the composition root. */
+  imageCodec?: ImageCodec
 }
 
 /**
@@ -119,6 +124,7 @@ export function createImageBlockRenderer(
   options: ImageRendererOptions = {},
 ): ImageBlockRenderer {
   const components = new Map<string, { base64: string; mediaType: string; component: Image }>()
+  const codec = options.imageLineCodec ?? fallbackImageLineCodec
 
   return (images, width) => {
     const lines: string[] = []
@@ -134,7 +140,7 @@ export function createImageBlockRenderer(
       // repaint once its synchronous transcoder is installed. `Image` caches
       // its rendered lines, so the fallback must be invalidated explicitly.
       if (caps.images === 'kitty' && ready.mediaType !== 'image/png') {
-        ensurePngTranscoder(() => {
+        options.imageCodec?.ensurePngTranscoder?.(() => {
           for (const cached of components.values()) cached.component.invalidate()
           cache.notifyChange()
         })
@@ -161,7 +167,7 @@ export function createImageBlockRenderer(
       }
       try {
         const rendered = entry.component.render(width)
-        lines.push(...rendered.map((line) => (isImageLine(line) ? markImageLine(line) : line)))
+        lines.push(...rendered.map((line) => (isImageLine(line) ? codec.mark(line) : line)))
       } catch {
         lines.push(...fallbackLines(ref, width, theme))
       }

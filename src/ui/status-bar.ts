@@ -3,7 +3,7 @@ import type { DockGroups } from '../core/session/dock.js'
 import type { StatusSnapshot } from '../core/transcript/status.js'
 import type { I18n } from '../i18n/index.js'
 import { formatTokenCount, formatTokenRate } from './format.js'
-import { sanitizeLine } from './sanitize.js'
+import { sanitizeLine } from '../core/text/sanitize.js'
 import { dockGroupSegments, fitDockGroups, joinDockGroups } from './status-groups.js'
 import type { Theme } from './theme.js'
 

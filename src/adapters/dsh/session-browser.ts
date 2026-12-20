@@ -1,13 +1,12 @@
-import type { SessionHeader } from '@deepseek-ai/dsh-session'
-import type { SessionProjectionCacheLike } from './services.js'
-import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
+import type { SessionHeaderLike, SessionProjectionCacheLike } from './services.js'
+import type { SessionQueryEngineLike } from '../../core/ports/session.js'
 import { compareSessionRows, type SessionRow } from '../../core/session/catalog.js'
 
 export type { SessionFilter, SessionRow } from '../../core/session/catalog.js'
 export { filterSessionRows, orderByVisit, sessionLabel, workspaceLabel } from '../../core/session/catalog.js'
 
 export interface SessionBrowserOptions {
-  query: SessionQueryEngine
+  query: SessionQueryEngineLike
   cwd: string
   /** Zero-I/O row metadata; the list degrades to headers when absent. */
   cache?: SessionProjectionCacheLike
@@ -71,7 +70,7 @@ export class SessionBrowser {
 
   async load(onlySessionIds?: readonly string[]): Promise<readonly SessionRow[]> {
     const generation = ++this.generation
-    let records: Awaited<ReturnType<SessionQueryEngine['listSessions']>>
+    let records: Awaited<ReturnType<SessionQueryEngineLike['listSessions']>>
     try {
       records = await this.options.query.listSessions()
     } catch (error) {
@@ -93,7 +92,9 @@ export class SessionBrowser {
     const activity = await this.resolveLastActivity(selected)
     // The resolver may yield; a newer load or dispose wins over this emission.
     if (generation !== this.generation || this.disposed) return this.rows
-    const rows = selected.map((record) => this.rowOf(record, activity?.get(String(record.header.id)))).sort(compareSessionRows)
+    const rows = selected
+      .map((record) => this.rowOf(record, activity?.get(String(record.header.id))))
+      .sort(compareSessionRows)
     this.rows = this.options.maxSessions === undefined ? rows : rows.slice(0, Math.max(0, this.options.maxSessions))
     this.emit()
     return this.rows
@@ -119,7 +120,7 @@ export class SessionBrowser {
   }
 
   private async resolveLastActivity(
-    records: readonly { header: SessionHeader }[],
+    records: readonly { header: SessionHeaderLike }[],
   ): Promise<ReadonlyMap<string, number> | undefined> {
     if (this.options.lastActivity === undefined) return undefined
     try {
@@ -130,7 +131,7 @@ export class SessionBrowser {
     }
   }
 
-  private rowOf(record: { header: SessionHeader; live: boolean }, lastActivityAt?: number): SessionRow {
+  private rowOf(record: { header: SessionHeaderLike; live?: boolean }, lastActivityAt?: number): SessionRow {
     const header = record.header
     const title = cachedTitleOf(this.options.cache, header)
     const row: SessionRow = {
@@ -138,7 +139,7 @@ export class SessionBrowser {
       cwd: header.cwd ?? this.options.cwd,
       createdAt: header.createdAt,
       ...(lastActivityAt === undefined ? {} : { lastActivityAt }),
-      live: record.live,
+      live: record.live === true,
       ...(title === undefined ? {} : { title }),
     }
     return this.applyCachedTitle(row)
@@ -163,7 +164,6 @@ export class SessionBrowser {
   }
 }
 
-
 /**
  * Title text stored in the persisted projection cache for one header, or
  * `undefined` when the cache is missing, has no record, or the title is blank.
@@ -174,7 +174,7 @@ export class SessionBrowser {
  */
 export function cachedTitleOf(
   cache: SessionProjectionCacheLike | undefined,
-  header: SessionHeader,
+  header: SessionHeaderLike,
 ): string | undefined {
   if (cache === undefined) return undefined
   try {

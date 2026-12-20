@@ -1,9 +1,9 @@
-import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { DialogHost } from '../app/dialog-host.js'
 import type { NoticeService } from '../app/notice-service.js'
 import type { CommandChoice, CommandChoiceItem } from '../core/command/commands.js'
 import { DEFAULT_AGENT_PRESET, DEFAULT_PERMISSION_PRESET, type GlobalSettings } from '../core/preferences/settings.js'
 import type {
+  AgentLike,
   AgentPresetSummary,
   AgentPresetsLike,
   PermissionCatalogLike,
@@ -30,11 +30,11 @@ export interface PreferencesControllerDeps {
   readonly theme: Theme
   readonly modalMaxRows: () => number
   readonly requestRender: (force?: boolean) => void
-  readonly currentAgent: () => Agent | undefined
+  readonly currentAgent: () => AgentLike | undefined
   readonly presets: () => AgentPresetsLike | undefined
   readonly permissions: () => PermissionPresetsLike | undefined
   readonly defaults: () => PreferencesDefaults | undefined
-  readonly isBlankSession: (agent: Agent) => boolean | undefined
+  readonly isBlankSession: (agent: AgentLike) => boolean | undefined
   /** Remote fallback for `/permission` when no local catalog is available. */
   readonly remote: (line: string, signal: AbortSignal) => Promise<boolean>
   readonly viewSettings: {
@@ -169,7 +169,7 @@ export class PreferencesController {
   private async choosePreset(
     presets: AgentPresetsLike,
     rows: readonly AgentPresetSummary[],
-    agent: Agent,
+    agent: AgentLike,
   ): Promise<void> {
     let defaultId: string | undefined
     try {
@@ -245,7 +245,7 @@ export class PreferencesController {
     presets: AgentPresetsLike,
     rows: readonly AgentPresetSummary[],
     requested: string,
-    agent: Agent,
+    agent: AgentLike,
   ): Promise<void> {
     if (this.deps.isBlankSession(agent) === false) {
       this.notices.warn('command.preset.locked')
@@ -359,7 +359,7 @@ export class PreferencesController {
     }
   }
 
-  private applyPermission(permissions: PermissionPresetsLike, agent: Agent, name: string): void {
+  private applyPermission(permissions: PermissionPresetsLike, agent: AgentLike, name: string): void {
     const set = permissions.set
     if (set === undefined) return
     try {

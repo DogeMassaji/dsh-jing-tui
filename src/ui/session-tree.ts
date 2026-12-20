@@ -1,6 +1,6 @@
 import type { TranscriptEntry, TranscriptState } from '../core/transcript/types.js'
 import type { I18n } from '../i18n/index.js'
-import { sanitizeLine } from './sanitize.js'
+import { sanitizeLine } from '../core/text/sanitize.js'
 import { toolCardSummary } from './tool-card-view.js'
 
 export type TreeRowKind = 'user' | 'assistant' | 'thinking' | 'tool' | 'notice' | 'turn'

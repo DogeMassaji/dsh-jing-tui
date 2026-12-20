@@ -2,7 +2,7 @@ import { type Component, matchesKey, truncateToWidth } from '@earendil-works/pi-
 import type { PendingImage } from '../core/attachment/types.js'
 import type { I18n } from '../i18n/index.js'
 import type { PendingImagePreviewRenderer } from './pending-image-preview.js'
-import { sanitizeLine } from './sanitize.js'
+import { sanitizeLine } from '../core/text/sanitize.js'
 import type { Theme } from './theme.js'
 
 /** Compact binary size for the composer chip row. */

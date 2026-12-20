@@ -1,11 +1,16 @@
 import { appendFileSync, chmodSync, mkdirSync, renameSync, statSync } from 'node:fs'
-import { homedir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { ProcessTerminal, type Terminal, TuiAltScreen } from '@earendil-works/pi-tui'
 import { DefaultsStore } from './adapters/platform/preferences.js'
 import { createDshProviderAdminHost } from './adapters/dsh/provider/admin.js'
+import { createSystemClipboardPaste, writeClipboardImage } from './adapters/platform/clipboard.js'
+import { readGitBranch } from './adapters/platform/git.js'
+import { createImageCodec } from './adapters/platform/image-codec.js'
+import { createSystemNonce } from './adapters/platform/nonce.js'
 import { defaultOpenUrl } from './adapters/platform/open-url.js'
+import { createImageLineCodec } from './core/text/sanitize.js'
 import { redactSecretText } from './core/security/redact.js'
 import type { RuntimeServices } from './adapters/dsh/session-host.js'
 import { DshSessionHost } from './adapters/dsh/session-host.js'
@@ -557,6 +562,12 @@ export class Lifecycle {
       i18n: new I18n(en),
       theme: createTheme(),
       clipboardText,
+      clipboard: createSystemClipboardPaste(),
+      pasteDirectory: tmpdir(),
+      writeClipboardImage,
+      readGitBranch,
+      imageCodec: createImageCodec(),
+      imageLineCodec: createImageLineCodec(createSystemNonce().next()),
       openUrl: defaultOpenUrl,
       banner: startupBanner(this.ctx),
       onExit: (code) => this.handleExit(code),

@@ -1,5 +1,5 @@
 import type { NoticeService } from '../app/notice-service.js'
-import { CommandGateway, type CommandGatewayOptions } from '../adapters/dsh/command-gateway.js'
+import type { CommandGateway } from '../core/ports/command.js'
 import { type CommandChoice, type CommandItem, parseSlashCommand } from '../core/command/commands.js'
 import type { I18n } from '../i18n/index.js'
 
@@ -17,9 +17,7 @@ export interface CommandRouterBaseOptions {
   handlers: ReadonlyMap<string, LocalCommandHandler> | Readonly<Record<string, LocalCommandHandler>>
 }
 
-export type CommandRouterOptions =
-  | (CommandRouterBaseOptions & { gateway: CommandGateway; gatewayOptions?: never })
-  | (CommandRouterBaseOptions & { gateway?: never; gatewayOptions: CommandGatewayOptions })
+export type CommandRouterOptions = CommandRouterBaseOptions & { gateway: CommandGateway }
 
 interface LocalCommandDescriptor {
   readonly name: string
@@ -66,7 +64,7 @@ export class CommandRouter {
   constructor(options: CommandRouterOptions) {
     this.i18n = options.i18n
     this.notice = options.notice
-    this.gateway = options.gateway ?? new CommandGateway(options.gatewayOptions)
+    this.gateway = options.gateway
     this.handlers = options.handlers instanceof Map ? options.handlers : new Map(Object.entries(options.handlers))
     void this.refreshSkills()
   }

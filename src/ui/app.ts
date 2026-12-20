@@ -1,5 +1,3 @@
-import { tmpdir } from 'node:os'
-import type { Agent } from '@deepseek-ai/dsh-agent'
 import {
   type Component,
   isKeyRelease,
@@ -9,7 +7,18 @@ import {
   type TuiInputListenerResult,
 } from '@earendil-works/pi-tui'
 import type { ApprovalHost, QuestionHost } from '../core/interaction/types.js'
-import { ApprovalBroker } from '../adapters/dsh/interactions/approval-broker.js'
+import type {
+  InteractionBrokerLike,
+  LastActivityIndexLike,
+  PendingSubmission,
+  PreparedSession,
+  SessionBrowserLike,
+  SessionFeed,
+  TuiSessionHost,
+} from '../core/ports/session.js'
+import type { ClipboardImage, ClipboardPasteSource, ImageCodec } from '../core/ports/platform.js'
+import type { ImageLineCodec } from '../core/text/sanitize.js'
+import { extensionForImageMimeType, hasUnsafePathCharacters } from '../core/attachment/clipboard.js'
 import type { SubagentSummary } from '../core/session/background.js'
 import {
   DEFAULT_SETTINGS,
@@ -19,7 +28,6 @@ import {
 } from '../core/preferences/settings.js'
 import { buildDockGroups, type DockGroups } from '../core/session/dock.js'
 import { FileCompletionProvider } from './file-completion.js'
-import { readGitBranch } from '../adapters/platform/git.js'
 import {
   ImageAttachmentsUnavailableError,
   ImageRejectedError,
@@ -27,17 +35,11 @@ import {
   MAX_PENDING_IMAGES,
   type PendingImage,
 } from '../core/attachment/types.js'
-import { LastActivityIndex } from '../adapters/dsh/last-activity.js'
 import { applyModelSelection, currentSelection } from '../core/provider/model-catalog.js'
-import { QuestionBroker } from '../adapters/dsh/interactions/question-broker.js'
-import type { DshSessionHost as DshRuntime, PreparedSession } from '../adapters/dsh/session-host.js'
 import type { JobLike } from '../core/ports/services.js'
-import type { PendingSubmission, SessionAdapter } from '../adapters/dsh/session-adapter.js'
 import { orderByVisit, type SessionRow } from '../core/session/catalog.js'
-import { SessionBrowser } from '../adapters/dsh/session-browser.js'
 import { statusFromTranscript } from '../core/session/status.js'
 import { validateSessionTitle } from '../core/session/title.js'
-import { skillCatalogForAgent } from '../adapters/dsh/skill-catalog.js'
 import type { StatusSnapshot } from '../core/transcript/status.js'
 import type { StreamDraft } from '../core/transcript/stream-draft.js'
 import { type LocalTranscriptEntry, mergeLocalEntries } from '../core/transcript/overlay.js'
@@ -45,8 +47,8 @@ import type { TranscriptEntry, TranscriptState } from '../core/transcript/types.
 import { dockWorkspaceName } from '../core/session/workspaces.js'
 import type { I18n } from '../i18n/index.js'
 import { resolveNewSessionContext } from '../core/session/new-session-context.js'
-import { createSystemScheduler } from '../adapters/platform/scheduler.js'
 import type { ScheduledTimer, Scheduler } from '../core/ports/scheduler.js'
+import { createFallbackScheduler, fallbackImageLineCodec } from './runtime-defaults.js'
 import { DialogHost } from '../app/dialog-host.js'
 import { type SessionPhase, SessionStateMachine, type SessionTransition } from '../app/session-state-machine.js'
 import { NoticeService } from '../app/notice-service.js'
@@ -54,13 +56,6 @@ import { AttachmentStrip } from './attachment-strip.js'
 import { BackgroundController } from './background-controller.js'
 import { BranchController, type BranchForkInput, type BranchForkOutcome } from './branch-controller.js'
 import { SlashCommandProvider, TuiAutocompleteProvider } from './autocomplete.js'
-import {
-  type ClipboardPasteSource,
-  createSystemClipboardPaste,
-  extensionForImageMimeType,
-  hasUnsafePathCharacters,
-  writeClipboardImage,
-} from '../adapters/platform/clipboard.js'
 import { type ClipboardTextWriter, createSystemClipboardTextWriter } from './clipboard-text.js'
 import { EditorPane } from './editor-pane.js'
 import { AttachmentImageCache, createImageBlockRenderer, type ImageBlockRenderer } from './image-render.js'
@@ -84,7 +79,7 @@ import { WorkingLabel } from './working-label.js'
 export interface AppOptions {
   tui: TuiAltScreen
   terminal: Terminal
-  runtime: DshRuntime
+  runtime: TuiSessionHost
   i18n: I18n
   theme: Theme
   onExit: (code: number) => void
@@ -105,8 +100,16 @@ export interface AppOptions {
   copyButtonMode?: CopyButtonMode
   /** Test seam: hover-clear delay; defaults to 2000 ms. */
   copyHoverKeepMs?: number
-  /** Where Ctrl+V writes an image before inserting its path; defaults to `os.tmpdir()`. */
+  /** Where Ctrl+V writes an image before inserting its path; injected by the composition root. */
   pasteDirectory?: string
+  /** Platform image writer injected by the composition root. */
+  writeClipboardImage?: (image: ClipboardImage, directory: string) => Promise<string>
+  /** Git branch lookup injected by the composition root. */
+  readGitBranch?: (cwd: string) => string | undefined
+  /** Marker codec bound to a per-process nonce; injected by the composition root. */
+  imageLineCodec?: ImageLineCodec
+  /** Lazy Photon transcoder port; injected by the composition root. */
+  imageCodec?: ImageCodec
   /** Best-effort browser opener for authorization URLs; defaults to the system opener. */
   openUrl?: (url: string) => void | Promise<void>
   /** Clock/timer source; defaults to the system scheduler (with `clock` as its now). */
@@ -119,8 +122,10 @@ export interface AppOptions {
 
 /** A session opening hydrates out of view until it commits or rolls back. */
 interface StagedOpen {
-  adapter: SessionAdapter
+  adapter: SessionFeed
 }
+
+const NO_CLIPBOARD: ClipboardPasteSource = { read: async () => null }
 
 /**
  * The interactive terminal frontend. It owns the view state, the current
@@ -153,8 +158,8 @@ export class App {
   private pasteAbort: AbortController | undefined
   private pendingImages: PendingImage[] = []
   private imageCounter = 0
-  private sessionBrowser: SessionBrowser | undefined
-  private readonly lastActivity: LastActivityIndex
+  private sessionBrowser: SessionBrowserLike | undefined
+  private readonly lastActivity: LastActivityIndexLike
   /** Session ids in most-recently-used order; current first, persisted on success. */
   private readonly visitedSessionIds: string[] = []
   private readonly fileCompletion: FileCompletionProvider
@@ -163,10 +168,10 @@ export class App {
   private currentCwd: string
   private gitBranch: string | undefined
 
-  private adapter: SessionAdapter | undefined
+  private adapter: SessionFeed | undefined
   private staging: StagedOpen | undefined
-  private approvalBroker: ApprovalBroker | undefined
-  private questionBroker: QuestionBroker | undefined
+  private approvalBroker: InteractionBrokerLike | undefined
+  private questionBroker: InteractionBrokerLike | undefined
   private commands: CommandRouter | undefined
   private transcriptState: TranscriptState | undefined
   private mergedState: TranscriptState | undefined
@@ -188,6 +193,7 @@ export class App {
   private removeJobEventListener: (() => void) | undefined
   /** Invalidates an in-flight subagent read when the session or refresh changes. */
   private dockGroupsGeneration = 0
+  private readonly imageLineCodec: ImageLineCodec
   private readonly removeSessionStatusListener: (() => void) | undefined
   private removeProviderListener: (() => void) | undefined
   private dockGroupsStopped = false
@@ -269,13 +275,12 @@ export class App {
 
   constructor(options: AppOptions) {
     this.options = options
-    this.lastActivity = new LastActivityIndex({
-      persistence: () => this.options.runtime.sessionPersistence,
-    })
+    this.lastActivity = this.options.runtime.createLastActivityIndex()
     this.tui = options.tui
     this.i18n = options.i18n
     this.theme = options.theme
-    this.scheduler = options.scheduler ?? createSystemScheduler(options.clock ?? Date.now)
+    this.scheduler = options.scheduler ?? createFallbackScheduler(options.clock ?? Date.now)
+    this.imageLineCodec = options.imageLineCodec ?? fallbackImageLineCodec
     this.clock = options.clock ?? (() => this.scheduler.now())
     this.dialogs = new DialogHost({ onChange: () => this.renderDialogs() })
     this.notices = new NoticeService({
@@ -326,9 +331,9 @@ export class App {
         : { discoveryTimeoutMs: options.providerDiscoveryTimeoutMs }),
     })
     this.currentCwd = options.runtime.cwd
-    this.clipboard = options.clipboard ?? createSystemClipboardPaste()
+    this.clipboard = options.clipboard ?? NO_CLIPBOARD
     this.clipboardText = options.clipboardText ?? createSystemClipboardTextWriter(options.terminal)
-    this.pasteDirectory = options.pasteDirectory ?? tmpdir()
+    this.pasteDirectory = options.pasteDirectory ?? ''
     this.backgroundController = new BackgroundController({
       tab: 'workspace',
       autoStart: false,
@@ -351,6 +356,7 @@ export class App {
       subagentsService: () => this.options.runtime.subagents,
       workspaceRegistry: () => this.options.runtime.workspaceRegistry,
       flushPendingAttachments: () => this.options.runtime.flushPendingAttachments(),
+      loader: (options) => this.options.runtime.loadBackgroundData(options),
       currentAgent: () => this.adapter?.agent,
       currentSessionId: () => this.adapter?.sessionId,
       currentCwd: () => this.currentCwd,
@@ -378,7 +384,10 @@ export class App {
         if (this.mounted && !this.quitting) this.tui.requestRender()
       },
     )
-    this.imageRenderer = createImageBlockRenderer(this.imageCache, this.theme)
+    this.imageRenderer = createImageBlockRenderer(this.imageCache, this.theme, {
+      imageLineCodec: this.imageLineCodec,
+      ...(options.imageCodec === undefined ? {} : { imageCodec: options.imageCodec }),
+    })
     this.transcriptView = new TranscriptView(
       this.i18n,
       this.theme,
@@ -394,6 +403,7 @@ export class App {
           if (this.mounted && !this.quitting) this.tui.requestRender()
         },
         scheduler: this.scheduler,
+        imageLineCodec: this.imageLineCodec,
       },
     )
     const persistedSettings = this.options.runtime.defaults?.settings()
@@ -457,10 +467,14 @@ export class App {
     })
     this.workingLabel = new WorkingLabel(this.i18n, this.theme, this.clock)
     this.attachmentStrip = new AttachmentStrip(this.i18n, this.theme, {
-      preview: createPendingImagePreview(this.theme, () => {
-        this.attachmentStrip.invalidate()
-        this.tui.requestRender()
-      }),
+      preview: createPendingImagePreview(
+        this.theme,
+        () => {
+          this.attachmentStrip.invalidate()
+          this.tui.requestRender()
+        },
+        options.imageCodec === undefined ? {} : { imageCodec: options.imageCodec },
+      ),
       onRemove: (index) => this.removePendingImageAt(index),
       onExit: () => this.focusChat(),
       onChange: () => this.tui.requestRender(),
@@ -668,18 +682,12 @@ export class App {
   }
 
   /** Build the picker once the query service is injectable; returns it. */
-  private ensureSessionBrowser(): SessionBrowser | undefined {
-    const query = this.options.runtime.sessionQuery
-    if (query === undefined) return undefined
-    this.sessionBrowser ??= new SessionBrowser({
-      query,
-      ...(this.options.runtime.sessionProjectionCache === undefined
-        ? {}
-        : { cache: this.options.runtime.sessionProjectionCache }),
+  private ensureSessionBrowser(): SessionBrowserLike | undefined {
+    this.sessionBrowser ??= this.options.runtime.createSessionBrowser({
       lastActivity: (ids) => this.lastActivity.resolve(ids),
       cwd: this.currentCwd,
     })
-    this.sessionBrowser.setCwd(this.currentCwd)
+    this.sessionBrowser?.setCwd(this.currentCwd)
     return this.sessionBrowser
   }
 
@@ -869,27 +877,27 @@ export class App {
       prepared.contextCwd ??
       resolveNewSessionContext({
         entry: 'resume',
-        ...(prepared.agent.session.header?.cwd === undefined ? {} : { sessionCwd: prepared.agent.session.header.cwd }),
+        ...(prepared.agent.session?.header?.cwd === undefined ? {} : { sessionCwd: prepared.agent.session.header.cwd }),
         fallbackCwd: this.options.runtime.cwd,
       })
     )
   }
 
   /** Whether callbacks may update the visible view (never the staged candidate). */
-  private acceptsAdapterUpdate(adapter: SessionAdapter): boolean {
+  private acceptsAdapterUpdate(adapter: SessionFeed): boolean {
     if (this.staging?.adapter === adapter) return false
     return this.adapter === undefined || this.adapter === adapter
   }
 
   /** Remember a candidate adapter while its history hydrates out of view. */
-  private beginStaging(adapter: SessionAdapter): void {
+  private beginStaging(adapter: SessionFeed): void {
     this.staging = { adapter }
   }
 
   /** Bind the visible workspace/session identity to the committed session. */
   private bindSessionLocation(sessionId: string, cwd: string): void {
     this.currentCwd = cwd
-    this.gitBranch = readGitBranch(cwd)
+    this.gitBranch = this.options.readGitBranch?.(cwd)
     this.fileCompletion.setScope({ sessionId, workspaceRoot: cwd })
     this.sessionBrowser?.setCwd(cwd)
   }
@@ -905,12 +913,12 @@ export class App {
       await this.options.runtime.rollback(prepared)
       throw new Error('TUI is quitting')
     }
-    let adapter: SessionAdapter | undefined
-    let approvalBroker: ApprovalBroker | undefined
-    let questionBroker: QuestionBroker | undefined
+    let adapter: SessionFeed | undefined
+    let approvalBroker: InteractionBrokerLike | undefined
+    let questionBroker: InteractionBrokerLike | undefined
     let committed = false
     try {
-      let created!: SessionAdapter
+      let created!: SessionFeed
       created = this.options.runtime.createSessionAdapter(prepared, {
         clock: this.clock,
         ...(this.options.loadChunkSize === undefined ? {} : { loadChunkSize: this.options.loadChunkSize }),
@@ -955,8 +963,8 @@ export class App {
       this.beginStaging(created)
       const approvalOwner = {}
       const questionOwner = {}
-      approvalBroker = new ApprovalBroker(prepared.agent, this.approvalHost(approvalOwner))
-      questionBroker = new QuestionBroker(prepared.agent, this.questionHost(questionOwner))
+      approvalBroker = this.options.runtime.createApprovalBroker(prepared.agent, this.approvalHost(approvalOwner))
+      questionBroker = this.options.runtime.createQuestionBroker(prepared.agent, this.questionHost(questionOwner))
       created.setInteractions({
         close: () => {
           approvalBroker?.close()
@@ -999,7 +1007,7 @@ export class App {
       this.recordVisit(created.sessionId)
       const status = this.options.runtime.sessionStatus
       if (status !== undefined) {
-        status.observe(created.sessionId, prepared.agent.session.header)
+        status.observe(created.sessionId, prepared.agent.session?.header)
         if (status.get(created.sessionId) === undefined) {
           status.seed(created.sessionId, statusFromTranscript(created.state))
         }
@@ -1029,7 +1037,7 @@ export class App {
       this.lastTitle = created.state.title ?? this.lastTitle
       this.bindSessionLocation(created.sessionId, this.sessionCwdForResume(prepared))
       this.root.scrollTranscriptToEnd()
-      for (const warning of prepared.warnings) {
+      for (const warning of prepared.warnings ?? []) {
         if (warning.kind === 'workspace-attach') {
           this.pushNotice('warn', 'notice.workspace.attachFailed', { reason: warning.reason })
         } else if (warning.kind === 'preset') {
@@ -1066,17 +1074,11 @@ export class App {
   }
 
   /** Build the command surface for the live session. */
-  private buildCommands(agent: Agent): CommandRouter {
-    const runtime = this.options.runtime
-    const skills = skillCatalogForAgent(agent, runtime.cwd)
+  private buildCommands(agent: NonNullable<SessionFeed['agent']>): CommandRouter {
     return new CommandRouter({
       i18n: this.i18n,
       notice: this.notices,
-      gatewayOptions: {
-        agent,
-        ...(runtime.commands === undefined ? {} : { commands: runtime.commands }),
-        ...(skills === undefined ? {} : { skills }),
-      },
+      gateway: this.options.runtime.createCommandGateway(agent),
       handlers: {
         new: () => this.requestNewSession(),
         resume: () => this.showResume(),
@@ -1249,7 +1251,9 @@ export class App {
         if (paths.length === 0) throw new Error('clipboard paths contain control characters')
         text = paths.join('\n')
       } else if (paste.kind === 'image') {
-        text = await writeClipboardImage(paste.image, this.pasteDirectory)
+        const writeImage = this.options.writeClipboardImage
+        if (writeImage === undefined) throw new Error('clipboard image writer is unavailable')
+        text = await writeImage(paste.image, this.pasteDirectory)
       } else {
         text = paste.text
       }
@@ -1829,7 +1833,7 @@ export class App {
     }
   }
 
-  private applyForkTitle(session: Agent['session'], title: string | undefined): void {
+  private applyForkTitle(session: unknown, title: string | undefined): void {
     if (title === undefined) return
     const service = this.options.runtime.sessionTitle
     if (service === undefined || service.available?.() === false) return

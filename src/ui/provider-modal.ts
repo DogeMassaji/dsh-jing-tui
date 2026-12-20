@@ -13,7 +13,7 @@ import {
   resolveRowWindow,
   sanitizeExternalText,
 } from './modal-primitives.js'
-import { sanitizeLine } from './sanitize.js'
+import { sanitizeLine } from '../core/text/sanitize.js'
 import type { Theme } from './theme.js'
 
 export const PROVIDER_ADD_ID = '__add_provider__'

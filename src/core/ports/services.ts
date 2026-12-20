@@ -13,6 +13,8 @@ import type { ImageAttachmentRef, ImageMediaType } from '../attachment/types.js'
 /** Opaque live-agent handle used by controller/adapters across the port boundary. */
 export interface AgentLike {
   readonly id?: unknown
+  readonly session?: unknown
+  readonly ctx?: unknown
 }
 /** Opaque live-session handle used by controller/adapters across the port boundary. */
 export type SessionLike = unknown
@@ -45,7 +47,10 @@ export type AttachmentAdmissionPartLike =
 export type AdmittedPromptContentPartLike =
   | { readonly type: 'text'; readonly text: string }
   | { readonly type: 'image'; readonly attachment: ImageAttachmentRef }
-  | { readonly type: 'file'; readonly attachment: { readonly attachmentId: string; readonly name: string; readonly bytes: number } }
+  | {
+      readonly type: 'file'
+      readonly attachment: { readonly attachmentId: string; readonly name: string; readonly bytes: number }
+    }
 
 /** Metadata an agent preset publishes to the TUI. */
 export interface AgentPresetSummary {

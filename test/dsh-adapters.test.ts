@@ -12,10 +12,11 @@ test('command gateway projects descriptors, results and skills onto core DTOs', 
       { name: 'compact', description: 'Compact', input: { hint: '<note>' } },
       { name: 'goal', description: 'Goal' },
     ],
-    execute: async (_agent: unknown, line: string): Promise<CommandExecution> => ({
-      commandId: 'c1',
-      result: line.includes('fail') ? { kind: 'error', text: 'boom' } : { kind: 'success', text: 'done' },
-    }),
+    execute: async (_agent: unknown, line: string): Promise<CommandExecution> =>
+      ({
+        commandId: 'c1',
+        result: line.includes('fail') ? { kind: 'error', text: 'boom' } : { kind: 'success', text: 'done' },
+      }) as unknown as CommandExecution,
   } as unknown as CommandRuntime
   const gateway = new CommandGateway({
     agent: agent.asAgent(),
@@ -34,7 +35,10 @@ test('command gateway projects descriptors, results and skills onto core DTOs', 
   assert.equal(gateway.handles('/compact'), true)
   assert.equal(gateway.handles('/missing'), false)
   assert.deepEqual(await gateway.execute('/compact', new AbortController().signal), { kind: 'success', text: 'done' })
-  assert.deepEqual(await gateway.execute('/compact fail', new AbortController().signal), { kind: 'error', message: 'boom' })
+  assert.deepEqual(await gateway.execute('/compact fail', new AbortController().signal), {
+    kind: 'error',
+    message: 'boom',
+  })
   assert.deepEqual(await gateway.execute('/missing', new AbortController().signal), { kind: 'notRegistered' })
   assert.deepEqual(await gateway.skills(), [{ name: 'dev', description: 'Engineering' }])
 })

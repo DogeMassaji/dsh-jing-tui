@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { visibleWidth } from '@earendil-works/pi-tui'
-import { sanitizeLine, sanitizeLines } from '../src/ui/sanitize.js'
+import { createImageLineCodec, sanitizeLine } from '../src/core/text/sanitize.js'
 
 test('expands tabs to the three cells pi-tui counts', () => {
   const line = sanitizeLine('a\tb')
@@ -42,5 +42,9 @@ test('strips cursor-moving escape sequences but keeps SGR styling', () => {
 })
 
 test('sanitizes every line of a block', () => {
-  assert.deepEqual(sanitizeLines(['a\tb', 'c\nd', 'e\u001b[2Jf']), ['a   b', 'c d', 'ef'])
+  assert.deepEqual(createImageLineCodec('test-nonce').sanitizeLines(['a\tb', 'c\nd', 'e\u001b[2Jf']), [
+    'a   b',
+    'c d',
+    'ef',
+  ])
 })

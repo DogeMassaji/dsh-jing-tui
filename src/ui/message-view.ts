@@ -5,7 +5,7 @@ import type { TranscriptEntry } from '../core/transcript/types.js'
 import type { I18n } from '../i18n/index.js'
 import { formatMessageTime } from './format.js'
 import { type ImageBlockRenderer, renderImageFallback } from './image-render.js'
-import { sanitizeLine } from './sanitize.js'
+import { sanitizeLine } from '../core/text/sanitize.js'
 import type { Theme } from './theme.js'
 
 export interface CachedMarkdown {

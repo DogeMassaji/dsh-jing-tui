@@ -1,7 +1,7 @@
 import { visibleWidth, wrapTextWithAnsi } from '@earendil-works/pi-tui'
 import type { I18n } from '../i18n/index.js'
 import { LOGO_WIDTH, renderJingLogo } from './logo.js'
-import { sanitizeLine } from './sanitize.js'
+import { sanitizeLine } from '../core/text/sanitize.js'
 import type { Theme } from './theme.js'
 
 /** Data the startup banner needs; versions are already resolved by the host. */

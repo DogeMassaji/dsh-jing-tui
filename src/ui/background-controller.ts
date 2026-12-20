@@ -1,11 +1,9 @@
-import type { Agent } from '@deepseek-ai/dsh-agent'
-import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import type { DialogHost } from '../app/dialog-host.js'
 import type { NoticeService } from '../app/notice-service.js'
 import type { I18n } from '../i18n/index.js'
 import { resolveNewSessionContext } from '../core/session/new-session-context.js'
 import type { Scheduler, ScheduledTimer } from '../core/ports/scheduler.js'
-import { systemScheduler } from '../adapters/platform/scheduler.js'
+import { fallbackScheduler } from './runtime-defaults.js'
 import {
   type BackgroundData,
   type BackgroundTab,
@@ -14,9 +12,12 @@ import {
   type SubagentSummary,
   taskRunState,
 } from '../core/session/background.js'
-import { loadBackgroundData } from '../adapters/dsh/background.js'
+import type { BackgroundLoadOptions } from '../core/ports/background.js'
+import type { SessionQueryEngineLike } from '../core/ports/session.js'
+import type { JobHistoryRow } from '../core/session/jobs.js'
 import type { SessionStatusSource } from '../core/session/status.js'
 import type {
+  AgentLike,
   AgentTeamsLike,
   JobsLike,
   SessionProjectionCacheLike,
@@ -40,6 +41,8 @@ export interface BackgroundControllerOptions {
   readonly tab: BackgroundTab
   /** One tab's read; omitted uses the DSH service accessors below. */
   readonly load?: (tab: BackgroundTab, signal?: AbortSignal) => Promise<BackgroundData>
+  /** Adapter loader injected by the composition root for accessor-based reads. */
+  readonly loader?: (options: BackgroundLoadOptions) => Promise<BackgroundData>
   readonly scheduler?: Scheduler
   readonly status?: SessionStatusSource
   /** Re-read a running read-only tab at this cadence; 0 disables the refresh. */
@@ -66,19 +69,19 @@ export interface BackgroundControllerOptions {
   readonly requestRender?: (force?: boolean) => void
 
   // Data accessors used when no explicit `load` callback is supplied.
-  readonly sessionQuery?: () => SessionQueryEngine | undefined
+  readonly sessionQuery?: () => SessionQueryEngineLike | undefined
   readonly sessionProjectionCache?: () => SessionProjectionCacheLike | undefined
   readonly jobsService?: () => JobsLike | undefined
   readonly agentTeams?: () => AgentTeamsLike | undefined
   readonly subagentsService?: () => SubagentsLike | undefined
   readonly workspaceRegistry?: () => WorkspaceRegistryLike | undefined
   readonly flushPendingAttachments?: () => Promise<string | undefined>
-  readonly currentAgent?: () => Agent | undefined
+  readonly currentAgent?: () => AgentLike | undefined
   readonly currentSessionId?: () => string | undefined
   readonly currentCwd?: () => string
   readonly jobHistory?: () =>
     | {
-        readonly rows: readonly import('../adapters/dsh/jobs.js').JobHistoryRow[]
+        readonly rows: readonly JobHistoryRow[]
         readonly hydrated: boolean
         readonly isVisible?: (id: string) => boolean
       }
@@ -122,7 +125,7 @@ export class BackgroundController {
   constructor(options: BackgroundControllerOptions) {
     this.options = options
     this.tab = options.tab
-    this.scheduler = options.scheduler ?? systemScheduler
+    this.scheduler = options.scheduler ?? fallbackScheduler
     this.status = options.status
     this.hintsVisibleState = options.hintsVisible ?? true
     this.refreshIntervalMs = options.refreshIntervalMs ?? 1_000
@@ -294,7 +297,9 @@ export class BackgroundController {
     const sessionId = this.options.currentSessionId?.()
     const jobHistorySource = this.options.jobHistory
     const lastActivity = this.options.lastActivity
-    return loadBackgroundData({
+    const loader = this.options.loader
+    if (loader === undefined) return { kind: 'unavailable', reason: 'service' }
+    return loader({
       tab,
       signal,
       ...(query === undefined ? {} : { query }),
