@@ -16,8 +16,9 @@ export type RemoteCommandResult =
 /** Minimal remote command descriptor; the DSH adapter maps its full type onto this. */
 export interface CommandDescriptorLike {
   readonly name: string
-  readonly description?: string
+  readonly description: string
   readonly inputHint?: string
+  readonly input?: { readonly hint?: string }
   readonly source?: string
 }
 

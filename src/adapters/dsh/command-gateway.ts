@@ -1,20 +1,15 @@
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import type { CommandDescriptor, CommandRuntime } from '@deepseek-ai/dsh-commands'
+import type { CommandRuntime } from '@deepseek-ai/dsh-commands'
 import { parseSlashCommand } from '../../core/command/commands.js'
+import type {
+  CommandDescriptorLike,
+  CommandGateway as CommandGatewayPort,
+  GatewaySkill,
+  RemoteCommandResult,
+} from '../../core/ports/command.js'
 import type { SkillCatalogLike } from './services.js'
 
-/** One user-invocable skill offered by the live agent's skill catalog. */
-export interface GatewaySkill {
-  readonly name: string
-  readonly description: string
-}
-
-/** Structured outcome of one remote command execution. */
-export type RemoteCommandResult =
-  | { readonly kind: 'success'; readonly text?: string }
-  | { readonly kind: 'error'; readonly message: string }
-  | { readonly kind: 'unknown' }
-  | { readonly kind: 'notRegistered' }
+export type { GatewaySkill, RemoteCommandResult } from '../../core/ports/command.js'
 
 export interface CommandGatewayOptions {
   readonly agent: Agent
@@ -32,15 +27,19 @@ function errorMessage(error: unknown): string {
  * It returns structured outcomes instead of writing notices; the command
  * router decides how failures and output surface in the UI.
  */
-export class CommandGateway {
+export class CommandGateway implements CommandGatewayPort {
   constructor(private readonly options: CommandGatewayOptions) {}
 
-  /** Remote descriptors registered for the live agent. */
-  descriptors(): readonly CommandDescriptor[] {
+  /** Remote descriptors registered for the live agent, projected onto core DTOs. */
+  descriptors(): readonly CommandDescriptorLike[] {
     const commands = this.options.commands
     if (commands === undefined) return []
     try {
-      return commands.list(this.options.agent)
+      return commands.list(this.options.agent).map((descriptor) => ({
+        name: descriptor.name,
+        description: descriptor.description ?? '',
+        ...(descriptor.input === undefined ? {} : { input: descriptor.input }),
+      }))
     } catch {
       return []
     }
