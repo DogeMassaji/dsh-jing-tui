@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 import { zstdCompressSync } from 'node:zlib'
-import { runPrune } from '../src/adapters/platform/prune-cli.js'
+import { runPrune } from '../scripts/prune-cli.js'
 import { SESSION_LOCK, SESSION_LOG_ZSTD } from '../src/adapters/platform/session-prune.js'
 
 interface FixtureOptions {
@@ -48,7 +48,7 @@ test('npm run prune -- --help prints usage and exits cleanly', () => {
     })
     assert.equal(result.status, 0)
     const out = result.stdout ?? ''
-    assert.match(out, /用法：npm run prune/)
+    assert.match(out, /Usage: npm run prune/)
     assert.match(out, /--yes/)
   } finally {
     rmSync(home, { recursive: true, force: true })
@@ -72,9 +72,9 @@ test('dry-run lists empty sessions and deletes nothing', async () => {
 
     assert.equal(code, 0)
     const text = lines.join('\n')
-    assert.match(text, /可删除的空会话：1 个/)
+    assert.match(text, /Empty sessions that can be removed: 1/)
     assert.match(text, /empty-session/)
-    assert.match(text, /dry-run：未删除任何文件/)
+    assert.match(text, /dry-run: nothing was deleted/)
     assert.equal(existsSync(empty), true)
   } finally {
     rmSync(home, { recursive: true, force: true })
@@ -97,7 +97,7 @@ test('--yes removes only the candidates and reports the count', async () => {
 
     assert.equal(code, 0)
     const text = lines.join('\n')
-    assert.match(text, /已删除：1 个/)
+    assert.match(text, /Removed: 1/)
     assert.equal(existsSync(empty), false)
     assert.equal(existsSync(named), true)
   } finally {
@@ -119,11 +119,14 @@ test('--all crosses workspaces while the default stays in the given cwd', async 
       probeLock: async () => false,
     })
     const scopedText = scoped.join('\n')
-    assert.match(scopedText, /可删除的空会话：1 个/)
-    const candidates = scopedText.slice(scopedText.indexOf('可删除的空会话'), scopedText.indexOf('跳过：'))
+    assert.match(scopedText, /Empty sessions that can be removed: 1/)
+    const candidates = scopedText.slice(
+      scopedText.indexOf('Empty sessions that can be removed'),
+      scopedText.indexOf('Skipped:'),
+    )
     assert.match(candidates, /  - in-a/)
     assert.doesNotMatch(candidates, /  - in-b/)
-    assert.match(scopedText, /另有 1 个其他 workspace 的会话未列出/)
+    assert.match(scopedText, /1 sessions in other workspaces are not listed/)
     assert.doesNotMatch(scopedText, /  - in-b/)
 
     const all: string[] = []
@@ -158,15 +161,15 @@ test('a held writer lock is skipped and left on disk', async () => {
 
     assert.equal(code, 0)
     const text = lines.join('\n')
-    assert.match(text, /写锁被占用/)
-    assert.match(text, /没有可删除的空会话/)
+    assert.match(text, /writer lock is held/)
+    assert.match(text, /No empty sessions to remove/)
     assert.equal(existsSync(dir), true)
   } finally {
     rmSync(home, { recursive: true, force: true })
   }
 })
 
-test('an unreadable session root reports a Chinese error instead of crashing', async () => {
+test('an unreadable session root reports an English error instead of crashing', async () => {
   const home = tempHome()
   try {
     // A file where the session root should be makes readdir fail.
@@ -180,7 +183,7 @@ test('an unreadable session root reports a Chinese error instead of crashing', a
       probeLock: async () => false,
     })
     assert.equal(code, 1)
-    assert.match(errors.join('\n'), /读取会话目录失败/)
+    assert.match(errors.join('\n'), /Could not read the session directory/)
   } finally {
     rmSync(home, { recursive: true, force: true })
   }
@@ -219,5 +222,5 @@ test('an unknown argument exits with the usage error', async () => {
     probeLock: async () => false,
   })
   assert.equal(code, 2)
-  assert.match(errors.join('\n'), /未知参数：--nope/)
+  assert.match(errors.join('\n'), /Unknown argument: --nope/)
 })
