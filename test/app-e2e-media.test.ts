@@ -1,0 +1,660 @@
+import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import {
+  resetCapabilitiesCache,
+  setCapabilities,
+  setCellDimensions,
+  stripTerminalSequences,
+  TuiAltScreen,
+} from '@earendil-works/pi-tui'
+import { DshRuntime } from '../src/adapters/dsh/session-host.js'
+import { writeClipboardImage } from '../src/adapters/platform/clipboard.js'
+import { App } from '../src/app/tui-app.js'
+import type { AdmittedPromptContentPartLike, WorkspaceFilesLike } from '../src/core/ports/services.js'
+import { en } from '../src/i18n/en.js'
+import { I18n } from '../src/i18n/index.js'
+import { createTheme } from '../src/ui/theme.js'
+import { FakeTerminal } from './fake-terminal.js'
+import {
+  assistantMessage,
+  resetFixtureSeq,
+  toolCall,
+  toolResult,
+  turnEnd,
+  turnStart,
+  userMessage,
+} from './fixtures/events.js'
+import { fakeQuery, Registry, startLive, tick } from './harness/app-harness.js'
+
+const LOGO_URL = new URL('../docs/assets/Jing-logo.png', import.meta.url)
+
+test('Ctrl+V writes a clipboard image to a temp path and submits that path', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const registry = new Registry()
+  const runtime = new DshRuntime({ agents: registry, sessionQuery: fakeQuery(), cwd: '/tmp' })
+  const directory = mkdtempSync(join(tmpdir(), 'jing-paste-'))
+  const imageBytes = new Uint8Array(readFileSync(LOGO_URL))
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+    clipboard: {
+      read: async () => ({ kind: 'image', image: { data: imageBytes, mediaType: 'image/png' } }),
+    },
+    pasteDirectory: directory,
+    writeClipboardImage,
+  })
+  try {
+    await app.start()
+    tui.renderNow(true)
+    terminal.input('\u0016')
+    for (let step = 0; step < 10; step += 1) await tick()
+    terminal.input('\r')
+    for (let step = 0; step < 10; step += 1) await tick()
+
+    const agent = registry.agent
+    assert.ok(agent !== undefined)
+    assert.equal(agent.followups.length, 1)
+    const message = agent.followups[0]
+    assert.ok(message !== undefined)
+    const text = message.content
+      .filter((block) => block.type === 'text')
+      .map((block) => block.text)
+      .join('')
+    assert.match(text, /jing-clipboard-[0-9a-f-]+\.png/u)
+    const path = text.trim()
+    assert.deepEqual(new Uint8Array(readFileSync(path)), imageBytes)
+  } finally {
+    await app.quit(0)
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+test('Ctrl+V falls back to clipboard text and reports clipboard failures', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const registry = new Registry()
+  const runtime = new DshRuntime({ agents: registry, sessionQuery: fakeQuery(), cwd: '/tmp' })
+  let fail = false
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+    clipboard: {
+      read: async () => {
+        if (fail) throw new Error('no clipboard tool')
+        return { kind: 'text', text: 'from clipboard' }
+      },
+    },
+  })
+  try {
+    await app.start()
+    tui.renderNow(true)
+    terminal.input('\u0016')
+    for (let step = 0; step < 10; step += 1) await tick()
+    terminal.input('\r')
+    for (let step = 0; step < 10; step += 1) await tick()
+    const agent = registry.agent
+    assert.ok(agent !== undefined)
+    assert.match(
+      agent.followups[0]?.content
+        .filter((block) => block.type === 'text')
+        .map((block) => block.text)
+        .join('') ?? '',
+      /from clipboard/,
+    )
+
+    fail = true
+    terminal.input('\u0016')
+    await tick()
+    tui.renderNow(true)
+    assert.match(stripTerminalSequences(tui.getScreenLines().join('\n')), /Could not paste from the clipboard/u)
+  } finally {
+    await app.quit(0)
+  }
+})
+
+test('a read_image tool result paints a Kitty image row in the transcript', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const registry = new Registry()
+  const imageBytes = new Uint8Array(readFileSync(LOGO_URL))
+  const imageRef = {
+    attachmentId: 'attachment-image',
+    mediaType: 'image/png' as const,
+    bytes: imageBytes.length,
+    width: 16,
+    height: 16,
+    name: 'Jing-logo.png',
+  }
+  const runtime = new DshRuntime({
+    agents: registry,
+    sessionQuery: fakeQuery(),
+    cwd: '/tmp',
+    attachments: {
+      readImage: async (ref) => ({ ref, data: imageBytes }),
+      admitPromptContent: async () => [],
+    },
+  })
+  setCellDimensions({ widthPx: 9, heightPx: 18 })
+  setCapabilities({ images: 'kitty', trueColor: true, hyperlinks: true })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+  })
+  try {
+    await app.start()
+    const agent = await startLive(terminal, registry)
+    agent.emitSession(toolCall('call-image', 'read_image', '{"file_path":"/tmp/a.png"}'))
+    agent.emitSession(
+      toolResult('call-image', 'Read image file [image/png]', {
+        images: [{ type: 'image', attachment: imageRef }],
+      }),
+    )
+    for (let step = 0; step < 10; step += 1) await tick()
+    tui.renderNow(true)
+    assert.match(terminal.output, /\u001b_G/u)
+  } finally {
+    await app.quit(0)
+    resetCapabilitiesCache()
+  }
+})
+
+test('Ctrl+V attaches an image to the next message instead of inserting a path', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const registry = new Registry()
+  const imageBytes = new Uint8Array(readFileSync(LOGO_URL))
+  const runtime = new DshRuntime({
+    agents: registry,
+    sessionQuery: fakeQuery(),
+    cwd: '/tmp',
+    attachments: {
+      readImage: async (ref) => ({ ref, data: imageBytes }),
+      admitPromptContent: async (parts) =>
+        parts.map((part, index): AdmittedPromptContentPartLike => {
+          if (part.type !== 'image' || 'attachment' in part) return part
+          return {
+            type: 'image',
+            attachment: {
+              attachmentId: `image-${index}` as never,
+              mediaType: part.mediaType,
+              bytes: imageBytes.length,
+              width: 16,
+              height: 16,
+              ...(part.name === undefined ? {} : { name: part.name }),
+            },
+          }
+        }),
+    },
+  })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+    clipboard: {
+      read: async () => ({ kind: 'image', image: { data: imageBytes, mediaType: 'image/png' } }),
+    },
+  })
+  try {
+    await app.start()
+    tui.renderNow(true)
+    terminal.input('\u0016')
+    for (let step = 0; step < 10; step += 1) await tick()
+    tui.renderNow(true)
+    assert.match(stripTerminalSequences(tui.getScreenLines().join('\n')), /🖼 1 image/u)
+
+    terminal.input('\r')
+    for (let step = 0; step < 10; step += 1) await tick()
+    const agent = registry.agent
+    assert.ok(agent !== undefined)
+    const message = agent.followups[0]
+    assert.ok(message !== undefined)
+    assert.equal(message.content[0]?.type, 'image')
+    if (message.content[0]?.type === 'image') {
+      assert.equal(message.content[0].attachment.name, 'image-1.png')
+      assert.equal(message.content[0].attachment.mediaType, 'image/png')
+    }
+    tui.renderNow(true)
+    assert.doesNotMatch(stripTerminalSequences(tui.getScreenLines().join('\n')), /🖼 1 image/u)
+  } finally {
+    await app.quit(0)
+  }
+})
+
+test('Shift+Tab focuses the attachment strip, selects and deletes images', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const registry = new Registry()
+  const imageBytes = new Uint8Array(readFileSync(LOGO_URL))
+  const runtime = new DshRuntime({
+    agents: registry,
+    sessionQuery: fakeQuery(),
+    cwd: '/tmp',
+    attachments: {
+      readImage: async (ref) => ({ ref, data: imageBytes }),
+      admitPromptContent: async (parts) => parts as unknown as AdmittedPromptContentPartLike[],
+    },
+  })
+  setCellDimensions({ widthPx: 9, heightPx: 18 })
+  setCapabilities({ images: 'kitty', trueColor: true, hyperlinks: true })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+    clipboard: {
+      read: async () => ({ kind: 'image', image: { data: imageBytes, mediaType: 'image/png' } }),
+    },
+  })
+  const screen = (): string => stripTerminalSequences(tui.getScreenLines().join('\n'))
+  const settle = async (): Promise<void> => {
+    for (let step = 0; step < 6; step += 1) await tick()
+    tui.renderNow(true)
+  }
+  try {
+    await app.start()
+    await settle()
+
+    terminal.input('\u0016')
+    await settle()
+    terminal.input('\u0016')
+    await settle()
+    assert.match(screen(), /🖼 2 images/u)
+    assert.match(screen(), /Shift\+Tab to manage images/u)
+    assert.match(screen(), /image-1\.png/u)
+    assert.match(screen(), /image-2\.png/u)
+    assert.doesNotMatch(screen(), /❯ 1 image-1/u, 'the editor-focused list has no selection pointer')
+    assert.doesNotMatch(screen(), /↑\/↓ select/u)
+
+    // The editor no longer deletes a pending image on Backspace.
+    terminal.input('\u007f')
+    await settle()
+    assert.match(screen(), /🖼 2 images/u)
+
+    // Plain Tab remains the editor's completion key and does not focus the strip.
+    terminal.input('\t')
+    await settle()
+    assert.doesNotMatch(screen(), /↑\/↓ select/u)
+
+    // Shift+Tab works with text in the editor and leaves the text intact.
+    terminal.input('hello')
+    await settle()
+    terminal.input('\u001b[Z')
+    await settle()
+    assert.match(screen(), /↑\/↓ select · Backspace\/Delete remove/u)
+    assert.match(terminal.output, /\u001b_G/u, 'a focused strip paints Kitty thumbnails')
+    terminal.input('\u001b')
+    await settle()
+    assert.match(screen(), /hello/u)
+
+    terminal.input('\u0015')
+    await settle()
+    terminal.input('\u001b[Z')
+    await settle()
+    terminal.input('\u001b[B')
+    await settle()
+    assert.match(screen(), /❯ 2 image-2\.png/u)
+
+    terminal.input('\u007f')
+    await settle()
+    assert.match(screen(), /🖼 1 image/u)
+    assert.match(screen(), /image-1\.png/u)
+    assert.doesNotMatch(screen(), /image-2\.png/u)
+
+    // Removing the final image hides the strip and returns focus to the editor.
+    terminal.input('\u007f')
+    await settle()
+    assert.doesNotMatch(screen(), /🖼/u)
+
+    for (let paste = 0; paste < 5; paste += 1) {
+      terminal.input('\u0016')
+      await settle()
+    }
+    assert.match(screen(), /At most 4 images/u)
+
+    // Ctrl+C still clears all pending images, even while the strip owns focus.
+    terminal.input('\u001b[Z')
+    await settle()
+    terminal.input('\u0003')
+    await settle()
+    assert.doesNotMatch(screen(), /🖼/u)
+  } finally {
+    await app.quit(0)
+    resetCapabilitiesCache()
+  }
+})
+
+test('Ctrl+E toggles the latest settled step group only on an empty editor', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const registry = new Registry()
+  const runtime = new DshRuntime({ agents: registry, sessionQuery: fakeQuery(), cwd: '/tmp/project' })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+  })
+  const screen = (): string => stripTerminalSequences(tui.getScreenLines().join('\n'))
+
+  await app.start()
+  const agent = await startLive(terminal, registry)
+  agent.emitSession(userMessage('run tests'))
+  agent.emitSession(turnStart(1_000))
+  agent.emitSession(toolCall('call-e', 'bash', '{"command":"npm test"}'))
+  agent.emitSession(toolResult('call-e', 'ok'))
+  agent.emitSession(turnEnd('completed', 3_000))
+  tui.renderNow(true)
+  assert.match(screen(), /Show steps \(1\) · Ctrl\+E/u)
+  assert.doesNotMatch(screen(), /npm test/u)
+
+  terminal.input('\u0005')
+  tui.renderNow(true)
+  assert.match(screen(), /Hide steps \(1\) · Ctrl\+E/u)
+  assert.match(screen(), /npm test/u)
+
+  terminal.input('\u0005')
+  tui.renderNow(true)
+  assert.match(screen(), /Show steps \(1\)/u)
+
+  terminal.input('typing')
+  terminal.input('\u0005')
+  tui.renderNow(true)
+  assert.match(screen(), /Show steps \(1\)/u, 'Ctrl+E keeps end-of-line while the editor has text')
+  await app.quit(0)
+})
+
+test('/settings steps view applies to the live transcript', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const registry = new Registry()
+  const runtime = new DshRuntime({ agents: registry, sessionQuery: fakeQuery(), cwd: '/tmp/project' })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+  })
+  const screen = (): string => stripTerminalSequences(tui.getScreenLines().join('\n'))
+
+  await app.start()
+  const agent = await startLive(terminal, registry)
+  agent.emitSession(userMessage('run tests'))
+  agent.emitSession(turnStart(1_000))
+  agent.emitSession(toolCall('call-s', 'bash', '{"command":"npm test"}'))
+  agent.emitSession(toolResult('call-s', 'ok'))
+  agent.emitSession(turnEnd('completed', 3_000))
+  tui.renderNow(true)
+  assert.match(screen(), /Show steps \(1\)/u)
+
+  terminal.input('/settings')
+  terminal.input('\r')
+  await tick()
+  tui.renderNow(true)
+  assert.match(screen(), /❯ steps view +after turn/u)
+  terminal.input('\u001b[C')
+  terminal.input('\u001b[C')
+  await tick()
+  tui.renderNow(true)
+  assert.match(screen(), /steps view +always show/u)
+  terminal.input('\u001b')
+  await tick()
+  tui.renderNow(true)
+  assert.match(screen(), /npm test/u)
+  assert.doesNotMatch(screen(), /Show steps/u)
+  await app.quit(0)
+})
+
+test('/tree opens the session tree and Enter reveals a folded tool', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const registry = new Registry()
+  const runtime = new DshRuntime({ agents: registry, sessionQuery: fakeQuery(), cwd: '/tmp/project' })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+  })
+  const screen = (): string => stripTerminalSequences(tui.getScreenLines().join('\n'))
+
+  await app.start()
+  const agent = await startLive(terminal, registry)
+  agent.emitSession(userMessage('run tests'))
+  agent.emitSession(turnStart(1_000))
+  agent.emitSession(toolCall('call-t', 'bash', '{"command":"npm test"}'))
+  agent.emitSession(toolResult('call-t', 'ok'))
+  agent.emitSession(assistantMessage('done'))
+  agent.emitSession(turnEnd('completed', 3_000))
+  tui.renderNow(true)
+  assert.match(screen(), /Show steps \(1\)/u)
+
+  terminal.input('/tree')
+  terminal.input('\r')
+  await tick()
+  tui.renderNow(true)
+  assert.match(screen(), /Session tree/u)
+  assert.match(screen(), /run tests/u)
+  assert.match(screen(), /done/u)
+  assert.doesNotMatch(screen(), /npm test/u)
+
+  terminal.input('\u001b[C')
+  tui.renderNow(true)
+  assert.match(screen(), /npm test/u)
+  terminal.input('\u001b[C')
+  terminal.input('\r')
+  await tick()
+  tui.renderNow(true)
+  assert.doesNotMatch(screen(), /Session tree/u)
+  assert.match(screen(), /npm test/u)
+  assert.match(screen(), /Hide steps \(1\)/u)
+  await app.quit(0)
+})
+
+test('typing @ opens the root file completion list', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  terminal.columns = 120
+  terminal.rows = 40
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const registry = new Registry()
+  const listedPaths: string[] = []
+  const workspaceFiles: WorkspaceFilesLike = {
+    search: async () => ({ matches: [], truncated: false, incomplete: false }),
+    list: async (scope, path) => {
+      // The host service rejects an empty path, so the root must be absolute.
+      assert.equal(path, scope.workspaceRoot)
+      listedPaths.push(path)
+      return {
+        path: '',
+        entries: [
+          { name: 'README.md', type: 'file' },
+          { name: 'src', type: 'directory' },
+        ],
+        truncated: false,
+      }
+    },
+  }
+  const runtime = new DshRuntime({
+    agents: registry,
+    sessionQuery: fakeQuery(),
+    workspaceFiles,
+    cwd: '/tmp/project',
+  })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+  })
+  const settle = async (): Promise<void> => {
+    for (let step = 0; step < 4; step += 1) await tick()
+  }
+  const screen = (): string => stripTerminalSequences(tui.getScreenLines().join('\n'))
+
+  await app.start()
+  await startLive(terminal, registry)
+
+  terminal.input('@')
+  // pi-tui debounces `@` by 20ms before asking the provider.
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  await settle()
+  tui.renderNow(true)
+  assert.deepEqual(listedPaths, ['/tmp/project'])
+  assert.match(screen(), /README\.md/u)
+  assert.match(screen(), /src\//u)
+
+  // `@ ` is ordinary prompt text, not a search: the list closes quietly.
+  terminal.input(' ')
+  await settle()
+  tui.renderNow(true)
+  assert.doesNotMatch(screen(), /Workspace file search failed|path is required/u)
+  assert.doesNotMatch(screen(), /README\.md/u)
+
+  await app.quit(0)
+})
+
+test('selecting a directory reopens completion inside it', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  terminal.columns = 120
+  terminal.rows = 40
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const registry = new Registry()
+  const listed: string[] = []
+  const workspaceFiles: WorkspaceFilesLike = {
+    search: async () => ({ matches: [], truncated: false, incomplete: false }),
+    list: async (_scope, path) => {
+      listed.push(path)
+      if (path === '/tmp/project') {
+        return { path: '', entries: [{ name: 'src', type: 'directory' }], truncated: false }
+      }
+      if (path === 'src') {
+        return { path: 'src', entries: [{ name: 'main.ts', type: 'file' }], truncated: false }
+      }
+      throw new Error(`unexpected list path: ${path}`)
+    },
+  }
+  const runtime = new DshRuntime({
+    agents: registry,
+    sessionQuery: fakeQuery(),
+    workspaceFiles,
+    cwd: '/tmp/project',
+  })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+  })
+  const settle = async (): Promise<void> => {
+    for (let step = 0; step < 4; step += 1) await tick()
+  }
+  const afterDebounce = async (): Promise<void> => {
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    await settle()
+  }
+  const screen = (): string => stripTerminalSequences(tui.getScreenLines().join('\n'))
+
+  await app.start()
+  await startLive(terminal, registry)
+
+  terminal.input('@')
+  await afterDebounce()
+  tui.renderNow(true)
+  assert.match(screen(), /src\//u)
+
+  terminal.input('\r')
+  await afterDebounce()
+  tui.renderNow(true)
+  assert.deepEqual(listed, ['/tmp/project', 'src'])
+  assert.match(screen(), /main\.ts/u)
+  assert.doesNotMatch(screen(), /path is required/u)
+
+  await app.quit(0)
+})
+
+test('file completion shows long names beyond the default 32-column cap', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  terminal.columns = 120
+  terminal.rows = 40
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const registry = new Registry()
+  const longName = 'a-very-long-file-name-that-is-over-thirty-two-columns.ts'
+  const workspaceFiles: WorkspaceFilesLike = {
+    search: async () => ({ matches: [], truncated: false, incomplete: false }),
+    list: async () => ({
+      path: '',
+      entries: [{ name: longName, type: 'file' }],
+      truncated: false,
+    }),
+  }
+  const runtime = new DshRuntime({
+    agents: registry,
+    sessionQuery: fakeQuery(),
+    workspaceFiles,
+    cwd: '/tmp/project',
+  })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+  })
+  const settle = async (): Promise<void> => {
+    for (let step = 0; step < 4; step += 1) await tick()
+  }
+  const screen = (): string => stripTerminalSequences(tui.getScreenLines().join('\n'))
+
+  await app.start()
+  await startLive(terminal, registry)
+
+  terminal.input('@')
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  await settle()
+  tui.renderNow(true)
+  assert.match(screen(), new RegExp(longName.replaceAll('.', '\\.'), 'u'))
+
+  await app.quit(0)
+})
