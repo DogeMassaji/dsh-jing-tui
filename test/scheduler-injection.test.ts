@@ -96,6 +96,9 @@ test('App timers follow the injected scheduler and all stop on dispose', async (
   agent.emitSession(turnEnd('completed', 2_500))
   agent.emitStatus('idle')
   await tick()
+  const idleDelays = scheduler.delays
+  assert.equal(idleDelays.includes(80), false, 'no spinner timer remains while idle')
+  assert.equal(idleDelays.includes(1_000), false, 'no status timer remains while idle')
   await app.dispose()
   const settled = renders
   assert.equal(scheduler.activeCount, 0, 'dispose cancels every app timer')

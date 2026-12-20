@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { LlmAttemptId } from '@deepseek-ai/dsh-llm'
 import { visibleWidth } from '@earendil-works/pi-tui'
+import { SessionPresentationStore } from '../src/app/session-presentation-store.js'
 import { applyStreamFrame, createStreamDraft } from '../src/core/transcript/stream-draft.js'
 import { applySessionEvent, applySessionEvents, emptyTranscriptState } from '../src/adapters/dsh/transcript-fold.js'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
@@ -64,6 +65,10 @@ function stateWith(count: number) {
 
 test('10,000-event transcript reuses rendered blocks and only appends the tail', () => {
   const state = stateWith(10_000)
+  assert.equal(state.entries.length, 10_000)
+  assert.equal(state.seenSeq.size, 10_000)
+  assert.equal(state.turnIndexByKey.size, 10_000)
+  assert.equal(state.runningToolCount, 0)
   const view = new TranscriptView(i18n, theme)
   view.setState(state, undefined)
 
@@ -74,25 +79,26 @@ test('10,000-event transcript reuses rendered blocks and only appends the tail',
   const second = view.render(120)
   assert.equal(second, first)
   assert.equal(view.renderStats.renderedBlocks, 0)
+  assert.equal(view.renderStats.reusedBlocks, 10_000)
 
   const withOneMore = applySessionEvent(state, userEvent(10_000))
   view.setState(withOneMore, undefined)
   const third = view.render(120)
   assert.equal(view.renderStats.renderedBlocks, 1)
+  assert.equal(view.renderStats.reusedBlocks, 10_000)
   // A user message is a padded band, so the new text is not necessarily the very last line.
   assert.match(third.join('\n'), /message 10000/)
 
-  // Streaming appends stay far below a full re-render.
-  const started = performance.now()
+  // Streaming appends stay one tail block per event with every prior block reused.
   let streaming = withOneMore
   for (let index = 10_001; index < 10_101; index += 1) {
     streaming = applySessionEvent(streaming, index % 100 === 99 ? assistantEvent(index) : userEvent(index))
     view.setState(streaming, undefined)
     view.render(120)
+    assert.equal(view.renderStats.renderedBlocks, 1)
+    assert.equal(view.renderStats.reusedBlocks, streaming.entries.length - 1)
   }
-  const elapsed = performance.now() - started
-  assert.ok(elapsed < 2_000, `100 tail renders took ${elapsed.toFixed(0)}ms`)
-  assert.equal(view.renderStats.renderedBlocks, 1)
+  assert.equal(streaming.entries.length, 10_101)
 })
 
 test('resize re-renders once and keeps every line within the new width', () => {
@@ -216,4 +222,57 @@ test('chunked folding keeps prior entry references for progressive cache reuse',
     assert.ok(state.entries.length >= previous.length)
   }
   assert.equal(state.entries.length, 2_000)
+})
+
+test('base-unchanged overlay cache avoids re-merge on draft and status updates', () => {
+  const store = new SessionPresentationStore()
+  const base = stateWith(1_000)
+  store.setBaseState(base)
+  store.appendNotice('info', 'notice.cached')
+  const merged = store.state
+  assert.ok(merged !== undefined)
+  const once = store.stats
+  assert.equal(once.mergeCount, 1)
+  assert.equal(once.overlaySortCount, 1)
+  assert.equal(once.turnIndexBuildCount, 1)
+
+  for (let index = 0; index < 100; index += 1) {
+    store.setDraft(createStreamDraft())
+    store.setStatus({ phase: 'running', elapsedMs: index })
+  }
+  store.setBaseState(base)
+  assert.equal(store.state, merged, 'base reference plus overlay version reuse the merged state')
+  assert.deepEqual(store.stats, once, 'streaming status/draft changes rebuild nothing')
+  assert.equal(store.snapshot().state, merged)
+})
+
+test('animation checks read the folded running-tool count without scanning entries', () => {
+  let state = stateWith(200)
+  state = applySessionEvent(state, {
+    type: 'tool/call',
+    seq: 10_000,
+    time: 10_000,
+    data: { turn: 1, step: 1, callId: 'call-anim', name: 'bash', arguments: '{}' },
+  } as unknown as SessionEvent)
+  const entries = state.entries
+  let scans = 0
+  Object.defineProperty(state, 'entries', {
+    get() {
+      scans += 1
+      return entries
+    },
+  })
+
+  const store = new SessionPresentationStore()
+  store.setBaseState(state)
+  assert.equal(store.runningToolCount, 1)
+  assert.equal(store.needsAnimationTick, true)
+  const view = new TranscriptView(i18n, theme)
+  view.setState(state, undefined)
+  assert.equal(view.needsAnimationTick, true)
+  assert.equal(scans, 0, 'animation checks never read entries')
+
+  store.setDraft(undefined)
+  store.setStatus({ phase: 'idle', elapsedMs: 0 })
+  assert.equal(scans, 0, 'status and draft updates do not scan entries for animation')
 })

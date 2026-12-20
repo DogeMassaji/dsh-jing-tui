@@ -361,16 +361,17 @@ test('ignores orphan, self-parented and duplicate PTC dispatches', () => {
   if (root?.kind === 'tool') assert.equal(root.tool.subCalls?.length, 1)
 })
 
-test('caps the PTC tree at 256 levels', () => {
+test('caps the PTC tree at 256 levels and covers every dropped seq', () => {
   resetFixtureSeq()
   let state = emptyTranscriptState()
-  state = applySessionEvent(state, toolCall('root', 'run_code', '{}'))
+  const events = [toolCall('root', 'run_code', '{}')]
   let parent = 'root'
   for (let index = 1; index <= 257; index += 1) {
     const id = `c${index}`
-    state = applySessionEvent(state, ptcStart(parent, id, 'read', {}))
+    events.push(ptcStart(parent, id, 'read', {}))
     parent = id
   }
+  state = applySessionEvents(state, events)
   const root = state.entries[0]
   assert.equal(root?.kind, 'tool')
   if (root?.kind !== 'tool') return
@@ -381,6 +382,13 @@ test('caps the PTC tree at 256 levels', () => {
     cursor = cursor.subCalls[0]
   }
   assert.equal(depth, 255, 'c256 would sit at depth 257 and is dropped')
+  assert.equal(state.subCallIndex.has('c255'), true)
+  assert.equal(state.subCallIndex.has('c256'), false, 'the over-depth child is not indexed')
+  assert.equal(state.seenSeq.size, 258, 'every event including the dropped child advances seq')
+  assert.equal(state.lastSeq, 258)
+  for (let seq = 1; seq <= 258; seq += 1) {
+    assert.equal(state.seenSeq.has(seq), true, `seq ${seq} is covered without holes`)
+  }
 })
 
 test('settles running PTC children when a turn ends', () => {
@@ -553,19 +561,53 @@ test('batch folding does not mutate the previous state turn index', () => {
   assert.ok(next.turnIndexByKey.size > previous.turnIndexByKey.size)
 })
 
+test('a large single batch builds one complete turn index without touching the prior map', () => {
+  resetFixtureSeq()
+  const base = emptyTranscriptState()
+  const events = Array.from({ length: 500 }, (_, index) =>
+    index % 2 === 0 ? userMessage(`user ${index}`) : assistantMessage(`assistant ${index}`),
+  )
+  const previousIndex = base.turnIndexByKey
+  const next = applySessionEvents(base, events)
+  assert.equal(next.entries.length, 500)
+  assert.equal(next.turnIndexByKey.size, 500)
+  assert.equal(previousIndex.size, 0, 'the base turn index stays untouched')
+  assert.notEqual(next.turnIndexByKey, previousIndex)
+  for (const entry of next.entries) {
+    assert.equal(next.turnIndexByKey.has(entry.key), true)
+  }
+})
+
 test('unknown events preserve the state reference while advancing the seq watermark', () => {
   resetFixtureSeq()
   const state = applySessionEvents(emptyTranscriptState(), [userMessage('hello')])
   const unknown = event('plugin/unknown', { payload: true })
   const next = applySessionEvent(state, unknown)
+  assert.notEqual(next, state, 'only the seen-seq watermark advances')
   assert.equal(next.entries, state.entries)
   assert.equal(next.toolIndex, state.toolIndex)
   assert.equal(next.subCallIndex, state.subCallIndex)
   assert.equal(next.turnIndexByKey, state.turnIndexByKey)
+  assert.equal(next.title, state.title)
+  assert.equal(next.todos, state.todos)
+  assert.equal(next.turnCount, state.turnCount)
+  assert.equal(next.turnOpen, state.turnOpen)
+  assert.equal(next.runningToolCount, state.runningToolCount)
   assert.equal(next.seenSeq.has(unknown.seq), true)
+  assert.equal(next.seenSeq.size, state.seenSeq.size + 1)
   assert.equal(next.lastSeq, unknown.seq)
   const replay = applySessionEvent(next, unknown)
   assert.equal(replay, next)
+
+  const secondUnknown = event('plugin/unknown', { later: true })
+  const batch = applySessionEvents(next, [secondUnknown, unknown])
+  assert.equal(batch.entries, state.entries)
+  assert.equal(batch.toolIndex, state.toolIndex)
+  assert.equal(batch.subCallIndex, state.subCallIndex)
+  assert.equal(batch.turnIndexByKey, state.turnIndexByKey)
+  assert.equal(batch.lastSeq, secondUnknown.seq)
+  assert.equal(batch.seenSeq.has(secondUnknown.seq), true)
+  assert.equal(applySessionEvents(batch, [unknown, secondUnknown]), batch)
 })
 
 test('a batch with no unseen seq returns the original state reference', () => {
@@ -581,18 +623,23 @@ test('incremental prefix + suffix equals full replay at every cut', () => {
   const events = [
     userMessage('first'),
     assistantMessage('thinking...', 'plan', { id: 'a1' }),
+    event('session/title', { title: 'Incremental' }),
     toolCall('call-1', 'read', '{"path":"README.md"}'),
     toolResult('call-1', 'contents'),
     event('plugin/unknown', { value: 1 }),
     turnEnd(),
     userMessage('second'),
+    event('todo/write', { todos: [{ content: 'follow up', status: 'pending' }] }),
+    toolCall('root', 'run_code', '{}'),
+    ptcStart('root', 'sub', 'read', { path: 'a.ts' }),
+    ptcDispatch('root', 'sub', 'read', { path: 'a.ts' }, 'nested'),
     assistantMessage('done', '', { id: 'a2' }),
   ]
   const full = applySessionEvents(emptyTranscriptState(), events)
   for (let cut = 0; cut <= events.length; cut += 1) {
     let incremental = applySessionEvents(emptyTranscriptState(), events.slice(0, cut))
     incremental = applySessionEvents(incremental, events.slice(cut))
-    assert.deepEqual(incremental.entries, full.entries)
+    assert.deepEqual(incremental, full, `cut ${cut} replays to the same state`)
     assert.deepEqual(
       [...incremental.seenSeq].sort((a, b) => a - b),
       [...full.seenSeq].sort((a, b) => a - b),

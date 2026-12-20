@@ -259,6 +259,26 @@ function setup(extra: Partial<SessionCoordinatorOptions> = {}) {
   return { runtime, coordinator, presentation, interactions, calls }
 }
 
+test('coordinator disables hydration frames and clears overlay with one reset per commit', async () => {
+  const { runtime, coordinator, presentation, calls } = setup()
+  await coordinator.startSession('old')
+  const oldFeed = runtime.feeds.get('old')
+  assert.ok(oldFeed !== undefined)
+  assert.equal(oldFeed.options.emitHydrationFrames, false)
+  assert.equal(calls.filter((call) => call === 'reset').length, 1)
+  assert.equal(calls.filter((call) => call === 'scroll').length, 1)
+
+  presentation.appendNotice('info', 'notice.beforeSwitch')
+  assert.equal(presentation.localEntries.length, 1)
+  await coordinator.switchSession('next')
+  const nextFeed = runtime.feeds.get('next')
+  assert.ok(nextFeed !== undefined)
+  assert.equal(nextFeed.options.emitHydrationFrames, false)
+  assert.equal(presentation.localEntries.length, 0, 'commit clears the previous overlay once')
+  assert.equal(calls.filter((call) => call === 'reset').length, 2)
+  assert.equal(calls.filter((call) => call === 'scroll').length, 2)
+})
+
 test('concurrent and repeated switch requests are serialized and only one transition commits', async () => {
   const { runtime, coordinator, calls } = setup()
   const gate = deferred<void>()

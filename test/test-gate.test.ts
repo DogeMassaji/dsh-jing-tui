@@ -23,6 +23,12 @@ test('default suite discovers top-level test files only', () => {
   const files = defaultTestFiles()
   assert.ok(files.includes('test/bundle.test.ts'))
   assert.ok(files.every((path) => !path.includes('/live/')))
+  assert.ok(files.every((path) => path.startsWith('test/') && path.endsWith('.test.ts')))
+  assert.equal(
+    files.some((path) => path.includes('scripts/') || path.endsWith('bench-resume.ts')),
+    false,
+    'bench-resume script stays an L6 opt-in, not part of the default test glob',
+  )
 })
 
 test('runTests preserves exit codes and turns warnings into failure', async () => {

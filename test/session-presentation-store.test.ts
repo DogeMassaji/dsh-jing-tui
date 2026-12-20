@@ -60,6 +60,24 @@ test('merged state is cached by base reference and overlay version', () => {
   assert.equal(store.stats.overlaySortCount, 2)
 })
 
+test('base-unchanged overlay merge is reused across draft/status updates and same-base writes', () => {
+  const store = new SessionPresentationStore()
+  const base = runnableState()
+  store.setBaseState(base)
+  store.appendNotice('info', 'notice.one')
+  const merged = store.state
+  const once = store.stats
+  assert.equal(once.mergeCount, 1)
+  assert.equal(once.overlaySortCount, 1)
+  assert.equal(once.turnIndexBuildCount, 1)
+
+  store.setDraft(createStreamDraft())
+  store.setStatus({ phase: 'running', elapsedMs: 10 })
+  store.setBaseState(base)
+  assert.equal(store.state, merged, 'base reference plus overlay version reuse the cached merge')
+  assert.deepEqual(store.stats, once)
+})
+
 test('pending rows interleave at their fold point and share the turn-anchor cache', () => {
   const store = new SessionPresentationStore()
   const base = runnableState()
