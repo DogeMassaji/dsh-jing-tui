@@ -8,8 +8,8 @@ import type {
   ProviderFlowView,
   ProviderRouteView,
   ProviderSnapshot,
-} from '../src/dsh/provider-admin.js'
-import { applyModelSelection } from '../src/dsh/model-catalog.js'
+} from '../src/core/provider/admin.js'
+import { applyModelSelection } from '../src/core/provider/model-catalog.js'
 import type { AgentDefaultModelService } from '../src/dsh/runtime.js'
 import type { LlmLike } from '../src/dsh/services.js'
 import { en } from '../src/i18n/en.js'

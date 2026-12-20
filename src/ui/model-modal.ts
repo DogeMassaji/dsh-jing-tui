@@ -6,8 +6,8 @@ import {
   truncateToWidth,
   visibleWidth,
 } from '@earendil-works/pi-tui'
-import type { ModelChoice, ModelSelectionChoice } from '../dsh/model-catalog.js'
-import { sameSelection } from '../dsh/model-catalog.js'
+import type { ModelChoice, ModelSelectionChoice } from '../core/provider/model-catalog.js'
+import { sameSelection } from '../core/provider/model-catalog.js'
 import type { I18n } from '../i18n/index.js'
 import { modalRows } from './modal.js'
 import { sanitizeLine } from './sanitize.js'

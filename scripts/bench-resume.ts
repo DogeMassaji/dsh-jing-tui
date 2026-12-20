@@ -14,8 +14,8 @@ import type {
   SessionPersistenceLike,
   SessionProjectionCacheLike,
 } from '../src/dsh/services.js'
-import { applySessionEvents, emptyTranscriptState } from '../src/dsh/transcript-fold.js'
-import type { TranscriptState } from '../src/dsh/types.js'
+import { applySessionEvents, emptyTranscriptState } from '../src/adapters/dsh/transcript-fold.js'
+import type { TranscriptState } from '../src/core/transcript/types.js'
 import { en } from '../src/i18n/en.js'
 import { I18n } from '../src/i18n/index.js'
 import { App } from '../src/ui/app.js'

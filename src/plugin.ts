@@ -4,7 +4,9 @@ import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { ProcessTerminal, type Terminal, TuiAltScreen } from '@earendil-works/pi-tui'
 import { DefaultsStore } from './dsh/defaults.js'
-import { createDshProviderAdminHost, redactSecretText } from './dsh/provider-admin.js'
+import { createDshProviderAdminHost } from './adapters/dsh/provider/admin.js'
+import { defaultOpenUrl } from './adapters/platform/open-url.js'
+import { redactSecretText } from './core/security/redact.js'
 import type { RuntimeServices } from './dsh/runtime.js'
 import { DshRuntime } from './dsh/runtime.js'
 import { gateStartup, SERVICE_WAIT_MS, type ServiceSource } from './dsh/service-health.js'
@@ -555,6 +557,7 @@ export class Lifecycle {
       i18n: new I18n(en),
       theme: createTheme(),
       clipboardText,
+      openUrl: defaultOpenUrl,
       banner: startupBanner(this.ctx),
       onExit: (code) => this.handleExit(code),
       releaseTerminal: () => this.terminalLease?.release(),

@@ -6,7 +6,7 @@ import type {
   ProviderRouteView,
   ProviderSnapshot,
   ProviderWriteOutcome,
-} from '../src/dsh/provider-admin.js'
+} from '../src/core/provider/admin.js'
 import {
   buildAddProfile,
   buildModelsValue,
@@ -18,7 +18,7 @@ import {
   validateProtocol,
   validateRouteId,
   type WizardPrompt,
-} from '../src/dsh/provider-wizard.js'
+} from '../src/core/provider/wizard.js'
 import type { CredentialInfoLike, LlmModelDiscoveryRequestLike, ResolvedCredentialLike } from '../src/dsh/services.js'
 
 function route(overrides: Partial<ProviderRouteView> = {}): ProviderRouteView {

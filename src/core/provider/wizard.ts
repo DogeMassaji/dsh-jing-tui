@@ -19,8 +19,8 @@ import {
   type ProviderWriteOutcome,
   redactSecretText,
   sharedKeyRefRoutes,
-} from './provider-admin.js'
-import type { CredentialInfoLike, LlmDiscoveredModelLike } from './services.js'
+} from './admin.js'
+import type { CredentialInfoLike, LlmDiscoveredModelLike } from '../ports/services.js'
 
 export interface WizardError {
   readonly key: string

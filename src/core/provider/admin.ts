@@ -6,12 +6,9 @@
  * through {@link ProviderAdminHost}. The real host lazily probes the context on
  * every call so late-initialised services stay visible; tests inject a fake.
  */
-import type { Context } from '@deepseek-ai/cordis'
 import type {
-  AuthorizationFlowLike,
   AuthorizationInteractionLike,
   AuthorizationLike,
-  AuthorizationOutcomeLike,
   CredentialInfoLike,
   CredentialRecordInfoLike,
   CredentialsLike,
@@ -24,7 +21,7 @@ import type {
   LlmProviderLike,
   SettingsLike,
   SettingsPathOpLike,
-} from './services.js'
+} from '../ports/services.js'
 
 export const PROVIDER_PROTOCOLS = ['openai-completions', 'openai-responses', 'anthropic-messages'] as const
 
@@ -272,54 +269,30 @@ export function sharedKeyRefRoutes(
   return snapshot.routes.filter((route) => route.route !== excludeRoute && route.apiKeyEnv === ref)
 }
 
-const SECRET_KEYS =
-  '(?:api[_-]?key|apiKey|access[_-]?token|accessToken|refresh[_-]?token|refreshToken|client[_-]?secret|clientSecret|token|secret|authorization|password|signature)'
-const SECRET_ASSIGNMENT = new RegExp(
-  `(["']?${SECRET_KEYS}["']?\\s*[:=]\\s*)(?:(?:Bearer|Basic|Token)\\s+)?(?:"[^"]*"|'[^']*'|[^\\s,;}&]+)`,
-  'giu',
-)
-const SECRET_SCHEME = /\b(Bearer|Basic|Token)\s+[A-Za-z0-9._~+/=-]{4,}/giu
-const SECRET_URL_USERINFO = /(https?:\/\/)[^/\s:@]+(?::[^/\s@]*)?@/giu
-const SECRET_QUERY_PARAM =
-  /([?&](?:api[_-]?key|access[_-]?token|refresh[_-]?token|token|secret|key|signature|sig|password)=)[^&#\s]*/giu
-const SECRET_TOKEN =
-  /\b(?:sk-[A-Za-z0-9._-]{4,}|gh[pousr]_[A-Za-z0-9]{10,}|github_pat_[A-Za-z0-9_]{10,}|xox[baprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16})\b/gu
+export { redactSecretText } from '../security/redact.js'
+import { redactSecretText } from '../security/redact.js'
 
-/** Redact common credential shapes and any explicit secret copies from text. */
-export function redactSecretText(text: string, extraSecrets: readonly string[] = []): string {
-  let out = text.replace(SECRET_ASSIGNMENT, '$1[redacted]')
-  out = out.replace(SECRET_SCHEME, (_match, scheme: string) => `${scheme} [redacted]`)
-  out = out.replace(SECRET_URL_USERINFO, '$1[redacted]@')
-  out = out.replace(SECRET_QUERY_PARAM, '$1[redacted]')
-  out = out.replace(SECRET_TOKEN, '[redacted]')
-  for (const secret of extraSecrets) {
-    if (secret.length === 0) continue
-    out = out.split(secret).join('[redacted]')
-  }
-  return out
-}
-
-function cleanViewText(value: string): string {
+export function cleanViewText(value: string): string {
   return value
     .replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ')
     .replace(/\s+/gu, ' ')
     .trim()
 }
 
-function errorMessage(error: unknown): string {
+export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-function errorCode(error: unknown): string | undefined {
+export function errorCode(error: unknown): string | undefined {
   const code = (error as { code?: unknown } | undefined)?.code
   return typeof code === 'string' ? code : undefined
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-function getPath(value: unknown, path: readonly string[]): unknown {
+export function getPath(value: unknown, path: readonly string[]): unknown {
   let current: unknown = value
   for (const segment of path) {
     if (!isRecord(current)) return undefined
@@ -328,7 +301,7 @@ function getPath(value: unknown, path: readonly string[]): unknown {
   return current
 }
 
-function hasPath(value: unknown, path: readonly string[]): boolean {
+export function hasPath(value: unknown, path: readonly string[]): boolean {
   if (value === undefined) return false
   if (path.length === 0) return true
   let current: unknown = value
@@ -341,13 +314,13 @@ function hasPath(value: unknown, path: readonly string[]): boolean {
   return true
 }
 
-function stringField(record: unknown, key: string): string | undefined {
+export function stringField(record: unknown, key: string): string | undefined {
   if (!isRecord(record)) return undefined
   const value = record[key]
   return typeof value === 'string' && value.length > 0 ? value : undefined
 }
 
-function profileOf(namespace: ProviderNamespaceSnapshot | undefined, settingsPath: readonly string[]): unknown {
+export function profileOf(namespace: ProviderNamespaceSnapshot | undefined, settingsPath: readonly string[]): unknown {
   if (namespace === undefined) return undefined
   if (settingsPath.length === 0) return namespace.value
   return getPath(namespace.value, settingsPath)
@@ -385,7 +358,7 @@ export function joinProviderRoutes(
   return rows
 }
 
-function deriveAuth(args: {
+export function deriveAuth(args: {
   readonly route: string
   readonly profile: unknown
   readonly apiKeyEnv: string | undefined
@@ -551,361 +524,3 @@ export function mergeProviderSnapshot(input: ProviderMergeInput): ProviderSnapsh
   }
 }
 
-interface ProviderContextSeam {
-  get(name: string): unknown
-  on?(name: string, listener: (...args: never[]) => void): unknown
-}
-
-function contextSeam(ctx: Context): ProviderContextSeam {
-  const seam = ctx as unknown as ProviderContextSeam
-  const get = seam.get.bind(seam)
-  return {
-    get: (name: string) => get(name),
-    ...(typeof seam.on === 'function' ? { on: seam.on.bind(seam) } : {}),
-  }
-}
-
-function service<T>(ctx: ProviderContextSeam, name: string): T | undefined {
-  try {
-    return ctx.get(name) as T | undefined
-  } catch {
-    return undefined
-  }
-}
-
-function isSettingsConflict(error: unknown): boolean {
-  return errorCode(error) === 'SETTINGS_CONFLICT' || errorCode(error) === 'settings/conflict'
-}
-
-/** Real host implementation over the live Cordis context; every call probes lazily. */
-export function createDshProviderAdminHost(ctx: Context): ProviderAdminHost {
-  const seam = contextSeam(ctx)
-  const settings = (): SettingsLike | undefined => service<SettingsLike>(seam, 'settings')
-  const credentials = (): CredentialsLike | undefined => service<CredentialsLike>(seam, 'credentials')
-  const authorization = (): AuthorizationLike | undefined => service<AuthorizationLike>(seam, 'authorization')
-  const deepseekAccount = (): DeepSeekAccountLike | undefined => service<DeepSeekAccountLike>(seam, 'deepseekAccount')
-  const llm = (): LlmLike | undefined => service<LlmLike>(seam, 'llm')
-
-  const describe = async (context: ProviderDescribeContext = {}): Promise<ProviderSnapshot> => {
-    const llmService = llm()
-    const settingsService = settings()
-    const credentialsService = credentials()
-    const authorizationService = authorization()
-    const accountService = deepseekAccount()
-    const capabilities = providerCapabilities({
-      ...(llmService === undefined ? {} : { llm: llmService }),
-      ...(settingsService === undefined ? {} : { settings: settingsService }),
-      ...(credentialsService === undefined ? {} : { credentials: credentialsService }),
-      ...(authorizationService === undefined ? {} : { authorization: authorizationService }),
-      ...(accountService === undefined ? {} : { deepseekAccount: accountService }),
-    })
-
-    let registered: readonly LlmProviderLike[] = []
-    if (llmService !== undefined) {
-      try {
-        registered = llmService.listProviders()
-      } catch {
-        registered = []
-      }
-    }
-    let directory: readonly LlmConfigurableProviderLike[] = []
-    if (typeof llmService?.listConfigurableProviders === 'function') {
-      try {
-        directory = llmService.listConfigurableProviders()
-      } catch {
-        directory = []
-      }
-    }
-
-    let writable = false
-    let namespaces: ProviderNamespaceSnapshot[] = []
-    let settingsError: string | undefined
-    if (settingsService !== undefined) {
-      try {
-        writable = settingsService.writable === true
-        const views = settingsService.describe({ redactSecrets: true })
-        namespaces = views.map((view) => ({
-          ns: view.ns,
-          value: view.value,
-          ...(view.base === undefined ? {} : { base: view.base }),
-          ...(view.user === undefined ? {} : { user: view.user }),
-          revision: view.revision,
-        }))
-      } catch (error) {
-        settingsError = cleanViewText(redactSecretText(errorMessage(error)))
-      }
-    }
-
-    const namespaceMap = new Map(namespaces.map((view) => [view.ns, view]))
-    const refs = new Set<string>()
-    for (const { entry } of joinProviderRoutes(registered, directory)) {
-      const namespace = entry.settingsNs === '' ? undefined : namespaceMap.get(entry.settingsNs)
-      const profile = profileOf(namespace, entry.settingsPath)
-      const apiKeyEnv = stringField(profile, 'apiKeyEnv')
-      if (apiKeyEnv !== undefined) refs.add(apiKeyEnv)
-      else refs.add(deriveKeyRef(entry.provider))
-      for (const name of entry.nativeAuth?.env ?? []) refs.add(name)
-    }
-
-    const credentialInfo: Record<string, CredentialInfoLike> = {}
-    let credentialError: string | undefined
-    if (credentialsService !== undefined) {
-      await Promise.all(
-        [...refs].map(async (ref) => {
-          try {
-            const info = await credentialsService.describe(ref)
-            credentialInfo[ref] = info
-          } catch (error) {
-            credentialError ??= cleanViewText(redactSecretText(errorMessage(error)))
-          }
-        }),
-      )
-    }
-
-    let flows: ProviderFlowInput[] = []
-    if (authorizationService !== undefined) {
-      try {
-        flows = authorizationService.list().map((flow: AuthorizationFlowLike) => ({
-          key: flow.key,
-          label: flow.label,
-          methods: flow.methods.map((method) => ({ id: method.id, label: method.label })),
-          inFlight: flow.inFlight,
-        }))
-      } catch {
-        flows = []
-      }
-    }
-    const recordInfo: Record<string, CredentialRecordInfoLike> = {}
-    if (credentialsService !== undefined) {
-      await Promise.all(
-        flows.map(async (flow) => {
-          try {
-            const info = await credentialsService.describeRecord(flow.key)
-            recordInfo[flow.key] = info
-          } catch (error) {
-            credentialError ??= cleanViewText(redactSecretText(errorMessage(error)))
-          }
-        }),
-      )
-    }
-
-    let account: ProviderDeepSeekAccountView | undefined
-    if (accountService !== undefined) {
-      try {
-        const state = await accountService.getState()
-        account = { status: state.status }
-      } catch {
-        account = undefined
-      }
-    }
-
-    return mergeProviderSnapshot({
-      registered,
-      directory,
-      namespaces,
-      writable,
-      capabilities,
-      credentialInfo,
-      recordInfo,
-      flows,
-      ...(account === undefined ? {} : { account }),
-      ...(credentialError === undefined ? {} : { credentialError }),
-      ...(settingsError === undefined ? {} : { settingsError }),
-      ...(context.currentRoute === undefined ? {} : { currentRoute: context.currentRoute }),
-      ...(context.defaultRoute === undefined ? {} : { defaultRoute: context.defaultRoute }),
-    })
-  }
-
-  const pendingAuthorization = new Map<string, Promise<ProviderAuthorizationOutcome>>()
-
-  return {
-    describe,
-    async mutate(ns, ops, expectedRevision) {
-      const live = settings()
-      if (live === undefined) return { kind: 'unavailable', message: 'settings service is unavailable' }
-      if (live.writable !== true) return { kind: 'refused', message: 'settings are read-only' }
-      try {
-        await live.mutate(ns, ops, expectedRevision)
-        return { kind: 'written' }
-      } catch (error) {
-        const message = cleanViewText(redactSecretText(errorMessage(error)))
-        return isSettingsConflict(error) ? { kind: 'conflict', message } : { kind: 'refused', message }
-      }
-    },
-    async setCredential(ref, value) {
-      const live = credentials()
-      if (live === undefined) return { kind: 'unavailable', message: 'credential service is unavailable' }
-      try {
-        await live.set(ref, value)
-        return { kind: 'ok' }
-      } catch (error) {
-        return {
-          kind: 'refused',
-          message: cleanViewText(redactSecretText(errorMessage(error), [value])),
-        }
-      }
-    },
-    async removeCredential(ref) {
-      const live = credentials()
-      if (live === undefined) return { kind: 'unavailable', message: 'credential service is unavailable' }
-      try {
-        await live.unset(ref)
-        return { kind: 'ok' }
-      } catch (error) {
-        return { kind: 'refused', message: cleanViewText(redactSecretText(errorMessage(error))) }
-      }
-    },
-    async describeCredential(ref) {
-      const live = credentials()
-      if (live === undefined) return undefined
-      try {
-        return await live.describe(ref)
-      } catch {
-        return undefined
-      }
-    },
-    async resolveCredential(ref) {
-      const live = credentials()
-      if (live === undefined) {
-        throw new CredentialResolveError('unavailable', 'credential service is unavailable')
-      }
-      try {
-        const hit = await live.resolve(ref)
-        return hit === undefined
-          ? undefined
-          : { value: hit.value, ...(hit.source === undefined ? {} : { source: hit.source }) }
-      } catch (error) {
-        throw new CredentialResolveError('error', cleanViewText(redactSecretText(errorMessage(error))))
-      }
-    },
-    async deleteRecord(key) {
-      const live = credentials()
-      if (live === undefined) return { kind: 'unavailable', message: 'credential service is unavailable' }
-      try {
-        await live.deleteRecord(key)
-        return { kind: 'ok' }
-      } catch (error) {
-        return { kind: 'refused', message: cleanViewText(redactSecretText(errorMessage(error))) }
-      }
-    },
-    async discoverModels(ns, request, signal) {
-      const live = llm()
-      if (typeof live?.discoverModels !== 'function') {
-        return { kind: 'unavailable', message: 'model discovery is unavailable' }
-      }
-      try {
-        const models = await live.discoverModels(ns, request, signal)
-        return { kind: 'found', models }
-      } catch (error) {
-        const message = cleanViewText(
-          redactSecretText(errorMessage(error), request.apiKey === undefined ? [] : [request.apiKey]),
-        )
-        return { kind: 'refused', message: signal?.aborted === true ? 'aborted' : message }
-      }
-    },
-    async beginAuthorization(request) {
-      const live = authorization()
-      if (live === undefined) return { kind: 'unavailable', message: 'authorization service is unavailable' }
-      const key = request.key
-      const run = (async (): Promise<ProviderAuthorizationOutcome> => {
-        try {
-          const outcome: AuthorizationOutcomeLike = await live.begin({
-            key,
-            ...(request.method === undefined ? {} : { method: request.method }),
-            interaction: request.interaction,
-            ...(request.signal === undefined ? {} : { signal: request.signal }),
-          })
-          return outcome.status === 'authorized' ? { kind: 'authorized' } : { kind: 'cancelled' }
-        } catch (error) {
-          const code = errorCode(error)
-          return {
-            kind: 'failed',
-            message: cleanViewText(redactSecretText(errorMessage(error))),
-            ...(code === undefined ? {} : { code }),
-          }
-        }
-      })()
-      pendingAuthorization.set(key, run)
-      void run.then(
-        () => {
-          if (pendingAuthorization.get(key) === run) pendingAuthorization.delete(key)
-        },
-        () => {
-          if (pendingAuthorization.get(key) === run) pendingAuthorization.delete(key)
-        },
-      )
-      return run
-    },
-    cancelAuthorization(key) {
-      try {
-        authorization()?.cancel?.(key)
-      } catch {
-        // Cancellation is idempotent and must not throw into the UI.
-      }
-    },
-    async waitForAuthorizationSettled(key, timeoutMs = 2_000) {
-      const deadline = Date.now() + Math.max(0, timeoutMs)
-      while (true) {
-        if (!pendingAuthorization.has(key)) {
-          const live = authorization()
-          if (live === undefined) return true
-          try {
-            const flow = live.list().find((candidate) => candidate.key === key)
-            if (flow?.inFlight !== true) return true
-          } catch {
-            return false
-          }
-        }
-        const remaining = deadline - Date.now()
-        if (remaining <= 0) return false
-        await new Promise<void>((resolve) => {
-          const timer = setTimeout(resolve, Math.min(25, remaining))
-          timer.unref?.()
-        })
-      }
-    },
-    async deepSeekSignOut(metadata: DeepSeekClientMetadataLike) {
-      const live = deepseekAccount()
-      if (live === undefined) return { kind: 'unavailable', message: 'DeepSeek account service is unavailable' }
-      try {
-        await live.signOut(metadata)
-        return { kind: 'ok' }
-      } catch (error) {
-        return { kind: 'refused', message: cleanViewText(redactSecretText(errorMessage(error))) }
-      }
-    },
-    subscribe(listener) {
-      const on = seam.on
-      if (on === undefined) return () => {}
-      const names: readonly [string, ProviderHostEvent][] = [
-        ['credentials/reference-updated', 'credentials'],
-        ['credentials/record-updated', 'credentials'],
-        ['authorization/settled', 'authorization'],
-        ['settings/document-updated', 'settings'],
-        ['llm/adapters-updated', 'llm'],
-        ['llm/models-updated', 'llm'],
-        ['deepseek-account/signed-out', 'credentials'],
-      ]
-      const disposers: Array<() => void> = []
-      for (const [name, event] of names) {
-        try {
-          const disposer = on(name, () => {
-            listener(event)
-          })
-          if (typeof disposer === 'function') disposers.push(disposer as () => void)
-        } catch {
-          // An older composition may not declare every event; skip it.
-        }
-      }
-      return () => {
-        for (const dispose of disposers) {
-          try {
-            dispose()
-          } catch {
-            // Listener disposal is best effort.
-          }
-        }
-      }
-    },
-  }
-}

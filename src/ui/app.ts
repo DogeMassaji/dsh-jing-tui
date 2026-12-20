@@ -28,7 +28,7 @@ import {
   type PendingImage,
 } from '../dsh/image-attachments.js'
 import { LastActivityIndex } from '../dsh/last-activity.js'
-import { applyModelSelection, currentSelection } from '../dsh/model-catalog.js'
+import { applyModelSelection, currentSelection } from '../core/provider/model-catalog.js'
 import type { QuestionHost } from '../dsh/question-broker.js'
 import { QuestionBroker } from '../dsh/question-broker.js'
 import type { DshRuntime, PreparedSession } from '../dsh/runtime.js'

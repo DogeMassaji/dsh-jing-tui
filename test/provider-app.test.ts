@@ -8,7 +8,7 @@ import type {
   ProviderHostEvent,
   ProviderRouteView,
   ProviderSnapshot,
-} from '../src/dsh/provider-admin.js'
+} from '../src/core/provider/admin.js'
 import { type AgentRegistryLike, DshRuntime } from '../src/dsh/runtime.js'
 import type { LlmLike } from '../src/dsh/services.js'
 import { en } from '../src/i18n/en.js'

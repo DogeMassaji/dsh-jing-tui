@@ -6,7 +6,6 @@
  * as a system failure. Secrets only travel between the user's prompt surface
  * and the authorization flow; notices and errors are redacted first.
  */
-import { spawn } from 'node:child_process'
 import {
   cancelAuthorizationSafely,
   flowRouteId,
@@ -15,13 +14,13 @@ import {
   type ProviderFlowView,
   type ProviderSnapshot,
   redactSecretText,
-} from './provider-admin.js'
+} from './admin.js'
 import type {
   AuthorizationInteractionLike,
   AuthorizationNoticeLike,
   AuthorizationPromptLike,
   DeepSeekClientMetadataLike,
-} from './services.js'
+} from '../ports/services.js'
 
 export interface AuthMessageError {
   readonly key: string
@@ -521,22 +520,3 @@ export async function logoutDeepSeekAccount(
 }
 
 /** Best-effort system opener; failures never break the authorization UI. */
-export function defaultOpenUrl(url: string): void {
-  try {
-    const parsed = new URL(url)
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return
-  } catch {
-    return
-  }
-  const platform = process.platform
-  const command = platform === 'darwin' ? 'open' : platform === 'win32' ? 'explorer.exe' : 'xdg-open'
-  try {
-    // Never go through a shell: explorer.exe opens the URL without cmd
-    // interpreting '&', '|', '^' or '%' in the query string.
-    const child = spawn(command, [url], { stdio: 'ignore', detached: true })
-    child.on('error', () => {})
-    child.unref()
-  } catch {
-    // Best effort only; the URL text remains visible in the modal.
-  }
-}

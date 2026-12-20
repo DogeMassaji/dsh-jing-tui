@@ -8,7 +8,7 @@ import type {
   ProviderRouteView,
   ProviderSnapshot,
   ProviderWriteOutcome,
-} from '../src/dsh/provider-admin.js'
+} from '../src/core/provider/admin.js'
 import {
   type AuthorizationPromptInput,
   type AuthorizationSelectPromptInput,
@@ -19,7 +19,7 @@ import {
   ProviderAuthorizationAttempt,
   type SanitizedNotice,
   sanitizeAuthorizationNotice,
-} from '../src/dsh/provider-auth.js'
+} from '../src/core/provider/auth.js'
 import type { AuthorizationRequestLike, CredentialInfoLike, DeepSeekClientMetadataLike } from '../src/dsh/services.js'
 
 function flow(overrides: Partial<ProviderFlowView> = {}): ProviderFlowView {

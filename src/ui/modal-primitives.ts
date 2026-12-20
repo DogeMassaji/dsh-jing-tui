@@ -1,5 +1,5 @@
 import { stripTerminalSequences, truncateToWidth, wrapTextWithAnsi } from '@earendil-works/pi-tui'
-import { redactSecretText } from '../dsh/provider-admin.js'
+import { redactSecretText } from '../core/security/redact.js'
 import { sanitizeLine } from './sanitize.js'
 
 /** pi-tui's zero-width cursor/fake-cursor APC markers inside Input renders. */

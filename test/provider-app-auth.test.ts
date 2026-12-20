@@ -12,7 +12,7 @@ import type {
   ProviderRouteView,
   ProviderSnapshot,
   ProviderWriteOutcome,
-} from '../src/dsh/provider-admin.js'
+} from '../src/core/provider/admin.js'
 import { type AgentRegistryLike, DshRuntime } from '../src/dsh/runtime.js'
 import type {
   AuthorizationInteractionLike,

@@ -1,6 +1,6 @@
 import { type Component, type Focusable, matchesKey, truncateToWidth, wrapTextWithAnsi } from '@earendil-works/pi-tui'
-import type { ProviderRouteView, ProviderSnapshot } from '../dsh/provider-admin.js'
-import type { SanitizedNotice } from '../dsh/provider-auth.js'
+import type { ProviderRouteView, ProviderSnapshot } from '../core/provider/admin.js'
+import type { SanitizedNotice } from '../core/provider/auth.js'
 import type { I18n } from '../i18n/index.js'
 import { modalRows } from './modal.js'
 import {

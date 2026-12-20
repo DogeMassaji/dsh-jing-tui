@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { stripTerminalSequences, visibleWidth } from '@earendil-works/pi-tui'
-import type { ProviderRouteView, ProviderSnapshot } from '../src/dsh/provider-admin.js'
+import type { ProviderRouteView, ProviderSnapshot } from '../src/core/provider/admin.js'
 import { en } from '../src/i18n/en.js'
 import { I18n } from '../src/i18n/index.js'
 import { AuthorizationModal, PROVIDER_ADD_ID, ProviderModal, providerRowLabel } from '../src/ui/provider-modal.js'

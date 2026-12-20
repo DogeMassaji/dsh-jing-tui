@@ -1,11 +1,19 @@
-import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {
   LlmLike,
   LlmModelLike,
   LlmProviderLike,
   LlmReasoningEffortLike,
   LlmResolvedModelLike,
-} from './services.js'
+} from '../ports/services.js'
+
+
+/** Minimal live-agent model face used by selection helpers. */
+export interface ModelAgentLike {
+  readonly model: {
+    current(): { provider: string; model: string; reasoningEffort?: string } | undefined
+    select(selection: { provider: string; model: string; reasoningEffort?: string }): void
+  }
+}
 
 export interface ModelChoice {
   provider: string
@@ -135,7 +143,7 @@ export class ModelCatalog {
 }
 
 /** Read the live agent's recorded or fallback selection. */
-export function currentSelection(agent: Agent): ModelSelectionChoice | undefined {
+export function currentSelection(agent: ModelAgentLike): ModelSelectionChoice | undefined {
   try {
     const selection = agent.model.current()
     if (selection === undefined) return undefined
@@ -150,7 +158,7 @@ export function currentSelection(agent: Agent): ModelSelectionChoice | undefined
 }
 
 /** Apply a selection to the current session; the next model step uses it. */
-export function applyModelSelection(agent: Agent, selection: ModelSelectionChoice): void {
+export function applyModelSelection(agent: ModelAgentLike, selection: ModelSelectionChoice): void {
   agent.model.select({
     provider: selection.provider,
     model: selection.model,

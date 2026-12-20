@@ -3,7 +3,7 @@ import type { NoticeService } from '../app/notice-service.js'
 import type { ScheduledTimer, Scheduler } from '../shared/scheduler.js'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { CommandChoice, CommandChoiceItem } from '../dsh/commands.js'
-import { type ModelChoice, ModelCatalog, type ModelSelectionChoice, currentSelection } from '../dsh/model-catalog.js'
+import { type ModelChoice, ModelCatalog, type ModelSelectionChoice, currentSelection } from '../core/provider/model-catalog.js'
 import type { AgentDefaultModelService } from '../dsh/runtime.js'
 import {
   cancelAuthorizationSafely,
@@ -13,18 +13,17 @@ import {
   type ProviderRouteView,
   type ProviderSnapshot,
   redactSecretText,
-} from '../dsh/provider-admin.js'
+} from '../core/provider/admin.js'
 import {
   type AuthorizationPromptInput,
   type AuthorizationSelectPromptInput,
   type AuthorizationSurface,
   deepSeekClientMetadata,
-  defaultOpenUrl,
   logoutDeepSeekAccount,
   logoutProviderFlow,
   ProviderAuthorizationAttempt,
   type SanitizedNotice,
-} from '../dsh/provider-auth.js'
+} from '../core/provider/auth.js'
 import {
   editMenuItems,
   type ProviderApplyResult,
@@ -34,7 +33,7 @@ import {
   ProviderWizard,
   type WizardPrompt,
   type WizardSubmitResult,
-} from '../dsh/provider-wizard.js'
+} from '../core/provider/wizard.js'
 import type { LlmLike, LlmReasoningEffortLike } from '../dsh/services.js'
 import type { I18n } from '../i18n/index.js'
 import { ChoiceModal } from './choice-modal.js'
@@ -1043,7 +1042,8 @@ export class ProviderController {
   }
 
   private openProviderUrl(url: string): void {
-    const opener = this.deps.openUrl ?? defaultOpenUrl
+    const opener = this.deps.openUrl
+    if (opener === undefined) return
     try {
       const result = opener(url)
       if (result !== undefined && typeof (result as Promise<void>).then === 'function') {

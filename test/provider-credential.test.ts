@@ -7,8 +7,8 @@ import {
   type ProviderRouteView,
   type ProviderSnapshot,
   type ProviderWriteOutcome,
-} from '../src/dsh/provider-admin.js'
-import { ProviderWizard } from '../src/dsh/provider-wizard.js'
+} from '../src/core/provider/admin.js'
+import { ProviderWizard } from '../src/core/provider/wizard.js'
 import type { CredentialInfoLike } from '../src/dsh/services.js'
 
 function snapshot(): ProviderSnapshot {

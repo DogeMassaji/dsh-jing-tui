@@ -3,7 +3,6 @@ import test from 'node:test'
 import type { Context } from '@deepseek-ai/cordis'
 import {
   CredentialResolveError,
-  createDshProviderAdminHost,
   deriveKeyRef,
   flowRouteId,
   mergeProviderSnapshot,
@@ -12,7 +11,8 @@ import {
   providerCapabilities,
   redactSecretText,
   sharedKeyRefRoutes,
-} from '../src/dsh/provider-admin.js'
+} from '../src/core/provider/admin.js'
+import { createDshProviderAdminHost } from '../src/adapters/dsh/provider/admin.js'
 import type {
   AuthorizationFlowLike,
   AuthorizationLike,

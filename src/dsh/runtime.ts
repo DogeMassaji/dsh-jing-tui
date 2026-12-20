@@ -7,7 +7,7 @@ import { resolveNewSessionContext } from '../shared/new-session-context.js'
 import type { DefaultsStore } from './defaults.js'
 import { buildForkSeed, SessionLogOffset, SessionSeq } from './fork-seed.js'
 import { decidePark, type JobsFact, type OpenTurnFact, type SubagentsFact } from './park-decision.js'
-import type { ProviderAdminHost } from './provider-admin.js'
+import type { ProviderAdminHost } from '../core/provider/admin.js'
 import type {
   AgentPresetsLike,
   AgentTeamsLike,

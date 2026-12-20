@@ -6,8 +6,8 @@ import type {
   ProviderRouteView,
   ProviderSnapshot,
   ProviderWriteOutcome,
-} from '../src/dsh/provider-admin.js'
-import { editMenuItems, ProviderEditWizard, type WizardPrompt } from '../src/dsh/provider-wizard.js'
+} from '../src/core/provider/admin.js'
+import { editMenuItems, ProviderEditWizard, type WizardPrompt } from '../src/core/provider/wizard.js'
 import type { CredentialInfoLike, LlmModelDiscoveryRequestLike, ResolvedCredentialLike } from '../src/dsh/services.js'
 
 function route(overrides: Partial<ProviderRouteView> = {}): ProviderRouteView {

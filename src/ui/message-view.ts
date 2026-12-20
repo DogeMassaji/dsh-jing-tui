@@ -1,6 +1,6 @@
 import { Markdown, truncateToWidth, visibleWidth, wrapTextWithAnsi } from '@earendil-works/pi-tui'
 import { formatDuration } from '../core/transcript/messages.js'
-import { redactSecretText } from '../dsh/provider-admin.js'
+import { redactSecretText } from '../core/security/redact.js'
 import type { TranscriptEntry } from '../core/transcript/types.js'
 import type { I18n } from '../i18n/index.js'
 import { formatMessageTime } from './format.js'
