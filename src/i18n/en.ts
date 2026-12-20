@@ -187,6 +187,7 @@ export const en = {
   'modal.tree.gone': 'That entry is no longer in the transcript.',
   'command.settings.description': 'Change persisted view settings',
   'command.settings.failed': 'Could not save the setting: {reason}',
+  'command.settings.unavailable': 'The settings store is unavailable; this change lasts for this session only.',
   'modal.preset.title': 'Agent preset',
   'modal.preset.hint': '↑/↓ select · Enter switch · Shift+Enter default · Esc cancel',
   'modal.preset.lockedHint': 'Already started · Shift+Enter default · Esc cancel',

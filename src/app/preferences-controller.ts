@@ -116,7 +116,10 @@ export class PreferencesController {
   private applyViewSettings(next: Partial<GlobalSettings>): void {
     this.deps.viewSettings.apply(next)
     const defaults = this.deps.defaults()
-    if (defaults === undefined) return
+    if (defaults === undefined) {
+      this.notices.warn('command.settings.unavailable')
+      return
+    }
     try {
       defaults.setSettings(next)
     } catch (error) {

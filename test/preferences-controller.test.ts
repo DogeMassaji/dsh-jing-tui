@@ -12,7 +12,7 @@ import { createTheme } from '../src/ui/theme.js'
 
 const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
 
-function harness(options: { persistError?: Error } = {}): {
+function harness(options: { persistError?: Error; missingStore?: boolean } = {}): {
   controller: PreferencesController
   host: DialogHost
   applied: Array<Partial<GlobalSettings>>
@@ -51,7 +51,7 @@ function harness(options: { persistError?: Error } = {}): {
     currentAgent: () => undefined,
     presets: () => undefined,
     permissions: () => undefined,
-    defaults: () => defaults,
+    defaults: () => (options.missingStore === true ? undefined : defaults),
     isBlankSession: () => undefined,
     remote: async () => false,
     viewSettings: {
@@ -80,6 +80,17 @@ test('showSettings applies and persists changes immediately and closes on cancel
   view.handleInput('\u001b')
   assert.equal(h.host.size, 0)
   assert.deepEqual(h.notices, [])
+})
+
+test('a missing defaults store still applies the setting and warns that it is session-only', () => {
+  const h = harness({ missingStore: true })
+  h.controller.setViewSetting('thinkingView', true)
+  assert.deepEqual(h.applied, [{ thinkingView: 'expand' }])
+  assert.equal(h.values.thinkingView, 'expand')
+  assert.deepEqual(h.notices.at(-1), {
+    level: 'warn',
+    key: 'command.settings.unavailable',
+  })
 })
 
 test('settings persistence failures warn without aborting the change', () => {
