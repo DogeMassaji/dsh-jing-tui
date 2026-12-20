@@ -2,8 +2,6 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { Context } from '@deepseek-ai/cordis'
 import { createDshProviderAdminHost } from '../src/adapters/dsh/provider/admin.js'
-import { SecretRedactor } from '../src/core/security/redact.js'
-import type { ProviderPlanWarning } from '../src/core/provider/plan.js'
 import type {
   AuthorizationLike,
   CredentialInfoLike,
@@ -14,6 +12,8 @@ import type {
   SettingsLike,
   SettingsNamespaceLike,
 } from '../src/core/ports/services.js'
+import type { ProviderPlanWarning } from '../src/core/provider/plan.js'
+import { SecretRedactor } from '../src/core/security/redact.js'
 
 interface Services {
   settings?: SettingsLike
@@ -52,6 +52,9 @@ interface HarnessOptions {
   withSettings?: boolean
   withCredentials?: boolean
   withLlm?: boolean
+  onSet?: (ref: string, value: string, values: Map<string, string>) => void
+  onMutate?: (values: Map<string, string>) => void
+  onResolve?: (ref: string) => void
 }
 
 function harness(options: HarnessOptions = {}) {
@@ -67,6 +70,7 @@ function harness(options: HarnessOptions = {}) {
       mutate: async (ns, ops, revision) => {
         events.push(`mutate:${ns}`)
         mutations.push({ ns, ops, revision })
+        options.onMutate?.(values)
         if (options.mutateThrows !== undefined) throw options.mutateThrows
       },
     }
@@ -78,6 +82,7 @@ function harness(options: HarnessOptions = {}) {
         events.push(`set:${ref}`)
         if (options.setThrows !== undefined) throw options.setThrows
         values.set(ref, value)
+        options.onSet?.(ref, value, values)
       },
       unset: async (ref) => {
         events.push(`unset:${ref}`)
@@ -86,6 +91,7 @@ function harness(options: HarnessOptions = {}) {
       },
       resolve: async (ref) => {
         events.push(`resolve:${ref}`)
+        options.onResolve?.(ref)
         if (options.resolveThrows === true) throw new Error('vault failed sk-leak-1234')
         const value = values.get(ref)
         return value === undefined ? undefined : { value, source: options.resolveSource ?? 'stored' }
@@ -374,4 +380,183 @@ test('applyPlan abort leaves credentials and settings untouched', async () => {
 test('plan warning types stay code-based', () => {
   const warnings: ProviderPlanWarning[] = [{ code: 'credentialMaybeChanged', ref: 'X' }]
   assert.equal(warnings[0]?.code, 'credentialMaybeChanged')
+})
+
+test('rollback does not overwrite a credential another transaction changed (CAS)', async () => {
+  const conflict = Object.assign(new Error('settings conflict'), { code: 'SETTINGS_CONFLICT' })
+  const overwrite = harness({
+    values: { OPENAI_API_KEY: 'old-custom-credential' },
+    mutateThrows: conflict,
+    onMutate: (values) => {
+      values.set('OPENAI_API_KEY', 'other-custom-credential')
+    },
+  })
+  const replaced = await overwrite.host.applyPlan({
+    kind: 'edit',
+    route: 'openai',
+    settings: { ns: 'llm-pi-ai', expectedRevision: 1, ops: [{ op: 'set', path: ['providers', 'a'], value: {} }] },
+    beforeSettings: [{ op: 'replace', ref: 'OPENAI_API_KEY', value: 'new-custom-credential', shared: false }],
+  })
+  assert.equal(replaced.kind, 'conflict')
+  assert.equal(overwrite.values.get('OPENAI_API_KEY'), 'other-custom-credential')
+  assert.ok(replaced.warnings.some((warning) => warning.code === 'credentialMaybeChanged'))
+  assert.equal(
+    overwrite.events.filter((event) => event === 'set:OPENAI_API_KEY').length,
+    1,
+    'rollback must not restore the old key over another transaction',
+  )
+
+  const added = harness({
+    mutateThrows: conflict,
+    onMutate: (values) => {
+      values.set('NEW_API_KEY', 'other-custom-credential')
+    },
+  })
+  const created = await added.host.applyPlan({
+    kind: 'add',
+    settings: { ns: 'llm-pi-ai', expectedRevision: 1, ops: [{ op: 'set', path: ['providers', 'a'], value: {} }] },
+    beforeSettings: [{ op: 'ensure', ref: 'NEW_API_KEY', value: 'new-custom-credential', shared: false }],
+  })
+  assert.equal(created.kind, 'conflict')
+  assert.equal(added.values.get('NEW_API_KEY'), 'other-custom-credential')
+  assert.equal(added.events.includes('unset:NEW_API_KEY'), false)
+  assert.ok(created.warnings.some((warning) => warning.code === 'credentialMaybeChanged'))
+
+  const removed = harness({
+    values: { OPENAI_API_KEY: 'old-custom-credential' },
+    mutateThrows: conflict,
+    onMutate: (values) => {
+      values.set('OPENAI_API_KEY', 'other-custom-credential')
+    },
+  })
+  const deletion = await removed.host.applyPlan({
+    kind: 'edit',
+    settings: { ns: 'llm-pi-ai', expectedRevision: 1, ops: [{ op: 'set', path: ['providers', 'a'], value: {} }] },
+    beforeSettings: [{ op: 'remove', ref: 'OPENAI_API_KEY', shared: false }],
+  })
+  assert.equal(deletion.kind, 'conflict')
+  assert.equal(removed.values.get('OPENAI_API_KEY'), 'other-custom-credential')
+  assert.equal(removed.events.filter((event) => event === 'set:OPENAI_API_KEY').length, 0)
+  assert.ok(deletion.warnings.some((warning) => warning.code === 'credentialMaybeChanged'))
+})
+
+test('apply abort at async boundaries rolls back and never writes settings', async () => {
+  const controller = new AbortController()
+  const beforeSet = harness({
+    values: { OPENAI_API_KEY: 'old-custom-credential' },
+    onResolve: () => controller.abort(),
+  })
+  const skipped = await beforeSet.host.applyPlan(
+    {
+      kind: 'edit',
+      route: 'openai',
+      settings: { ns: 'llm-pi-ai', expectedRevision: 1, ops: [{ op: 'set', path: ['providers', 'a'], value: {} }] },
+      beforeSettings: [{ op: 'replace', ref: 'OPENAI_API_KEY', value: 'new-custom-credential', shared: false }],
+    },
+    { signal: controller.signal },
+  )
+  assert.equal(skipped.kind, 'refused')
+  assert.equal(skipped.detail, 'operation was cancelled')
+  assert.equal(
+    beforeSet.events.some((event) => event.startsWith('set:')),
+    false,
+  )
+  assert.equal(
+    beforeSet.events.some((event) => event.startsWith('mutate:')),
+    false,
+  )
+
+  const midController = new AbortController()
+  const mid = harness({
+    onSet: (ref) => {
+      if (ref === 'FIRST_API_KEY') midController.abort()
+    },
+  })
+  const midOutcome = await mid.host.applyPlan(
+    {
+      kind: 'add',
+      settings: { ns: 'llm-pi-ai', expectedRevision: 1, ops: [{ op: 'set', path: ['providers', 'a'], value: {} }] },
+      beforeSettings: [
+        { op: 'ensure', ref: 'FIRST_API_KEY', value: 'first-custom-credential', shared: false },
+        { op: 'ensure', ref: 'SECOND_API_KEY', value: 'second-custom-credential', shared: false },
+      ],
+    },
+    { signal: midController.signal },
+  )
+  assert.equal(midOutcome.kind, 'refused')
+  assert.equal(midOutcome.detail, 'operation was cancelled')
+  assert.equal(mid.values.has('FIRST_API_KEY'), false)
+  assert.equal(mid.values.has('SECOND_API_KEY'), false)
+  assert.equal(mid.events.includes('set:SECOND_API_KEY'), false)
+  assert.equal(
+    mid.events.some((event) => event.startsWith('mutate:')),
+    false,
+  )
+
+  const mutateController = new AbortController()
+  const mutateError = Object.assign(new Error('mutate raced api_key=sk-secret-9999'), { code: 'SETTINGS_CONFLICT' })
+  const duringMutate = harness({
+    values: { OPENAI_API_KEY: 'old-custom-credential' },
+    mutateThrows: mutateError,
+    onMutate: () => mutateController.abort(),
+  })
+  const mutateOutcome = await duringMutate.host.applyPlan(
+    {
+      kind: 'edit',
+      settings: { ns: 'llm-pi-ai', expectedRevision: 1, ops: [{ op: 'set', path: ['providers', 'a'], value: {} }] },
+      beforeSettings: [{ op: 'replace', ref: 'OPENAI_API_KEY', value: 'new-custom-credential', shared: false }],
+    },
+    { signal: mutateController.signal },
+  )
+  assert.equal(mutateOutcome.kind, 'refused')
+  assert.equal(mutateOutcome.detail, 'operation was cancelled')
+  assert.equal(duringMutate.values.get('OPENAI_API_KEY'), 'old-custom-credential')
+})
+
+test('apply redacts old, new and cleanup custom secrets across every diagnostic path', async () => {
+  const error = new Error('save failed old-custom-credential new-custom-credential cleanup-custom-credential')
+  const h = harness({
+    values: { OPENAI_API_KEY: 'old-custom-credential' },
+    mutateThrows: error,
+  })
+  const outcome = await h.host.applyPlan({
+    kind: 'edit',
+    settings: { ns: 'llm-pi-ai', expectedRevision: 1, ops: [{ op: 'set', path: ['providers', 'a'], value: {} }] },
+    beforeSettings: [{ op: 'replace', ref: 'OPENAI_API_KEY', value: 'new-custom-credential', shared: false }],
+    afterSettings: [{ op: 'ensure', ref: 'CLEANUP_API_KEY', value: 'cleanup-custom-credential', shared: false }],
+  })
+  assert.equal(outcome.kind, 'refused')
+  const serialized = JSON.stringify(outcome)
+  assert.equal(serialized.includes('old-custom-credential'), false)
+  assert.equal(serialized.includes('new-custom-credential'), false)
+  assert.equal(serialized.includes('cleanup-custom-credential'), false)
+  assert.match(serialized, /\[redacted\]/u)
+
+  const readFailure = harness({
+    resolveThrows: true,
+    onResolve: () => {},
+  })
+  readFailure.services.credentials = {
+    ...(readFailure.services.credentials as CredentialsLike),
+    resolve: async () => {
+      throw new Error('resolve failed cleanup-custom-credential')
+    },
+  }
+  const cleanupWarning = await readFailure.host.applyPlan({
+    kind: 'edit',
+    beforeSettings: [{ op: 'ensure', ref: 'NEW_API_KEY', value: 'cleanup-custom-credential', shared: false }],
+  })
+  assert.equal(cleanupWarning.kind, 'applied')
+  const warning = cleanupWarning.warnings.find((candidate) => candidate.code === 'credentialReadFailed')
+  assert.equal(JSON.stringify(warning).includes('cleanup-custom-credential'), false)
+  assert.match(String(warning?.detail), /\[redacted\]/u)
+
+  // The known-secret set is cleared when an attempt finishes.
+  const next = harness({ mutateThrows: new Error('later failure old-custom-credential') })
+  const nextOutcome = await next.host.applyPlan({
+    kind: 'edit',
+    settings: { ns: 'llm-pi-ai', expectedRevision: 1, ops: [{ op: 'set', path: ['providers', 'b'], value: {} }] },
+  })
+  assert.equal(nextOutcome.kind, 'refused')
+  assert.match(String(nextOutcome.detail), /old-custom-credential/u)
 })

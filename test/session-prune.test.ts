@@ -2,10 +2,12 @@ import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -25,7 +27,7 @@ import {
   SESSION_LOG_PLAIN,
   SESSION_LOG_ZSTD,
 } from '../src/adapters/platform/session-prune.js'
-import { reclaimUnusedSession } from '../src/adapters/platform/session-reclaim.js'
+import { probePostDisposeLock, reclaimUnusedSession } from '../src/adapters/platform/session-reclaim.js'
 
 interface SessionSpec {
   cwd?: string
@@ -405,6 +407,7 @@ test('reclaim reports a deletion failure instead of calling it kept', async () =
       remove: async () => ({
         removed: [],
         skipped: [{ dir, id: 'stuck', reason: 'remove-failed' }],
+        recovered: [],
       }),
     })
     assert.equal(result.status, 'failed')
@@ -535,4 +538,181 @@ test('session prune uses asynchronous lock and decompression primitives only', (
   assert.equal(source.includes('zstdDecompressSync'), false)
   assert.match(source, /execFile\(/u)
   assert.match(source, /zstdDecompress\(/u)
+})
+
+test('windows reclaim treats the writer lock as unknown and keeps the session', async () => {
+  const root = tempRoot()
+  try {
+    const dir = writeSession(root, 'ws', 'win-session', { events: ['permission/preset'] })
+    const lockPath = join(dir, SESSION_LOCK)
+    assert.equal(await probePostDisposeLock(lockPath, 'win32'), undefined)
+    assert.equal(await probePostDisposeLock(lockPath, 'linux'), false)
+    const result = await reclaimUnusedSession('win-session', {
+      root,
+      probeLock: (path) => probePostDisposeLock(path, 'win32'),
+    })
+    assert.equal(result.status, 'kept')
+    assert.equal(result.reason, 'lock-unknown')
+    assert.equal(existsSync(dir), true)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('a directory replaced between inspection and quarantine is not deleted', async () => {
+  const root = tempRoot()
+  const saved = tempRoot()
+  try {
+    const dir = writeSession(root, 'ws', 'swapped', { events: ['permission/preset'] })
+    const oldPlace = join(saved, 'old-session')
+    let reads = 0
+    const result = await removeEmptySessions([{ id: 'swapped', dir, workspace: 'ws', bytes: 1 }], {
+      root,
+      probeLock: async () => false,
+      readLog: async () => {
+        reads += 1
+        if (reads === 1) {
+          renameSync(dir, oldPlace)
+          mkdirSync(dir, { recursive: true })
+          writeFileSync(join(dir, 'new-owner.txt'), 'fresh')
+        }
+        return { header: { id: 'swapped', cwd: '/tmp/project' }, eventTypes: [] }
+      },
+    })
+    assert.deepEqual(result.removed, [])
+    assert.equal(result.skipped[0]?.reason, 'remove-failed')
+    assert.match(result.skipped[0]?.detail ?? '', /changed during inspection/u)
+    assert.equal(readFileSync(join(dir, 'new-owner.txt'), 'utf8'), 'fresh')
+    assert.equal(existsSync(join(oldPlace, SESSION_LOG_ZSTD)), true)
+  } finally {
+    rmSync(saved, { recursive: true, force: true })
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('a writer recreating the original path during quarantine is not deleted or overwritten', async () => {
+  const root = tempRoot()
+  try {
+    const dir = writeSession(root, 'ws', 'recreated', { events: ['permission/preset'] })
+    let reads = 0
+    const result = await removeEmptySessions([{ id: 'recreated', dir, workspace: 'ws', bytes: 1 }], {
+      root,
+      probeLock: async () => false,
+      readLog: async (path) => {
+        reads += 1
+        if (reads === 2) {
+          assert.match(path, /\.prune-quarantine/u)
+          mkdirSync(dir, { recursive: true })
+          writeFileSync(join(dir, SESSION_LOCK), '')
+          writeFileSync(join(dir, 'new-writer.txt'), 'fresh writer')
+        }
+        return { header: { id: 'recreated', cwd: '/tmp/project' }, eventTypes: [] }
+      },
+    })
+    assert.deepEqual(result.removed, [])
+    assert.equal(result.skipped[0]?.reason, 'remove-failed')
+    assert.match(result.skipped[0]?.detail ?? '', /recreated|left at .*\.prune-quarantine/u)
+    assert.equal(readFileSync(join(dir, 'new-writer.txt'), 'utf8'), 'fresh writer')
+    const quarantineWorkspaces = readdirSync(join(root, '.prune-quarantine'))
+    assert.equal(quarantineWorkspaces.length, 1)
+    assert.equal(readdirSync(join(root, '.prune-quarantine', quarantineWorkspaces[0] ?? '')).length, 1)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('a rollback never overwrites a new writer directory at the original path', async () => {
+  const root = tempRoot()
+  try {
+    const dir = writeSession(root, 'ws', 'occupied', { events: ['permission/preset'] })
+    let probes = 0
+    const result = await removeEmptySessions([{ id: 'occupied', dir, workspace: 'ws', bytes: 1 }], {
+      root,
+      probeLock: async () => {
+        probes += 1
+        if (probes >= 2) {
+          mkdirSync(dir, { recursive: true })
+          writeFileSync(join(dir, 'new-writer.lock'), 'fresh')
+          return true
+        }
+        return false
+      },
+    })
+    assert.deepEqual(result.removed, [])
+    assert.equal(result.skipped[0]?.reason, 'remove-failed')
+    assert.match(result.skipped[0]?.detail ?? '', /left at .*\.prune-quarantine/u)
+    assert.equal(readFileSync(join(dir, 'new-writer.lock'), 'utf8'), 'fresh')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('startup scan recovers a quarantined session left by a crash', async () => {
+  const root = tempRoot()
+  try {
+    const dir = writeSession(root, 'ws', 'crash-session', { events: ['permission/preset'] })
+    const quarantineRoot = join(root, '.prune-quarantine')
+    const quarantineWorkspace = join(quarantineRoot, 'ws')
+    mkdirSync(quarantineWorkspace, { recursive: true })
+    renameSync(dir, join(quarantineWorkspace, 'crash-session-00000000-0000-4000-8000-000000000001'))
+
+    const scan = await findEmptySessions({ root, all: true, probeLock: async () => false })
+    assert.deepEqual(scan.recovered, [dir])
+    assert.deepEqual(
+      scan.candidates.map((candidate) => candidate.id),
+      ['crash-session'],
+    )
+    assert.equal(existsSync(dir), true)
+    assert.equal(existsSync(quarantineWorkspace), false)
+
+    const secondDir = writeSession(root, 'ws', 'crash-second', { events: ['permission/preset'] })
+    mkdirSync(quarantineWorkspace, { recursive: true })
+    renameSync(secondDir, join(quarantineWorkspace, 'crash-second-00000000-0000-4000-8000-000000000003'))
+    const removed = await removeEmptySessions(scan.candidates, { root, probeLock: async () => false })
+    assert.deepEqual(removed.recovered, [secondDir])
+    assert.deepEqual(removed.removed, [dir])
+    assert.equal(existsSync(dir), false)
+    assert.equal(existsSync(secondDir), true)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('startup recovery retains suspicious quarantine entries without following symlinks', async () => {
+  const root = tempRoot()
+  const outside = tempRoot()
+  try {
+    const sentinel = join(outside, 'keep.txt')
+    writeFileSync(sentinel, 'keep')
+    const quarantineRoot = join(root, '.prune-quarantine')
+    const quarantineWorkspace = join(quarantineRoot, 'ws')
+    mkdirSync(quarantineWorkspace, { recursive: true })
+    symlinkSync(outside, join(quarantineRoot, 'escape'))
+    symlinkSync(outside, join(quarantineWorkspace, 'evil-entry'))
+    mkdirSync(join(quarantineWorkspace, 'unrecognized'), { recursive: true })
+
+    const existingDir = writeSession(root, 'ws', 'already-exists', { events: ['permission/preset'] })
+    const conflicting = writeSession(root, 'ws', 'pending', { events: ['permission/preset'] })
+    renameSync(conflicting, join(quarantineWorkspace, 'pending-00000000-0000-4000-8000-000000000002'))
+    mkdirSync(conflicting, { recursive: true })
+    writeFileSync(join(conflicting, 'new.txt'), 'new writer')
+    const pendingOld = join(quarantineWorkspace, 'pending-00000000-0000-4000-8000-000000000002')
+
+    const scan = await findEmptySessions({ root, all: true, probeLock: async () => false })
+    assert.deepEqual(scan.recovered, [])
+    const reasons = scan.skipped.filter((skip) => skip.reason === 'remove-failed')
+    assert.ok(reasons.some((skip) => /not a safe directory/u.test(skip.detail ?? '')))
+    assert.ok(reasons.some((skip) => /unrecognized name/u.test(skip.detail ?? '')))
+    assert.ok(reasons.some((skip) => /already exists/u.test(skip.detail ?? '')))
+    assert.equal(lstatSync(join(quarantineRoot, 'escape')).isSymbolicLink(), true)
+    assert.equal(lstatSync(join(quarantineWorkspace, 'evil-entry')).isSymbolicLink(), true)
+    assert.equal(existsSync(join(quarantineWorkspace, 'unrecognized')), true)
+    assert.equal(existsSync(pendingOld), true)
+    assert.equal(readFileSync(join(conflicting, 'new.txt'), 'utf8'), 'new writer')
+    assert.equal(readFileSync(sentinel, 'utf8'), 'keep')
+    assert.ok(existsSync(existingDir))
+  } finally {
+    rmSync(outside, { recursive: true, force: true })
+    rmSync(root, { recursive: true, force: true })
+  }
 })

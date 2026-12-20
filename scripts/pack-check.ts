@@ -3,8 +3,8 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readFileSync,
   readdirSync,
+  readFileSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -38,10 +38,17 @@ export const ALLOWED_DSH_DEPENDENCIES: Readonly<Record<string, string>> = {
   '@deepseek-ai/dsh-api-workspace-files': 'inserted workspace-files row behind @ completion',
 }
 
-/** The only emitted module allowed to resolve host packages dynamically, with its reason. */
-export const DYNAMIC_HOST_ALLOW: Readonly<Record<string, string>> = {
-  'plugin/preset-host/host.js':
-    'resolves the DSH preset registry, include YAML dialect and js-yaml from profileContext.installAnchor',
+/**
+ * Emitted modules allowed to resolve host modules dynamically. Each module
+ * lists the exact package/module specifiers it may resolve, with the reason.
+ */
+export const DYNAMIC_HOST_ALLOW: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  'plugin/preset-host/host.js': {
+    '@deepseek-ai/dsh-agent-preset-registry': 'host preset registry mounted from profileContext.installAnchor',
+    '@deepseek-ai/cordis-plugin-include':
+      'host include YAML dialect (entryListSchema) mounted from profileContext.installAnchor',
+    'js-yaml': 'host YAML parser resolved alongside the include dialect from profileContext.installAnchor',
+  },
 }
 
 /** Package name for a module specifier (scoped packages keep `@scope/name`). */
@@ -79,17 +86,58 @@ function importsOf(text: string): readonly string[] {
   return info.importedFiles.map((entry) => entry.fileName)
 }
 
-/** Non-static host package references (dynamic import/require/anchor.resolve). */
+function isCreateRequireCall(node: ts.Expression): boolean {
+  return ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'createRequire'
+}
+
+function isPackageSpecifier(specifier: string): boolean {
+  if (specifier === '' || specifier.startsWith('.') || specifier.startsWith('/')) return false
+  return !isBuiltin(specifier)
+}
+
+/** Non-static host package references (dynamic strings or install-anchor resolves). */
 export function dynamicHostReferences(text: string): string[] {
   const source = ts.createSourceFile('module.js', text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS)
   const found: string[] = []
+  const requireAnchors = new Set<string>()
+  const collectRequireAnchors = (node: ts.Node): void => {
+    if (
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      node.initializer !== undefined &&
+      isCreateRequireCall(node.initializer)
+    ) {
+      requireAnchors.add(node.name.text)
+    }
+    ts.forEachChild(node, collectRequireAnchors)
+  }
+  collectRequireAnchors(source)
+  const add = (specifier: string): void => {
+    if (isPackageSpecifier(specifier)) found.push(specifier)
+  }
+  const isAnchorResolve = (node: ts.CallExpression): boolean => {
+    if (!ts.isPropertyAccessExpression(node.expression) || node.expression.name.text !== 'resolve') return false
+    const receiver = node.expression.expression
+    if (ts.isIdentifier(receiver)) return requireAnchors.has(receiver.text)
+    return isCreateRequireCall(receiver)
+  }
   const visit = (node: ts.Node): void => {
     if (node.kind === ts.SyntaxKind.ImportDeclaration || node.kind === ts.SyntaxKind.ExportDeclaration) return
+    if (ts.isCallExpression(node)) {
+      const first = node.arguments[0]
+      if (
+        first !== undefined &&
+        (ts.isStringLiteral(first) || ts.isNoSubstitutionTemplateLiteral(first)) &&
+        isAnchorResolve(node)
+      ) {
+        add(first.text)
+      }
+    }
     if (
       (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) &&
       node.text.startsWith('@deepseek-ai/')
     ) {
-      found.push(node.text)
+      add(node.text)
     }
     ts.forEachChild(node, visit)
   }
@@ -141,11 +189,20 @@ export function validateDistImports(imports: DistImports, manifest: PackageManif
     }
   }
   for (const [file, references] of imports.hostReferences) {
-    if (DYNAMIC_HOST_ALLOW[file] !== undefined) continue
-    const names = references.join(', ')
-    errors.push(
-      `${file}: dynamic host package reference ${names} outside ${Object.keys(DYNAMIC_HOST_ALLOW).join(', ')}`,
-    )
+    const allowed = DYNAMIC_HOST_ALLOW[file]
+    if (allowed === undefined) {
+      const names = references.join(', ')
+      errors.push(
+        `${file}: dynamic host package reference ${names} outside ${Object.keys(DYNAMIC_HOST_ALLOW).join(', ')}`,
+      )
+      continue
+    }
+    const rejected = references.filter((reference) => !Object.hasOwn(allowed, reference))
+    if (rejected.length > 0) {
+      errors.push(
+        `${file}: dynamic host package reference ${rejected.join(', ')} is not in the per-file dynamic allowlist`,
+      )
+    }
   }
   for (const [file, specifiers] of imports.dts) {
     for (const specifier of specifiers) {
@@ -349,6 +406,35 @@ export function linkRuntimeDependencies(
   }
 }
 
+/**
+ * Link dynamic host modules available from the source install into the extracted
+ * minimal profile for resolution checks. DSH host packages that are not
+ * installed beside the bundle (for example the preset registry) stay host
+ * provided; non-DSH dynamic modules such as `js-yaml` are validated for real.
+ */
+export function linkDynamicHostDependencies(
+  extractedRoot: string,
+  imports: DistImports,
+  sourceNodeModules = resolve('node_modules'),
+): void {
+  const linked = new Set<string>()
+  for (const references of imports.hostReferences.values()) {
+    for (const specifier of references) {
+      if (specifier.startsWith('.') || specifier.startsWith('/') || isBuiltin(specifier)) continue
+      if (specifier.startsWith('@deepseek-ai/')) continue
+      const name = packageName(specifier)
+      if (linked.has(name)) continue
+      linked.add(name)
+      const source = join(sourceNodeModules, ...name.split('/'))
+      if (!existsSync(source)) continue
+      const target = join(extractedRoot, 'node_modules', ...name.split('/'))
+      if (existsSync(target)) continue
+      mkdirSync(dirname(target), { recursive: true })
+      symlinkSync(source, target, process.platform === 'win32' ? 'junction' : 'dir')
+    }
+  }
+}
+
 /** Resolve every runtime import from the extracted package with only declared dependencies present. */
 export function validateResolvedImports(
   extractedRoot: string,
@@ -374,6 +460,24 @@ export function validateResolvedImports(
       }
     }
   }
+  for (const [file, references] of imports.hostReferences) {
+    const filePath = join(extractedRoot, 'dist', ...file.split('/'))
+    const requireFrom = createRequire(filePath)
+    for (const specifier of references) {
+      if (!isPackageSpecifier(specifier)) continue
+      if (specifier.startsWith('@deepseek-ai/')) {
+        // Host DSH modules resolve from profileContext.installAnchor, not from
+        // this package's dependencies; the exact allowlist and the real DSH
+        // contract test cover those host-provided modules.
+        continue
+      }
+      try {
+        requireFrom.resolve(specifier)
+      } catch {
+        errors.push(`${file}: dynamic host import ${specifier} cannot be resolved in a minimal profile`)
+      }
+    }
+  }
   return errors
 }
 
@@ -389,6 +493,7 @@ function main(): void {
     extractTarball(archive.tarball, extractedRoot)
     linkRuntimeDependencies(extractedRoot, manifest)
     const imports = scanDistImports(join(extractedRoot, 'dist'))
+    linkDynamicHostDependencies(extractedRoot, imports)
     errors.push(...validateDistImports(imports, manifest))
     errors.push(...validateResolvedImports(extractedRoot, imports, manifest))
     errors.push(...validateHostDependencies(manifest))

@@ -372,3 +372,56 @@ test('image components share the cache entry bound and release on eviction and c
   assert.equal(cache.entryCount, 0)
   assert.equal(cache.base64ByteCount, 0)
 })
+
+test('oversized images stay cached as a non-cacheable failure instead of reloading every frame', async () => {
+  capabilities('kitty')
+  let now = 1_000
+  let reads = 0
+  let changes = 0
+  const evicted: string[] = []
+  const cache = new AttachmentImageCache(
+    () => ({
+      readImage: async (ref) => {
+        reads += 1
+        return { ref, data: PNG }
+      },
+    }),
+    () => {
+      changes += 1
+    },
+    { maxBase64Bytes: 16, failureTtlMs: 500, now: () => now },
+  )
+  cache.onEvict((key) => evicted.push(key))
+  const render = createImageBlockRenderer(cache, theme, imageOptions)
+  assert.match(render([REF], 40).join('\n'), /\[Image:/)
+  await tick()
+  assert.equal(reads, 1)
+  assert.equal(changes, 1)
+  assert.equal(cache.entryCount, 1, 'the oversized failure stays recorded')
+  assert.equal(cache.base64ByteCount, 0)
+  assert.deepEqual(evicted, [])
+
+  for (let frame = 0; frame < 10; frame += 1) {
+    assert.match(render([REF], 40).join('\n'), /\[Image:/)
+    await tick()
+  }
+  assert.equal(reads, 1, 'paint frames never re-trigger the oversized read')
+  assert.equal(changes, 1)
+  assert.deepEqual(evicted, [])
+
+  now += 499
+  render([REF], 40)
+  await tick()
+  assert.equal(reads, 1, 'the oversized failure is cached for the failure TTL')
+  now += 1
+  render([REF], 40)
+  await tick()
+  assert.equal(reads, 2, 'an expired oversized failure retries once instead of every frame')
+  for (let frame = 0; frame < 5; frame += 1) {
+    render([REF], 40)
+    await tick()
+  }
+  assert.equal(reads, 2, 'the retried oversized failure is cached again')
+  cache.invalidate()
+  assert.equal(cache.entryCount, 0)
+})

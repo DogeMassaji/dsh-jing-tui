@@ -669,3 +669,108 @@ test('file completion shows long names beyond the default 32-column cap', async 
 
   await app.quit(0)
 })
+
+test('Ctrl+V sanitizes clipboard control sequences before the editor and terminal render', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const registry = new Registry()
+  const runtime = new DshRuntime({ agents: registry, sessionQuery: fakeQuery(), cwd: '/tmp' })
+  const hostile = 'pasted\u001b[999;999Htext\u001b]999;evil\u0007\nsecond\u009b999;999Hline\tend\u001b_pi:c\u0007'
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+    clipboard: {
+      read: async () => ({ kind: 'text', text: hostile }),
+    },
+  })
+  try {
+    await app.start()
+    tui.renderNow(true)
+    terminal.input('\u0016')
+    for (let step = 0; step < 10; step += 1) await tick()
+    tui.renderNow(true)
+    const screen = stripTerminalSequences(tui.getScreenLines().join('\n'))
+    assert.match(screen, /pastedtext/u)
+    assert.match(screen, /secondline/u)
+    assert.equal(terminal.output.includes('\u001b[999;999H'), false, 'injected CSI never reaches the terminal')
+    assert.equal(terminal.output.includes('\u001b]999;evil'), false, 'injected OSC never reaches the terminal')
+    assert.equal(terminal.output.includes('\u009b999;999H'), false, 'injected 8-bit CSI never reaches the terminal')
+    assert.equal(terminal.output.includes('\u001b_pi:c'), false, 'forged cursor marker never reaches the terminal')
+
+    terminal.input('\r')
+    for (let step = 0; step < 10; step += 1) await tick()
+    const message = registry.agent?.followups[0]
+    assert.ok(message !== undefined)
+    const text = message.content
+      .filter((block) => block.type === 'text')
+      .map((block) => block.text)
+      .join('')
+    assert.equal(text, 'pastedtext\nsecondline   end', 'logical newline survives and control sequences are gone')
+  } finally {
+    await app.quit(0)
+  }
+})
+
+test('two TuiApp instances each report status and resume-history failures once', async () => {
+  const writes: string[] = []
+  const originalWrite = process.stderr.write
+  process.stderr.write = ((chunk: string | Uint8Array) => {
+    writes.push(typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8'))
+    return true
+  }) as typeof process.stderr.write
+  const apps: App[] = []
+  try {
+    for (let index = 0; index < 2; index += 1) {
+      resetFixtureSeq()
+      const terminal = new FakeTerminal()
+      const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+      const registry = new Registry()
+      const runtime = new DshRuntime({
+        agents: registry,
+        sessionQuery: fakeQuery(),
+        cwd: '/tmp/project',
+        defaults: {
+          resumeHistory: () => [],
+          setResumeHistory: () => {
+            throw new Error('history read-only')
+          },
+          settings: () => undefined,
+          permission: () => undefined,
+          preset: () => undefined,
+        } as never,
+        agentDefaultModel: {
+          currentSelection: () => {
+            throw new Error('model service broken')
+          },
+          saveSelection: async () => {},
+        },
+      })
+      const app = new App({
+        tui,
+        terminal,
+        runtime,
+        i18n: new I18n(en),
+        theme: createTheme('256color'),
+        onExit: () => {},
+      })
+      apps.push(app)
+      await app.start()
+      tui.renderNow(true)
+      await tick()
+      await app.quit(0)
+      apps.pop()
+    }
+  } finally {
+    process.stderr.write = originalWrite
+    for (const app of apps) await app.dispose()
+  }
+  const statusReports = writes.filter((line) => line.includes('status field unavailable'))
+  const resumeReports = writes.filter((line) => line.includes('resume history not saved'))
+  assert.equal(statusReports.length, 2)
+  assert.equal(resumeReports.length, 2)
+})

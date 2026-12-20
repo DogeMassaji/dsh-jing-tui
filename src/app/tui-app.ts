@@ -8,7 +8,7 @@ import {
 } from '@earendil-works/pi-tui'
 import type { LastActivityIndexLike, SessionBrowserLike, SessionFeed, TuiSessionHost } from '../core/ports/session.js'
 import type { ClipboardImage, ClipboardPasteSource, ImageCodec } from '../core/ports/platform.js'
-import type { ImageLineCodec } from '../core/text/sanitize.js'
+import { type ImageLineCodec, sanitizeClipboardText } from '../core/text/sanitize.js'
 import { extensionForImageMimeType, hasUnsafePathCharacters } from '../core/attachment/clipboard.js'
 import type { SubagentSummary } from '../core/session/background.js'
 import {
@@ -180,6 +180,8 @@ export class TuiApp {
   private quitting = false
   private shutdownPromise: Promise<void> | undefined
   private exitReported = false
+  private attemptFailureReported = false
+  private resumeHistoryFailureReported = false
   private readonly branchController: BranchController
   private mounted = false
   private started = false
@@ -681,8 +683,8 @@ export class TuiApp {
     try {
       defaults.setResumeHistory(this.visitedSessionIds)
     } catch (error) {
-      if (resumeHistoryFailureReported) return
-      resumeHistoryFailureReported = true
+      if (this.resumeHistoryFailureReported) return
+      this.resumeHistoryFailureReported = true
       process.stderr.write(`dsh-jing-tui: resume history not saved: ${errorMessage(error)}\n`)
     }
   }
@@ -1051,13 +1053,13 @@ export class TuiApp {
       if (paste.kind === 'files') {
         const paths = paste.paths.filter((path) => !hasUnsafePathCharacters(path))
         if (paths.length === 0) throw new Error('clipboard paths contain control characters')
-        text = paths.join('\n')
+        text = sanitizeClipboardText(paths.join('\n'))
       } else if (paste.kind === 'image') {
         const writeImage = this.options.writeClipboardImage
         if (writeImage === undefined) throw new Error('clipboard image writer is unavailable')
-        text = await writeImage(paste.image, this.pasteDirectory)
+        text = sanitizeClipboardText(await writeImage(paste.image, this.pasteDirectory))
       } else {
-        text = paste.text
+        text = sanitizeClipboardText(paste.text)
       }
       if (
         generation !== this.pasteGeneration ||
@@ -1458,15 +1460,19 @@ export class TuiApp {
     const selection = agent === undefined ? undefined : currentSelection(agent)
     // A session records an effort only when one was pinned. Otherwise the
     // adapter applies its own default, resolved for display but never saved.
-    const defaults = attempt(() => this.options.runtime.agentDefaultModel?.currentSelection())
+    const defaults = this.attempt(() => this.options.runtime.agentDefaultModel?.currentSelection())
     const effort = selection?.reasoningEffort ?? this.providerController.effectiveEffort ?? defaults?.reasoningEffort
     const sessionName = this.presentation.baseState?.title
     // Optional services: a deployment without permission presets or a preset
     // registry still renders, with `--` in the affected field.
     const permission =
-      agent === undefined ? undefined : attempt(() => this.options.runtime.permissionPresets?.current(agent.session))
+      agent === undefined
+        ? undefined
+        : this.attempt(() => this.options.runtime.permissionPresets?.current(agent.session))
     const preset =
-      agent === undefined ? undefined : attempt(() => this.options.runtime.agentPresets?.composedPreset?.(agent.ctx))
+      agent === undefined
+        ? undefined
+        : this.attempt(() => this.options.runtime.agentPresets?.composedPreset?.(agent.ctx))
     return {
       workspace: this.dockWorkspace(),
       ...(effort === undefined ? {} : { effort }),
@@ -1685,6 +1691,24 @@ export class TuiApp {
   private guardServiceAvailability(): void {
     if (this.options.runtime.commands === undefined) this.pushNotice('warn', 'error.noCommands')
   }
+
+  /**
+   * Read an optional service; a broken or missing capability degrades to
+   * undefined. The first real failure per App instance is reported once so a
+   * permanently missing field can be diagnosed instead of silently showing
+   * `--` forever, while a later activation still reports its own failure.
+   */
+  private attempt<T>(read: () => T | undefined): T | undefined {
+    try {
+      return read()
+    } catch (error) {
+      if (!this.attemptFailureReported) {
+        this.attemptFailureReported = true
+        process.stderr.write(`dsh-jing-tui: status field unavailable: ${errorMessage(error)}\n`)
+      }
+      return undefined
+    }
+  }
 }
 
 function errorMessage(error: unknown): string {
@@ -1696,25 +1720,5 @@ const DOCK_GROUPS_DEBOUNCE_MS = 200
 
 /** Upper bound for the cached workspace-path -> registry-title map. */
 const MAX_WORKSPACE_TITLE_CACHE = 256
-
-let attemptFailureReported = false
-let resumeHistoryFailureReported = false
-
-/**
- * Read an optional service; a broken or missing capability degrades to
- * undefined. The first real failure is reported once so a permanently missing
- * field can be diagnosed instead of silently showing `--` forever.
- */
-function attempt<T>(read: () => T | undefined): T | undefined {
-  try {
-    return read()
-  } catch (error) {
-    if (!attemptFailureReported) {
-      attemptFailureReported = true
-      process.stderr.write(`dsh-jing-tui: status field unavailable: ${errorMessage(error)}\n`)
-    }
-    return undefined
-  }
-}
 
 export { TuiApp as App }

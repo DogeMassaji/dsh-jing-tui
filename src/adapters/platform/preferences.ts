@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { closeSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { defaultDshHome } from './paths.js'
 import {
   DEFAULT_AGENT_PRESET,
   DEFAULT_PERMISSION_PRESET,
@@ -9,28 +8,29 @@ import {
   type GlobalDefaults,
   type GlobalSettings,
   isRecord,
-  normalizeResumeHistory,
   normalizedBase,
+  normalizeResumeHistory,
   readId,
   readResumeHistory,
   readSettings,
   requireId,
   sameIds,
 } from '../../core/preferences/settings.js'
+import { defaultDshHome } from './paths.js'
 
 export {
   DEFAULT_AGENT_PRESET,
   DEFAULT_PERMISSION_PRESET,
   DEFAULT_SETTINGS,
-  RESUME_HISTORY_LIMIT,
   type GlobalDefaults,
   type GlobalSettings,
+  normalizeResumeHistory,
+  RESUME_HISTORY_LIMIT,
+  readSettings,
   type SendWhileRunning,
   type SettingsKey,
   type StepsViewSetting,
   type ToggleSetting,
-  normalizeResumeHistory,
-  readSettings,
 } from '../../core/preferences/settings.js'
 
 export interface DefaultsStoreOptions {
@@ -42,7 +42,7 @@ export interface DefaultsStoreOptions {
   home?: string
   /** Maximum time to wait for another process's lock before failing. */
   lockTimeoutMs?: number
-  /** Age after which an abandoned lock is treated as stale and reclaimed. */
+  /** Age after which an abandoned lock with no verifiable owner is reclaimed. */
   staleLockMs?: number
   /** Injectable clock for lock staleness and timeouts. */
   now?: () => number
@@ -50,6 +50,11 @@ export interface DefaultsStoreOptions {
   pid?: number
   /** Injectable synchronous wait used between lock attempts. */
   wait?: (ms: number) => void
+  /**
+   * Injectable process liveness probe. `true` means the owner is alive,
+   * `false` means it is gone, and `undefined` means liveness cannot be proven.
+   */
+  processAlive?: (pid: number) => boolean | undefined
 }
 
 const DEFAULT_LOCK_TIMEOUT_MS = 2_000
@@ -60,6 +65,41 @@ const sleepBuffer = new Int32Array(new SharedArrayBuffer(4))
 function defaultWait(ms: number): void {
   if (ms <= 0) return
   Atomics.wait(sleepBuffer, 0, 0, ms)
+}
+
+/**
+ * Probe whether `pid` still exists. Unlike mtime checks, this distinguishes a
+ * stopped or busy holder from a crashed one. On platforms where the probe is
+ * unavailable or inconclusive we return `undefined` and callers must not steal
+ * the lock.
+ */
+export function probeProcessAlive(pid: number): boolean | undefined {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return false
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code
+    if (code === 'ESRCH') return false
+    if (code === 'EPERM') return true
+    return undefined
+  }
+}
+
+/** Lock owner metadata: pid, random nonce and issue timestamp, separated by `:`. */
+function createLockToken(pid: number, issuedAt: number): string {
+  return `${pid}:${randomUUID()}:${issuedAt}`
+}
+
+function parseLockOwner(token: string): { pid: number } | undefined {
+  const parts = token.trim().split(':')
+  if (parts.length !== 3) return undefined
+  const [pidText, nonce, issuedText] = parts
+  if (pidText === undefined || nonce === undefined || issuedText === undefined || nonce === '') return undefined
+  const pid = Number(pidText)
+  const issuedAt = Number(issuedText)
+  if (!Number.isSafeInteger(pid) || pid <= 0 || !Number.isFinite(issuedAt)) return undefined
+  return { pid }
 }
 
 /**
@@ -75,6 +115,12 @@ function defaultWait(ms: number): void {
  * field before atomically replacing the file with a unique temp name, so two
  * processes updating different fields never overwrite each other. Concurrent
  * writes to the same field are serialized; the later writer wins.
+ *
+ * Lock files record the owner pid, a random nonce and a timestamp. A stale
+ * lock is only reclaimed when the owner process is proven gone; a live owner
+ * (including one stopped or delayed by GC) is never preempted by mtime. When
+ * liveness cannot be probed, the writer waits and eventually fails instead of
+ * guessing. The short-lived guard lock uses the same ownership protocol.
  */
 export class DefaultsStore {
   readonly path: string
@@ -84,6 +130,7 @@ export class DefaultsStore {
   private readonly now: () => number
   private readonly pid: number
   private readonly wait: (ms: number) => void
+  private readonly processAlive: (pid: number) => boolean | undefined
 
   constructor(options: DefaultsStoreOptions = {}) {
     this.path =
@@ -94,6 +141,7 @@ export class DefaultsStore {
     this.now = options.now ?? Date.now
     this.pid = options.pid ?? process.pid
     this.wait = options.wait ?? defaultWait
+    this.processAlive = options.processAlive ?? probeProcessAlive
   }
 
   load(): GlobalDefaults {
@@ -216,7 +264,7 @@ export class DefaultsStore {
   private acquireLock(): () => void {
     const deadline = this.now() + this.lockTimeoutMs
     for (;;) {
-      const token = `${this.pid}:${randomUUID()}`
+      const token = createLockToken(this.pid, this.now())
       let fd: number | undefined
       try {
         fd = openSync(this.lockPath, 'wx', 0o600)
@@ -241,11 +289,7 @@ export class DefaultsStore {
         }
         return () => {
           this.withLockGuard(() => {
-            try {
-              if (readFileSync(this.lockPath, 'utf8') === token) unlinkSync(this.lockPath)
-            } catch {
-              // A stale takeover or crash may already have removed the lock.
-            }
+            this.removeIfOwned(this.lockPath, token)
           })
         }
       }
@@ -265,36 +309,39 @@ export class DefaultsStore {
    */
   private withLockGuard(action: () => void): boolean {
     const guardPath = `${this.lockPath}.guard`
-    const deadline = Date.now() + Math.min(this.lockTimeoutMs, 200)
+    const deadline = this.now() + Math.min(this.lockTimeoutMs, 200)
     for (;;) {
+      const token = createLockToken(this.pid, this.now())
+      let fd: number | undefined
       try {
-        const fd = openSync(guardPath, 'wx', 0o600)
-        closeSync(fd)
+        fd = openSync(guardPath, 'wx', 0o600)
       } catch (error) {
         if (!isEexist(error)) return false
-        try {
-          if (this.now() - statSync(guardPath).mtimeMs > this.staleLockMs) {
-            try {
-              unlinkSync(guardPath)
-            } catch {
-              // Another cleaner removed the stale guard.
-            }
-            continue
-          }
-        } catch (statError) {
-          if (isEnoent(statError)) continue
-          return false
-        }
-        if (Date.now() > deadline) return false
+        if (this.reclaimStaleLockFile(guardPath)) continue
+        if (this.now() > deadline) return false
         this.wait(1)
         continue
+      }
+      try {
+        try {
+          writeFileSync(fd, token, 'utf8')
+        } finally {
+          closeSync(fd)
+        }
+      } catch {
+        try {
+          unlinkSync(guardPath)
+        } catch {
+          // Best effort cleanup of the just-created guard.
+        }
+        return false
       }
       try {
         action()
         return true
       } finally {
         try {
-          unlinkSync(guardPath)
+          this.removeIfOwned(guardPath, token)
         } catch {
           // The guard is already gone.
         }
@@ -302,34 +349,103 @@ export class DefaultsStore {
     }
   }
 
+  /** Remove a lock/guard file only while it still carries our token. */
+  private removeIfOwned(path: string, token: string): void {
+    try {
+      if (readFileSync(path, 'utf8') === token) unlinkSync(path)
+    } catch {
+      // A stale takeover or crash may already have removed the file.
+    }
+  }
+
   /** Remove an abandoned lock whose owner died; return true to retry at once. */
   private breakStaleLock(): boolean {
-    const removed = this.withLockGuard(() => {
-      try {
-        if (this.now() - statSync(this.lockPath).mtimeMs <= this.staleLockMs) return
-      } catch (error) {
-        if (isEnoent(error)) return
-        throw error
-      }
-      const stalePath = `${this.lockPath}.stale.${this.pid}.${randomUUID()}`
-      try {
-        renameSync(this.lockPath, stalePath)
-      } catch (error) {
-        if (isEnoent(error)) return
-        throw error
-      }
-      try {
-        unlinkSync(stalePath)
-      } catch {
-        // The stale copy is already removed.
-      }
+    let reclaimed = false
+    const guarded = this.withLockGuard(() => {
+      if (this.reclaimStaleLockFile(this.lockPath)) reclaimed = true
     })
-    if (!removed) return false
+    return guarded && reclaimed
+  }
+
+  /**
+   * Reclaim `path` only when its recorded owner is proven gone. Legacy or
+   * partial files without an owner token fall back to the stale age. If the
+   * owner is alive or liveness is unknown, the file is left untouched.
+   */
+  private reclaimStaleLockFile(path: string): boolean {
+    let content: string
+    let mtimeMs: number
     try {
-      return statSync(this.lockPath) === undefined
-    } catch (error) {
-      return isEnoent(error)
+      content = readFileSync(path, 'utf8')
+      mtimeMs = statSync(path).mtimeMs
+    } catch {
+      return false
     }
+    if (!this.isStaleLockContent(content, mtimeMs)) return false
+    // Guard files have no outer guard, so re-check the token just before the
+    // rename to avoid moving a lock that a concurrent writer just replaced.
+    try {
+      if (readFileSync(path, 'utf8') !== content) return false
+    } catch {
+      return false
+    }
+    const stalePath = `${path}.stale.${this.pid}.${randomUUID()}`
+    try {
+      renameSync(path, stalePath)
+    } catch (error) {
+      if (isEnoent(error)) return false
+      throw error
+    }
+    let moved: string | undefined
+    try {
+      moved = readFileSync(stalePath, 'utf8')
+    } catch {
+      moved = undefined
+    }
+    if (moved !== content) {
+      // A concurrent writer replaced the file between inspection and rename;
+      // restore it when the path is still free instead of discarding a live lock.
+      try {
+        statSync(path)
+      } catch (error) {
+        if (isEnoent(error)) {
+          try {
+            renameSync(stalePath, path)
+          } catch {
+            // Another writer already took the path; leave the raced copy inert.
+          }
+        }
+      }
+      try {
+        if (moved !== undefined) unlinkSync(stalePath)
+      } catch {
+        // Best effort cleanup of the raced copy.
+      }
+      return false
+    }
+    try {
+      unlinkSync(stalePath)
+    } catch {
+      // The stale copy is already removed.
+    }
+    return true
+  }
+
+  private isStaleLockContent(content: string, mtimeMs: number): boolean {
+    const owner = parseLockOwner(content)
+    if (owner !== undefined) {
+      let alive: boolean | undefined
+      try {
+        alive = this.processAlive(owner.pid)
+      } catch {
+        alive = undefined
+      }
+      // Only a proven-dead owner makes the lock stale; live and indeterminate
+      // owners must never be preempted, regardless of file age.
+      return alive === false
+    }
+    // Legacy lock files or partial creation leftovers have no owner to probe.
+    return this.now() - mtimeMs > this.staleLockMs
   }
 }
 

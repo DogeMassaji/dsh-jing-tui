@@ -44,6 +44,8 @@ export interface InteractionRouterOptions {
   readonly policy?: (kind: InteractionKind) => InteractionDecision
   /** Optional diagnostic sink invoked for every fail-closed decision. */
   readonly onRecord?: (record: InteractionRecord) => void
+  /** Maximum retained diagnostic records; oldest are dropped first. Defaults to 256. */
+  readonly maxRecords?: number
 }
 
 function abortError(): Error {
@@ -66,6 +68,7 @@ export class InteractionRouter {
   private readonly prompts: Pick<PromptService, 'approval' | 'question'>
   private readonly policy: (kind: InteractionKind) => InteractionDecision
   private readonly onRecord: ((record: InteractionRecord) => void) | undefined
+  private readonly maxRecords: number
   private readonly sessions = new Map<string, HostedInteractionSession>()
   private readonly recordsValue: InteractionRecord[] = []
   private currentSessionIdValue: string | undefined
@@ -75,6 +78,7 @@ export class InteractionRouter {
     this.prompts = options.prompts
     this.policy = options.policy ?? decideInteractionRoute
     this.onRecord = options.onRecord
+    this.maxRecords = Math.max(0, Math.floor(options.maxRecords ?? DEFAULT_MAX_RECORDS))
   }
 
   get currentSessionId(): string | undefined {
@@ -202,6 +206,9 @@ export class InteractionRouter {
 
   private record(record: InteractionRecord): void {
     this.recordsValue.push(record)
+    if (this.recordsValue.length > this.maxRecords) {
+      this.recordsValue.splice(0, this.recordsValue.length - this.maxRecords)
+    }
     try {
       this.onRecord?.(record)
     } catch {
@@ -209,3 +216,5 @@ export class InteractionRouter {
     }
   }
 }
+
+const DEFAULT_MAX_RECORDS = 256

@@ -6,6 +6,13 @@
  * as a system failure. Secrets only travel between the user's prompt surface
  * and the authorization flow; notices and errors are redacted first.
  */
+
+import type {
+  AuthorizationInteractionLike,
+  AuthorizationNoticeLike,
+  AuthorizationPromptLike,
+  DeepSeekClientMetadataLike,
+} from '../ports/services.js'
 import {
   cancelAuthorizationSafely,
   flowRouteId,
@@ -16,12 +23,6 @@ import {
 } from './admin.js'
 import type { ProviderMessageKey } from './keys.js'
 import type { ProviderGateway } from './plan.js'
-import type {
-  AuthorizationInteractionLike,
-  AuthorizationNoticeLike,
-  AuthorizationPromptLike,
-  DeepSeekClientMetadataLike,
-} from '../ports/services.js'
 
 export interface AuthMessageError {
   readonly key: ProviderMessageKey
@@ -74,8 +75,31 @@ export type ProviderAuthorizationResult =
   | { readonly kind: 'failed'; readonly error: AuthMessageError; readonly message: string }
   | { readonly kind: 'unavailable'; readonly error: AuthMessageError; readonly message: string }
 
+export interface ProviderLogoutRecordResult {
+  readonly key: string
+  readonly deleted: boolean
+  readonly error?: string
+  readonly code?: string
+}
+
+export interface ProviderLogoutFailure {
+  readonly key: string
+  readonly message: string
+}
+
 export type ProviderLogoutResult =
   | { readonly kind: 'ok'; readonly route?: string; readonly currentModelAffected: boolean }
+  | {
+      readonly kind: 'partial'
+      readonly route?: string
+      readonly currentModelAffected: boolean
+      readonly records: readonly ProviderLogoutRecordResult[]
+      readonly deleted: readonly string[]
+      readonly failed: readonly ProviderLogoutFailure[]
+      readonly error: AuthMessageError
+      readonly warning: AuthMessageError
+      readonly message?: string
+    }
   | { readonly kind: 'refused'; readonly error: AuthMessageError; readonly message?: string }
   | { readonly kind: 'unavailable'; readonly error: AuthMessageError; readonly message?: string }
 
@@ -86,11 +110,14 @@ function cleanAuthText(value: string, extraSecrets: readonly string[] = []): str
     .trim()
 }
 
-export function sanitizeAuthorizationNotice(notice: AuthorizationNoticeLike): SanitizedNotice {
+export function sanitizeAuthorizationNotice(
+  notice: AuthorizationNoticeLike,
+  extraSecrets: readonly string[] = [],
+): SanitizedNotice {
   return {
-    message: cleanAuthText(notice.message),
-    ...(notice.url === undefined ? {} : { url: cleanAuthText(notice.url) }),
-    ...(notice.code === undefined ? {} : { code: cleanAuthText(notice.code) }),
+    message: cleanAuthText(notice.message, extraSecrets),
+    ...(notice.url === undefined ? {} : { url: cleanAuthText(notice.url, extraSecrets) }),
+    ...(notice.code === undefined ? {} : { code: cleanAuthText(notice.code, extraSecrets) }),
   }
 }
 
@@ -141,7 +168,7 @@ export class ProviderAuthorizationAttempt {
   private readonly externalSignal: AbortSignal | undefined
   private readonly onExternalAbort: (() => void) | undefined
   private cancelled = false
-  private lastSecret: string | undefined
+  private readonly secrets = new Set<string>()
 
   constructor(
     private readonly host: ProviderGateway,
@@ -163,9 +190,13 @@ export class ProviderAuthorizationAttempt {
     }
   }
 
-  /** Test seam: whether a prompted secret is still retained for error redaction. */
+  /** Test seam: whether any prompted secret is still retained for error redaction. */
   hasRetainedSecret(): boolean {
-    return this.lastSecret !== undefined
+    return this.secrets.size > 0
+  }
+
+  private clean(value: string): string {
+    return cleanAuthText(value, [...this.secrets])
   }
 
   /** Cancel the attempt; prefer the seam's cancel() and fall back to aborting. */
@@ -186,8 +217,8 @@ export class ProviderAuthorizationAttempt {
     try {
       const placeholder = prompt.kind === 'select' ? undefined : prompt.placeholder
       const input: AuthorizationPromptInput = {
-        message: cleanAuthText(prompt.message),
-        ...(placeholder === undefined ? {} : { placeholder: cleanAuthText(placeholder) }),
+        message: this.clean(prompt.message),
+        ...(placeholder === undefined ? {} : { placeholder: this.clean(placeholder) }),
         signal: linked.signal,
       }
       const waiting =
@@ -199,8 +230,8 @@ export class ProviderAuthorizationAttempt {
                 ...input,
                 options: prompt.options.map((option) => ({
                   id: option.id,
-                  label: cleanAuthText(option.label),
-                  ...(option.description === undefined ? {} : { description: cleanAuthText(option.description) }),
+                  label: this.clean(option.label),
+                  ...(option.description === undefined ? {} : { description: this.clean(option.description) }),
                 })),
               })
       const raced = new Promise<string | undefined>((resolve, reject) => {
@@ -228,7 +259,7 @@ export class ProviderAuthorizationAttempt {
       linked.dispose()
       throw abortError()
     }
-    if (prompt.kind === 'secret') this.lastSecret = answer
+    if (prompt.kind === 'secret') this.secrets.add(answer)
     linked.dispose()
     return answer
   }
@@ -237,7 +268,7 @@ export class ProviderAuthorizationAttempt {
     return {
       notify: (notice) => {
         try {
-          this.surface.notice(sanitizeAuthorizationNotice(notice))
+          this.surface.notice(sanitizeAuthorizationNotice(notice, [...this.secrets]))
         } catch {
           // Notice rendering must not break the flow.
         }
@@ -250,7 +281,7 @@ export class ProviderAuthorizationAttempt {
     try {
       return await this.runAttempt()
     } finally {
-      this.lastSecret = undefined
+      this.secrets.clear()
       if (this.externalSignal !== undefined && this.onExternalAbort !== undefined) {
         this.externalSignal.removeEventListener('abort', this.onExternalAbort)
       }
@@ -271,8 +302,7 @@ export class ProviderAuthorizationAttempt {
     } catch (error) {
       if (this.cancelled) return { kind: 'cancelled' }
       const code = errorCode(error)
-      const extra = this.lastSecret === undefined ? [] : [this.lastSecret]
-      const message = cleanAuthText(errorMessage(error), extra)
+      const message = this.clean(errorMessage(error))
       return {
         kind: 'failed',
         error:
@@ -284,7 +314,7 @@ export class ProviderAuthorizationAttempt {
     }
     if (this.cancelled || outcome.kind === 'cancelled') return { kind: 'cancelled' }
     if (outcome.kind === 'unavailable') {
-      const message = cleanAuthText(outcome.message)
+      const message = this.clean(outcome.message)
       return {
         kind: 'unavailable',
         error: { key: 'provider.error.authorizationUnavailable' },
@@ -292,8 +322,7 @@ export class ProviderAuthorizationAttempt {
       }
     }
     if (outcome.kind === 'failed') {
-      const extra = this.lastSecret === undefined ? [] : [this.lastSecret]
-      const message = cleanAuthText(outcome.message, extra)
+      const message = this.clean(outcome.message)
       return {
         kind: 'failed',
         error:
@@ -316,7 +345,7 @@ export class ProviderAuthorizationAttempt {
         kind: 'authorized-needs-enable',
         ...(routeId === undefined ? {} : { route: routeId }),
         error: { key: 'provider.error.profileNotEnabled' },
-        message: cleanAuthText(errorMessage(error)),
+        message: this.clean(errorMessage(error)),
       }
     }
     if (routeId === undefined) return { kind: 'authorized', profile: 'not-needed' }
@@ -349,17 +378,21 @@ export class ProviderAuthorizationAttempt {
         reasonKey: 'provider.error.readOnly',
       }
     }
-    const enabled = await this.host.applyPlan({
-      kind: 'edit',
-      route: routeId,
-      settings: {
-        ns: namespace.ns,
-        expectedRevision: namespace.revision,
-        ops: [{ op: 'set', path: [...route.settingsPath], value: {} }],
+    const enabled = await this.host.applyPlan(
+      {
+        kind: 'edit',
+        route: routeId,
+        settings: {
+          ns: namespace.ns,
+          expectedRevision: namespace.revision,
+          ops: [{ op: 'set', path: [...route.settingsPath], value: {} }],
+        },
       },
-    })
+      { signal: this.requestController.signal },
+    )
+    if (this.cancelled || this.requestController.signal.aborted) return { kind: 'cancelled' }
     if (enabled.kind !== 'applied' && enabled.kind !== 'noop') {
-      const reason = cleanAuthText(enabled.detail ?? enabled.error?.detail ?? '')
+      const reason = this.clean(enabled.detail ?? enabled.error?.detail ?? '')
       if (enabled.kind === 'conflict' || enabled.error?.code === 'PROVIDER_CONFLICT') {
         return {
           kind: 'authorized-needs-enable',
@@ -415,79 +448,162 @@ export async function logoutProviderFlows(
       message: '',
     }
   }
-  for (const flow of unique) {
-    if (!flow.inFlight) continue
+
+  // Re-check the live flow state right before cancelling/deleting: a snapshot
+  // may say idle while the host has already started an attempt.
+  let liveInFlight: Map<string, boolean> | undefined
+  if (typeof host.listAuthorizationFlows === 'function') {
     try {
-      await host.cancelAuthorization?.(flow.key)
+      const live = await host.listAuthorizationFlows()
+      liveInFlight = new Map(live.map((flow) => [flow.key, flow.inFlight]))
     } catch (error) {
       const reason = cleanAuthText(errorMessage(error))
       return {
         kind: 'refused',
-        error: { key: 'provider.error.logoutCancelFailed', params: { reason } },
+        error: { key: 'provider.error.logoutFailed', params: { reason } },
         message: reason,
-      }
-    }
-    if (typeof host.waitForAuthorizationSettled !== 'function') {
-      return {
-        kind: 'refused',
-        error: { key: 'provider.error.logoutCancelPending' },
-        message: '',
-      }
-    }
-    let settled: boolean
-    try {
-      settled = await host.waitForAuthorizationSettled(flow.key, options.cancelTimeoutMs ?? 2_000)
-    } catch (error) {
-      const reason = cleanAuthText(errorMessage(error))
-      return {
-        kind: 'refused',
-        error: { key: 'provider.error.logoutCancelFailed', params: { reason } },
-        message: reason,
-      }
-    }
-    if (!settled) {
-      return {
-        kind: 'refused',
-        error: { key: 'provider.error.logoutCancelPending' },
-        message: '',
       }
     }
   }
-  let outcome: Awaited<ReturnType<ProviderGateway['applyPlan']>>
-  try {
-    outcome = await host.applyPlan({
-      kind: 'delete',
-      ...(first.route === undefined ? {} : { route: first.route }),
-      beforeSettings: unique.map((flow) => ({ op: 'deleteRecord', key: flow.key })),
-    })
-  } catch (error) {
-    const message = cleanAuthText(errorMessage(error))
+  const cancelPending = (): ProviderLogoutResult => ({
+    kind: 'refused',
+    error: { key: 'provider.error.logoutCancelPending' },
+    message: '',
+  })
+  const cancelFailed = (reason: string): ProviderLogoutResult => ({
+    kind: 'refused',
+    error: { key: 'provider.error.logoutCancelFailed', params: { reason } },
+    message: reason,
+  })
+
+  const inFlight = unique.filter((flow) =>
+    liveInFlight === undefined ? flow.inFlight : liveInFlight.get(flow.key) === true,
+  )
+  // Request cancellation for every in-flight flow before waiting; one failing
+  // or slow cancel must not stop the remaining requests from being delivered.
+  const cancelFailures: string[] = []
+  await Promise.all(
+    inFlight.map(async (flow) => {
+      try {
+        await host.cancelAuthorization?.(flow.key)
+      } catch (error) {
+        cancelFailures.push(cleanAuthText(errorMessage(error)))
+      }
+    }),
+  )
+  const waitFailures: string[] = []
+  let unsettled = false
+  if (inFlight.length > 0) {
+    if (typeof host.waitForAuthorizationSettled !== 'function') {
+      if (cancelFailures.length > 0) return cancelFailed(cancelFailures[0] ?? '')
+      return cancelPending()
+    }
+    const settle = host.waitForAuthorizationSettled.bind(host)
+    await Promise.all(
+      inFlight.map(async (flow) => {
+        try {
+          const settled = await settle(flow.key, options.cancelTimeoutMs ?? 2_000)
+          if (!settled) unsettled = true
+        } catch (error) {
+          waitFailures.push(cleanAuthText(errorMessage(error)))
+        }
+      }),
+    )
+  }
+  if (cancelFailures.length > 0) return cancelFailed(cancelFailures[0] ?? '')
+  if (waitFailures.length > 0) return cancelFailed(waitFailures[0] ?? '')
+  if (unsettled) return cancelPending()
+
+  let records: ProviderLogoutRecordResult[]
+  if (typeof host.deleteCredentialRecords === 'function') {
+    try {
+      const results = await host.deleteCredentialRecords(unique.map((flow) => flow.key))
+      const byKey = new Map(results.map((result) => [result.key, result]))
+      records = unique.map((flow) => {
+        const result = byKey.get(flow.key)
+        if (result === undefined) return { key: flow.key, deleted: false, error: 'no deletion result' }
+        return {
+          key: flow.key,
+          deleted: result.deleted,
+          ...(result.error === undefined || result.error === '' ? {} : { error: cleanAuthText(result.error) }),
+          ...(result.code === undefined ? {} : { code: result.code }),
+        }
+      })
+    } catch (error) {
+      const reason = cleanAuthText(errorMessage(error))
+      records = unique.map((flow) => ({ key: flow.key, deleted: false, error: reason }))
+    }
+  } else {
+    // Compatibility for gateways without per-record deletion: one plan per
+    // record preserves the records that succeeded instead of hiding them.
+    records = []
+    for (const flow of unique) {
+      try {
+        const outcome = await host.applyPlan({
+          kind: 'delete',
+          ...(first.route === undefined ? {} : { route: first.route }),
+          beforeSettings: [{ op: 'deleteRecord', key: flow.key }],
+        })
+        if (outcome.kind === 'applied' || outcome.kind === 'noop') {
+          records.push({ key: flow.key, deleted: true })
+        } else {
+          records.push({
+            key: flow.key,
+            deleted: false,
+            error: cleanAuthText(outcome.detail ?? outcome.error?.detail ?? ''),
+            ...(outcome.error?.code === undefined ? {} : { code: String(outcome.error.code) }),
+          })
+        }
+      } catch (error) {
+        records.push({ key: flow.key, deleted: false, error: cleanAuthText(errorMessage(error)) })
+      }
+    }
+  }
+
+  const deletedKeys = records.filter((record) => record.deleted).map((record) => record.key)
+  const failed = records
+    .filter((record) => !record.deleted)
+    .map((record) => ({ key: record.key, message: record.error ?? '' }))
+  if (deletedKeys.length === 0) {
+    if (records.length > 0 && records.every((record) => record.code === 'PROVIDER_CREDENTIALS_UNAVAILABLE')) {
+      return {
+        kind: 'unavailable',
+        error: { key: 'provider.error.credentialsUnavailable' },
+        message: '',
+      }
+    }
+    const reason = failed
+      .map((entry) => (entry.message === '' ? entry.key : `${entry.key}: ${entry.message}`))
+      .join('; ')
     return {
       kind: 'refused',
-      error: { key: 'provider.error.logoutFailed', params: { reason: message } },
-      message,
+      error: { key: 'provider.error.logoutFailed', params: { reason } },
+      message: reason,
     }
   }
-  const affected = unique.some((flow) => flow.route !== undefined && flow.route === options.currentRoute)
-  if (outcome.kind === 'applied' || outcome.kind === 'noop') {
+  const deletedSet = new Set(deletedKeys)
+  const affected = unique.some(
+    (flow) => deletedSet.has(flow.key) && flow.route !== undefined && flow.route === options.currentRoute,
+  )
+  if (failed.length === 0) {
     return {
       kind: 'ok',
       ...(first.route === undefined ? {} : { route: first.route }),
       currentModelAffected: affected,
     }
   }
-  const message = cleanAuthText(outcome.detail ?? outcome.error?.detail ?? '')
-  if (outcome.kind === 'unavailable') {
-    return {
-      kind: 'unavailable',
-      error: { key: 'provider.error.credentialsUnavailable' },
-      message,
-    }
-  }
+  const reason = failed.map((entry) => (entry.message === '' ? entry.key : `${entry.key}: ${entry.message}`)).join('; ')
+  const error: AuthMessageError = { key: 'provider.error.logoutFailed', params: { reason } }
   return {
-    kind: 'refused',
-    error: { key: 'provider.error.logoutFailed', params: { reason: message } },
-    message,
+    kind: 'partial',
+    ...(first.route === undefined ? {} : { route: first.route }),
+    currentModelAffected: affected,
+    records,
+    deleted: deletedKeys,
+    failed,
+    error,
+    warning: error,
+    message: reason,
   }
 }
 

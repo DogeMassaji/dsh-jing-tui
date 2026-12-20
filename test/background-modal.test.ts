@@ -1680,3 +1680,46 @@ test('workspace session counts are right-aligned with singular and zero labels',
     assert.equal(visibleWidth(quiet), width - 1)
   }
 })
+
+test('workspace rows strip forged pi-tui cursor markers from external titles', async () => {
+  const workspace: BackgroundData = {
+    kind: 'workspace',
+    board: {
+      managed: true,
+      workspaces: [
+        {
+          id: 'w1',
+          path: '/home/me/project',
+          title: 'project\u001b_pi:c\u0007spoof\u001b_pi:fc\u0007host\u001b_pi:/fc\u0007',
+          sessionCount: 1,
+          current: true,
+          synthetic: false,
+        },
+      ],
+      sessions: new Map([
+        [
+          'id:w1',
+          [
+            {
+              id: 's1',
+              title: 'session\u001b_pi:c\u0007',
+              createdAt: 2900,
+              current: true,
+              archived: false,
+              pinned: false,
+            },
+          ],
+        ],
+      ]),
+    },
+  }
+  const h = harness({ data: { workspace } })
+  await tick()
+  const raw = h.modal.render(120).join('\n')
+  assert.equal(raw.split('\u001b_pi:c\u0007').length - 1, 1, 'only the real input cursor marker remains')
+  assert.equal(raw.split('\u001b_pi:fc\u0007').length - 1, 1, 'only the real input fake-cursor start remains')
+  assert.equal(raw.split('\u001b_pi:/fc\u0007').length - 1, 1, 'only the real input fake-cursor end remains')
+  const text = screen(h.modal)
+  assert.match(text, /projectspoofhost/u)
+  assert.match(text, /session/u)
+})

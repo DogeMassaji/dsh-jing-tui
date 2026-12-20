@@ -3,6 +3,13 @@ import test from 'node:test'
 import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
 import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import { stripTerminalSequences, TuiAltScreen } from '@earendil-works/pi-tui'
+import { type AgentRegistryLike, DshRuntime } from '../src/adapters/dsh/session-host.js'
+import { App } from '../src/app/tui-app.js'
+import type {
+  CredentialInfoLike,
+  LlmModelDiscoveryRequestLike,
+  ResolvedCredentialLike,
+} from '../src/core/ports/services.js'
 import type {
   ProviderDiscoveryOutcome,
   ProviderHostEvent,
@@ -10,16 +17,14 @@ import type {
   ProviderSnapshot,
   ProviderWriteOutcome,
 } from '../src/core/provider/admin.js'
-import type { ProviderApplyOutcome, ProviderGateway, ProviderPlan } from '../src/core/provider/plan.js'
-import { type AgentRegistryLike, DshRuntime } from '../src/adapters/dsh/session-host.js'
 import type {
-  CredentialInfoLike,
-  LlmModelDiscoveryRequestLike,
-  ResolvedCredentialLike,
-} from '../src/core/ports/services.js'
+  ProviderApplyOptions,
+  ProviderApplyOutcome,
+  ProviderGateway,
+  ProviderPlan,
+} from '../src/core/provider/plan.js'
 import { en } from '../src/i18n/en.js'
 import { I18n } from '../src/i18n/index.js'
-import { App } from '../src/app/tui-app.js'
 import { createTheme } from '../src/ui/theme.js'
 import { FakeAgent } from './fake-dsh.js'
 import { FakeTerminal } from './fake-terminal.js'
@@ -111,6 +116,7 @@ class FakeProviderHost implements ProviderGateway {
   readonly sets: Array<{ ref: string; value: string }> = []
   readonly removes: string[] = []
   readonly discoveryRequests: LlmModelDiscoveryRequestLike[] = []
+  readonly applySignals: Array<AbortSignal | undefined> = []
   readonly credentialInfo: Record<string, CredentialInfoLike | undefined>
   readonly resolved: Record<string, ResolvedCredentialLike | undefined>
   view: ProviderSnapshot
@@ -144,8 +150,9 @@ class FakeProviderHost implements ProviderGateway {
     return this.view
   }
 
-  async applyPlan(plan: ProviderPlan): Promise<ProviderApplyOutcome> {
-    return applyPlanWithFake(this, plan)
+  async applyPlan(plan: ProviderPlan, options?: ProviderApplyOptions): Promise<ProviderApplyOutcome> {
+    this.applySignals.push(options?.signal)
+    return applyPlanWithFake(this, plan, options)
   }
 
   async mutate(ns: string, ops: readonly unknown[], revision: number | undefined): Promise<ProviderWriteOutcome> {
@@ -155,11 +162,13 @@ class FakeProviderHost implements ProviderGateway {
 
   async setCredential(ref: string, value: string): Promise<{ kind: 'ok' }> {
     this.sets.push({ ref, value })
+    this.resolved[ref] = { value, source: 'stored' }
     return { kind: 'ok' }
   }
 
   async removeCredential(ref: string): Promise<{ kind: 'ok' }> {
     this.removes.push(ref)
+    delete this.resolved[ref]
     return { kind: 'ok' }
   }
 
@@ -294,6 +303,8 @@ test('catalog add runs the full wizard, applies once and returns to the provider
   ])
   assert.equal(harness.host.sets.length, 0)
   assert.equal(harness.host.discoveryRequests[0]?.provider, 'openai')
+  assert.equal(harness.host.applySignals.length, 1)
+  assert.ok(harness.host.applySignals[0] instanceof AbortSignal)
   assert.match(harness.render(), /Provider/u)
   assert.match(harness.render(), /\+ Add provider…/u)
   await harness.app.quit(0)
@@ -470,5 +481,28 @@ test('cancelling any wizard step or the review writes nothing and keeps the sess
   await harness.key('\u001b') // close list
   await harness.type('hello')
   assert.equal(harness.agent.followups.length, 1)
+  await harness.app.quit(0)
+})
+
+test('discovery timeout still settles the wizard when a provider ignores abort', async () => {
+  const harness = await createHarness(snapshot([route()]), {
+    credentialInfo: { OPENAI_API_KEY: { configured: true, source: 'env' } },
+    providerDiscoveryTimeoutMs: 60,
+  })
+  harness.host.discoverModels = () => new Promise<ProviderDiscoveryOutcome>(() => {})
+  await openAdd(harness)
+  await harness.key('\r') // catalog
+  await harness.key('\r') // route
+  await harness.key('\r') // display name
+  await harness.key('\r') // key: use env
+  await harness.key('\r') // endpoint empty
+  await harness.key('\r') // discover
+  await settle()
+  assert.match(harness.render(), /Discovering models/u)
+  await new Promise((resolve) => setTimeout(resolve, 110))
+  await settle()
+  const manual = harness.render()
+  assert.match(manual, /Model discovery was cancelled/u)
+  assert.match(manual, /Model ids/u)
   await harness.app.quit(0)
 })

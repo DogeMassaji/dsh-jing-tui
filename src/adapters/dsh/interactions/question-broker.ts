@@ -20,6 +20,8 @@ interface PendingQuestion {
   resolve: (answer: AskUserQuestionAnswer) => void
   reject: (error: unknown) => void
   onAbort: () => void
+  abortWait: Promise<void>
+  signalAbort: () => void
 }
 
 export function abortedQuestion(): Error {
@@ -37,6 +39,7 @@ export class QuestionBroker {
   private readonly host: QuestionHost
   private readonly unsubscribe: () => boolean
   private readonly queue: PendingQuestion[] = []
+  private active: PendingQuestion | undefined
   private pumping = false
   private closed = false
 
@@ -54,8 +57,14 @@ export class QuestionBroker {
     this.closed = true
     this.unsubscribe()
     this.host.close?.()
+    const active = this.active
+    if (active !== undefined) {
+      this.reject(active)
+      active.signalAbort()
+    }
     for (const pending of this.queue.splice(0)) {
       this.reject(pending)
+      pending.signalAbort()
     }
   }
 
@@ -64,13 +73,20 @@ export class QuestionBroker {
     if (request.signal?.aborted === true) return Promise.reject(abortedQuestion())
 
     return new Promise<AskUserQuestionAnswer>((resolve, reject) => {
+      let signalAbort!: () => void
+      const abortWait = new Promise<void>((settle) => {
+        signalAbort = settle
+      })
       const pending: PendingQuestion = {
         prompt: { request, ...(request.signal === undefined ? {} : { signal: request.signal }) },
         settled: false,
         resolve,
         reject,
+        abortWait,
+        signalAbort,
         onAbort: () => {
           this.reject(pending)
+          signalAbort()
           this.pump()
         },
       }
@@ -88,10 +104,21 @@ export class QuestionBroker {
         const pending = this.queue.shift()
         if (pending === undefined) break
         if (pending.settled) continue
+        this.active = pending
         try {
-          const answer = await this.host.question(pending.prompt)
-          this.resolve(pending, answer)
+          const result = await Promise.race([
+            this.host.question(pending.prompt).then(
+              (answer) => ({ kind: 'answer' as const, answer }),
+              (error: unknown) => ({ kind: 'error' as const, error }),
+            ),
+            pending.abortWait.then(() => ({ kind: 'aborted' as const })),
+          ])
+          if (this.active === pending) this.active = undefined
+          if (pending.settled || this.closed || result.kind === 'aborted') continue
+          if (result.kind === 'answer') this.resolve(pending, result.answer)
+          else this.reject(pending, result.error)
         } catch (error) {
+          if (this.active === pending) this.active = undefined
           this.reject(pending, error)
         }
       }

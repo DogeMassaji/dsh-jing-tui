@@ -7,18 +7,21 @@
  * fault-injection seams the tests assert on.
  */
 import { appError } from '../../src/core/errors.js'
+import type { ResolvedCredentialLike } from '../../src/core/ports/services.js'
 import {
   isEnvironmentCredentialSource,
   type ProviderCredentialOutcome,
   type ProviderWriteOutcome,
+  redactSecretText,
 } from '../../src/core/provider/admin.js'
 import type {
+  ProviderApplyOptions,
   ProviderApplyOutcome,
   ProviderCredentialOp,
   ProviderPlan,
   ProviderPlanWarning,
+  ProviderRecordDeleteResult,
 } from '../../src/core/provider/plan.js'
-import type { ResolvedCredentialLike } from '../../src/core/ports/services.js'
 
 export interface FakePlanHost {
   mutate(ns: string, ops: readonly unknown[], revision: number | undefined): Promise<ProviderWriteOutcome>
@@ -34,6 +37,7 @@ interface AppliedFakeCredential {
   readonly key?: string
   readonly shared: boolean
   readonly previous?: string
+  readonly written?: string
   readonly hadPrevious: boolean
   readonly unknown: boolean
   readonly environment?: boolean
@@ -76,8 +80,20 @@ function faultKind(outcome: ProviderWriteOutcome | ProviderCredentialOutcome): {
   return { kind: 'refused', code: 'PROVIDER_CREDENTIAL_FAILED' }
 }
 
-export async function applyPlanWithFake(host: FakePlanHost, plan: ProviderPlan): Promise<ProviderApplyOutcome> {
+export async function applyPlanWithFake(
+  host: FakePlanHost,
+  plan: ProviderPlan,
+  options: ProviderApplyOptions = {},
+): Promise<ProviderApplyOutcome> {
   const warnings: ProviderPlanWarning[] = []
+  const secrets = new Set<string>()
+  const rememberSecret = (value: string | undefined): void => {
+    if (value !== undefined && value !== '') secrets.add(value)
+  }
+  for (const op of [...(plan.beforeSettings ?? []), ...(plan.afterSettings ?? [])]) {
+    if (op.op === 'ensure' || op.op === 'replace') rememberSecret(op.value)
+  }
+  const redact = (value: string): string => redactSecretText(value, [...secrets])
   const pushWarning = (warning: ProviderPlanWarning): void => {
     if (
       warnings.some(
@@ -99,83 +115,101 @@ export async function applyPlanWithFake(host: FakePlanHost, plan: ProviderPlan):
     ...(detail === undefined || detail === '' ? {} : { detail }),
     warnings: [...warnings],
   })
+  const cancelled = (): boolean => options.signal?.aborted === true
+  const cancelledOutcome = (): ProviderApplyOutcome =>
+    finish('refused', 'PROVIDER_WRITE_FAILED', 'operation was cancelled')
 
-  const beforeOps = plan.beforeSettings ?? []
-  const afterOps = plan.afterSettings ?? []
-  const applied: AppliedFakeCredential[] = []
-  let didWork = false
+  try {
+    if (cancelled()) return cancelledOutcome()
+    const beforeOps = plan.beforeSettings ?? []
+    const afterOps = plan.afterSettings ?? []
+    const applied: AppliedFakeCredential[] = []
+    let didWork = false
 
-  const rollback = async (): Promise<void> => {
-    for (const entry of [...applied].reverse()) {
-      if (entry.kind === 'write' && entry.ref !== undefined) {
-        if (entry.unknown || entry.environment === true) {
-          pushWarning({ code: 'credentialMaybeChanged', ref: entry.ref })
-        } else if (!entry.hadPrevious) {
-          if (entry.shared) {
+    const currentValue = async (
+      ref: string,
+    ): Promise<
+      { readonly ok: true; readonly value: string | undefined } | { readonly ok: false; readonly error: unknown }
+    > => {
+      try {
+        const hit = await host.resolveCredential(ref)
+        return { ok: true, value: hit?.value }
+      } catch (error) {
+        return { ok: false, error }
+      }
+    }
+
+    const rollback = async (): Promise<void> => {
+      for (const entry of [...applied].reverse()) {
+        if (entry.kind === 'write' && entry.ref !== undefined) {
+          if (entry.unknown || entry.environment === true) {
+            pushWarning({ code: 'credentialMaybeChanged', ref: entry.ref })
+          } else if (!entry.hadPrevious && entry.shared) {
             pushWarning({ code: 'credentialMaybeChanged', ref: entry.ref })
           } else {
-            const outcome = await host.removeCredential(entry.ref)
-            if (outcome.kind !== 'ok') pushWarning({ code: 'rollbackFailed', ref: entry.ref })
+            const current = await currentValue(entry.ref)
+            if (!current.ok) {
+              pushWarning({
+                code: 'credentialMaybeChanged',
+                ref: entry.ref,
+                detail: redact(String(current.error instanceof Error ? current.error.message : current.error)),
+              })
+            } else if (current.value !== entry.written) {
+              pushWarning({ code: 'credentialMaybeChanged', ref: entry.ref })
+            } else if (!entry.hadPrevious) {
+              const outcome = await host.removeCredential(entry.ref)
+              if (outcome.kind !== 'ok') {
+                pushWarning({
+                  code: 'rollbackFailed',
+                  ref: entry.ref,
+                  ...(outcome.message === '' ? {} : { detail: redact(outcome.message) }),
+                })
+              }
+            } else {
+              const outcome = await host.setCredential(entry.ref, entry.previous ?? '')
+              if (outcome.kind !== 'ok') {
+                pushWarning({
+                  code: 'credentialMaybeChanged',
+                  ref: entry.ref,
+                  ...(outcome.message === '' ? {} : { detail: redact(outcome.message) }),
+                })
+              }
+            }
           }
-        } else {
-          const outcome = await host.setCredential(entry.ref, entry.previous ?? '')
-          if (outcome.kind !== 'ok') pushWarning({ code: 'credentialMaybeChanged', ref: entry.ref })
+        } else if (entry.kind === 'remove' && entry.ref !== undefined) {
+          if (entry.environment === true || entry.unknown) {
+            pushWarning({ code: 'credentialMaybeChanged', ref: entry.ref })
+          } else if (entry.hadPrevious) {
+            const current = await currentValue(entry.ref)
+            if (!current.ok) {
+              pushWarning({
+                code: 'credentialMaybeChanged',
+                ref: entry.ref,
+                detail: redact(String(current.error instanceof Error ? current.error.message : current.error)),
+              })
+            } else if (current.value !== undefined) {
+              pushWarning({ code: 'credentialMaybeChanged', ref: entry.ref })
+            } else {
+              const outcome = await host.setCredential(entry.ref, entry.previous ?? '')
+              if (outcome.kind !== 'ok') {
+                pushWarning({
+                  code: 'credentialMaybeChanged',
+                  ref: entry.ref,
+                  ...(outcome.message === '' ? {} : { detail: redact(outcome.message) }),
+                })
+              }
+            }
+          }
+        } else if (entry.kind === 'deleteRecord') {
+          pushWarning({ code: 'credentialMaybeChanged', ...(entry.key === undefined ? {} : { key: entry.key }) })
         }
-      } else if (entry.kind === 'remove' && entry.ref !== undefined) {
-        if (entry.environment === true || entry.unknown) {
-          pushWarning({ code: 'credentialMaybeChanged', ref: entry.ref })
-        } else if (entry.hadPrevious) {
-          const outcome = await host.setCredential(entry.ref, entry.previous ?? '')
-          if (outcome.kind !== 'ok') pushWarning({ code: 'credentialMaybeChanged', ref: entry.ref })
-        }
-      } else if (entry.kind === 'deleteRecord') {
-        pushWarning({ code: 'credentialMaybeChanged', ...(entry.key === undefined ? {} : { key: entry.key }) })
       }
+      applied.length = 0
     }
-    applied.length = 0
-  }
 
-  const applyWrite = async (
-    op: Extract<ProviderCredentialOp, { op: 'ensure' | 'replace' }>,
-  ): Promise<ProviderApplyOutcome | undefined> => {
-    let hadPrevious = false
-    let previous: string | undefined
-    let unknown = false
-    let environment = false
-    try {
-      const hit = await host.resolveCredential(op.ref)
-      if (hit !== undefined) {
-        hadPrevious = true
-        previous = hit.value
-        environment = isEnvironmentCredentialSource(hit.source)
-      } else if (op.op === 'replace') {
-        unknown = true
-      }
-    } catch {
-      unknown = true
-      pushWarning({ code: 'credentialReadFailed', ref: op.ref })
-    }
-    const outcome = await host.setCredential(op.ref, op.value)
-    if (outcome.kind !== 'ok') {
-      const fault = faultKind(outcome)
-      await rollback()
-      return finish(fault.kind, fault.code, fault.detail)
-    }
-    applied.push({
-      kind: 'write',
-      ref: op.ref,
-      shared: op.shared,
-      ...(previous === undefined ? {} : { previous }),
-      hadPrevious,
-      unknown,
-      environment,
-    })
-    return undefined
-  }
-
-  for (const op of beforeOps) {
-    didWork = true
-    if (op.op === 'remove') {
+    const applyWrite = async (
+      op: Extract<ProviderCredentialOp, { op: 'ensure' | 'replace' }>,
+    ): Promise<ProviderApplyOutcome | undefined> => {
       let hadPrevious = false
       let previous: string | undefined
       let unknown = false
@@ -185,86 +219,184 @@ export async function applyPlanWithFake(host: FakePlanHost, plan: ProviderPlan):
         if (hit !== undefined) {
           hadPrevious = true
           previous = hit.value
+          rememberSecret(previous)
           environment = isEnvironmentCredentialSource(hit.source)
+        } else if (op.op === 'replace') {
+          unknown = true
         }
-      } catch {
+      } catch (error) {
         unknown = true
-        pushWarning({ code: 'credentialReadFailed', ref: op.ref })
+        const detail = error instanceof Error ? error.message : String(error)
+        pushWarning({ code: 'credentialReadFailed', ref: op.ref, detail: redact(detail) })
       }
-      const outcome = await host.removeCredential(op.ref)
+      if (cancelled()) {
+        await rollback()
+        return cancelledOutcome()
+      }
+      const outcome = await host.setCredential(op.ref, op.value)
       if (outcome.kind !== 'ok') {
         const fault = faultKind(outcome)
+        const detail = fault.detail === undefined ? undefined : redact(fault.detail)
         await rollback()
-        return finish(fault.kind, fault.code, fault.detail)
+        return finish(fault.kind, fault.code, detail)
       }
       applied.push({
-        kind: 'remove',
+        kind: 'write',
         ref: op.ref,
         shared: op.shared,
         ...(previous === undefined ? {} : { previous }),
+        written: op.value,
         hadPrevious,
         unknown,
         environment,
       })
-      continue
-    }
-    if (op.op === 'deleteRecord') {
-      const outcome = await host.deleteRecord(op.key)
-      if (outcome.kind !== 'ok') {
-        const fault = faultKind(outcome)
+      if (cancelled()) {
         await rollback()
-        return finish(fault.kind, fault.code, fault.detail)
+        return cancelledOutcome()
       }
-      applied.push({ kind: 'deleteRecord', key: op.key, shared: false, hadPrevious: false, unknown: false })
-      continue
+      return undefined
     }
-    const failed = await applyWrite(op)
-    if (failed !== undefined) return failed
-  }
 
-  if (plan.settings !== undefined && plan.settings.ops.length > 0) {
-    didWork = true
-    const written = await host.mutate(plan.settings.ns, plan.settings.ops, plan.settings.expectedRevision)
-    if (written.kind !== 'written') {
-      await rollback()
-      const fault = faultKind(written)
-      return finish(fault.kind, fault.code, fault.detail)
-    }
-  }
-
-  for (const op of afterOps) {
-    didWork = true
-    if (op.op === 'deleteRecord') {
-      const outcome = await host.deleteRecord(op.key)
-      if (outcome.kind !== 'ok') {
-        pushWarning({
-          code: 'credentialCleanupFailed',
-          key: op.key,
-          ...(outcome.message === '' ? {} : { detail: outcome.message }),
+    for (const op of beforeOps) {
+      if (cancelled()) {
+        await rollback()
+        return cancelledOutcome()
+      }
+      didWork = true
+      if (op.op === 'remove') {
+        let hadPrevious = false
+        let previous: string | undefined
+        let unknown = false
+        let environment = false
+        try {
+          const hit = await host.resolveCredential(op.ref)
+          if (hit !== undefined) {
+            hadPrevious = true
+            previous = hit.value
+            rememberSecret(previous)
+            environment = isEnvironmentCredentialSource(hit.source)
+          }
+        } catch (error) {
+          unknown = true
+          const detail = error instanceof Error ? error.message : String(error)
+          pushWarning({ code: 'credentialReadFailed', ref: op.ref, detail: redact(detail) })
+        }
+        if (cancelled()) {
+          await rollback()
+          return cancelledOutcome()
+        }
+        const outcome = await host.removeCredential(op.ref)
+        if (outcome.kind !== 'ok') {
+          const fault = faultKind(outcome)
+          const detail = fault.detail === undefined ? undefined : redact(fault.detail)
+          await rollback()
+          return finish(fault.kind, fault.code, detail)
+        }
+        applied.push({
+          kind: 'remove',
+          ref: op.ref,
+          shared: op.shared,
+          ...(previous === undefined ? {} : { previous }),
+          hadPrevious,
+          unknown,
+          environment,
         })
+        if (cancelled()) {
+          await rollback()
+          return cancelledOutcome()
+        }
+        continue
       }
-      continue
+      if (op.op === 'deleteRecord') {
+        const outcome = await host.deleteRecord(op.key)
+        if (outcome.kind !== 'ok') {
+          const fault = faultKind(outcome)
+          const detail = fault.detail === undefined ? undefined : redact(fault.detail)
+          await rollback()
+          return finish(fault.kind, fault.code, detail)
+        }
+        applied.push({ kind: 'deleteRecord', key: op.key, shared: false, hadPrevious: false, unknown: false })
+        if (cancelled()) {
+          await rollback()
+          return cancelledOutcome()
+        }
+        continue
+      }
+      const failed = await applyWrite(op)
+      if (failed !== undefined) return failed
     }
-    if (op.op === 'remove') {
-      const outcome = await host.removeCredential(op.ref)
+
+    if (plan.settings !== undefined && plan.settings.ops.length > 0) {
+      if (cancelled()) {
+        await rollback()
+        return cancelledOutcome()
+      }
+      didWork = true
+      const written = await host.mutate(plan.settings.ns, plan.settings.ops, plan.settings.expectedRevision)
+      if (written.kind !== 'written') {
+        await rollback()
+        if (cancelled()) return cancelledOutcome()
+        const fault = faultKind(written)
+        const detail = fault.detail === undefined ? undefined : redact(fault.detail)
+        return finish(fault.kind, fault.code, detail)
+      }
+    }
+
+    for (const op of afterOps) {
+      if (cancelled()) break
+      didWork = true
+      if (op.op === 'deleteRecord') {
+        const outcome = await host.deleteRecord(op.key)
+        if (outcome.kind !== 'ok') {
+          pushWarning({
+            code: 'credentialCleanupFailed',
+            key: op.key,
+            ...(outcome.message === '' ? {} : { detail: redact(outcome.message) }),
+          })
+        }
+        continue
+      }
+      if (op.op === 'remove') {
+        const outcome = await host.removeCredential(op.ref)
+        if (outcome.kind !== 'ok') {
+          pushWarning({
+            code: 'credentialCleanupFailed',
+            ref: op.ref,
+            ...(outcome.message === '' ? {} : { detail: redact(outcome.message) }),
+          })
+        }
+        continue
+      }
+      const outcome = await host.setCredential(op.ref, op.value)
       if (outcome.kind !== 'ok') {
         pushWarning({
           code: 'credentialCleanupFailed',
           ref: op.ref,
-          ...(outcome.message === '' ? {} : { detail: outcome.message }),
+          ...(outcome.message === '' ? {} : { detail: redact(outcome.message) }),
         })
       }
-      continue
     }
-    const outcome = await host.setCredential(op.ref, op.value)
-    if (outcome.kind !== 'ok') {
-      pushWarning({
-        code: 'credentialCleanupFailed',
-        ref: op.ref,
-        ...(outcome.message === '' ? {} : { detail: outcome.message }),
-      })
+
+    return finish(didWork ? 'applied' : 'noop')
+  } finally {
+    secrets.clear()
+  }
+}
+
+/** Per-record logout helper mirroring the host's deleteCredentialRecords contract. */
+export async function deleteCredentialRecordsWithFake(
+  host: FakePlanHost,
+  keys: readonly string[],
+): Promise<readonly ProviderRecordDeleteResult[]> {
+  const results: ProviderRecordDeleteResult[] = []
+  for (const key of keys) {
+    try {
+      const outcome = await host.deleteRecord(key)
+      if (outcome.kind === 'ok') results.push({ key, deleted: true })
+      else results.push({ key, deleted: false, error: outcome.message })
+    } catch (error) {
+      results.push({ key, deleted: false, error: error instanceof Error ? error.message : String(error) })
     }
   }
-
-  return finish(didWork ? 'applied' : 'noop')
+  return results
 }

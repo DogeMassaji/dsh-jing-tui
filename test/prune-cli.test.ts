@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { zstdCompressSync } from 'node:zlib'
 import { runPrune } from '../scripts/prune-cli.js'
 import { SESSION_LOCK, SESSION_LOG_ZSTD } from '../src/adapters/platform/session-prune.js'
@@ -223,4 +223,51 @@ test('an unknown argument exits with the usage error', async () => {
   })
   assert.equal(code, 2)
   assert.match(errors.join('\n'), /Unknown argument: --nope/)
+})
+
+test('an unreadable session log reports a failure and exits non-zero', async () => {
+  const home = tempHome()
+  try {
+    const dir = join(home, 'sessions', 'ws', 'broken-session')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, SESSION_LOG_ZSTD), 'not zstd')
+    writeFileSync(join(dir, SESSION_LOCK), '')
+    const lines: string[] = []
+    const code = await runPrune(['--cwd', '/tmp/project'], {
+      out: (line) => lines.push(line),
+      err: () => {},
+      env: { DSH_HOME: home },
+      cwd: '/tmp/project',
+      probeLock: async () => false,
+    })
+    assert.equal(code, 1)
+    assert.match(lines.join('\n'), /log is unreadable/u)
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test('a removal failure exits non-zero while an unsafe quarantine stays untouched', async () => {
+  const home = tempHome()
+  const outside = mkdtempSync(join(tmpdir(), 'jing-prune-outside-'))
+  try {
+    const dir = writeSession(home, 'ws', 'empty-session')
+    symlinkSync(outside, join(home, 'sessions', '.prune-quarantine'))
+    const lines: string[] = []
+    const code = await runPrune(['--cwd', '/tmp/project', '--yes'], {
+      out: (line) => lines.push(line),
+      err: () => {},
+      env: { DSH_HOME: home },
+      cwd: '/tmp/project',
+      probeLock: async () => false,
+    })
+    assert.equal(code, 1)
+    const text = lines.join('\n')
+    assert.match(text, /removal failed/u)
+    assert.equal(existsSync(dir), true)
+    assert.deepEqual(readdirSync(outside), [])
+  } finally {
+    rmSync(outside, { recursive: true, force: true })
+    rmSync(home, { recursive: true, force: true })
+  }
 })

@@ -16,7 +16,7 @@ const questionPrompt = {
   request: { questions: [{ id: 'q1', question: 'Pick one', options: [{ label: 'A' }] }] },
 }
 
-function setup(options: { policy?: (kind: InteractionKind) => InteractionDecision } = {}) {
+function setup(options: { policy?: (kind: InteractionKind) => InteractionDecision; maxRecords?: number } = {}) {
   const dialogs = new DialogHost()
   const dialogCalls: string[] = []
   const prompts: Pick<PromptService, 'approval' | 'question'> = {
@@ -34,6 +34,7 @@ function setup(options: { policy?: (kind: InteractionKind) => InteractionDecisio
     dialogs,
     prompts,
     ...(options.policy === undefined ? {} : { policy: options.policy }),
+    ...(options.maxRecords === undefined ? {} : { maxRecords: options.maxRecords }),
     onRecord: (record) => records.push(record),
   })
   return { dialogs, dialogCalls, router, records }
@@ -137,4 +138,27 @@ test('activation closes the previous owner dialogs once and release/closeAll is 
   router.closeAll('shutdown')
   assert.deepEqual(bPair.closes(), { approval: 1, question: 1 })
   assert.deepEqual(aPair.closes(), { approval: 1, question: 1 })
+})
+
+test('diagnostic records are bounded and support an injected capacity', async () => {
+  const { router } = setup()
+  const hosts = router.createHosts('parked')
+  router.registerSession('parked', hosts, brokerPair().brokers)
+  router.activate('current')
+  for (let index = 0; index < 5_000; index += 1) {
+    assert.equal(await hosts.approval.approval(approvalPrompt), 'unavailable')
+  }
+  assert.equal(router.records.length, 256)
+  router.closeAll('shutdown')
+  assert.equal(router.records.length, 256)
+
+  const small = setup({ maxRecords: 4 }).router
+  const smallHosts = small.createHosts('parked')
+  small.registerSession('parked', smallHosts, brokerPair().brokers)
+  small.activate('current')
+  for (let index = 0; index < 10; index += 1) {
+    assert.equal(await smallHosts.approval.approval(approvalPrompt), 'unavailable')
+  }
+  assert.equal(small.records.length, 4)
+  assert.equal(small.records.at(-1)?.sessionId, 'parked')
 })

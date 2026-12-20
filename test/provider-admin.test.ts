@@ -1,16 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { Context } from '@deepseek-ai/cordis'
-import {
-  deriveKeyRef,
-  flowRouteId,
-  mergeProviderSnapshot,
-  type ProviderSnapshot,
-  providerCapabilities,
-  redactSecretText,
-  sharedKeyRefRoutes,
-} from '../src/core/provider/admin.js'
-import type { ProviderGateway } from '../src/core/provider/plan.js'
 import { createDshProviderAdminHost } from '../src/adapters/dsh/provider/admin.js'
 import type {
   AuthorizationFlowLike,
@@ -21,6 +11,16 @@ import type {
   SettingsLike,
   SettingsNamespaceLike,
 } from '../src/core/ports/services.js'
+import {
+  deriveKeyRef,
+  flowRouteId,
+  mergeProviderSnapshot,
+  type ProviderSnapshot,
+  providerCapabilities,
+  redactSecretText,
+  sharedKeyRefRoutes,
+} from '../src/core/provider/admin.js'
+import type { ProviderGateway } from '../src/core/provider/plan.js'
 
 function namespace(view: {
   ns: string
@@ -776,4 +776,84 @@ test('real host waits for an in-flight authorization to settle and bounds the wa
     cancel: () => {},
   } satisfies AuthorizationLike
   assert.equal(await admin.waitForAuthorizationSettled?.('llm-pi-ai/codex', 5), false)
+})
+
+test('real host exposes live authorization state and per-record delete outcomes', async () => {
+  const host: Record<string, unknown> = {}
+  let inFlight = false
+  host.authorization = {
+    list: () => [{ key: 'llm-pi-ai/codex', label: 'Codex', methods: [], inFlight }],
+    begin: async () => ({ status: 'cancelled' }),
+    cancel: () => {},
+  } satisfies AuthorizationLike
+  const admin = createDshProviderAdminHost(fakeContext(host))
+  assert.deepEqual(await admin.listAuthorizationFlows?.(), [{ key: 'llm-pi-ai/codex', inFlight: false }])
+  inFlight = true
+  assert.deepEqual(await admin.listAuthorizationFlows?.(), [{ key: 'llm-pi-ai/codex', inFlight: true }])
+
+  const noCredentials = await admin.deleteCredentialRecords?.(['a/b', 'c/d'])
+  assert.deepEqual(noCredentials, [
+    { key: 'a/b', deleted: false, code: 'PROVIDER_CREDENTIALS_UNAVAILABLE', error: '' },
+    { key: 'c/d', deleted: false, code: 'PROVIDER_CREDENTIALS_UNAVAILABLE', error: '' },
+  ])
+
+  const deleted: string[] = []
+  host.credentials = {
+    describe: async () => ({ configured: false }),
+    set: async () => {},
+    unset: async () => {},
+    resolve: async () => undefined,
+    describeRecord: async () => ({ configured: false }),
+    deleteRecord: async (key: string) => {
+      deleted.push(key)
+      if (key === 'c/d') throw new Error('record busy api_key=sk-secret-9999')
+    },
+  } satisfies CredentialsLike
+  const results = await admin.deleteCredentialRecords?.(['a/b', 'c/d'])
+  assert.deepEqual(deleted, ['a/b', 'c/d'])
+  assert.equal(results?.[0]?.deleted, true)
+  assert.equal(results?.[1]?.deleted, false)
+  assert.equal(String(results?.[1]?.error).includes('sk-secret'), false)
+  assert.match(String(results?.[1]?.error), /\[redacted\]/u)
+})
+
+test('projects the strongest auth state across all flows of one route while keeping every flow', () => {
+  const snapshot = mergeProviderSnapshot({
+    registered: [],
+    directory: [
+      {
+        provider: 'codex',
+        displayName: 'Codex',
+        settingsNs: 'llm-pi-ai',
+        settingsPath: ['providers', 'codex'],
+      },
+    ],
+    namespaces: [namespace({ ns: 'llm-pi-ai', value: { providers: { codex: {} } } })],
+    writable: true,
+    capabilities: {
+      llm: true,
+      settings: true,
+      credentials: true,
+      authorization: true,
+      deepseekAccount: false,
+      discovery: true,
+    },
+    flows: [
+      { key: 'llm-pi-ai/codex', label: 'First', methods: [], inFlight: true },
+      { key: 'llm-other/codex', label: 'Second', methods: [], inFlight: false },
+    ],
+    recordInfo: {
+      'llm-pi-ai/codex': { configured: false },
+      'llm-other/codex': { configured: true, kind: 'grant' },
+    },
+  })
+  const codex = snapshot.routes.find((route) => route.route === 'codex')
+  assert.equal(codex?.auth.source, 'account')
+  assert.equal(codex?.auth.configured, true)
+  assert.equal(codex?.auth.recordKey, 'llm-other/codex')
+  assert.equal(snapshot.flows.length, 2)
+  assert.equal(snapshot.flows[0]?.inFlight, true)
+  assert.equal(snapshot.flows[0]?.configured, false)
+  assert.equal(snapshot.flows[1]?.configured, true)
+  assert.equal(snapshot.flows[1]?.route, 'codex')
 })

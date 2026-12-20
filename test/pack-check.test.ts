@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -7,7 +7,11 @@ import {
   ALLOWED_DSH_DEPENDENCIES,
   classifyDeclarationImport,
   classifyRuntimeImport,
+  type DistImports,
+  DYNAMIC_HOST_ALLOW,
   dynamicHostReferences,
+  linkDynamicHostDependencies,
+  type PackageManifest,
   validateDistImports,
   validateHostDependencies,
   validateIconBytes,
@@ -15,8 +19,6 @@ import {
   validatePackFiles,
   validatePatchDependencies,
   validateResolvedImports,
-  type DistImports,
-  type PackageManifest,
 } from '../scripts/pack-check.js'
 
 const manifest: PackageManifest = {
@@ -78,6 +80,36 @@ test('dist validation catches forbidden host imports, missing deps and dynamic h
     errors.some((error) => error.includes('plugin/preset-host/host.js: dynamic host')),
     false,
   )
+  const allowedDynamic = validateDistImports(
+    imports({
+      hostReferences: new Map([
+        [
+          'plugin/preset-host/host.js',
+          ['@deepseek-ai/dsh-agent-preset-registry', '@deepseek-ai/cordis-plugin-include', 'js-yaml'],
+        ],
+      ]),
+    }),
+    manifest,
+  )
+  assert.deepEqual(allowedDynamic, [])
+  const rejectedDynamic = validateDistImports(
+    imports({
+      hostReferences: new Map([['plugin/preset-host/host.js', ['@deepseek-ai/dsh-agent', 'left-pad']]]),
+    }),
+    manifest,
+  )
+  assert.ok(rejectedDynamic.some((error) => error.includes('@deepseek-ai/dsh-agent')))
+  assert.ok(rejectedDynamic.some((error) => error.includes('left-pad')))
+  assert.ok(rejectedDynamic.some((error) => error.includes('per-file dynamic allowlist')))
+})
+
+test('dynamic host allowlist names exact per-file modules', () => {
+  assert.deepEqual(Object.keys(DYNAMIC_HOST_ALLOW['plugin/preset-host/host.js'] ?? {}).sort(), [
+    '@deepseek-ai/cordis-plugin-include',
+    '@deepseek-ai/dsh-agent-preset-registry',
+    'js-yaml',
+  ])
+  assert.equal(DYNAMIC_HOST_ALLOW['plugin/other.js'], undefined)
 })
 
 test('dynamic host references scan ignores comments and static imports but sees resolve calls', () => {
@@ -86,8 +118,17 @@ test('dynamic host references scan ignores comments and static imports but sees 
     "import type { X } from '@deepseek-ai/dsh-agent'",
     "const anchor = createRequire('/opt/dsh/package.json')",
     "anchor.resolve('@deepseek-ai/dsh-agent-preset-registry')",
+    "anchor.resolve('js-yaml')",
+    "anchor.resolve('left-pad')",
+    "Promise.resolve('not-a-package')",
+    "import('@deepseek-ai/dsh-session')",
   ].join('\n')
-  assert.deepEqual(dynamicHostReferences(code), ['@deepseek-ai/dsh-agent-preset-registry'])
+  assert.deepEqual(dynamicHostReferences(code), [
+    '@deepseek-ai/dsh-agent-preset-registry',
+    'js-yaml',
+    'left-pad',
+    '@deepseek-ai/dsh-session',
+  ])
 })
 
 test('host dependencies enforce the explicit allowlist and reject duplicates in dependencies', () => {
@@ -159,7 +200,7 @@ test('packaged icon and locale metadata validators reject malformed assets', () 
 test('minimal-profile resolution checks declared dependencies and internal files', () => {
   const root = mkdtempSync(join(tmpdir(), 'jing-pack-test-'))
   try {
-    mkdirSync(join(root, 'dist'), { recursive: true })
+    mkdirSync(join(root, 'dist', 'plugin', 'preset-host'), { recursive: true })
     writeFileSync(join(root, 'dist', 'app.js'), "import x from 'fake-pkg'\n")
     writeFileSync(join(root, 'dist', 'local.js'), 'export {}\n')
     mkdirSync(join(root, 'node_modules', 'fake-pkg'), { recursive: true })
@@ -168,11 +209,31 @@ test('minimal-profile resolution checks declared dependencies and internal files
       JSON.stringify({ name: 'fake-pkg', main: 'index.js' }),
     )
     writeFileSync(join(root, 'node_modules', 'fake-pkg', 'index.js'), 'export default 1\n')
+    mkdirSync(join(root, 'node_modules', 'js-yaml'), { recursive: true })
+    writeFileSync(
+      join(root, 'node_modules', 'js-yaml', 'package.json'),
+      JSON.stringify({ name: 'js-yaml', main: 'index.js' }),
+    )
+    writeFileSync(join(root, 'node_modules', 'js-yaml', 'index.js'), 'export default {}\n')
     const testManifest: PackageManifest = { name: 'fixture', dependencies: { 'fake-pkg': '1.0.0' } }
     const fileImports = imports({
       js: new Map([['app.js', ['fake-pkg', './local.js', 'node:fs']]]),
     })
     assert.deepEqual(validateResolvedImports(root, fileImports, testManifest), [])
+    const dynamicImports = imports({
+      js: new Map([['app.js', ['fake-pkg', './local.js']]]),
+      hostReferences: new Map([['plugin/preset-host/host.js', ['@deepseek-ai/dsh-agent-preset-registry', 'js-yaml']]]),
+    })
+    assert.deepEqual(validateResolvedImports(root, dynamicImports, testManifest), [])
+    const missingDynamic = imports({
+      js: new Map([['app.js', ['./local.js']]]),
+      hostReferences: new Map([['plugin/preset-host/host.js', ['missing-yaml']]]),
+    })
+    assert.ok(
+      validateResolvedImports(root, missingDynamic, testManifest).some((error) =>
+        error.includes('missing-yaml cannot be resolved in a minimal profile'),
+      ),
+    )
     const absentManifest: PackageManifest = { name: 'fixture', dependencies: { 'absent-pkg': '1.0.0' } }
     const absentImports = imports({ js: new Map([['app.js', ['absent-pkg', './local.js']]]) })
     const missing = validateResolvedImports(root, absentImports, absentManifest)
@@ -183,6 +244,23 @@ test('minimal-profile resolution checks declared dependencies and internal files
         error.includes('./local.js is missing'),
       ),
     )
+    const sourceRoot = mkdtempSync(join(tmpdir(), 'jing-pack-source-'))
+    const linkRoot = mkdtempSync(join(tmpdir(), 'jing-pack-link-'))
+    try {
+      mkdirSync(join(linkRoot, 'dist', 'plugin', 'preset-host'), { recursive: true })
+      mkdirSync(join(sourceRoot, 'js-yaml'), { recursive: true })
+      writeFileSync(join(sourceRoot, 'js-yaml', 'package.json'), JSON.stringify({ name: 'js-yaml', main: 'index.js' }))
+      writeFileSync(join(sourceRoot, 'js-yaml', 'index.js'), 'export default {}\n')
+      const linkImports = imports({
+        hostReferences: new Map([['plugin/preset-host/host.js', ['js-yaml']]]),
+      })
+      linkDynamicHostDependencies(linkRoot, linkImports, sourceRoot)
+      assert.equal(existsSync(join(linkRoot, 'node_modules', 'js-yaml', 'index.js')), true)
+      assert.deepEqual(validateResolvedImports(linkRoot, linkImports, { name: 'fixture' }), [])
+    } finally {
+      rmSync(sourceRoot, { recursive: true, force: true })
+      rmSync(linkRoot, { recursive: true, force: true })
+    }
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

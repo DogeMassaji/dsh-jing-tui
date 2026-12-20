@@ -12,6 +12,8 @@
  * `<root>/<workspace>/<id>` layout here: those own the containment, symlink,
  * extra-file and header-identity checks.
  */
+
+import type { ReclaimResult } from '../../core/session/reclaim.js'
 import {
   findEmptySessions,
   type PruneRemoveResult,
@@ -20,7 +22,6 @@ import {
   probeWriterLock,
   removeEmptySessions,
 } from './session-prune.js'
-import type { ReclaimResult } from '../../core/session/reclaim.js'
 
 export type { ReclaimResult, ReclaimStatus } from '../../core/session/reclaim.js'
 
@@ -37,15 +38,26 @@ export interface ReclaimOptions {
 
 /**
  * The caller has already disposed the only write handle it owns, so this
- * process cannot still hold the writer lock. Windows has no `flock` probe at
- * all (`probeWriterLock` returns undefined there), and refusing on
- * `lock-unknown` would make reclaim a POSIX-only feature. The cross-process
- * guarantee on Windows is weaker: a concurrent writer is only caught by the
- * filesystem refusing the delete, which then reports `failed`.
+ * process cannot still hold the writer lock. On POSIX the `flock` probe can
+ * verify that no other process holds it.
+ *
+ * Windows writers use a named kernel semaphore rather than `flock`, and the
+ * directory can still be deleted while that lock is held. A fixed `false`
+ * probe would therefore delete a session that another writer is using.
+ * Until a compatible Win32 semaphore probe exists, Windows reports `undefined`
+ * so reclaim treats the lock as `lock-unknown` and keeps the session.
  */
-export async function postDisposeProbe(lockPath: string): Promise<boolean | undefined> {
-  if (process.platform === 'win32') return false
+export async function probePostDisposeLock(
+  lockPath: string,
+  platform: NodeJS.Platform = process.platform,
+): Promise<boolean | undefined> {
+  if (platform === 'win32') return undefined
   return probeWriterLock(lockPath)
+}
+
+/** Platform-default wrapper for {@link probePostDisposeLock}. */
+export async function postDisposeProbe(lockPath: string): Promise<boolean | undefined> {
+  return probePostDisposeLock(lockPath)
 }
 
 /** Skip reasons that mean "cannot determine whether this is ours" — a failure. */

@@ -37,7 +37,7 @@ function settledTurn() {
   state = applySessionEvent(state, assistantMessage('', 'reasoning'))
   state = applySessionEvent(state, toolCall('call-1', 'bash', '{"command":"npm test"}'))
   state = applySessionEvent(state, toolResult('call-1', 'ok'))
-  state = applySessionEvent(state, event('assistant/attempt', { turn: 1, step: 1, stream: [] }))
+  state = applySessionEvent(state, event('assistant/attempt', { turn: 1, step: 2, stream: [] }))
   state = applySessionEvent(state, assistantMessage('done'))
   state = applySessionEvent(state, turnEnd('completed', 3_000))
   return state

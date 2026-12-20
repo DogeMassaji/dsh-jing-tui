@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import type { CredentialInfoLike } from '../src/core/ports/services.js'
 import type {
   ProviderDiscoveryOutcome,
   ProviderRouteView,
   ProviderSnapshot,
   ProviderWriteOutcome,
 } from '../src/core/provider/admin.js'
-import { ProviderWizard } from '../src/core/provider/wizard.js'
 import type { ProviderApplyOutcome, ProviderGateway, ProviderPlan } from '../src/core/provider/plan.js'
-import type { CredentialInfoLike } from '../src/core/ports/services.js'
+import { ProviderWizard } from '../src/core/provider/wizard.js'
 import { applyPlanWithFake } from './fakes/provider-gateway.js'
 
 function snapshot(): ProviderSnapshot {
@@ -170,4 +170,96 @@ test('unavailable or throwing credential resolution never treats a key as missin
     }
     assert.deepEqual(host.removes, [], 'a key that could not be read is never removed')
   }
+})
+
+test('applyPlanWithFake mirrors CAS rollback, abort boundaries and full secret-set redaction', async () => {
+  const values = new Map<string, string>([['OLD_API_KEY', 'old-custom-credential']])
+  const sets: Array<{ ref: string; value: string }> = []
+  const removed: string[] = []
+  let mutateCalls = 0
+  const host = {
+    async mutate() {
+      mutateCalls += 1
+      values.set('OLD_API_KEY', 'other-custom-credential')
+      return {
+        kind: 'refused' as const,
+        message: 'failed old-custom-credential new-custom-credential cleanup-custom-credential',
+      }
+    },
+    async setCredential(ref: string, value: string) {
+      sets.push({ ref, value })
+      values.set(ref, value)
+      return { kind: 'ok' as const }
+    },
+    async removeCredential(ref: string) {
+      removed.push(ref)
+      values.delete(ref)
+      return { kind: 'ok' as const }
+    },
+    async resolveCredential(ref: string) {
+      const value = values.get(ref)
+      return value === undefined ? undefined : { value, source: 'stored' }
+    },
+    async deleteRecord() {
+      return { kind: 'ok' as const }
+    },
+  }
+  const outcome = await applyPlanWithFake(host, {
+    kind: 'edit',
+    route: 'openai',
+    settings: { ns: 'llm-pi-ai', expectedRevision: 1, ops: [{ op: 'set', path: ['providers', 'a'], value: {} }] },
+    beforeSettings: [{ op: 'replace', ref: 'OLD_API_KEY', value: 'new-custom-credential', shared: false }],
+    afterSettings: [{ op: 'ensure', ref: 'CLEANUP_API_KEY', value: 'cleanup-custom-credential', shared: false }],
+  })
+  assert.equal(outcome.kind, 'refused')
+  assert.equal(mutateCalls, 1)
+  assert.equal(values.get('OLD_API_KEY'), 'other-custom-credential')
+  assert.deepEqual(sets, [{ ref: 'OLD_API_KEY', value: 'new-custom-credential' }])
+  assert.ok(outcome.warnings.some((warning) => warning.code === 'credentialMaybeChanged'))
+  const serialized = JSON.stringify(outcome)
+  assert.equal(serialized.includes('old-custom-credential'), false)
+  assert.equal(serialized.includes('new-custom-credential'), false)
+  assert.equal(serialized.includes('cleanup-custom-credential'), false)
+
+  const abortController = new AbortController()
+  const abortedValues = new Map<string, string>()
+  let abortedMutates = 0
+  const abortHost = {
+    async mutate() {
+      abortedMutates += 1
+      return { kind: 'written' as const }
+    },
+    async setCredential(ref: string, value: string) {
+      abortedValues.set(ref, value)
+      if (ref === 'FIRST_API_KEY') abortController.abort()
+      return { kind: 'ok' as const }
+    },
+    async removeCredential(ref: string) {
+      abortedValues.delete(ref)
+      return { kind: 'ok' as const }
+    },
+    async resolveCredential(ref: string) {
+      const value = abortedValues.get(ref)
+      return value === undefined ? undefined : { value, source: 'stored' }
+    },
+    async deleteRecord() {
+      return { kind: 'ok' as const }
+    },
+  }
+  const aborted = await applyPlanWithFake(
+    abortHost,
+    {
+      kind: 'add',
+      settings: { ns: 'llm-pi-ai', expectedRevision: 1, ops: [{ op: 'set', path: ['providers', 'a'], value: {} }] },
+      beforeSettings: [
+        { op: 'ensure', ref: 'FIRST_API_KEY', value: 'first-custom-credential', shared: false },
+        { op: 'ensure', ref: 'SECOND_API_KEY', value: 'second-custom-credential', shared: false },
+      ],
+    },
+    { signal: abortController.signal },
+  )
+  assert.equal(aborted.kind, 'refused')
+  assert.equal(aborted.detail, 'operation was cancelled')
+  assert.equal(abortedValues.size, 0)
+  assert.equal(abortedMutates, 0)
 })

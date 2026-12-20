@@ -3,6 +3,13 @@ import test from 'node:test'
 import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
 import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import { stripTerminalSequences, TuiAltScreen, visibleWidth } from '@earendil-works/pi-tui'
+import { type AgentRegistryLike, DshRuntime } from '../src/adapters/dsh/session-host.js'
+import { App } from '../src/app/tui-app.js'
+import type {
+  AuthorizationInteractionLike,
+  AuthorizationRequestLike,
+  DeepSeekClientMetadataLike,
+} from '../src/core/ports/services.js'
 import type {
   ProviderAuthorizationOutcome,
   ProviderCredentialOutcome,
@@ -13,15 +20,8 @@ import type {
   ProviderWriteOutcome,
 } from '../src/core/provider/admin.js'
 import type { ProviderApplyOutcome, ProviderGateway, ProviderPlan } from '../src/core/provider/plan.js'
-import { type AgentRegistryLike, DshRuntime } from '../src/adapters/dsh/session-host.js'
-import type {
-  AuthorizationInteractionLike,
-  AuthorizationRequestLike,
-  DeepSeekClientMetadataLike,
-} from '../src/core/ports/services.js'
 import { en } from '../src/i18n/en.js'
 import { I18n } from '../src/i18n/index.js'
-import { App } from '../src/app/tui-app.js'
 import { createTheme } from '../src/ui/theme.js'
 import { FakeAgent } from './fake-dsh.js'
 import { FakeTerminal } from './fake-terminal.js'
@@ -125,6 +125,7 @@ class FakeProviderHost implements ProviderGateway {
   readonly requests: AuthorizationRequestLike[] = []
   readonly cancelled: string[] = []
   readonly deletedRecords: string[] = []
+  readonly deleteOutcomesByKey: Record<string, ProviderCredentialOutcome> = {}
   readonly mutations: Array<{ ns: string; ops: readonly unknown[]; revision: number | undefined }> = []
   readonly deepSeekCalls: DeepSeekClientMetadataLike[] = []
   readonly listeners = new Set<(event: ProviderHostEvent) => void>()
@@ -171,7 +172,20 @@ class FakeProviderHost implements ProviderGateway {
   async deleteRecord(key: string): Promise<ProviderCredentialOutcome> {
     this.calls.push(`delete:${key}`)
     this.deletedRecords.push(key)
-    return { kind: 'ok' }
+    return this.deleteOutcomesByKey[key] ?? { kind: 'ok' }
+  }
+
+  async deleteCredentialRecords(keys: readonly string[]) {
+    const results: Array<{ key: string; deleted: boolean; error?: string }> = []
+    for (const key of keys) {
+      const outcome = await this.deleteRecord(key)
+      results.push(
+        outcome.kind === 'ok'
+          ? { key, deleted: true }
+          : { key, deleted: false, ...(outcome.message === '' ? {} : { error: outcome.message }) },
+      )
+    }
+    return results
   }
 
   async discoverModels(): Promise<{ kind: 'unavailable'; message: string }> {
@@ -633,5 +647,31 @@ test('account mode in add provider enters the login picker', async () => {
   await harness.key('\r') // mode: account
   assert.match(harness.render(), /Sign in/u)
   assert.match(harness.render(), /ChatGPT \(Codex\)/u)
+  await harness.app.quit(0)
+})
+
+test('/logout reports per-record partial success with a warning notice', async () => {
+  const view = snapshot(
+    [route({ configured: true, auth: { source: 'account', configured: true, recordKey: 'llm-pi-ai/codex/oauth' } })],
+    {
+      flows: [
+        flow({ key: 'llm-pi-ai/codex/oauth', label: 'ChatGPT (Codex)', inFlight: false, configured: true }),
+        flow({ key: 'llm-pi-ai/codex/api', label: 'ChatGPT API', inFlight: false, configured: true }),
+      ],
+      account: { status: 'signed-out' },
+    },
+  )
+  const harness = await createHarness(view)
+  harness.host.deleteOutcomesByKey['llm-pi-ai/codex/api'] = {
+    kind: 'refused',
+    message: 'denied',
+  }
+  await harness.command('/logout')
+  assert.match(harness.render(), /Sign out/u)
+  await harness.key('\r')
+  const rendered = harness.render()
+  assert.match(rendered, /Signed out of ChatGPT \(Codex\)\./u)
+  assert.match(rendered, /Sign-out failed: llm-pi-ai\/codex\/api: denied/u)
+  assert.equal(harness.host.deletedRecords.includes('llm-pi-ai/codex/oauth'), true)
   await harness.app.quit(0)
 })

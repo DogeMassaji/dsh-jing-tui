@@ -1171,3 +1171,61 @@ test('tracks the live token rate from accepted stream frames and keeps it within
   })
   assert.equal(adapter.currentStatus.tokenRate, undefined, 'a chunk without a live window is ignored')
 })
+
+test('a borrowed adapter shutdown detaches without cancelling the running agent', async () => {
+  const agent = new FakeAgent()
+  const query = new FakeSessionQuery()
+  let closed = 0
+  const { adapter } = createAdapter(
+    agent,
+    query,
+    {
+      close: () => {
+        closed += 1
+      },
+    },
+    { owned: false },
+  )
+  const loading = adapter.load()
+  query.pending.get('session-test')?.([])
+  await loading
+  agent.status = 'running'
+  adapter.shutdown()
+  assert.equal(agent.cancels.length, 0, 'borrowed sessions are never cancelled')
+  assert.equal(closed, 1)
+  assert.equal(agent.listeners.get('session/event')?.size ?? 0, 0)
+})
+
+test('suppressed hydration frames still yield between chunks and emit only the final page', async () => {
+  resetFixtureSeq()
+  const agent = new FakeAgent()
+  const query = new FakeSessionQuery()
+  let yields = 0
+  let states = 0
+  const adapter = new SessionAdapter({
+    agent: agent.asAgent(),
+    sessionQuery: query.asQuery(),
+    loadChunkSize: 2,
+    emitHydrationFrames: false,
+    yieldToLoop: async () => {
+      yields += 1
+    },
+    onState: () => {
+      states += 1
+    },
+    onDraft: () => {},
+    onStatus: () => {},
+  })
+  const loading = adapter.load()
+  query.pending.get('session-test')?.([
+    atSeq(userMessage('one'), 1),
+    atSeq(userMessage('two'), 2),
+    atSeq(userMessage('three'), 3),
+    atSeq(userMessage('four'), 4),
+    atSeq(userMessage('five'), 5),
+  ])
+  await loading
+  assert.equal(yields, 2, 'chunks still yield to the event loop')
+  assert.equal(states, 1, 'only the final state is emitted')
+  assert.equal(adapter.state.entries.length, 5)
+})

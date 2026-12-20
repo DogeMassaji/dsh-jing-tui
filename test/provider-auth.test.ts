@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type {
+  AuthorizationRequestLike,
+  CredentialInfoLike,
+  DeepSeekClientMetadataLike,
+} from '../src/core/ports/services.js'
+import type {
   ProviderAuthorizationOutcome,
   ProviderCredentialOutcome,
   ProviderFlowView,
@@ -8,8 +13,6 @@ import type {
   ProviderSnapshot,
   ProviderWriteOutcome,
 } from '../src/core/provider/admin.js'
-import type { ProviderApplyOutcome, ProviderGateway, ProviderPlan } from '../src/core/provider/plan.js'
-import { applyPlanWithFake } from './fakes/provider-gateway.js'
 import {
   type AuthorizationPromptInput,
   type AuthorizationSelectPromptInput,
@@ -23,10 +26,13 @@ import {
   sanitizeAuthorizationNotice,
 } from '../src/core/provider/auth.js'
 import type {
-  AuthorizationRequestLike,
-  CredentialInfoLike,
-  DeepSeekClientMetadataLike,
-} from '../src/core/ports/services.js'
+  ProviderApplyOptions,
+  ProviderApplyOutcome,
+  ProviderGateway,
+  ProviderLiveFlowState,
+  ProviderPlan,
+} from '../src/core/provider/plan.js'
+import { applyPlanWithFake, deleteCredentialRecordsWithFake } from './fakes/provider-gateway.js'
 
 function flow(overrides: Partial<ProviderFlowView> = {}): ProviderFlowView {
   return {
@@ -110,8 +116,8 @@ class FakeHost implements ProviderGateway {
     return this.describe()
   }
 
-  async applyPlan(plan: ProviderPlan): Promise<ProviderApplyOutcome> {
-    return applyPlanWithFake(this, plan)
+  async applyPlan(plan: ProviderPlan, options?: ProviderApplyOptions): Promise<ProviderApplyOutcome> {
+    return applyPlanWithFake(this, plan, options)
   }
 
   async mutate(ns: string, ops: readonly unknown[], revision: number | undefined): Promise<ProviderWriteOutcome> {
@@ -170,6 +176,29 @@ class FakeHost implements ProviderGateway {
     this.calls.push('deepSeekSignOut')
     this.deepSeekCalls.push(metadata)
     return this.deepSeekOutcome
+  }
+}
+
+class LiveFakeHost extends FakeHost {
+  liveFlows: ProviderLiveFlowState[] | undefined
+  deleteOutcomeByKey: Record<string, ProviderCredentialOutcome> = {}
+
+  async listAuthorizationFlows(): Promise<readonly ProviderLiveFlowState[]> {
+    return this.liveFlows ?? this.view.flows.map((entry) => ({ key: entry.key, inFlight: entry.inFlight }))
+  }
+
+  override async deleteRecord(key: string): Promise<ProviderCredentialOutcome> {
+    const override = this.deleteOutcomeByKey[key]
+    if (override !== undefined) {
+      this.calls.push(`deleteRecord:${key}`)
+      this.deletedRecords.push(key)
+      return override
+    }
+    return super.deleteRecord(key)
+  }
+
+  async deleteCredentialRecords(keys: readonly string[]) {
+    return deleteCredentialRecordsWithFake(this, keys)
   }
 }
 
@@ -675,4 +704,206 @@ test('async cancel rejections are handled without unhandled rejections', async (
   } finally {
     process.off('unhandledRejection', onUnhandled)
   }
+})
+
+test('multiple prompted secrets are all retained and redacted across notices and failures', async () => {
+  const first = 'old-custom-credential'
+  const second = 'new-custom-credential'
+  let attempt: ProviderAuthorizationAttempt | undefined
+  const host = new FakeHost()
+  host.beginImpl = async (request) => {
+    assert.equal(await request.interaction.prompt({ kind: 'secret', message: 'First secret' }), first)
+    assert.equal(attempt?.hasRetainedSecret(), true)
+    request.interaction.notify({ message: `first notice ${first}` })
+    assert.equal(await request.interaction.prompt({ kind: 'secret', message: `Second after ${first}` }), second)
+    request.interaction.notify({ message: `both ${first} ${second}`, url: `https://auth.test/${second}` })
+    throw new Error(`flow failed with ${first} and ${second}`)
+  }
+  const surface = new FakeSurface()
+  surface.answers.push(first, second)
+  attempt = new ProviderAuthorizationAttempt(host, flow(), 'oauth', surface)
+  const result = await attempt.run()
+  assert.equal(result.kind, 'failed')
+  assert.equal(JSON.stringify(result).includes(first), false)
+  assert.equal(JSON.stringify(result).includes(second), false)
+  assert.equal(JSON.stringify(surface.secretPrompts).includes(first), false)
+  assert.equal(JSON.stringify(surface.secretPrompts).includes(second), false)
+  assert.equal(surface.notices.length, 2)
+  assert.equal(JSON.stringify(surface.notices).includes(first), false)
+  assert.equal(JSON.stringify(surface.notices).includes(second), false)
+  assert.match(surface.notices[1]?.url ?? '', /\[redacted\]/u)
+  assert.equal(attempt.hasRetainedSecret(), false)
+
+  const outcomeHost = new FakeHost()
+  outcomeHost.beginImpl = async (request) => {
+    await request.interaction.prompt({ kind: 'secret', message: 'First' })
+    await request.interaction.prompt({ kind: 'secret', message: 'Second' })
+    return { kind: 'failed', message: `failed ${first} ${second}`, code: 'AUTH' } as ProviderAuthorizationOutcome
+  }
+  const outcomeSurface = new FakeSurface()
+  outcomeSurface.answers.push(first, second)
+  const failed = await new ProviderAuthorizationAttempt(outcomeHost, flow(), 'oauth', outcomeSurface).run()
+  assert.equal(failed.kind, 'failed')
+  assert.equal(JSON.stringify(failed).includes(first), false)
+  assert.equal(JSON.stringify(failed).includes(second), false)
+
+  assert.equal(sanitizeAuthorizationNotice({ message: `echo ${first}` }, [first]).message, 'echo [redacted]')
+})
+
+test('logout rechecks live flow state before deciding to cancel or delete', async () => {
+  const started = new LiveFakeHost()
+  started.liveFlows = [{ key: 'llm-pi-ai/codex', inFlight: true }]
+  const first = await logoutProviderFlows(started, [flow({ inFlight: false, configured: true })])
+  assert.equal(first.kind, 'ok')
+  assert.deepEqual(started.cancelCalls, ['llm-pi-ai/codex'])
+  assert.deepEqual(started.waitCalls, ['llm-pi-ai/codex'])
+  assert.deepEqual(started.deletedRecords, ['llm-pi-ai/codex'])
+  assert.equal(
+    started.calls.indexOf('cancel:llm-pi-ai/codex') < started.calls.indexOf('deleteRecord:llm-pi-ai/codex'),
+    true,
+  )
+
+  const idle = new LiveFakeHost()
+  idle.liveFlows = [{ key: 'llm-pi-ai/codex', inFlight: false }]
+  const second = await logoutProviderFlows(idle, [flow({ inFlight: true, configured: true })])
+  assert.equal(second.kind, 'ok')
+  assert.deepEqual(idle.cancelCalls, [])
+  assert.deepEqual(idle.waitCalls, [])
+  assert.deepEqual(idle.deletedRecords, ['llm-pi-ai/codex'])
+})
+
+test('logout issues every cancel and waits for all flows even when one fails', async () => {
+  const flows = [
+    flow({ key: 'llm-pi-ai/a', route: 'codex', inFlight: false, configured: true }),
+    flow({ key: 'llm-pi-ai/b', route: 'codex', inFlight: false, configured: true }),
+  ]
+  const waitPending = new LiveFakeHost()
+  waitPending.liveFlows = [
+    { key: 'llm-pi-ai/a', inFlight: true },
+    { key: 'llm-pi-ai/b', inFlight: true },
+  ]
+  waitPending.waitForAuthorizationSettled = async (key) => {
+    waitPending.calls.push(`wait:${key}`)
+    waitPending.waitCalls.push(key)
+    return key !== 'llm-pi-ai/a'
+  }
+  const waitResult = await logoutProviderFlows(waitPending, flows)
+  assert.equal(waitResult.kind, 'refused')
+  if (waitResult.kind === 'refused') assert.equal(waitResult.error.key, 'provider.error.logoutCancelPending')
+  assert.deepEqual(waitPending.cancelCalls, ['llm-pi-ai/a', 'llm-pi-ai/b'])
+  assert.deepEqual(waitPending.waitCalls, ['llm-pi-ai/a', 'llm-pi-ai/b'])
+  assert.deepEqual(waitPending.deletedRecords, [])
+
+  const cancelFailed = new LiveFakeHost()
+  cancelFailed.liveFlows = [
+    { key: 'llm-pi-ai/a', inFlight: true },
+    { key: 'llm-pi-ai/b', inFlight: true },
+  ]
+  const baseCancel = cancelFailed.cancelAuthorization
+  cancelFailed.cancelAuthorization = (key: string) => {
+    if (baseCancel !== undefined) baseCancel.call(cancelFailed, key)
+    if (key === 'llm-pi-ai/a') throw new Error('cancel denied api_key=sk-secret-9999')
+  }
+  cancelFailed.waitForAuthorizationSettled = async (key) => {
+    cancelFailed.calls.push(`wait:${key}`)
+    cancelFailed.waitCalls.push(key)
+    return true
+  }
+  const cancelResult = await logoutProviderFlows(cancelFailed, flows)
+  assert.equal(cancelResult.kind, 'refused')
+  if (cancelResult.kind === 'refused') {
+    assert.equal(cancelResult.error.key, 'provider.error.logoutCancelFailed')
+    assert.equal(JSON.stringify(cancelResult).includes('sk-secret'), false)
+  }
+  assert.deepEqual(cancelFailed.cancelCalls, ['llm-pi-ai/a', 'llm-pi-ai/b'])
+  assert.deepEqual(cancelFailed.waitCalls, ['llm-pi-ai/a', 'llm-pi-ai/b'])
+  assert.deepEqual(cancelFailed.deletedRecords, [])
+
+  const waitThrows = new LiveFakeHost()
+  waitThrows.liveFlows = [
+    { key: 'llm-pi-ai/a', inFlight: true },
+    { key: 'llm-pi-ai/b', inFlight: true },
+  ]
+  waitThrows.waitForAuthorizationSettled = async (key) => {
+    waitThrows.calls.push(`wait:${key}`)
+    waitThrows.waitCalls.push(key)
+    if (key === 'llm-pi-ai/a') throw new Error('wait failed')
+    return true
+  }
+  const thrown = await logoutProviderFlows(waitThrows, flows)
+  assert.equal(thrown.kind, 'refused')
+  if (thrown.kind === 'refused') assert.equal(thrown.error.key, 'provider.error.logoutCancelFailed')
+  assert.deepEqual(waitThrows.waitCalls, ['llm-pi-ai/a', 'llm-pi-ai/b'])
+  assert.deepEqual(waitThrows.deletedRecords, [])
+})
+
+test('logout reports per-record partial success with a warning instead of hiding it', async () => {
+  const flows = [
+    flow({ key: 'llm-pi-ai/a', route: 'codex', configured: true }),
+    flow({ key: 'llm-pi-ai/b', route: 'codex', configured: true }),
+  ]
+  const host = new LiveFakeHost()
+  host.liveFlows = flows.map((entry) => ({ key: entry.key, inFlight: false }))
+  host.deleteOutcomeByKey['llm-pi-ai/b'] = {
+    kind: 'refused',
+    message: 'denied api_key=sk-secret-9999',
+  }
+  const result = await logoutProviderFlows(host, flows, { currentRoute: 'codex' })
+  assert.equal(result.kind, 'partial')
+  if (result.kind === 'partial') {
+    assert.deepEqual(result.deleted, ['llm-pi-ai/a'])
+    assert.deepEqual(
+      result.failed.map((entry) => entry.key),
+      ['llm-pi-ai/b'],
+    )
+    assert.equal(result.records.length, 2)
+    assert.equal(result.currentModelAffected, true)
+    assert.equal(result.error.key, 'provider.error.logoutFailed')
+    assert.ok(result.warning.key.length > 0)
+    assert.equal(JSON.stringify(result).includes('sk-secret'), false)
+  }
+  assert.deepEqual(host.deletedRecords, ['llm-pi-ai/a', 'llm-pi-ai/b'])
+
+  // Older gateways without per-record deletion still expose the same partial result.
+  const legacy = new FakeHost()
+  const baseDelete = legacy.deleteRecord.bind(legacy)
+  legacy.deleteRecord = async (key: string) => {
+    if (key === 'llm-pi-ai/b') {
+      legacy.calls.push(`deleteRecord:${key}`)
+      legacy.deletedRecords.push(key)
+      return { kind: 'refused', message: 'denied api_key=sk-secret-9999' }
+    }
+    return baseDelete(key)
+  }
+  const legacyResult = await logoutProviderFlows(legacy, flows)
+  assert.equal(legacyResult.kind, 'partial')
+  if (legacyResult.kind === 'partial') {
+    assert.deepEqual(legacyResult.deleted, ['llm-pi-ai/a'])
+    assert.deepEqual(
+      legacyResult.failed.map((entry) => entry.key),
+      ['llm-pi-ai/b'],
+    )
+    assert.equal(JSON.stringify(legacyResult).includes('sk-secret'), false)
+  }
+  assert.deepEqual(legacy.deletedRecords, ['llm-pi-ai/a', 'llm-pi-ai/b'])
+})
+
+test('profile activation passes the attempt signal and converts abort into cancelled', async () => {
+  const host = new FakeHost()
+  let captured: AbortSignal | undefined
+  let release: (() => void) | undefined
+  host.applyPlan = async (plan, options) => {
+    captured = options?.signal
+    await new Promise<void>((resolve) => {
+      release = resolve
+    })
+    return applyPlanWithFake(host, plan, options)
+  }
+  const attempt = new ProviderAuthorizationAttempt(host, flow(), 'oauth', new FakeSurface())
+  const running = attempt.run()
+  while (captured === undefined) await new Promise<void>((resolve) => setImmediate(resolve))
+  assert.ok(captured instanceof AbortSignal)
+  attempt.cancel()
+  release?.()
+  assert.deepEqual(await running, { kind: 'cancelled' })
 })

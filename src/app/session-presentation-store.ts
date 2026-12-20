@@ -302,6 +302,7 @@ export class SessionPresentationStore {
       this.pending = [...next]
       changed = true
     }
+    if (this.trimLocalEntriesToBudget()) changed = true
     if (changed) {
       this.localVersion += 1
       this.overlayVersionValue += 1
@@ -370,12 +371,18 @@ export class SessionPresentationStore {
 
   private appendLocal(entry: TranscriptEntry): void {
     this.localEntriesValue.push({ entry, afterSeq: this.base?.lastSeq ?? 0 })
-    if (this.localEntriesValue.length > this.maxLocalEntries) {
-      this.localEntriesValue.splice(0, this.localEntriesValue.length - this.maxLocalEntries)
-    }
+    this.trimLocalEntriesToBudget()
     this.localVersion += 1
     this.overlayVersionValue += 1
     this.bumpVersion()
+  }
+
+  /** Notices share one overlay budget with pending rows; pending rows keep priority. */
+  private trimLocalEntriesToBudget(): boolean {
+    const allowed = Math.max(0, this.maxLocalEntries - this.pendingEntries.size)
+    if (this.localEntriesValue.length <= allowed) return false
+    this.localEntriesValue.splice(0, this.localEntriesValue.length - allowed)
+    return true
   }
 
   private sortedLocals(): LocalTranscriptEntry[] {

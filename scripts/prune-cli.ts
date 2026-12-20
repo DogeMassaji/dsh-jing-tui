@@ -11,8 +11,6 @@
  */
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { en } from '../src/i18n/en.js'
-import { I18n, type MessageKey } from '../src/i18n/index.js'
 import {
   findEmptySessions,
   type PruneCandidate,
@@ -23,6 +21,8 @@ import {
   probeWriterLock,
   removeEmptySessions,
 } from '../src/adapters/platform/session-prune.js'
+import { en } from '../src/i18n/en.js'
+import { I18n, type MessageKey } from '../src/i18n/index.js'
 
 /** Process seams for the script and for tests. */
 export interface PruneCliIo {
@@ -39,6 +39,12 @@ interface Args {
   all: boolean
   cwd?: string
   help: boolean
+}
+
+const FAILURE_REASONS: ReadonlySet<PruneSkipReason> = new Set(['remove-failed', 'unreadable', 'outside-root'])
+
+function hasFailures(skipped: readonly PruneSkip[]): boolean {
+  return skipped.some((skip) => FAILURE_REASONS.has(skip.reason))
 }
 
 const REASONS: Record<PruneSkipReason, MessageKey> = {
@@ -191,12 +197,13 @@ export async function runPrune(argv: readonly string[], overrides: Partial<Prune
   const outOfScope = scan.skipped.length - shown.length
   printSkips(io, shown)
   if (outOfScope > 0) io.out(io.i18n.t('prune.otherWorkspaces', { count: outOfScope }))
+  const scanFailed = hasFailures(shown)
 
   if (!args.yes) {
     io.out(io.i18n.t('prune.dryRun'))
-    return 0
+    return scanFailed ? 1 : 0
   }
-  if (scan.candidates.length === 0) return 0
+  if (scan.candidates.length === 0) return scanFailed ? 1 : 0
 
   let result: PruneRemoveResult
   try {
@@ -212,5 +219,5 @@ export async function runPrune(argv: readonly string[], overrides: Partial<Prune
     io.out(io.i18n.t('prune.noneRemoved'))
   }
   printSkips(io, result.skipped)
-  return 0
+  return scanFailed || hasFailures(result.skipped) ? 1 : 0
 }

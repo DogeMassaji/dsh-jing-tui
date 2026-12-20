@@ -269,6 +269,9 @@ export type TranscriptEntry =
       messageKey?: NoticeMessageKey
       text?: string
       params?: Readonly<Record<string, string | number>>
+      /** Turn/step of a retried model attempt warning, used by `llm/retry` collapse. */
+      attemptTurn?: number
+      attemptStep?: number
     }
 
 /** Message keys that can appear on a local notice row (app/adapters). */

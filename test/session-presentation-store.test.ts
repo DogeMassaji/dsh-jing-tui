@@ -249,3 +249,37 @@ test('snapshot versions advance for overlay, draft and status changes and notify
   store.setStatus({ phase: 'idle', elapsedMs: 0 })
   assert.equal(notifications, before)
 })
+
+test('notices and pending rows share one overlay budget', () => {
+  const store = new SessionPresentationStore({ maxLocalEntries: 3 })
+  store.setBaseState(runnableState())
+  store.appendNotice('info', 'notice.attempt')
+  store.appendNotice('info', 'notice.attempt')
+  store.syncPending([pending('m1', 'a'), pending('m2', 'b')])
+  assert.equal(store.localEntries.length, 1, 'pending rows take precedence and trim notices')
+  assert.equal(store.pendingSubmissions.length, 2)
+  assert.equal(store.localEntries.length + store.pendingSubmissions.length, 3)
+  let overlay =
+    store.state?.entries.filter(
+      (entry) => entry.kind === 'notice' || (entry.kind === 'user' && entry.key.startsWith('pending:')),
+    ) ?? []
+  assert.equal(overlay.length, 3)
+
+  store.appendNotice('info', 'notice.attempt')
+  store.appendNotice('info', 'notice.attempt')
+  overlay =
+    store.state?.entries.filter(
+      (entry) => entry.kind === 'notice' || (entry.kind === 'user' && entry.key.startsWith('pending:')),
+    ) ?? []
+  assert.equal(overlay.length, 3)
+  assert.ok(store.localEntries.length + store.pendingSubmissions.length <= 3)
+
+  store.syncPending([pending('m3', 'c'), pending('m4', 'd'), pending('m5', 'e'), pending('m6', 'f')])
+  overlay =
+    store.state?.entries.filter(
+      (entry) => entry.kind === 'notice' || (entry.kind === 'user' && entry.key.startsWith('pending:')),
+    ) ?? []
+  assert.equal(store.pendingSubmissions.length, 3)
+  assert.equal(store.localEntries.length, 0)
+  assert.equal(overlay.length, 3)
+})

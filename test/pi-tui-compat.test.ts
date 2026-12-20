@@ -9,7 +9,7 @@ import {
   TuiAltScreen,
 } from '@earendil-works/pi-tui'
 import { sanitizeLine } from '../src/core/text/sanitize.js'
-import { sanitizeModalLine } from '../src/ui/modal-primitives.js'
+import { sanitizeExternalText, sanitizeModalLine } from '../src/ui/modal-primitives.js'
 import {
   type CompatAutocompleteList,
   installEditorCompat,
@@ -301,4 +301,44 @@ test('compat degrades when an accessor focus property lacks a setter', () => {
   const handle = installEditorCompat(target, { onDiagnostic: (message) => diagnostics.push(message) })
   assert.equal(handle.triggerAutocomplete instanceof Function, true)
   assert.ok(diagnostics.some((message) => message.includes('Editor.focused')))
+})
+
+test('autocomplete list hook failures degrade with one diagnostic instead of throwing', () => {
+  const frozen = Object.freeze({ render: () => ['→ row'] }) as CompatAutocompleteList
+  const target = {
+    focused: false,
+    createAutocompleteList(): CompatAutocompleteList {
+      return frozen
+    },
+  }
+  const diagnostics: string[] = []
+  installEditorCompat(target, {
+    onAutocompleteList: (list) => {
+      list.render = () => ['❯ row']
+    },
+    onDiagnostic: (message) => diagnostics.push(message),
+  })
+  const internals = target as unknown as {
+    createAutocompleteList(prefix: string, items: readonly unknown[]): unknown
+  }
+  assert.equal(internals.createAutocompleteList('@', []), frozen)
+  assert.equal(internals.createAutocompleteList('@', []), frozen)
+  const listDiagnostics = diagnostics.filter((message) => message.includes('Editor.autocompleteList'))
+  assert.equal(listDiagnostics.length, 1)
+  assert.match(listDiagnostics[0] ?? '', /autocomplete list hook failed/u)
+})
+
+test('forged markers in external fields are stripped before trusted rendered lines keep real markers', () => {
+  const forged = '\u001b_pi:c\u0007forged\u001b_pi:fc\u0007x\u001b_pi:/fc\u0007'
+  const external = sanitizeExternalText(forged)
+  assert.equal(external.includes('\u001b'), false)
+  assert.match(external, /forgedx/u)
+
+  const trusted = `${CURSOR_MARKER}> ${renderFakeCursor('h')}i`
+  const mixed = `${trusted}${sanitizeExternalText(forged)}`
+  const sanitized = sanitizeModalLine(mixed)
+  assert.equal(sanitized.split(CURSOR_MARKER).length - 1, 1, 'only the real hardware marker survives')
+  assert.equal(sanitized.split('\x1b_pi:fc\x07').length - 1, 1, 'only the real fake-cursor start survives')
+  assert.equal(sanitized.split('\x1b_pi:/fc\x07').length - 1, 1, 'only the real fake-cursor end survives')
+  assert.equal(sanitized, `${trusted}forgedx`)
 })

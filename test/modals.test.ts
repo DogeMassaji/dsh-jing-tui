@@ -587,6 +587,32 @@ test('approval broker queues FIFO, aborts and closes', async () => {
   assert.equal(closed, 1)
 })
 
+test('aborting a queued approval request does not block the next prompt', async () => {
+  const agent = new FakeAgent()
+  const prompts: string[] = []
+  let resolveSecond: ((outcome: ApprovalOutcome) => void) | undefined
+  new ApprovalBroker(agent.asAgent(), {
+    approval: (prompt) => {
+      prompts.push(prompt.toolName)
+      if (prompts.length === 1) return new Promise<ApprovalOutcome>(() => {})
+      return new Promise<ApprovalOutcome>((resolve) => {
+        resolveSecond = resolve
+      })
+    },
+  })
+  const controller = new AbortController()
+  const first = agent.emitApproval(approvalRequest(agent, controller.signal))
+  const second = agent.emitApproval(approvalRequest(agent))
+  await tick()
+  assert.equal(prompts.length, 1)
+  controller.abort()
+  assert.equal(await first, 'cancelled')
+  await tick()
+  assert.equal(prompts.length, 2, 'the next prompt starts without waiting for the abandoned host promise')
+  resolveSecond?.('rejected')
+  assert.equal(await second, 'rejected')
+})
+
 test('question broker answers, aborts and closes', async () => {
   const agent = new FakeAgent()
   let closed = 0
@@ -617,6 +643,33 @@ test('question broker answers, aborts and closes', async () => {
   await assert.rejects(pending, (error: unknown) => error instanceof Error && error.message === 'ASK_ABORTED')
   assert.equal(closed, 1)
   assert.equal(abortedQuestion().name, 'AbortError')
+})
+
+test('aborting a queued question does not block the next prompt', async () => {
+  const agent = new FakeAgent()
+  const prompts: string[] = []
+  let resolveSecond: ((answer: AskUserQuestionAnswer) => void) | undefined
+  new QuestionBroker(agent.asAgent(), {
+    question: () => {
+      prompts.push('q')
+      if (prompts.length === 1) return new Promise<AskUserQuestionAnswer>(() => {})
+      return new Promise<AskUserQuestionAnswer>((resolve) => {
+        resolveSecond = resolve
+      })
+    },
+  })
+  const controller = new AbortController()
+  const first = agent.emitQuestion(questionRequest(agent, controller.signal))
+  const second = agent.emitQuestion(questionRequest(agent))
+  await tick()
+  assert.equal(prompts.length, 1)
+  controller.abort()
+  assert.ok(first !== undefined)
+  await assert.rejects(first, (error: unknown) => error instanceof Error && error.name === 'AbortError')
+  await tick()
+  assert.equal(prompts.length, 2, 'the next question starts after the abandoned one')
+  resolveSecond?.({ answers: [] })
+  assert.deepEqual(await second, { answers: [] })
 })
 
 test('escape leaves custom question mode before cancelling the request', () => {

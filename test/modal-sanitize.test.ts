@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { ApprovalRequest } from '@deepseek-ai/dsh-user-approval'
 import type { AskUserQuestionRequest } from '@deepseek-ai/dsh-user-questions'
-import { stripTerminalSequences, visibleWidth } from '@earendil-works/pi-tui'
+import { CURSOR_MARKER, stripTerminalSequences, visibleWidth } from '@earendil-works/pi-tui'
 import type { ModelChoice } from '../src/core/provider/model-catalog.js'
 import type { ProviderRouteView, ProviderSnapshot } from '../src/core/provider/admin.js'
 import { applySessionEvent, emptyTranscriptState } from '../src/adapters/dsh/transcript-fold.js'
@@ -217,4 +217,16 @@ test('provider modal and other modal views sanitize hostile external text within
     onCancel: () => {},
   })
   assertSafeLines(tree.render(64), 64)
+})
+
+test('modalRows strips forged cursor markers from title and aside but keeps trusted body markers', () => {
+  const forged = '\u001b_pi:c\u0007forged\u001b_pi:fc\u0007x\u001b_pi:/fc\u0007'
+  const trustedBody = `${CURSOR_MARKER}body`
+  const lines = modalRows(`Title${forged}`, [trustedBody], 60, theme, `Aside${forged}`)
+  const joined = lines.join('\n')
+  assert.equal(joined.split('\u001b_pi:c\u0007').length - 1, 1, 'only the trusted body marker survives')
+  assert.equal(joined.split('\u001b_pi:fc\u0007').length - 1, 0)
+  assert.equal(joined.split('\u001b_pi:/fc\u0007').length - 1, 0)
+  assert.match(stripTerminalSequences(joined), /Titleforged/u)
+  assert.match(stripTerminalSequences(joined), /Asideforged/u)
 })

@@ -279,6 +279,7 @@ function affectsTranscript(type: string): boolean {
     case 'turn/start':
     case 'turn/end':
     case 'assistant/attempt':
+    case 'llm/retry':
     case 'session/title':
     case 'tool/ptc-dispatch-start':
     case 'tool/ptc-dispatch':
@@ -349,6 +350,64 @@ export function applySessionEvents(
   return draft
 }
 
+function rebuildIndexAfterRemoval(state: TranscriptState, entries: readonly TranscriptEntry[]): void {
+  const toolIndex = state.toolIndex as Map<string, number>
+  const subCallIndex = state.subCallIndex as Map<string, SubCallSlot>
+  toolIndex.clear()
+  subCallIndex.clear()
+  const walk = (
+    subCalls: readonly ToolCardData[] | undefined,
+    root: number,
+    parentPath: readonly number[],
+    depth: number,
+  ): void => {
+    if (subCalls === undefined) return
+    for (let index = 0; index < subCalls.length; index += 1) {
+      const child = subCalls[index]
+      if (child === undefined) continue
+      const path = [...parentPath, index]
+      subCallIndex.set(child.callId, { root, path, depth })
+      walk(child.subCalls, root, path, depth + 1)
+    }
+  }
+  for (let index = 0; index < entries.length; index += 1) {
+    const entry = entries[index]
+    if (entry?.kind !== 'tool') continue
+    toolIndex.set(entry.tool.callId, index)
+    walk(entry.tool.subCalls, index, [], 2)
+  }
+}
+
+/**
+ * Drop attempt warnings superseded by a retry, success or final turn error so
+ * a retried attempt never reads as a persistent failure.
+ */
+function removeAttemptNotices(
+  state: TranscriptState,
+  match: (turn: number | undefined, step: number | undefined) => boolean,
+): void {
+  const entries = state.entries as TranscriptEntry[]
+  const removedKeys = new Set<string>()
+  const kept: TranscriptEntry[] = []
+  for (const entry of entries) {
+    if (
+      entry.kind === 'notice' &&
+      entry.messageKey === 'notice.attempt' &&
+      match(entry.attemptTurn, entry.attemptStep)
+    ) {
+      removedKeys.add(entry.key)
+      continue
+    }
+    kept.push(entry)
+  }
+  if (removedKeys.size === 0) return
+  entries.length = 0
+  entries.push(...kept)
+  const turnIndexByKey = state.turnIndexByKey as Map<string, number>
+  for (const key of removedKeys) turnIndexByKey.delete(key)
+  rebuildIndexAfterRemoval(state, entries)
+}
+
 function foldOne(state: TranscriptState, event: SessionEvent, resolvers: ToolResolvers): void {
   if (state.seenSeq.has(event.seq)) return
   const seenSeq = state.seenSeq as Set<number>
@@ -405,6 +464,7 @@ function foldOne(state: TranscriptState, event: SessionEvent, resolvers: ToolRes
         const text = contentText(event.data.message.content)
         const thinking = reasoningText(event.data.message.content)
         if (text === '' && thinking === '') break
+        removeAttemptNotices(state, (turn, step) => turn === event.data.turn && step === event.data.step)
         ensureTurn()
         const entry: TranscriptEntry = {
           kind: 'assistant',
@@ -505,6 +565,7 @@ function foldOne(state: TranscriptState, event: SessionEvent, resolvers: ToolRes
         }
         const outcome = cancelled ? 'stopped' : event.data.reason.kind === 'error' ? 'failed' : 'completed'
         if (event.data.reason.kind === 'error') {
+          removeAttemptNotices(state, (turn) => turn === undefined || turn === turnCount)
           const reason = event.data.reason.error.message
           const errorNotice = notice(event.seq, 'error', 'notice.turnError', { reason })
           entries.push(errorNotice)
@@ -526,7 +587,12 @@ function foldOne(state: TranscriptState, event: SessionEvent, resolvers: ToolRes
       }
 
       case 'assistant/attempt': {
-        const entry = notice(event.seq, 'warn', 'notice.attempt')
+        const data = (event as unknown as { data?: { turn?: unknown; step?: unknown } }).data
+        const entry: TranscriptEntry = {
+          ...notice(event.seq, 'warn', 'notice.attempt'),
+          ...(typeof data?.turn === 'number' ? { attemptTurn: data.turn } : {}),
+          ...(typeof data?.step === 'number' ? { attemptStep: data.step } : {}),
+        }
         entries.push(entry)
         if (turnOpen) markTurn(entry.key)
         break
@@ -545,6 +611,11 @@ function foldOne(state: TranscriptState, event: SessionEvent, resolvers: ToolRes
           foldPtcStart(state, entries, (event as unknown as { data: PtcDispatchStartData }).data, event.time, resolvers)
         } else if (type === 'tool/ptc-dispatch') {
           foldPtcDispatch(state, entries, (event as unknown as { data: PtcDispatchData }).data, event.time, resolvers)
+        } else if (type === 'llm/retry') {
+          const data = (event as unknown as { data?: { turn?: unknown; step?: unknown } }).data
+          if (typeof data?.turn === 'number' && typeof data?.step === 'number') {
+            removeAttemptNotices(state, (turn, step) => turn === data.turn && step === data.step)
+          }
         } else if (type === 'compaction/end') {
           // `compaction/end` closes exactly one compaction attempt: `start` is
           // only the lock, `summary`/`prune` are the payload. Reporting the end

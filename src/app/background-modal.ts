@@ -32,7 +32,13 @@ import type { I18n, MessageKey } from '../i18n/index.js'
 import { BackgroundController, type BackgroundTabState } from './background-controller.js'
 import { formatJobClock, formatJobElapsed, formatRelativeTime } from '../ui/format.js'
 import { MODAL_CHROME_ROWS, modalRows } from '../ui/modal.js'
-import { capLines, listWindow, resolveRowBudget, resolveRowWindow, sanitizeModalLine } from '../ui/modal-primitives.js'
+import {
+  capLines,
+  listWindow,
+  resolveRowBudget,
+  resolveRowWindow,
+  sanitizeExternalText,
+} from '../ui/modal-primitives.js'
 import { type StatusDotState, statusDot } from '../ui/status-dot.js'
 import type { Theme } from '../ui/theme.js'
 import { layoutSessionBody, layoutWorkspaceBody } from '../ui/workspace-row.js'
@@ -555,7 +561,7 @@ export class BackgroundModal implements Component, Focusable {
       return [theme.muted(fit(i18n.t('modal.bg.loading'), inner))]
     }
     if (state.phase === 'failed') {
-      const text = sanitizeModalLine(i18n.t('modal.bg.failed', { reason: state.error ?? '' }))
+      const text = sanitizeExternalText(i18n.t('modal.bg.failed', { reason: state.error ?? '' }))
       return [theme.error(fit(text, inner))]
     }
     const board = this.board
@@ -620,16 +626,16 @@ export class BackgroundModal implements Component, Focusable {
         ? layoutWorkspaceBody(
             {
               sessionsLabel: this.workspaceSessionsLabel(row.workspace.sessionCount),
-              title: sanitizeModalLine(row.workspace.title),
+              title: sanitizeExternalText(row.workspace.title),
               tags: this.workspaceTags(row.workspace),
-              path: sanitizeModalLine(workspaceLabel(row.workspace.path, this.options.home ?? process.env.HOME)),
+              path: sanitizeExternalText(workspaceLabel(row.workspace.path, this.options.home ?? process.env.HOME)),
             },
             bodyWidth,
           )
         : layoutSessionBody(
             {
               pinned: row.session.pinned,
-              title: sanitizeModalLine(row.session.title ?? i18n.t('modal.bg.workspace.untitled')),
+              title: sanitizeExternalText(row.session.title ?? i18n.t('modal.bg.workspace.untitled')),
               tags: this.sessionTags(row.session),
               time: this.sessionTime(row.session, now),
             },
@@ -988,7 +994,7 @@ export class BackgroundModal implements Component, Focusable {
       // The error text is the only external string this view does not build
       // from a summary row; a raw newline or erase sequence would break the
       // row budget and clear the screen, so it is sanitized like every row.
-      const text = sanitizeModalLine(i18n.t('modal.bg.failed', { reason: state.error ?? '' }))
+      const text = sanitizeExternalText(i18n.t('modal.bg.failed', { reason: state.error ?? '' }))
       return [theme.error(fit(text, inner))]
     }
     const data = state.data
@@ -1112,7 +1118,9 @@ export class BackgroundModal implements Component, Focusable {
     const key = BG_JOB_STATUS_KEYS[item.status]
     const status = key === undefined ? item.status : i18n.t(key)
     const extra = item.progress ?? item.detail
-    return sanitizeModalLine(`${item.id}  ·  ${status}  ·  ${item.label}${extra === undefined ? '' : `  ·  ${extra}`}`)
+    return sanitizeExternalText(
+      `${item.id}  ·  ${status}  ·  ${item.label}${extra === undefined ? '' : `  ·  ${extra}`}`,
+    )
   }
 
   /**
@@ -1132,14 +1140,14 @@ export class BackgroundModal implements Component, Focusable {
     const i18n = this.options.i18n
     const key = BG_TASK_STATUS_KEYS[item.status]
     const status = key === undefined ? item.status : i18n.t(key)
-    return sanitizeModalLine(`${item.id}  ·  ${status}  ·  ${item.subject}`)
+    return sanitizeExternalText(`${item.id}  ·  ${status}  ·  ${item.subject}`)
   }
 
   private subagentText(item: SubagentSummary): string {
     const i18n = this.options.i18n
     const name = item.path ?? item.name ?? item.label ?? item.id
     if (item.kind === 'diagnostic') {
-      return sanitizeModalLine(
+      return sanitizeExternalText(
         `${i18n.t('modal.bg.diagnostic', { name })}  ·  ${item.reason ?? i18n.t('modal.bg.unknown')}`,
       )
     }
@@ -1151,7 +1159,7 @@ export class BackgroundModal implements Component, Focusable {
         : activityKey === undefined
           ? item.activity
           : i18n.t(activityKey)
-    return sanitizeModalLine(`${name}  ·  ${mode}  ·  ${activity}`)
+    return sanitizeExternalText(`${name}  ·  ${mode}  ·  ${activity}`)
   }
 
   /**

@@ -217,3 +217,29 @@ test('question modal respects the dock row budget like approval', async () => {
   host.closeAll('shutdown')
   await assert.rejects(pending, (error: unknown) => error instanceof Error && error.name === 'AbortError')
 })
+
+test('approval and question abort signals close their modal and settle the prompt', async () => {
+  const { host, service } = setup()
+  const owner = {}
+  const approvalController = new AbortController()
+  const approval = service.approval({ toolName: 'bash', reason: 'run', signal: approvalController.signal }, owner)
+  assert.equal(host.size, 1)
+  approvalController.abort()
+  assert.equal(await approval, 'cancelled')
+  assert.equal(host.size, 0, 'the abort closes the approval modal')
+
+  const questionController = new AbortController()
+  const question = service.question(
+    {
+      request: { questions: [{ id: 'q1', question: 'Pick', options: [{ label: 'A' }] }] },
+      signal: questionController.signal,
+    },
+    owner,
+  )
+  assert.equal(host.size, 1)
+  questionController.abort()
+  await assert.rejects(question, (error: unknown) => {
+    return error instanceof Error && error.name === 'AbortError' && error.message === 'ASK_ABORTED'
+  })
+  assert.equal(host.size, 0, 'the abort closes the question modal')
+})

@@ -1047,3 +1047,42 @@ test('hover clear uses the injected scheduler and dispose cancels it', () => {
   scheduler.advance(5_000)
   assert.equal(repaints, 1)
 })
+
+test('spinner frames re-render only the running tool and reuse the settled tail', () => {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, userMessage('start a long tool'))
+  state = applySessionEvent(state, turnStart(1_000))
+  state = applySessionEvent(state, toolCall('call-early', 'bash', '{"command":"sleep 10"}'))
+  for (let index = 0; index < 300; index += 1) {
+    state = applySessionEvent(state, userMessage(`later message ${index}`))
+  }
+  assert.equal(state.runningToolCount, 1)
+
+  const turnIndex = new Map(state.turnIndexByKey)
+  let lookups = 0
+  const originalGet = turnIndex.get.bind(turnIndex)
+  turnIndex.get = ((key: string) => {
+    lookups += 1
+    return originalGet(key)
+  }) as typeof turnIndex.get
+  state = { ...state, turnIndexByKey: turnIndex }
+
+  let now = 0
+  const view = new TranscriptView(i18n, theme, () => now)
+  view.setState(state, undefined)
+  const first = view.render(100)
+  assert.equal(view.renderStats.blocks, state.entries.length)
+  assert.ok(plain(first).some((line) => line.includes('⠋')))
+
+  lookups = 0
+  now += 80
+  const second = view.render(100)
+  assert.equal(view.renderStats.renderedBlocks, 1, 'only the animated running tool renders fresh')
+  assert.equal(view.renderStats.reusedBlocks, state.entries.length - 1)
+  assert.ok(lookups <= 2, `animation frame looked up ${lookups} turn entries`)
+  assert.ok(plain(second).some((line) => line.includes('⠙')))
+  assert.equal(second.length, first.length)
+  const tailStart = second.length - 60
+  assert.deepEqual(second.slice(tailStart), first.slice(tailStart), 'settled tail lines are reused')
+})

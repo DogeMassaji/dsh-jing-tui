@@ -92,7 +92,7 @@ dsh --profile dsh-jing-tui
 
 启动先进入 fullscreen 画出外壳（`DSH starting…`）再等待 `agents`/`agentLoop`，整个启动只有一个从进入插件起算的 10 秒预算；核心能力超时会清理资源、恢复终端与 stderr 后列出缺失项并以非零退出。启动未就绪时键入内容保留在编辑器作为预输入，但不会发送消息或执行命令，App 级快捷键也不生效。
 
-启动即创建并进入一个真实会话：状态栏、preset、技能目录与 `@` 补全都直接来自这个会话，不再有“无会话”的草稿态。若创建后没有发送任何消息就退出，或在 `/new`、`/resume`、`/bg` 新建/切换时被替换，这条未使用的会话会在句柄释放后自动删除（判据：零 turn、无消息、无标题，只含 permission/preset 等自动事件）；删除失败只记日志，不阻断退出。崩溃或强杀留下的残留不会自动扫描，继续用 `npm run prune` 清理。运行期间这条空会话对其他客户端（web / dsh-tui）可见，退出后消失。启动与新建的会话会 best-effort 登记到其 cwd 对应的已登记工作区（`attachSession`）；本进程创建且未使用的会话被回收时同步移除登记（`detachSession`），避免工作区留下幽灵条目；工作区服务晚到或登记失败只提示，不影响会话可用。
+启动即创建并进入一个真实会话：状态栏、preset、技能目录与 `@` 补全都直接来自这个会话，不再有“无会话”的草稿态。若创建后没有发送任何消息就退出，或在 `/new`、`/resume`、`/bg` 新建/切换时被替换，这条未使用的会话会在句柄释放后自动删除（判据：零 turn、无消息、无标题，只含 permission/preset 等自动事件）；删除失败只记日志，不阻断退出。崩溃或强杀留下的残留不会自动扫描，继续用 `npm run prune` 清理。运行期间这条空会话对其他客户端（web / dsh-tui）可见，退出后消失。启动与新建的会话会在后台有界地 best-effort 登记到其 cwd 对应的已登记工作区（`attachSession`），不阻塞启动、切换和退出；本进程创建且未使用的会话被回收时同步移除登记（`detachSession`），避免工作区留下幽灵条目；工作区服务晚到或登记失败只提示，不影响会话可用。
 
 fullscreen 期间宿主写入 stderr 的日志会改道到 `$DSH_HOME/logs/dsh-jing-tui.log`，避免撕裂画面；退出或卸载时只由仍持有 wrapper 的当前激活代次恢复 stderr/终端。
 
@@ -231,7 +231,7 @@ fenced code block 按语言高亮：TypeScript / JavaScript / JSON / Python / Go
 
 ## 边界
 
-不做 regular / inline 模式、多窗口、多根会话并行、Mermaid / LaTeX、语音、物理删除会话与跨工作区移动会话、rewind / export、`!` shell、启动动画、第三方 TUI 插件 API、多后端登录。图片内联与附件、归档、会话树与 fork 已按功能目录实现；完整行为基线见 [`docs/01-项目概述/功能目录.md`](docs/01-项目概述/功能目录.md)。
+不做 regular / inline 模式、多窗口、多根会话并行、Mermaid / LaTeX、语音、物理删除会话与跨工作区移动会话、rewind / export、`!` shell、启动动画、第三方 TUI 插件 API、多后端登录。图片内联与附件、归档、会话树与 fork 已按功能目录实现；完整行为基线见 [`docs/01-项目概述/功能目录.md`](docs/01-项目概述/功能目录.md)，架构事实与历史审计分界见 [`docs/03-设计决策/当前架构摘要.md`](docs/03-设计决策/当前架构摘要.md) 与 [`docs/03-设计决策/项目架构建议与改善.md`](docs/03-设计决策/项目架构建议与改善.md)。
 
 ## 质量基线（P0，2026-12-19）
 
@@ -250,7 +250,12 @@ fenced code block 按语言高亮：TypeScript / JavaScript / JSON / Python / Go
 - P5 后：`npm run typecheck`、`npm run lint`、`npm run format:check`、`npm run arch:check`、`npm run pack:check` 全部退出码 0；`npm test` 1,491 用例全部通过（0 fail / 0 skip / 0 cancel / 0 todo，约 7.4 秒），无未预期告警。验证环境 Node `v24.22.3`、npm `12.2.3`、DSH `0.2.2-rc.5`、pi-tui `1.6.1`。
 - 测试组织：无头 e2e 按域拆为 `app-e2e-core/models/background/media`（共 62 个旅程）并共享 `test/harness/app-harness.ts`；L6 基准测试移至 `test/l6/`（`npm run test:bench`），默认测试不包含 live/L6/bench、网络、真实终端或本机绝对路径依赖。
 - pi-tui 私有协议/方法集中在 `src/ui/runtime/pi-tui-compat.ts`（能力探测+诊断降级），并由 `npm run arch:check` 静态守卫；架构不变量逐项映射见 [`架构不变量检查清单.md`](docs/03-设计决策/架构不变量检查清单.md)。
-- opt-in 实测：`DSH_TUI_REAL_DSH=1 npm run test:contract` 与 `DSH_TUI_PTY_SMOKE=1 npm run test:smoke` 在本机通过（隔离 `DSH_HOME`、临时 profile、tmux 3.8），未在远程 GitHub Actions 执行；Provider live 联网测试保持 opt-in 且本轮未运行。
+- opt-in 实测：`DSH_TUI_REAL_DSH=1 npm run test:contract` 与 `DSH_TUI_PTY_SMOKE=1 npm run test:smoke` 在本机通过（隔离 `DSH_HOME`、临时 profile、tmux 3.8），未在远程 GitHub Actions 执行；Provider live 联网测试保持 opt-in 且本轮未运行。`.github/workflows/smoke.yml` 已在 push/pull_request 与手动触发上执行这两个入口。
+
+## 质量基线（2026-12-21 架构审查修复）
+
+- 默认门禁全绿：`typecheck`、`lint`、`format:check`、`arch:check`、`pack:check` 退出码 0；`npm test` 1,564 用例全部通过（0 fail / 0 skip / 无未预期告警），真实 DSH contract 与 profile/PTY 冒烟本机各 1 项通过。
+- 修复覆盖外部剪贴板/弹层 marker 安全边界、Provider 回滚 CAS/已知 secret 集合脱敏/实时登出、borrowed 会话与重叠激活/迟到句柄所有权、workspace attach 后台化、水合分块让出、Windows 回收 fail-closed、平台锁/隔离区、打包动态白名单与 CI 门禁；完整清单与证据见 [`架构审查修复验证.md`](docs/02-技术验证/架构审查修复验证.md)。
 
 ## 手工验收清单
 
@@ -273,7 +278,7 @@ npm run arch:check
 npm run pack:check
 ```
 
-架构不变量与自动检查的逐项映射见 [`架构不变量检查清单.md`](docs/03-设计决策/架构不变量检查清单.md)。
+架构不变量与自动检查的逐项映射见 [`架构不变量检查清单.md`](docs/03-设计决策/架构不变量检查清单.md)；当前架构摘要见 [`当前架构摘要.md`](docs/03-设计决策/当前架构摘要.md)，历史审计与重构路线见 [`项目架构建议与改善.md`](docs/03-设计决策/项目架构建议与改善.md)，专项审查与修复记录见 [`架构验证Review.md`](docs/02-技术验证/架构验证Review.md) 与 [`架构审查修复验证.md`](docs/02-技术验证/架构审查修复验证.md)。
 
 `npm run clean` 清空 `dist`；`npm run prepack` 在打包前自动 clean+build；`npm run pack:check` 校验 `dist` 外部 import 分类、tarball 文件列表与陈旧产物，并解包 tarball 在最小依赖环境中解析全部运行时 import。`npm test` 默认离线且拒绝未预期的运行时告警（listener 泄漏、YAML 解析告警等）。
 

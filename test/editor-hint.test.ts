@@ -137,3 +137,15 @@ test('autocomplete rows use the dock pointer glyph', async () => {
   assert.match(row, /^ ❯ \/model/)
   assert.doesNotMatch(lines.join('\n'), /→/u)
 })
+
+test('insertText sanitizes external text while keeping logical newlines and normal input intact', () => {
+  const editor = pane([])
+  editor.insertText('first\u001b[2Jline\nsecond\u001b]0;title\u0007line\tend\u009b31m')
+  assert.equal(editor.text, 'firstline\nsecondline   end')
+  editor.setText('internal\nnewline')
+  assert.equal(editor.text, 'internal\nnewline')
+  editor.setText('')
+  editor.editor.handleInput('o')
+  editor.editor.handleInput('k')
+  assert.equal(editor.text, 'ok')
+})

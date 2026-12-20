@@ -88,7 +88,7 @@ export function sniffImageMimeType(data: Uint8Array): string | null {
   return null
 }
 
-/** True when a pasted POSIX path contains a control byte that must not enter the editor. */
+/** True when a pasted POSIX path contains a C0/C1/DEL control byte that must not enter the editor. */
 export function hasUnsafePathCharacters(value: string): boolean {
-  return /[\u0000-\u001f\u007f]/u.test(value)
+  return /[\u0000-\u001f\u007f-\u009f]/u.test(value)
 }

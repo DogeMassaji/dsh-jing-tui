@@ -1,4 +1,4 @@
-import type { DialogHandlers, DialogHost, DialogRequest } from './dialog-host.js'
+import type { DialogHandlers, DialogHost, DialogOutcome, DialogRequest } from './dialog-host.js'
 import type { CommandChoice } from '../core/command/commands.js'
 import type {
   ApprovalOutcome,
@@ -257,37 +257,45 @@ export class PromptService {
   }
 
   approval(prompt: ApprovalPrompt, owner: object): Promise<ApprovalOutcome> {
-    return this.dialogs.open<ApprovalOutcome>({
-      id: this.id('approval'),
-      priority: 'approval',
-      scope: { owner },
-      createView: (handlers) => {
-        const modal = new ApprovalModal(prompt, this.i18n, this.theme, (outcome) => handlers.resolve(outcome))
-        modal.setMaxRows(() => this.modalMaxRows())
-        return modal
-      },
-      cancel: () => ({ ok: true, value: 'cancelled' }),
-    })
+    return this.openWithSignal<ApprovalOutcome>(
+      prompt.signal,
+      (handlers) => ({
+        id: this.id('approval'),
+        priority: 'approval',
+        scope: { owner },
+        createView: () => {
+          const modal = new ApprovalModal(prompt, this.i18n, this.theme, (outcome) => handlers.resolve(outcome))
+          modal.setMaxRows(() => this.modalMaxRows())
+          return modal
+        },
+        cancel: () => ({ ok: true, value: 'cancelled' }),
+      }),
+      () => ({ ok: true, value: 'cancelled' }),
+    )
   }
 
   question(prompt: QuestionPrompt, owner: object): Promise<AskUserQuestionAnswer> {
-    return this.dialogs.open<AskUserQuestionAnswer>({
-      id: this.id('question'),
-      priority: 'question',
-      scope: { owner },
-      createView: (handlers) => {
-        const modal = new QuestionModal(
-          prompt.request,
-          this.i18n,
-          this.theme,
-          (answer) => handlers.resolve(answer),
-          () => handlers.reject(abortError()),
-        )
-        modal.setMaxRows(() => this.modalMaxRows())
-        return modal
-      },
-      cancel: () => ({ ok: false, error: abortError() }),
-    })
+    return this.openWithSignal<AskUserQuestionAnswer>(
+      prompt.signal,
+      (handlers) => ({
+        id: this.id('question'),
+        priority: 'question',
+        scope: { owner },
+        createView: () => {
+          const modal = new QuestionModal(
+            prompt.request,
+            this.i18n,
+            this.theme,
+            (answer) => handlers.resolve(answer),
+            () => handlers.reject(abortError()),
+          )
+          modal.setMaxRows(() => this.modalMaxRows())
+          return modal
+        },
+        cancel: () => ({ ok: false, error: abortError() }),
+      }),
+      () => ({ ok: false, error: abortError() }),
+    )
   }
 
   private id(kind: string): string {
@@ -301,9 +309,12 @@ export class PromptService {
   private openWithSignal<T>(
     signal: AbortSignal | undefined,
     build: (handlers: DialogHandlers<T>) => Omit<DialogRequest<T>, 'dispose'>,
+    abortOutcome: () => DialogOutcome<T> = () => ({ ok: true, value: undefined as T }),
   ): Promise<T> {
-    const abortedValue = undefined as T
-    if (signal?.aborted === true) return Promise.resolve(abortedValue)
+    const alreadyAborted = signal?.aborted === true ? abortOutcome() : undefined
+    if (alreadyAborted !== undefined) {
+      return alreadyAborted.ok ? Promise.resolve(alreadyAborted.value) : Promise.reject(alreadyAborted.error)
+    }
     let real: DialogHandlers<T> | undefined
     let early: { readonly value: T } | { readonly error: unknown } | undefined
     let onAbort: (() => void) | undefined
@@ -334,7 +345,11 @@ export class PromptService {
       cancel: (reason) => base.cancel(reason),
     })
     if (signal !== undefined) {
-      onAbort = () => proxy.resolve(abortedValue)
+      onAbort = () => {
+        const outcome = abortOutcome()
+        if (outcome.ok) proxy.resolve(outcome.value)
+        else proxy.reject(outcome.error)
+      }
       signal.addEventListener('abort', onAbort, { once: true })
       if (signal.aborted) onAbort()
     }

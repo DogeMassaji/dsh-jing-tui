@@ -1,14 +1,21 @@
 import { stripTerminalSequences, truncateToWidth, wrapTextWithAnsi } from '@earendil-works/pi-tui'
 import { redactSecretText } from '../core/security/redact.js'
 import { sanitizeLine } from '../core/text/sanitize.js'
-import { sanitizePreservingCursorMarkers } from './runtime/pi-tui-compat.js'
+import { sanitizePreservingCursorMarkers, stripCursorMarkers } from './runtime/pi-tui-compat.js'
 
-/** Sanitize and redact external text before it enters a view model. */
+/**
+ * Sanitize and redact untrusted external text before it enters a view model.
+ * Private pi-tui cursor markers are never preserved on this path.
+ */
 export function sanitizeExternalText(value: string): string {
-  return sanitizeLine(redactSecretText(value))
+  return sanitizeLine(stripCursorMarkers(redactSecretText(value)))
 }
 
-/** Sanitize one modal line while preserving trusted pi-tui cursor markers. */
+/**
+ * Sanitize one rendered modal line while preserving trusted pi-tui cursor
+ * markers. Callers must pass a line produced by a pi-tui component from
+ * already-sanitized fields; external fields use {@link sanitizeExternalText}.
+ */
 export function sanitizeModalLine(value: string): string {
   return sanitizePreservingCursorMarkers(value, sanitizeLine)
 }

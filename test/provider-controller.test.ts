@@ -1,17 +1,22 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { stripTerminalSequences } from '@earendil-works/pi-tui'
+import type { AgentDefaultModelService } from '../src/adapters/dsh/session-host.js'
 import { DialogHost } from '../src/app/dialog-host.js'
 import { NoticeService } from '../src/app/notice-service.js'
-import type { ProviderFlowView, ProviderRouteView, ProviderSnapshot } from '../src/core/provider/admin.js'
-import type { ProviderApplyOutcome, ProviderPlan, ProviderGateway } from '../src/core/provider/plan.js'
-import { applyModelSelection } from '../src/core/provider/model-catalog.js'
-import type { AgentDefaultModelService } from '../src/adapters/dsh/session-host.js'
+import { PromptService } from '../src/app/prompt-service.js'
+import { ProviderController, type ProviderControllerDeps } from '../src/app/provider-controller.js'
 import type { LlmLike } from '../src/core/ports/services.js'
+import type { ProviderFlowView, ProviderRouteView, ProviderSnapshot } from '../src/core/provider/admin.js'
+import { applyModelSelection } from '../src/core/provider/model-catalog.js'
+import type {
+  ProviderApplyOptions,
+  ProviderApplyOutcome,
+  ProviderGateway,
+  ProviderPlan,
+} from '../src/core/provider/plan.js'
 import { en } from '../src/i18n/en.js'
 import { I18n } from '../src/i18n/index.js'
-import { ProviderController, type ProviderControllerDeps } from '../src/app/provider-controller.js'
-import { PromptService } from '../src/app/prompt-service.js'
 import { createTheme } from '../src/ui/theme.js'
 import { FakeAgent } from './fake-dsh.js'
 import { FakeScheduler } from './fake-scheduler.js'
@@ -92,6 +97,7 @@ interface Harness {
       describes: number
       deleted: string[]
       cancelled: string[]
+      applySignals: AbortSignal[]
     }
   statusChanges: number
   hostChanges: number
@@ -111,6 +117,7 @@ function harness(
     describes: 0,
     deleted: [] as string[],
     cancelled: [] as string[],
+    applySignals: [] as AbortSignal[],
   }
   const providerHost: ProviderGateway &
     FakePlanHost & {
@@ -118,18 +125,21 @@ function harness(
       describes: number
       deleted: string[]
       cancelled: string[]
+      applySignals: AbortSignal[]
     } = {
     ...providerHostState,
     snapshots: providerHostState.snapshots,
     describes: 0,
     deleted: providerHostState.deleted,
     cancelled: providerHostState.cancelled,
+    applySignals: providerHostState.applySignals,
     async snapshot() {
       this.describes += 1
       return this.snapshots.at(-1) ?? snapshot()
     },
-    async applyPlan(plan: ProviderPlan): Promise<ProviderApplyOutcome> {
-      return applyPlanWithFake(this, plan)
+    async applyPlan(plan: ProviderPlan, options?: ProviderApplyOptions): Promise<ProviderApplyOutcome> {
+      if (options?.signal !== undefined) this.applySignals.push(options.signal)
+      return applyPlanWithFake(this, plan, options)
     },
     async mutate() {
       return { kind: 'written' }
@@ -370,4 +380,154 @@ test('model picker reports a missing llm catalog without opening a modal', async
   await h.controller.showModel()
   assert.equal(h.host.size, 0)
   assert.deepEqual(h.notices.at(-1), { level: 'warn', key: 'error.modelCatalog' })
+})
+
+test('action menu reflects all flows for a route and cancels every in-flight flow', async () => {
+  const h = harness()
+  h.providerHost.snapshots = [
+    snapshot({
+      routes: [
+        route({
+          route: 'codex',
+          displayName: 'Codex',
+          current: true,
+          configured: false,
+          auth: { source: 'account', configured: false, recordKey: 'llm-pi-ai/codex/oauth' },
+        }),
+      ],
+      flows: [
+        flow({ key: 'llm-pi-ai/codex/oauth', route: 'codex', inFlight: false, configured: false }),
+        flow({ key: 'llm-pi-ai/codex/api', route: 'codex', inFlight: true, configured: true }),
+      ],
+    }),
+  ]
+  const pending = h.controller.showProvider()
+  await waitFor(() => topText(h.host).includes('Codex'))
+  h.host.top?.view.handleInput('\r')
+  await waitFor(() => topText(h.host).includes('Provider: codex'))
+  const menu = topText(h.host)
+  assert.match(menu, /Cancel sign-in/u)
+  assert.match(menu, /Sign out/u)
+  assert.match(menu, /Sign in again/u)
+  h.host.top?.view.handleInput('\u001b')
+  await waitFor(() => topText(h.host).includes('Add provider'))
+  h.host.top?.view.handleInput('\u001b')
+  await pending
+
+  const cancelling = harness()
+  cancelling.providerHost.snapshots = [
+    snapshot({
+      routes: [route({ route: 'codex', displayName: 'Codex', current: true, configured: false })],
+      flows: [
+        flow({ key: 'llm-pi-ai/codex/oauth', route: 'codex', inFlight: true, configured: false }),
+        flow({ key: 'llm-pi-ai/codex/api', route: 'codex', inFlight: true, configured: true }),
+      ],
+    }),
+  ]
+  const cancelPending = cancelling.controller.showProvider()
+  await waitFor(() => topText(cancelling.host).includes('Codex'))
+  cancelling.host.top?.view.handleInput('\r')
+  await waitFor(() => topText(cancelling.host).includes('Provider: codex'))
+  cancelling.host.top?.view.handleInput('\u001b[B')
+  cancelling.host.top?.view.handleInput('\u001b[B')
+  cancelling.host.top?.view.handleInput('\r')
+  await waitFor(() => cancelling.providerHost.cancelled.length === 2)
+  assert.deepEqual(cancelling.providerHost.cancelled, ['llm-pi-ai/codex/oauth', 'llm-pi-ai/codex/api'])
+  await waitFor(() => topText(cancelling.host).includes('Add provider'))
+  cancelling.host.top?.view.handleInput('\u001b')
+  await cancelPending
+})
+
+test('discovery timeout races a provider that ignores abort and cleans up its timer', async () => {
+  const h = harness()
+  h.providerHost.snapshots = [
+    snapshot({
+      routes: [
+        route({
+          active: false,
+          configured: false,
+          current: false,
+          default: false,
+          auth: { source: 'unknown', configured: false },
+        }),
+      ],
+      flows: [],
+    }),
+  ]
+  const signals: Array<AbortSignal | undefined> = []
+  h.providerHost.discoverModels = async (_ns, _request, signal) => {
+    signals.push(signal)
+    return new Promise<never>(() => {})
+  }
+  const pending = h.controller.showProvider()
+  await waitFor(() => topText(h.host).includes('OpenAI'))
+  h.host.top?.view.handleInput('\u001b[A')
+  h.host.top?.view.handleInput('\r')
+  await waitFor(() => topText(h.host).includes('Add provider'))
+  h.host.top?.view.handleInput('\r') // mode: catalog
+  await waitFor(() => topText(h.host).includes('Choose a catalog provider'))
+  h.host.top?.view.handleInput('\r') // route: openai
+  await waitFor(() => topText(h.host).includes('Display name'))
+  h.host.top?.view.handleInput('\r') // display name empty
+  await waitFor(() => topText(h.host).includes('API key'))
+  h.host.top?.view.handleInput('\r') // skip key
+  await waitFor(() => topText(h.host).includes('Endpoint URL'))
+  h.host.top?.view.handleInput('\r') // empty endpoint
+  await waitFor(() => topText(h.host).includes('Discover models'))
+  h.host.top?.view.handleInput('\r') // discover
+  await waitFor(() => topText(h.host).includes('Discovering models'))
+  assert.equal(h.scheduler.delays.includes(15_000), true)
+  h.scheduler.advance(15_000)
+  await waitFor(() => topText(h.host).includes('Model ids'))
+  assert.equal(signals[0]?.aborted, true)
+  assert.equal(h.scheduler.activeCount, 0, 'the discovery timer is cleared')
+  assert.ok(h.notices.some((notice) => notice.key === 'provider.error.discoveryAborted'))
+  h.host.top?.view.handleInput('\u001b') // cancel manual models
+  await waitFor(() => topText(h.host).includes('Add provider'))
+  h.host.top?.view.handleInput('\u001b')
+  await pending
+})
+
+test('cancelling a hanging discovery closes the busy modal without waiting for timeout', async () => {
+  const h = harness()
+  h.providerHost.snapshots = [
+    snapshot({
+      routes: [
+        route({
+          active: false,
+          configured: false,
+          current: false,
+          default: false,
+          auth: { source: 'unknown', configured: false },
+        }),
+      ],
+      flows: [],
+    }),
+  ]
+  h.providerHost.discoverModels = async () => new Promise<never>(() => {})
+  const pending = h.controller.showProvider()
+  await waitFor(() => topText(h.host).includes('OpenAI'))
+  h.host.top?.view.handleInput('\u001b[A')
+  h.host.top?.view.handleInput('\r')
+  await waitFor(() => topText(h.host).includes('Add provider'))
+  h.host.top?.view.handleInput('\r')
+  await waitFor(() => topText(h.host).includes('Choose a catalog provider'))
+  h.host.top?.view.handleInput('\r')
+  await waitFor(() => topText(h.host).includes('Display name'))
+  h.host.top?.view.handleInput('\r')
+  await waitFor(() => topText(h.host).includes('API key'))
+  h.host.top?.view.handleInput('\r')
+  await waitFor(() => topText(h.host).includes('Endpoint URL'))
+  h.host.top?.view.handleInput('\r')
+  await waitFor(() => topText(h.host).includes('Discover models'))
+  h.host.top?.view.handleInput('\r')
+  await waitFor(() => topText(h.host).includes('Discovering models'))
+  h.host.top?.view.handleInput('\u001b')
+  await waitFor(() => topText(h.host).includes('Model ids'))
+  assert.equal(h.scheduler.activeCount, 0)
+  assert.equal(h.scheduler.delays.length, 0)
+  h.host.top?.view.handleInput('\u001b')
+  await waitFor(() => topText(h.host).includes('Add provider'))
+  h.host.top?.view.handleInput('\u001b')
+  await pending
 })

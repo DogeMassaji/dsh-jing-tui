@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type {
+  CredentialInfoLike,
+  LlmModelDiscoveryRequestLike,
+  ResolvedCredentialLike,
+} from '../src/core/ports/services.js'
+import type {
   ProviderAuthorizationOutcome,
   ProviderCredentialOutcome,
   ProviderDiscoveryOutcome,
@@ -8,14 +13,14 @@ import type {
   ProviderSnapshot,
   ProviderWriteOutcome,
 } from '../src/core/provider/admin.js'
-import { editMenuItems, ProviderEditWizard, type WizardPrompt } from '../src/core/provider/wizard.js'
-import type { ProviderApplyOutcome, ProviderGateway, ProviderPlan } from '../src/core/provider/plan.js'
-import { applyPlanWithFake } from './fakes/provider-gateway.js'
 import type {
-  CredentialInfoLike,
-  LlmModelDiscoveryRequestLike,
-  ResolvedCredentialLike,
-} from '../src/core/ports/services.js'
+  ProviderApplyOptions,
+  ProviderApplyOutcome,
+  ProviderGateway,
+  ProviderPlan,
+} from '../src/core/provider/plan.js'
+import { editMenuItems, ProviderEditWizard, type WizardPrompt } from '../src/core/provider/wizard.js'
+import { applyPlanWithFake } from './fakes/provider-gateway.js'
 
 function route(overrides: Partial<ProviderRouteView> = {}): ProviderRouteView {
   return {
@@ -87,6 +92,7 @@ class FakeHost implements ProviderGateway {
   readonly removes: string[] = []
   readonly deletedRecords: string[] = []
   readonly discoveryRequests: LlmModelDiscoveryRequestLike[] = []
+  readonly applySignals: Array<AbortSignal | undefined> = []
   mutateOutcome: ProviderWriteOutcome = { kind: 'written' }
   setOutcome: ProviderCredentialOutcome = { kind: 'ok' }
   removeOutcome: ProviderCredentialOutcome = { kind: 'ok' }
@@ -114,8 +120,9 @@ class FakeHost implements ProviderGateway {
     return this.view
   }
 
-  async applyPlan(plan: ProviderPlan): Promise<ProviderApplyOutcome> {
-    return applyPlanWithFake(this, plan)
+  async applyPlan(plan: ProviderPlan, options?: ProviderApplyOptions): Promise<ProviderApplyOutcome> {
+    this.applySignals.push(options?.signal)
+    return applyPlanWithFake(this, plan, options)
   }
 
   async mutate(ns: string, ops: readonly unknown[], revision: number | undefined): Promise<ProviderWriteOutcome> {
@@ -127,12 +134,14 @@ class FakeHost implements ProviderGateway {
   async setCredential(ref: string, value: string): Promise<ProviderCredentialOutcome> {
     this.calls.push(`set:${ref}`)
     this.sets.push({ ref, value })
+    if (this.setOutcome.kind === 'ok') this.resolved[ref] = { value, source: 'stored' }
     return this.setOutcome
   }
 
   async removeCredential(ref: string): Promise<ProviderCredentialOutcome> {
     this.calls.push(`remove:${ref}`)
     this.removes.push(ref)
+    if (this.removeOutcome.kind === 'ok') delete this.resolved[ref]
     return this.removeOutcome
   }
 
@@ -806,4 +815,40 @@ test('deleting a route removes every credential record for all of its flows', as
   const result = await wizard.apply(host)
   assert.equal(result.kind, 'applied')
   assert.deepEqual(host.deletedRecords, ['llm-pi-ai/openai', 'llm-pi-ai/openai-device'])
+})
+
+test('edit discovery on a no-auth route omits credentialRef', async () => {
+  const local = route({
+    route: 'local',
+    displayName: 'Local',
+    declared: true,
+    settingsPath: ['providers', 'local'],
+    api: 'openai-completions',
+    baseURL: 'https://gateway.example/v1',
+    apiKeyEnv: undefined,
+    auth: { source: 'none', configured: true },
+  })
+  const view = snapshot([local])
+  const host = new FakeHost(view)
+  const wizard = new ProviderEditWizard(local, view, 'models')
+  assert.equal((await promptOf(wizard, host)).id, 'discovery')
+  assert.equal(wizard.submit('discover').ok, true)
+  assert.equal((await promptOf(wizard, host)).kind, 'discover')
+  assert.equal((await wizard.discover(host)).ok, true)
+  assert.equal(host.discoveryRequests[0]?.provider, 'local')
+  assert.equal('credentialRef' in (host.discoveryRequests[0] ?? {}), false)
+})
+
+test('edit apply forwards the abort signal and skips writes when cancelled first', async () => {
+  const view = snapshot([route()])
+  const host = new FakeHost(view)
+  const wizard = new ProviderEditWizard(view.routes[0]!, view, 'displayName')
+  await promptOf(wizard, host)
+  assert.equal(wizard.submit('Renamed').ok, true)
+  const controller = new AbortController()
+  controller.abort()
+  const result = await wizard.apply(host, controller.signal)
+  assert.equal(result.kind, 'refused')
+  assert.equal(host.applySignals.at(-1), controller.signal)
+  assert.deepEqual(host.mutations, [])
 })

@@ -3,6 +3,13 @@ import test from 'node:test'
 import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
 import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import { stripTerminalSequences, TuiAltScreen } from '@earendil-works/pi-tui'
+import { type AgentRegistryLike, DshRuntime } from '../src/adapters/dsh/session-host.js'
+import { App } from '../src/app/tui-app.js'
+import type {
+  CredentialInfoLike,
+  LlmModelDiscoveryRequestLike,
+  ResolvedCredentialLike,
+} from '../src/core/ports/services.js'
 import type {
   ProviderCredentialOutcome,
   ProviderFlowView,
@@ -11,16 +18,14 @@ import type {
   ProviderSnapshot,
   ProviderWriteOutcome,
 } from '../src/core/provider/admin.js'
-import type { ProviderApplyOutcome, ProviderGateway, ProviderPlan } from '../src/core/provider/plan.js'
-import { type AgentRegistryLike, DshRuntime } from '../src/adapters/dsh/session-host.js'
 import type {
-  CredentialInfoLike,
-  LlmModelDiscoveryRequestLike,
-  ResolvedCredentialLike,
-} from '../src/core/ports/services.js'
+  ProviderApplyOptions,
+  ProviderApplyOutcome,
+  ProviderGateway,
+  ProviderPlan,
+} from '../src/core/provider/plan.js'
 import { en } from '../src/i18n/en.js'
 import { I18n } from '../src/i18n/index.js'
-import { App } from '../src/app/tui-app.js'
 import { createTheme } from '../src/ui/theme.js'
 import { FakeAgent } from './fake-dsh.js'
 import { FakeTerminal } from './fake-terminal.js'
@@ -137,6 +142,7 @@ class FakeProviderHost implements ProviderGateway {
   readonly sets: Array<{ ref: string; value: string }> = []
   readonly removes: string[] = []
   readonly deletedRecords: string[] = []
+  readonly applySignals: Array<AbortSignal | undefined> = []
   readonly credentialInfo: Record<string, CredentialInfoLike | undefined>
   readonly resolved: Record<string, ResolvedCredentialLike | undefined>
   view: ProviderSnapshot
@@ -164,8 +170,9 @@ class FakeProviderHost implements ProviderGateway {
     return this.view
   }
 
-  async applyPlan(plan: ProviderPlan): Promise<ProviderApplyOutcome> {
-    return applyPlanWithFake(this, plan)
+  async applyPlan(plan: ProviderPlan, options?: ProviderApplyOptions): Promise<ProviderApplyOutcome> {
+    this.applySignals.push(options?.signal)
+    return applyPlanWithFake(this, plan, options)
   }
 
   async mutate(ns: string, ops: readonly unknown[], revision: number | undefined): Promise<ProviderWriteOutcome> {
@@ -175,11 +182,13 @@ class FakeProviderHost implements ProviderGateway {
 
   async setCredential(ref: string, value: string): Promise<{ kind: 'ok' }> {
     this.sets.push({ ref, value })
+    this.resolved[ref] = { value, source: 'stored' }
     return { kind: 'ok' }
   }
 
   async removeCredential(ref: string): Promise<ProviderCredentialOutcome> {
     this.removes.push(ref)
+    delete this.resolved[ref]
     return { kind: 'ok' }
   }
 
@@ -301,6 +310,8 @@ test('edit menu lists target fields and a display-name edit sends a targeted pat
     },
   ])
   assert.match(harness.render(), /Provider “openai” updated/u)
+  assert.equal(harness.host.applySignals.length, 1)
+  assert.ok(harness.host.applySignals[0] instanceof AbortSignal)
   await harness.app.quit(0)
 })
 
@@ -355,6 +366,8 @@ test('replace API key goes through the masked modal and never echoes the secret'
   assert.deepEqual(harness.host.sets, [{ ref: 'OPENAI_API_KEY', value: secret }])
   assert.equal(harness.host.mutations.length, 0)
   assert.match(harness.render(), /Provider “openai” updated/u)
+  assert.equal(harness.host.applySignals.length, 1)
+  assert.ok(harness.host.applySignals[0] instanceof AbortSignal)
   await harness.app.quit(0)
 })
 

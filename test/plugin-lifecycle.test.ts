@@ -112,7 +112,7 @@ function setup(deps: Partial<LifecycleDeps> = {}): {
   }
 }
 
-function provideServices(ctx: Context, registry: Registry): void {
+function provideServices(ctx: Context, registry: AgentRegistryLike): void {
   ctx.provide('agents', registry)
   ctx.provide('agentLoop', {})
 }
@@ -253,6 +253,7 @@ test('an old generation cannot begin or restore the new generation stderr and te
     const secondWrapper = process.stderr.write
     assert.notEqual(secondWrapper, originalWrite)
     assert.notEqual(secondWrapper, firstWrapper, 'the new generation installs its own wrapper')
+    assert.equal(h.tuis[0]?.stops, 1, 'the superseded generation restores its terminal before the new one starts')
 
     provideServices(h.ctx, h.registry)
     await secondStart
@@ -260,7 +261,7 @@ test('an old generation cannot begin or restore the new generation stderr and te
 
     await first.dispose()
     assert.equal(process.stderr.write, secondWrapper, 'the old generation cannot restore stderr')
-    assert.equal(h.tuis[0]?.stops, 0, 'the old generation cannot stop the new terminal')
+    assert.equal(h.tuis[0]?.stops, 1, 'the old generation cannot stop the new terminal')
 
     await firstStart
     await second.dispose()
@@ -345,6 +346,49 @@ test('fail concurrent with an in-progress dispose never writes an exit error', a
     assert.equal(process.stderr.write, captureWrite)
   } finally {
     process.stderr.write = originalWrite
+    h.restore()
+  }
+})
+
+test('a superseding activation waits for the old generation cleanup before creating a session', async () => {
+  const h = setup()
+  const order: string[] = []
+  let releaseDispose!: () => void
+  const disposeGate = new Promise<void>((resolve) => {
+    releaseDispose = resolve
+  })
+  const registry: AgentRegistryLike = {
+    create: async (options) => {
+      order.push('create')
+      const agent = new FakeAgent(String(options.sessionId))
+      return {
+        agent: agent.asAgent(),
+        dispose: async () => {
+          order.push('dispose-start')
+          await disposeGate
+          order.push('dispose-end')
+        },
+      }
+    },
+    resume: async () => {
+      throw new Error('unexpected resume')
+    },
+    get: () => undefined,
+  }
+  try {
+    provideServices(h.ctx, registry)
+    const first = new Lifecycle(h.ctx, {}, h.lifecycleDeps)
+    await first.start()
+    const second = new Lifecycle(h.ctx, {}, h.lifecycleDeps)
+    const starting = second.start()
+    await tick(20)
+    assert.deepEqual(order, ['create', 'dispose-start'], 'the new activation waits for old disposal')
+    releaseDispose()
+    await starting
+    assert.deepEqual(order, ['create', 'dispose-start', 'dispose-end', 'create'])
+    await second.dispose()
+  } finally {
+    releaseDispose()
     h.restore()
   }
 })

@@ -133,6 +133,8 @@ export class Lifecycle {
   private stderrLease: StderrLease | undefined
   private cleanup: Array<() => void> = []
   private shutdownPromise: Promise<void> | undefined
+  private predecessor: Promise<void> | undefined
+  private supersedePromise: Promise<void> | undefined
   private started = false
   private disposed = false
   private disposeRequested = false
@@ -176,7 +178,14 @@ export class Lifecycle {
 
     const previous = activeLifecycle
     activeLifecycle = this
-    if (previous !== undefined && previous !== this) previous.supersede()
+    // A newer activation waits for the old generation (and any older chain it
+    // superseded) to finish releasing its session and terminal before preparing
+    // any session. Otherwise a borrowed same-id agent could be claimed and then
+    // disposed by the older generation.
+    if (previous !== undefined && previous !== this) {
+      this.predecessor = previous.supersede()
+      await this.predecessor
+    }
     if (!this.isCurrent()) return
 
     const env = this.deps.env ?? process.env
@@ -247,11 +256,14 @@ export class Lifecycle {
   }
 
   /** Supersede this activation when a newer one starts in the same process. */
-  private supersede(): void {
-    if (this.superseded) return
+  private supersede(): Promise<void> {
+    if (this.supersedePromise !== undefined) return this.supersedePromise
     this.superseded = true
     this.startupAbort.abort()
-    void this.beginShutdown()
+    this.supersedePromise = (this.predecessor ?? Promise.resolve())
+      .then(() => this.beginShutdown())
+      .then(() => undefined)
+    return this.supersedePromise
   }
 
   /** Stop this activation; concurrent callers await the same cleanup promise. */

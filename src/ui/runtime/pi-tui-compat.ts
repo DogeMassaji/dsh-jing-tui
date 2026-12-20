@@ -83,14 +83,24 @@ export function stripFakeCursorMarkers(line: string): string {
   return line.replaceAll(FAKE_CURSOR_START, '').replaceAll(FAKE_CURSOR_END, '')
 }
 
+/** Remove every private pi-tui cursor marker from untrusted text. */
+export function stripCursorMarkers(value: string): string {
+  return value.replace(TRUSTED_CURSOR_MARKERS, '')
+}
+
 /** Strip fake-cursor markers from every rendered line. */
 export function stripFakeCursorMarkersFromLines(lines: readonly string[]): string[] {
   return lines.map(stripFakeCursorMarkers)
 }
 
 /**
- * Sanitize a modal line with the supplied sanitizer while keeping trusted
- * pi-tui cursor markers (hardware cursor and fake cursor start/end).
+ * Sanitize one rendered modal line with the supplied sanitizer while keeping
+ * trusted pi-tui cursor markers (hardware cursor and fake cursor start/end).
+ *
+ * Only call this for a line that was produced by a pi-tui component from
+ * already-sanitized input: external text must go through a marker-stripping
+ * cleaner (such as `sanitizeExternalText`) first, or a pasted string could
+ * forge a cursor marker.
  */
 export function sanitizePreservingCursorMarkers(value: string, sanitize: (text: string) => string): string {
   let out = ''
@@ -203,7 +213,13 @@ export function installEditorCompat<T extends EditorCompatTarget>(
   if (typeof createList === 'function') {
     const wrapped = function (this: unknown, prefix: string, items: readonly unknown[]): unknown {
       const list = createList.call(editor, prefix, items)
-      if (isCompatAutocompleteList(list)) options.onAutocompleteList?.(list, prefix)
+      if (isCompatAutocompleteList(list)) {
+        try {
+          options.onAutocompleteList?.(list, prefix)
+        } catch (error) {
+          report('Editor.autocompleteList', `autocomplete list hook failed (${describeError(error)})`)
+        }
+      }
       return list
     }
     try {

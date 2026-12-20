@@ -55,6 +55,7 @@ interface CacheEntry {
 export class ModelCatalog {
   private readonly options: ModelCatalogOptions
   private cached: CacheEntry | undefined
+  private generation = 0
 
   constructor(options: ModelCatalogOptions) {
     this.options = options
@@ -66,10 +67,12 @@ export class ModelCatalog {
 
   /** Drop the cached model rows after a provider or catalog change. */
   invalidate(): void {
+    this.generation += 1
     this.cached = undefined
   }
 
   async list(signal?: AbortSignal): Promise<readonly ModelChoice[]> {
+    const generation = this.generation
     const now = this.options.now()
     if (this.cached !== undefined && now - this.cached.at < (this.options.ttlMs ?? 30_000)) {
       return this.cached.rows
@@ -98,15 +101,15 @@ export class ModelCatalog {
         }
       }),
     )
-    if (signal?.aborted === true) return []
+    const stale = (): boolean => signal?.aborted === true || generation !== this.generation
+    if (stale()) return []
 
-    const aborted = (): boolean => signal?.aborted === true
     const pairs = groups.flatMap((group) => group.models.map((model) => ({ group, model })))
     const rows = new Array<ModelChoice>(pairs.length)
     let cursor = 0
     const worker = async (): Promise<void> => {
       while (true) {
-        if (aborted()) return
+        if (stale()) return
         const index = cursor
         cursor += 1
         const pair = pairs[index]
@@ -134,7 +137,7 @@ export class ModelCatalog {
     }
     const concurrency = Math.max(1, Math.floor(this.options.concurrency ?? 4))
     await Promise.all(Array.from({ length: Math.min(concurrency, pairs.length) }, () => worker()))
-    if (aborted()) return []
+    if (stale()) return []
 
     const complete = rows.filter((row): row is ModelChoice => row !== undefined)
     this.cached = { at: now, rows: complete }

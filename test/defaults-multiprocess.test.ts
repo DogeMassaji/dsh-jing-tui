@@ -1,15 +1,21 @@
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 
-const defaultsModuleUrl = new URL('../dist/adapters/platform/preferences.js', import.meta.url).href
+const defaultsModuleUrl = new URL('../src/adapters/platform/preferences.ts', import.meta.url).href
+const tsxImport = import.meta.resolve('tsx')
 
-const runChild = (script: string, env: Record<string, string>): Promise<void> =>
+interface ChildResult {
+  code: number | null
+  stderr: string
+}
+
+const spawnChild = (script: string, env: Record<string, string>): Promise<ChildResult> =>
   new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, ['--input-type=module', '-e', script], {
+    const child = spawn(process.execPath, ['--import', tsxImport, '--input-type=module', '-e', script], {
       env: { ...process.env, ...env },
       stdio: ['ignore', 'pipe', 'pipe'],
     })
@@ -18,11 +24,21 @@ const runChild = (script: string, env: Record<string, string>): Promise<void> =>
       stderr += chunk.toString('utf8')
     })
     child.on('error', reject)
-    child.on('exit', (code) => {
-      if (code === 0) resolve()
-      else reject(new Error(`child exited with ${String(code)}: ${stderr}`))
-    })
+    child.on('exit', (code) => resolve({ code, stderr }))
   })
+
+const runChild = async (script: string, env: Record<string, string>): Promise<void> => {
+  const result = await spawnChild(script, env)
+  if (result.code !== 0) {
+    throw new Error(`child exited with ${String(result.code)}: ${result.stderr}`)
+  }
+}
+
+function deadProcessPid(): number {
+  const result = spawnSync(process.execPath, ['-e', ''])
+  assert.ok(result.pid !== undefined, 'could not spawn a short-lived child')
+  return result.pid
+}
 
 function withTempDir(run: (dir: string) => Promise<void>): Promise<void> {
   const dir = mkdtempSync(join(tmpdir(), 'jing-defaults-proc-'))
@@ -118,7 +134,7 @@ test('concurrent writers recover from a stale lock without losing fields', { tim
     const path = join(dir, 'defaults.json')
     writeFileSync(path, JSON.stringify({ futureFlag: true }), 'utf8')
     const lockPath = `${path}.lock`
-    writeFileSync(lockPath, 'dead-process:stale-token', 'utf8')
+    writeFileSync(lockPath, `${deadProcessPid()}:stale-token:${Date.now()}`, 'utf8')
     const old = new Date(Date.now() - 60_000)
     utimesSync(lockPath, old, old)
     const bodies = [
@@ -142,5 +158,41 @@ test('concurrent writers recover from a stale lock without losing fields', { tim
     assert.equal(written.settings.thinkingView, 'expand')
     assert.equal(written.futureFlag, true)
     assert.deepEqual(written.resumeHistory, ['session-a'])
+  })
+})
+
+test('a stopped or slow live lock owner is not preempted across processes', { timeout: 15_000 }, async () => {
+  await withTempDir(async (dir) => {
+    const path = join(dir, 'defaults.json')
+    writeFileSync(path, JSON.stringify({ futureFlag: true }), 'utf8')
+    const holder = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })
+    assert.ok(holder.pid !== undefined)
+    const exited = new Promise<void>((resolve) => holder.once('exit', () => resolve()))
+    try {
+      const lockPath = `${path}.lock`
+      const token = `${holder.pid}:live-holder:${Date.now()}`
+      writeFileSync(lockPath, token, 'utf8')
+      const old = new Date(Date.now() - 60_000)
+      utimesSync(lockPath, old, old)
+      const script = `import { join } from 'node:path'
+        import { DefaultsStore } from ${JSON.stringify(defaultsModuleUrl)}
+        const store = new DefaultsStore({
+          path: join(process.env.DEFAULTS_DIR, 'defaults.json'),
+          lockTimeoutMs: 250,
+          staleLockMs: 1000,
+        })
+        store.setPreset('ptc')
+      `
+      const result = await spawnChild(script, { DEFAULTS_DIR: dir })
+      assert.notEqual(result.code, 0)
+      assert.match(result.stderr, /could not acquire defaults lock/u)
+      assert.equal(readFileSync(lockPath, 'utf8'), token)
+      const written = JSON.parse(readFileSync(path, 'utf8'))
+      assert.equal(written.preset, undefined)
+      assert.equal(written.futureFlag, true)
+    } finally {
+      holder.kill('SIGKILL')
+      await exited
+    }
   })
 })

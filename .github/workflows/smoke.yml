@@ -1,6 +1,10 @@
-name: DSH Smoke (opt-in)
+# Gates the real DSH contract and PTY smoke tests on pull requests and pushes.
+# workflow_dispatch is retained as the manual entry point.
+name: DSH Smoke
 
 on:
+  push:
+  pull_request:
   workflow_dispatch:
 
 permissions:

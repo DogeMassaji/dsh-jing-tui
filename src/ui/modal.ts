@@ -15,7 +15,7 @@ import type {
   AskUserQuestionRequest,
 } from '../core/interaction/types.js'
 import type { I18n } from '../i18n/index.js'
-import { sanitizeModalLine } from './modal-primitives.js'
+import { sanitizeExternalText, sanitizeModalLine } from './modal-primitives.js'
 import { sanitizeLine } from '../core/text/sanitize.js'
 import type { Theme } from './theme.js'
 
@@ -49,8 +49,8 @@ export function modalRows(
 ): string[] {
   if (width <= 0) return ['']
   const rule = theme.border('─'.repeat(width))
-  const safeTitle = sanitizeModalLine(title)
-  const safeAside = aside === undefined ? undefined : sanitizeModalLine(aside)
+  const safeTitle = sanitizeExternalText(title)
+  const safeAside = aside === undefined ? undefined : sanitizeExternalText(aside)
   // Too narrow for a margin on both sides: fall back to the rule and the title.
   if (width < 8) return [rule, theme.bold(fit(safeTitle, width))]
   const inner = width - 2

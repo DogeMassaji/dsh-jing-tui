@@ -133,6 +133,11 @@ export class DialogHost {
         view = request.createView(handlers)
       } catch (error) {
         rejectPromise(error)
+        try {
+          request.dispose?.()
+        } catch {
+          // Disposal is isolated; the original view-construction error wins.
+        }
         return
       }
       if (earlySettled) {

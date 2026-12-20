@@ -9,7 +9,7 @@ import {
   visibleWidth,
 } from '@earendil-works/pi-tui'
 import type { CommandItem } from '../core/command/commands.js'
-import { sanitizeLine } from '../core/text/sanitize.js'
+import { sanitizeClipboardText, sanitizeLine } from '../core/text/sanitize.js'
 import type { I18n } from '../i18n/index.js'
 import { SlashCommandProvider } from './autocomplete.js'
 import {
@@ -181,7 +181,7 @@ export class EditorPane {
 
   /** Insert at the caret as one undoable edit (clipboard text or a pasted image path). */
   insertText(text: string): void {
-    this.editor.insertTextAtCursor(text)
+    this.editor.insertTextAtCursor(sanitizeClipboardText(text))
   }
 
   setText(text: string): void {

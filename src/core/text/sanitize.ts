@@ -11,7 +11,7 @@ export const CONTROL_CHARACTERS = /[\u0000-\u0008\u000b\u000c\u000e-\u001a\u001c
 
 /** CSI and OSC/APC sequences; only the SGR final byte (`m`) is safe to keep. */
 export const ESCAPE_SEQUENCE =
-  /\u001b(?:\[[0-?]*[ -/]*[@-~]|\][\s\S]*?(?:\u0007|\u001b\\|$)|_[\s\S]*?(?:\u001b\\|$)|[@-_])/g
+  /\u001b(?:\[[0-?]*[ -/]*[@-~]|\][\s\S]*?(?:\u0007|\u001b\\|$)|[P^_X][\s\S]*?(?:\u0007|\u001b\\|$)|[@-_])/g
 
 export function stripUnsafeEscapes(value: string): string {
   return value
@@ -25,6 +25,26 @@ export function sanitizeLine(value: string): string {
     .replace(/\r/g, '')
     .replace(/\t/g, '   ')
     .replace(CONTROL_CHARACTERS, ' ')
+}
+
+/** External ESC/C1 control sequences, including 8-bit CSI/OSC/APC introducers. */
+const EXTERNAL_ESCAPE_SEQUENCE =
+  /\u001b(?:\[[0-?]*[ -/]*[@-~]|\][\s\S]*?(?:\u0007|\u001b\\|$)|[P^_X][\s\S]*?(?:\u0007|\u001b\\|$)|[@-_])|\u009b[0-?]*[ -/]*[@-~]|[\u0090\u009d\u009e\u009f][\s\S]*?(?:\u0007|\u001b\\|$)/g
+
+/**
+ * Clean externally supplied multiline text (clipboard/paste) before it enters
+ * the editor. Logical newlines survive; carriage returns normalize to `\n`,
+ * tabs become the three cells pi-tui measures, and every escape/control byte
+ * (CSI/OSC/APC/DCS, C0 and C1) is removed. SGR styling is stripped too: pasted
+ * input is data, not terminal instructions.
+ */
+export function sanitizeClipboardText(value: string): string {
+  return value
+    .replace(EXTERNAL_ESCAPE_SEQUENCE, '')
+    .replace(/\r\n?/g, '\n')
+    .replace(/\t/g, '   ')
+    .replace(/\u001b/g, '')
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g, '')
 }
 
 /**

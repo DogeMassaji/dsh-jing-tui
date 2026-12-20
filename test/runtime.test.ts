@@ -866,6 +866,7 @@ test('a created session is attached to the workspace at its cwd', async () => {
     cwd: '/tmp/project',
   })
   const session = await runtime.open()
+  assert.equal(await runtime.flushPendingAttachments(), undefined)
   assert.deepEqual(workspaces.attached, [String(session.agent.id)])
   assert.deepEqual(workspaces.entity.sessionIds, [String(session.agent.id)])
   await runtime.dispose()
@@ -897,8 +898,9 @@ test('an attach failure keeps the created session usable and reports a warning',
     cwd: '/tmp/project',
   })
   const prepared = await runtime.prepare()
-  assert.equal(prepared.attachWarning, 'workspace write failed')
-  assert.deepEqual(prepared.warnings, [{ kind: 'workspace-attach', reason: 'workspace write failed' }])
+  assert.equal(prepared.attachWarning, undefined)
+  assert.deepEqual(prepared.warnings, [])
+  assert.equal(await runtime.flushPendingAttachments(), 'workspace write failed')
   assert.equal(agents.created.length, 1)
   await runtime.commit(prepared)
 })
@@ -929,6 +931,7 @@ test('a reclaimed unused session is detached from its workspace', async () => {
     { reclaim: async () => ({ status: 'removed' }) },
   )
   const session = await runtime.open()
+  assert.equal(await runtime.flushPendingAttachments(), undefined)
   await runtime.closeCurrent()
   assert.deepEqual(workspaces.attached, [String(session.agent.id)])
   assert.deepEqual(workspaces.detached, [String(session.agent.id)])
@@ -949,6 +952,7 @@ test('a created session marked used skips the reclaim scan on exit', async () =>
   )
 
   const session = await runtime.open()
+  assert.equal(await runtime.flushPendingAttachments(), undefined)
   runtime.markUsed(String(session.agent.id))
   await runtime.dispose()
 
@@ -984,6 +988,7 @@ test('a kept session keeps its workspace membership', async () => {
     { reclaim: async () => ({ status: 'kept' }) },
   )
   await runtime.open()
+  assert.equal(await runtime.flushPendingAttachments(), undefined)
   await runtime.closeCurrent()
   assert.deepEqual(workspaces.detached, [])
 })
@@ -1251,7 +1256,8 @@ test('an attach failure warns but keeps the forked child usable', async () => {
   })
   await runtime.open('parent')
   const prepared = await runtime.prepareFork(1)
-  assert.match(prepared.attachWarning ?? '', /workspace offline/u)
+  assert.equal(prepared.attachWarning, undefined)
+  assert.equal(await runtime.flushPendingAttachments(), 'workspace offline')
   assert.equal(registry.created.length, 1)
   await runtime.rollback(prepared)
 })
@@ -1370,3 +1376,223 @@ test('rolled-back staged content is not marked used and still reclaims', async (
   await runtime.rollback(prepared)
   assert.deepEqual(reclaimed, [id], 'a rolled-back candidate still goes through reclaim')
 })
+
+test('dispose releases an outstanding prepared handle and ignores its late rollback', async () => {
+  const disposed: string[] = []
+  const reclaimed: string[] = []
+  const registry: AgentRegistryLike = {
+    create: async (options: { sessionId: string }) => {
+      const id = String(options.sessionId)
+      return {
+        agent: fakeAgent(id),
+        dispose: async () => {
+          disposed.push(id)
+        },
+      }
+    },
+    resume: async () => {
+      throw new Error('unexpected resume')
+    },
+    get: () => undefined,
+  }
+  const runtime = new DshRuntime(
+    { agents: registry },
+    {
+      reclaim: async (id) => {
+        reclaimed.push(id)
+        return { status: 'removed' }
+      },
+    },
+  )
+  const prepared = await runtime.prepare()
+  const id = String(prepared.agent.id)
+  await runtime.dispose()
+  await runtime.rollback(prepared)
+  assert.deepEqual(disposed, [id], 'the outstanding handle is disposed exactly once')
+  assert.deepEqual(reclaimed, [id], 'the empty session is reclaimed before late rollback')
+  assert.equal((runtime as unknown as { parked: Set<string> }).parked.size, 0)
+  await assert.rejects(runtime.prepare(), /disposed/u)
+})
+
+test('dispose during a late create releases the handle and reclaims it once', async () => {
+  const disposed: string[] = []
+  const reclaimed: string[] = []
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  let startedCreate!: () => void
+  const createStarted = new Promise<void>((resolve) => {
+    startedCreate = resolve
+  })
+  const registry: AgentRegistryLike = {
+    create: async (options: { sessionId: string }) => {
+      const id = String(options.sessionId)
+      startedCreate()
+      await gate
+      return {
+        agent: fakeAgent(id),
+        dispose: async () => {
+          disposed.push(id)
+        },
+      }
+    },
+    resume: async () => {
+      throw new Error('unexpected resume')
+    },
+    get: () => undefined,
+  }
+  const runtime = new DshRuntime(
+    { agents: registry },
+    {
+      reclaim: async (id) => {
+        reclaimed.push(id)
+        return { status: 'removed' }
+      },
+    },
+  )
+  const preparing = runtime.prepare()
+  await createStarted
+  await runtime.dispose()
+  release()
+  await assert.rejects(preparing, /disposed/u)
+  assert.equal(disposed.length, 1)
+  assert.deepEqual(reclaimed, disposed)
+  await runtime.dispose()
+  assert.equal(disposed.length, 1, 'repeated dispose is idempotent')
+})
+
+test('a claimed parked handle is released by dispose instead of being re-parked', async () => {
+  const agents = new FakeRegistry()
+  const runtime = new DshRuntime({ agents })
+  await runtime.open('a')
+  await runtime.commit(await runtime.prepare('b'), { park: true })
+  const claimed = await runtime.prepare('a')
+  assert.equal(claimed.parked, true)
+  await runtime.dispose()
+  await runtime.rollback(claimed)
+  assert.equal(agents.disposed, 2)
+  assert.equal((runtime as unknown as { parked: Map<string, unknown> }).parked.size, 0)
+})
+
+test('a hanging workspace resolve never blocks prepare, commit or dispose', async () => {
+  const agents = new FakeRegistry()
+  let resolvePath!: (value: undefined) => void
+  const hanging = new Promise<undefined>((resolve) => {
+    resolvePath = resolve
+  })
+  const registry: WorkspaceRegistryLike = {
+    list: () => [],
+    create: async () => {
+      throw new Error('unused')
+    },
+    delete: async () => true,
+    resolveByPath: () => hanging,
+    archiveSession: async () => {},
+    unarchiveSession: async () => {},
+    archivedSessionIds: [],
+    pinSession: async () => {},
+    unpinSession: async () => {},
+    pinnedSessionIds: [],
+  }
+  const runtime = new DshRuntime({ agents, workspaceRegistry: registry, cwd: '/tmp/project' })
+  const started = Date.now()
+  const prepared = await runtime.prepare()
+  await runtime.commit(prepared)
+  await runtime.dispose()
+  assert.ok(Date.now() - started < 1_000, 'prepare/commit/dispose returned before the hanging resolve')
+  resolvePath(undefined)
+  await new Promise((resolve) => setTimeout(resolve, 0))
+})
+
+test('a late workspace resolve after dispose is ignored', async () => {
+  const agents = new FakeRegistry()
+  let resolvePath!: (value: WorkspaceEntityLike | undefined) => void
+  const pending = new Promise<WorkspaceEntityLike | undefined>((resolve) => {
+    resolvePath = resolve
+  })
+  let attachCalls = 0
+  const entity: WorkspaceEntityLike = {
+    id: 'w1',
+    path: '/tmp/project',
+    title: 'project',
+    sessionIds: [],
+    setTitle: async () => {},
+    attachSession: async () => {
+      attachCalls += 1
+    },
+    detachSession: async () => {},
+  }
+  const registry: WorkspaceRegistryLike = {
+    list: () => [entity],
+    create: async () => entity,
+    delete: async () => true,
+    resolveByPath: () => pending,
+    archiveSession: async () => {},
+    unarchiveSession: async () => {},
+    archivedSessionIds: [],
+    pinSession: async () => {},
+    unpinSession: async () => {},
+    pinnedSessionIds: [],
+  }
+  const runtime = new DshRuntime(
+    {
+      agents,
+      workspaceRegistry: registry,
+      cwd: '/tmp/project',
+      // short bound for the test
+    },
+    { attachTimeoutMs: 5 },
+  )
+  const prepared = await runtime.prepare()
+  await runtime.dispose()
+  resolvePath(entity)
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.equal(attachCalls, 0, 'a disposed host never attaches a late result')
+  await runtime.rollback(prepared)
+})
+
+test('a hanging workspace attach is cancelled and a late completion detaches', async () => {
+  const agents = new FakeRegistry()
+  let releaseAttach!: () => void
+  const attaching = new Promise<void>((resolve) => {
+    releaseAttach = resolve
+  })
+  let detachCalls = 0
+  const entity: WorkspaceEntityLike = {
+    id: 'w1',
+    path: '/tmp/project',
+    title: 'project',
+    sessionIds: [],
+    setTitle: async () => {},
+    attachSession: () => attaching,
+    detachSession: async () => {
+      detachCalls += 1
+    },
+  }
+  const registry: WorkspaceRegistryLike = {
+    list: () => [entity],
+    create: async () => entity,
+    delete: async () => true,
+    resolveByPath: async () => entity,
+    archiveSession: async () => {},
+    unarchiveSession: async () => {},
+    archivedSessionIds: [],
+    pinSession: async () => {},
+    unpinSession: async () => {},
+    pinnedSessionIds: [],
+  }
+  const runtime = new DshRuntime({ agents, workspaceRegistry: registry, cwd: '/tmp/project' }, { attachTimeoutMs: 25 })
+  await runtime.open()
+  await setTimeoutPromise(10)
+  const started = Date.now()
+  await runtime.dispose()
+  assert.ok(Date.now() - started < 1_000, 'dispose aborts the waiting attach')
+  releaseAttach()
+  await setTimeoutPromise(0)
+  assert.ok(detachCalls >= 1, 'late attach completion is detached')
+})
+
+function setTimeoutPromise(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}

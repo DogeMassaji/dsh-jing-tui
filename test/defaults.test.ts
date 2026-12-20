@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import {
   existsSync,
   mkdirSync,
@@ -20,6 +21,7 @@ import {
   DefaultsStore,
   type GlobalSettings,
   PreferencesStore,
+  probeProcessAlive,
   RESUME_HISTORY_LIMIT,
 } from '../src/adapters/platform/preferences.js'
 
@@ -406,5 +408,93 @@ test('a stale lock guard from a crashed process is cleaned up', () => {
     recovered.setPreset('ptc')
     assert.equal(new DefaultsStore({ path: store.path }).preset(), 'ptc')
     assert.equal(readdirSync(dir).includes('defaults.json.lock.guard'), false)
+  })
+})
+
+test('probeProcessAlive recognizes the current process and a reaped child', () => {
+  assert.equal(probeProcessAlive(process.pid), true)
+  const child = spawnSync(process.execPath, ['-e', ''])
+  assert.ok(child.pid !== undefined)
+  assert.equal(probeProcessAlive(child.pid), false)
+})
+
+test('a live lock owner is not preempted by an old lock mtime', () => {
+  withStore((store, dir) => {
+    store.setPreset('minimal')
+    const lockPath = `${store.path}.lock`
+    const token = `${process.pid}:live-owner:${Date.now()}`
+    writeFileSync(lockPath, token, 'utf8')
+    const old = new Date(Date.now() - 60_000)
+    utimesSync(lockPath, old, old)
+    const blocked = new DefaultsStore({ path: join(dir, 'defaults.json'), lockTimeoutMs: 25, staleLockMs: 1_000 })
+    assert.throws(() => blocked.setPreset('ptc'), /could not acquire defaults lock/u)
+    assert.equal(new DefaultsStore({ path: store.path }).preset(), 'minimal')
+    assert.equal(readFileSync(lockPath, 'utf8'), token)
+    rmSync(lockPath)
+  })
+})
+
+test('an indeterminate liveness probe waits instead of stealing a stale lock', () => {
+  withStore((store, dir) => {
+    store.setPreset('minimal')
+    const lockPath = `${store.path}.lock`
+    const token = `${process.pid}:unknown-owner:${Date.now()}`
+    writeFileSync(lockPath, token, 'utf8')
+    const old = new Date(Date.now() - 60_000)
+    utimesSync(lockPath, old, old)
+    const blocked = new DefaultsStore({
+      path: join(dir, 'defaults.json'),
+      lockTimeoutMs: 25,
+      staleLockMs: 1_000,
+      processAlive: () => undefined,
+    })
+    assert.throws(() => blocked.setPreset('ptc'), /could not acquire defaults lock/u)
+    assert.equal(new DefaultsStore({ path: store.path }).preset(), 'minimal')
+    assert.equal(readFileSync(lockPath, 'utf8'), token)
+    rmSync(lockPath)
+  })
+})
+
+test('a dead lock owner is reclaimed even when the lock file is fresh', () => {
+  withStore((store, dir) => {
+    store.setPreset('minimal')
+    const lockPath = `${store.path}.lock`
+    writeFileSync(lockPath, `424242:dead-owner:${Date.now()}`, 'utf8')
+    const recovered = new DefaultsStore({
+      path: join(dir, 'defaults.json'),
+      lockTimeoutMs: 200,
+      staleLockMs: 60_000,
+      processAlive: (pid) => pid !== 424242,
+    })
+    recovered.setPreset('ptc')
+    assert.equal(new DefaultsStore({ path: store.path }).preset(), 'ptc')
+    assert.equal(existsSync(lockPath), false)
+  })
+})
+
+test('a live guard owner is not preempted by an old guard mtime', () => {
+  withStore((store, dir) => {
+    store.setPreset('minimal')
+    const lockPath = `${store.path}.lock`
+    const guardPath = `${lockPath}.guard`
+    const guardToken = `${process.pid}:live-guard:${Date.now()}`
+    const lockToken = `424242:dead-owner:${Date.now()}`
+    writeFileSync(lockPath, lockToken, 'utf8')
+    writeFileSync(guardPath, guardToken, 'utf8')
+    const old = new Date(Date.now() - 60_000)
+    utimesSync(lockPath, old, old)
+    utimesSync(guardPath, old, old)
+    const blocked = new DefaultsStore({
+      path: join(dir, 'defaults.json'),
+      lockTimeoutMs: 25,
+      staleLockMs: 1_000,
+      processAlive: (pid) => pid !== 424242,
+    })
+    assert.throws(() => blocked.setPreset('ptc'), /could not acquire defaults lock/u)
+    assert.equal(new DefaultsStore({ path: store.path }).preset(), 'minimal')
+    assert.equal(readFileSync(lockPath, 'utf8'), lockToken)
+    assert.equal(readFileSync(guardPath, 'utf8'), guardToken)
+    rmSync(lockPath)
+    rmSync(guardPath)
   })
 })

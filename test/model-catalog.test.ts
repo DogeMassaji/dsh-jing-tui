@@ -2,13 +2,13 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { stripTerminalSequences, visibleWidth } from '@earendil-works/pi-tui'
+import type { LlmLike } from '../src/core/ports/services.js'
 import {
   applyModelSelection,
   currentSelection,
   ModelCatalog,
   sameSelection,
 } from '../src/core/provider/model-catalog.js'
-import type { LlmLike } from '../src/core/ports/services.js'
 import { en } from '../src/i18n/en.js'
 import { I18n } from '../src/i18n/index.js'
 import { ModelModal } from '../src/ui/model-modal.js'
@@ -347,4 +347,52 @@ test('model modal shows a loading state that can be replaced or cancelled', () =
   )
   modal.handleInput('\u001b')
   assert.equal(cancelled, 1)
+})
+
+test('an invalidated in-flight request cannot write or return stale rows over a newer cache', async () => {
+  let releaseOld: ((models: readonly { provider: string; id: string; name: string }[]) => void) | undefined
+  let calls = 0
+  const llm: LlmLike = {
+    listProviders: () => [{ id: 'p1', name: 'Provider one' }],
+    listModels: (provider) => {
+      calls += 1
+      if (calls === 1) {
+        return new Promise((resolve) => {
+          releaseOld = resolve
+        })
+      }
+      return Promise.resolve([{ provider, id: 'new-model', name: 'New model' }])
+    },
+    resolveModelInfo: async (provider, model) => ({ provider, id: model, name: model }),
+  }
+  let now = 1_000
+  const catalog = new ModelCatalog({ llm, now: () => now, ttlMs: 300_000 })
+  const stale = catalog.list()
+  assert.ok(releaseOld !== undefined)
+  catalog.invalidate()
+  const fresh = await catalog.list()
+  assert.deepEqual(
+    fresh.map((row) => row.model),
+    ['new-model'],
+  )
+  releaseOld?.([{ provider: 'p1', id: 'old-model', name: 'Old model' }])
+  assert.deepEqual(await stale, [])
+  now += 1_000
+  const cached = await catalog.list()
+  assert.deepEqual(
+    cached.map((row) => row.model),
+    ['new-model'],
+  )
+  assert.equal(calls, 2, 'the fresh cache is served without re-reading the old request')
+
+  catalog.invalidate()
+  const invalidatedOnly = catalog.list()
+  catalog.invalidate()
+  releaseOld?.([{ provider: 'p1', id: 'ignored-model', name: 'Ignored model' }])
+  assert.deepEqual(await invalidatedOnly, [])
+  const afterInvalidate = await catalog.list()
+  assert.deepEqual(
+    afterInvalidate.map((row) => row.model),
+    ['new-model'],
+  )
 })

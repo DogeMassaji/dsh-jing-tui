@@ -92,6 +92,16 @@ export function installStderrLog(logPath: string, token: symbol): StderrLease | 
 
 /** Acquire terminal ownership; only the current lease owner may stop the TUI. */
 export function acquireTerminalLease(token: symbol, stop: () => void): TerminalLease {
+  // Replace an overlapping activation cleanly: restore the old screen before
+  // installing the new lease so its TUI is never left unstopped.
+  const previous = activeTerminal
+  if (previous !== undefined && previous.token !== token) {
+    try {
+      previous.stop()
+    } catch {
+      // Terminal restoration is best effort.
+    }
+  }
   activeTerminal = { token, stop }
   let released = false
   return {

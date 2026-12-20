@@ -51,11 +51,14 @@ export class FileCompletionProvider {
   private hidden = false
   private readonly cache = new Map<string, CachedResult>()
   private diagnosed = false
+  /** Bumped whenever the scope or hidden filter changes, invalidating in-flight requests. */
+  private scopeGeneration = 0
 
   constructor(private readonly options: FileCompletionOptions) {}
 
   setScope(scope: WorkspaceFileScope): void {
     this.options.scope = scope
+    this.scopeGeneration += 1
     this.cache.clear()
   }
 
@@ -65,6 +68,7 @@ export class FileCompletionProvider {
 
   toggleHidden(): boolean {
     this.hidden = !this.hidden
+    this.scopeGeneration += 1
     this.cache.clear()
     return this.hidden
   }
@@ -72,6 +76,7 @@ export class FileCompletionProvider {
   setHidden(value: boolean): void {
     if (this.hidden === value) return
     this.hidden = value
+    this.scopeGeneration += 1
     this.cache.clear()
   }
 
@@ -86,7 +91,7 @@ export class FileCompletionProvider {
     if (line === undefined) return null
     const token = findFileToken(line, cursorCol)
     if (token === undefined) return null
-    const result = await this.complete(token.query, options.signal)
+    const result = await this.complete(token.query, options.signal, this.scopeGeneration)
     if (result === null || result.items.length === 0) return null
     return { items: result.items, prefix: result.prefix }
   }
@@ -106,8 +111,8 @@ export class FileCompletionProvider {
     return line !== undefined && findFileToken(line, cursorCol) !== undefined
   }
 
-  private async complete(query: string, signal: AbortSignal): Promise<FileCompletionResult | null> {
-    if (signal.aborted) return null
+  private async complete(query: string, signal: AbortSignal, generation: number): Promise<FileCompletionResult | null> {
+    if (signal.aborted || generation !== this.scopeGeneration) return null
     // `@ ` is a legal prompt token, not a file query. Treat a whitespace-only
     // query as "no completion" instead of sending it to the search service,
     // which rejects a blank query.
@@ -118,8 +123,10 @@ export class FileCompletionProvider {
       this.diagnose('warn', 'completion.file.unavailable')
       return null
     }
+    const scope = this.options.scope
+    const hidden = this.hidden
     const now = this.options.now?.() ?? Date.now()
-    const key = `${this.hidden ? '1' : '0'}:${query}`
+    const key = `${hidden ? '1' : '0'}:${query}`
     const cached = this.cache.get(key)
     if (cached !== undefined && now - cached.at < (this.options.ttlMs ?? 5_000)) {
       this.cache.delete(key)
@@ -128,8 +135,8 @@ export class FileCompletionProvider {
     }
 
     try {
-      const result = await this.query(files, query, signal)
-      if (signal.aborted) return null
+      const result = await this.query(files, query, signal, scope, hidden)
+      if (signal.aborted || generation !== this.scopeGeneration) return null
       this.cache.set(key, { at: now, result })
       if (this.cache.size > 64) {
         const oldest = this.cache.keys().next().value
@@ -138,7 +145,7 @@ export class FileCompletionProvider {
       this.diagnosed = false
       return result
     } catch (error) {
-      if (signal.aborted) return null
+      if (signal.aborted || generation !== this.scopeGeneration) return null
       this.diagnose('warn', 'completion.file.failed', { reason: errorMessage(error) })
       return null
     }
@@ -148,6 +155,8 @@ export class FileCompletionProvider {
     files: WorkspaceFilesLike,
     query: string,
     signal: AbortSignal,
+    scope: WorkspaceFileScope,
+    hidden: boolean,
   ): Promise<FileCompletionResult | null> {
     let entries: Array<{ path: string; type: WorkspaceEntryType }>
     if (query === '' || query.endsWith('/')) {
@@ -155,25 +164,25 @@ export class FileCompletionProvider {
       // The service rejects an empty list path; the workspace root itself is
       // the valid path for the top level. A composition without a root cannot
       // list anything, so it degrades to no completion instead of an error.
-      const servicePath = dir === '' ? this.options.scope.workspaceRoot : dir
+      const servicePath = dir === '' ? scope.workspaceRoot : dir
       if (servicePath === '') return null
-      const listing = await files.list(this.options.scope, servicePath, signal)
+      const listing = await files.list(scope, servicePath, signal)
       entries = listing.entries
-        .filter((entry) => this.hidden || !entry.name.startsWith('.'))
+        .filter((entry) => hidden || !entry.name.startsWith('.'))
         .map((entry) => ({
           path: dir === '' ? entry.name : `${dir}/${entry.name}`,
           type: entry.type,
         }))
     } else {
       const found = await files.search(
-        this.options.scope,
+        scope,
         {
           query,
           excludedPaths: [],
-          includeHidden: this.hidden,
+          includeHidden: hidden,
           // `Alt+H` turns completion into "show everything": hidden entries and
           // entries normally excluded by ignore rules.
-          respectGitignore: !this.hidden,
+          respectGitignore: !hidden,
         },
         signal,
       )

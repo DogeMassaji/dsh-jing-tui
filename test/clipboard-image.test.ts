@@ -55,8 +55,12 @@ test('writes the image bytes to a unique owner-only temp path', async () => {
   }
 })
 
-test('rejects control characters in pasted file paths', () => {
+test('rejects C0, DEL and C1 control characters in pasted file paths', () => {
   assert.equal(hasUnsafePathCharacters('/tmp/a.png'), false)
   assert.equal(hasUnsafePathCharacters('/tmp/a\u0000.png'), true)
   assert.equal(hasUnsafePathCharacters('/tmp/a\n.png'), true)
+  assert.equal(hasUnsafePathCharacters('/tmp/a\u007f.png'), true)
+  assert.equal(hasUnsafePathCharacters('/tmp/a\u0085.png'), true)
+  assert.equal(hasUnsafePathCharacters('/tmp/a\u009b31m.png'), true)
+  assert.equal(hasUnsafePathCharacters('/tmp/a\u009f.png'), true)
 })

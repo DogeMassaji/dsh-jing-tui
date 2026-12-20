@@ -96,6 +96,8 @@ export interface SessionAdapterOptions {
   yieldToLoop?: () => Promise<void>
   /** Live read of the running-send preference; read once per submission. */
   submissionMode?: () => SendWhileRunning
+  /** Whether this adapter's handle is owned by the TUI; borrowed sessions are never cancelled. */
+  owned?: boolean
   onState: (state: TranscriptState) => void
   onDraft: (draft: StreamDraft | undefined) => void
   onStatus: (status: StatusSnapshot) => void
@@ -132,6 +134,7 @@ export class SessionAdapter {
   private noticeSeq = 0
   private interactions?: SessionInteractions
   private readonly loadChunkSize: number
+  private readonly owned: boolean
   private readonly emitHydrationFrames: boolean
   private readonly yieldToLoop: () => Promise<void>
   /** Serializes text/image submissions so an async admission cannot reorder turns. */
@@ -154,6 +157,7 @@ export class SessionAdapter {
     this.clock = options.clock ?? Date.now
     this.interactions = options.interactions
     this.loadChunkSize = Math.max(1, options.loadChunkSize ?? 200)
+    this.owned = options.owned ?? true
     this.emitHydrationFrames = options.emitHydrationFrames ?? true
     this.yieldToLoop = options.yieldToLoop ?? ((): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0)))
     this.refreshModel()
@@ -264,19 +268,16 @@ export class SessionAdapter {
         this.failHydration(error)
         return
       }
-      if (!this.emitHydrationFrames) {
-        // Fold the whole cut without intermediate frames or yields: the TUI
-        // paints only the final page once hydration completes.
-        this.acceptMany(events)
-      } else {
-        for (let index = 0; index < events.length; index += this.loadChunkSize) {
-          const chunk = events.slice(index, index + this.loadChunkSize)
-          this.acceptMany(chunk)
-          if (index + this.loadChunkSize < events.length) {
-            this.emit()
-            await this.yieldToLoop()
-            if (this.stopped) return
-          }
+      // Fold in bounded chunks and yield between them even when intermediate
+      // frames are suppressed: staging keeps the UI on the old session, so a
+      // long history must not block the event loop while it hydrates.
+      for (let index = 0; index < events.length; index += this.loadChunkSize) {
+        const chunk = events.slice(index, index + this.loadChunkSize)
+        this.acceptMany(chunk)
+        if (index + this.loadChunkSize < events.length) {
+          if (this.emitHydrationFrames) this.emit()
+          await this.yieldToLoop()
+          if (this.stopped) return
         }
       }
     } finally {
@@ -481,13 +482,17 @@ export class SessionAdapter {
 
   shutdown(): void {
     if (this.stopped) return
-    if (this.status.phase === 'running' || this.status.phase === 'cancelling' || this.agent.status === 'running') {
-      try {
-        this.agent.cancel({ kind: 'user' }, { keepInbox: true })
-      } catch {
-        // The agent may already be gone; disposal still proceeds.
+    if (this.owned) {
+      if (this.status.phase === 'running' || this.status.phase === 'cancelling' || this.agent.status === 'running') {
+        try {
+          this.agent.cancel({ kind: 'user' }, { keepInbox: true })
+        } catch {
+          // The agent may already be gone; disposal still proceeds.
+        }
       }
     }
+    // A borrowed session belongs to another client: releasing this UI only
+    // detaches the projection and never cancels or disposes the agent.
     this.detach()
   }
 

@@ -31,6 +31,8 @@ interface ReadyEntry {
 interface FailedEntry {
   state: 'error'
   failedAt: number
+  /** The encoded payload exceeds the cache budget, so retrying cannot fit it. */
+  oversized?: boolean
 }
 
 type CacheEntry = LoadingEntry | ReadyEntry | FailedEntry
@@ -109,7 +111,8 @@ export class AttachmentImageCache {
     const entry = this.entries.get(key)
     if (entry !== undefined) {
       if (entry.state === 'error') {
-        if (this.now() - entry.failedAt < this.failureTtlMs) return undefined
+        if (this.failureTtlMs > 0 && this.now() - entry.failedAt < this.failureTtlMs) return undefined
+        if (this.failureTtlMs <= 0 && entry.oversized === true) return undefined
         this.release(key)
       } else if (entry.state === 'loading') {
         return undefined
@@ -193,6 +196,14 @@ export class AttachmentImageCache {
       const stored = await store.readImage(ref)
       if (this.generation !== generation || this.entries.get(key) !== entry) return
       const base64 = Buffer.from(stored.data).toString('base64')
+      if (base64.length > this.maxBase64ByteCount) {
+        // A payload larger than the whole cache budget would be evicted by the
+        // trim below, immediately re-triggering onChange -> get -> load. Keep a
+        // non-cacheable error entry instead so the fallback stays painted.
+        this.entries.set(key, { state: 'error', failedAt: this.now(), oversized: true })
+        this.onChange()
+        return
+      }
       this.entries.set(key, { state: 'ready', base64, mediaType: stored.ref.mediaType })
       this.totalBase64Bytes += base64.length
       this.trim()

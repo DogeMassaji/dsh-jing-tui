@@ -1,16 +1,8 @@
-import type { DialogHost } from './dialog-host.js'
-import type { NoticeService } from './notice-service.js'
-import type { ScheduledTimer, Scheduler } from '../core/ports/scheduler.js'
+import type { PromptService } from '../app/prompt-service.js'
 import type { CommandChoice, CommandChoiceItem } from '../core/command/commands.js'
-import {
-  type ModelAgentLike,
-  type ModelChoice,
-  type ModelSelectionChoice,
-  currentSelection,
-} from '../core/provider/model-catalog.js'
+import type { ScheduledTimer, Scheduler } from '../core/ports/scheduler.js'
+import type { LlmLike, LlmReasoningEffortLike } from '../core/ports/services.js'
 import type { AgentDefaultModelPort } from '../core/ports/session.js'
-import { ModelCatalogController } from './model-catalog-controller.js'
-import type { ProviderMessageKey } from '../core/provider/keys.js'
 import {
   cancelAuthorizationSafely,
   type ProviderFlowView,
@@ -19,7 +11,6 @@ import {
   type ProviderSnapshot,
   redactSecretText,
 } from '../core/provider/admin.js'
-import type { ProviderGateway } from '../core/provider/plan.js'
 import {
   type AuthorizationPromptInput,
   type AuthorizationSelectPromptInput,
@@ -30,6 +21,14 @@ import {
   ProviderAuthorizationAttempt,
   type SanitizedNotice,
 } from '../core/provider/auth.js'
+import type { ProviderMessageKey } from '../core/provider/keys.js'
+import {
+  currentSelection,
+  type ModelAgentLike,
+  type ModelChoice,
+  type ModelSelectionChoice,
+} from '../core/provider/model-catalog.js'
+import type { ProviderGateway } from '../core/provider/plan.js'
 import {
   editMenuItems,
   type ProviderApplyResult,
@@ -40,17 +39,18 @@ import {
   type WizardPrompt,
   type WizardSubmitResult,
 } from '../core/provider/wizard.js'
-import type { LlmLike, LlmReasoningEffortLike } from '../core/ports/services.js'
+import { sanitizeLine } from '../core/text/sanitize.js'
 import type { NoticeMessageKey } from '../core/transcript/types.js'
 import type { I18n, MessageKey } from '../i18n/index.js'
 import { ChoiceModal } from '../ui/choice-modal.js'
-import { AuthorizationModal, PROVIDER_ADD_ID, ProviderModal } from '../ui/provider-modal.js'
-import { ModelModal } from '../ui/model-modal.js'
 import { sanitizeExternalText } from '../ui/modal-primitives.js'
-import { sanitizeLine } from '../core/text/sanitize.js'
-import type { PromptService } from '../app/prompt-service.js'
+import { ModelModal } from '../ui/model-modal.js'
+import { AuthorizationModal, PROVIDER_ADD_ID, ProviderModal } from '../ui/provider-modal.js'
 import type { Theme } from '../ui/theme.js'
 import { ownPackageVersion } from '../version.js'
+import type { DialogHost } from './dialog-host.js'
+import { ModelCatalogController } from './model-catalog-controller.js'
+import type { NoticeService } from './notice-service.js'
 
 export interface ProviderControllerDeps {
   readonly dialogs: DialogHost
@@ -102,6 +102,7 @@ export class ProviderController {
   private readonly discoveryTimeoutMs: number
   private readonly models: ModelCatalogController
   private providerListReload: (() => void) | undefined
+  private readonly activeApplyControllers = new Set<AbortController>()
 
   constructor(deps: ProviderControllerDeps) {
     this.deps = deps
@@ -141,6 +142,19 @@ export class ProviderController {
 
   dispose(): void {
     this.providerListReload = undefined
+    for (const controller of this.activeApplyControllers) controller.abort()
+    this.activeApplyControllers.clear()
+  }
+
+  private async runWizardApply<T>(apply: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    const controller = new AbortController()
+    this.activeApplyControllers.add(controller)
+    try {
+      if (!this.deps.canRunFlow() || this.deps.isQuitting()) controller.abort()
+      return await apply(controller.signal)
+    } finally {
+      this.activeApplyControllers.delete(controller)
+    }
   }
 
   private providerAdmin(): ProviderGateway | undefined {
@@ -406,25 +420,29 @@ export class ProviderController {
         ...(canManage ? {} : { disabled: true }),
       })
     }
-    const flow = snapshot.flows.find((candidate) => candidate.route === route.route)
-    if (flow !== undefined) {
-      if (flow.inFlight) {
+    const flows = snapshot.flows.filter((candidate) => candidate.route === route.route)
+    if (flows.length > 0) {
+      const anyInFlight = flows.some((flow) => flow.inFlight)
+      const anyIdle = flows.some((flow) => !flow.inFlight)
+      const anyConfigured = flows.some((flow) => flow.configured)
+      if (anyInFlight) {
         items.push({
           id: 'cancelAuth',
           label: this.i18n.t('provider.action.cancelAuth'),
           description: this.i18n.t('provider.action.cancelAuthDescription'),
         })
-      } else {
+      }
+      if (anyIdle) {
         items.push({
           id: 'login',
-          label: this.i18n.t(flow.configured ? 'provider.action.loginAgain' : 'provider.action.login'),
+          label: this.i18n.t(anyConfigured ? 'provider.action.loginAgain' : 'provider.action.login'),
           description: snapshot.capabilities.authorization
             ? this.i18n.t('provider.action.loginDescription')
             : this.i18n.t('provider.action.authorizationUnavailable'),
           ...(snapshot.capabilities.authorization ? {} : { disabled: true }),
         })
       }
-      if (flow.configured) {
+      if (anyConfigured) {
         items.push({
           id: 'logout',
           label: this.i18n.t('provider.action.logout'),
@@ -475,9 +493,9 @@ export class ProviderController {
         await this.runEditProvider(host, route)
         return
       case 'cancelAuth': {
-        const flow = snapshot.flows.find((candidate) => candidate.route === route.route)
-        if (flow === undefined) return
-        void cancelAuthorizationSafely(host, flow.key)
+        const flows = snapshot.flows.filter((candidate) => candidate.route === route.route && candidate.inFlight)
+        if (flows.length === 0) return
+        for (const flow of flows) void cancelAuthorizationSafely(host, flow.key)
         this.models.invalidate()
         return
       }
@@ -509,7 +527,7 @@ export class ProviderController {
       return
     }
     if (state !== 'ready') return
-    const result = await wizard.apply(host)
+    const result = await this.runWizardApply((signal) => wizard.apply(host, signal))
     this.reportWizardApply(result)
   }
 
@@ -550,6 +568,10 @@ export class ProviderController {
       prompt(host: ProviderGateway): Promise<WizardPrompt | undefined>
       submit(answer: string | readonly string[]): WizardSubmitResult
       discover(host: ProviderGateway, signal?: AbortSignal): Promise<WizardSubmitResult>
+      abortDiscovery?(error?: {
+        readonly key: ProviderMessageKey
+        readonly params?: Readonly<Record<string, string | number>>
+      }): void
       cancel?(): void
       readonly canApply: boolean
     },
@@ -576,38 +598,66 @@ export class ProviderController {
       }
       if (prompt.kind === 'discover') {
         const controller = new AbortController()
+        const abortedError = { key: 'provider.error.discoveryAborted' as const }
+        let settleBound: ((result: WizardSubmitResult) => void) | undefined
+        let boundSettled = false
+        const bound = new Promise<WizardSubmitResult>((resolve) => {
+          settleBound = (result) => {
+            if (boundSettled) return
+            boundSettled = true
+            resolve(result)
+          }
+        })
+        const onAbort = (): void => settleBound?.({ ok: false, error: abortedError })
+        controller.signal.addEventListener('abort', onAbort, { once: true })
         const timeout = this.scheduler.setTimeout(() => controller.abort(), this.discoveryTimeoutMs ?? 15_000)
         timeout.unref?.()
         let close: (() => void) | undefined
-        const modalDone = this.dialogs.open<undefined>({
-          id: 'provider-discover',
-          priority: 'picker',
-          createView: (handlers) => {
-            close = () => handlers.resolve(undefined)
-            return new ChoiceModal(
-              this.i18n,
-              this.theme,
-              this.wizardText(prompt.titleKey),
-              [{ id: 'cancel', label: this.i18n.t('provider.wizard.discovery.cancel') }],
-              prompt.hintKey === undefined ? '' : this.wizardText(prompt.hintKey),
-              () => controller.abort(),
-              () => controller.abort(),
-              { searchable: false, maxVisible: () => 1, maxRows: () => this.modalMaxRows() },
-            )
-          },
-          cancel: () => {
-            controller.abort()
-            return { ok: true, value: undefined }
-          },
-          dispose: () => {
-            timeout.cancel()
-          },
-        })
-        const result = await wizard.discover(host, controller.signal)
-        close?.()
-        await modalDone
-        if (!result.ok) this.pushNotice('warn', result.error.key, result.error.params)
-        continue
+        try {
+          const modalDone = this.dialogs.open<undefined>({
+            id: 'provider-discover',
+            priority: 'picker',
+            createView: (handlers) => {
+              close = () => handlers.resolve(undefined)
+              return new ChoiceModal(
+                this.i18n,
+                this.theme,
+                this.wizardText(prompt.titleKey),
+                [{ id: 'cancel', label: this.i18n.t('provider.wizard.discovery.cancel') }],
+                prompt.hintKey === undefined ? '' : this.wizardText(prompt.hintKey),
+                () => controller.abort(),
+                () => controller.abort(),
+                { searchable: false, maxVisible: () => 1, maxRows: () => this.modalMaxRows() },
+              )
+            },
+            cancel: () => {
+              controller.abort()
+              return { ok: true, value: undefined }
+            },
+            dispose: () => {
+              timeout.cancel()
+              controller.signal.removeEventListener('abort', onAbort)
+            },
+          })
+          const discovery = wizard.discover(host, controller.signal).catch(
+            (error: unknown): WizardSubmitResult => ({
+              ok: false,
+              error: {
+                key: 'provider.error.discoveryFailed',
+                params: { reason: redactSecretText(errorMessage(error)) },
+              },
+            }),
+          )
+          const result = await Promise.race([discovery, bound])
+          if (boundSettled) wizard.abortDiscovery?.(abortedError)
+          close?.()
+          await modalDone
+          if (!result.ok) this.pushNotice('warn', result.error.key, result.error.params)
+          continue
+        } finally {
+          timeout.cancel()
+          controller.signal.removeEventListener('abort', onAbort)
+        }
       }
       if (prompt.kind === 'choice') {
         const chosen = await this.choose({
@@ -869,6 +919,12 @@ export class ProviderController {
       this.refreshStatus()
       this.pushNotice('info', 'notice.provider.loggedOut', { label: this.safeExternalText(first.label) })
       if (result.currentModelAffected) this.pushNotice('warn', 'notice.provider.loggedOutCurrent')
+    } else if (result.kind === 'partial') {
+      this.models.invalidate()
+      this.refreshStatus()
+      this.pushNotice('info', 'notice.provider.loggedOut', { label: this.safeExternalText(first.label) })
+      this.pushNotice('warn', result.warning.key, result.warning.params)
+      if (result.currentModelAffected) this.pushNotice('warn', 'notice.provider.loggedOutCurrent')
     } else {
       this.pushNotice(result.kind === 'unavailable' ? 'warn' : 'error', result.error.key, result.error.params)
     }
@@ -1051,7 +1107,7 @@ export class ProviderController {
     const wizard = new ProviderEditWizard(current, snapshot, action)
     const state = await this.promptWizardSteps(wizard, host)
     if (state !== 'ready') return
-    const result = await wizard.apply(host)
+    const result = await this.runWizardApply((signal) => wizard.apply(host, signal))
     const successKey =
       action === 'delete'
         ? current.baseConfigured

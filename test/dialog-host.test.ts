@@ -214,3 +214,24 @@ test('a view that settles synchronously during createView never enters the stack
   assert.deepEqual(changes, [])
   assert.equal(disposed, 1)
 })
+
+test('a view that throws during creation still disposes the request and rejects with the original error', async () => {
+  const host = new DialogHost()
+  const original = new Error('view failed')
+  let disposed = 0
+  const request: DialogRequest<string> = {
+    id: 'throws',
+    priority: 'picker',
+    createView: () => {
+      throw original
+    },
+    cancel: () => ({ ok: true, value: 'cancelled' }),
+    dispose: () => {
+      disposed += 1
+      throw new Error('dispose failed')
+    },
+  }
+  await assert.rejects(host.open(request), (error: unknown) => error === original)
+  assert.equal(disposed, 1)
+  assert.equal(host.size, 0)
+})

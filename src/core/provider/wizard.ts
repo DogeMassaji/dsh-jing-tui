@@ -5,6 +5,8 @@
  * secrets, review lines and the write / rollback order. Only `discover`,
  * `apply` and credential inspection touch the injected host.
  */
+
+import type { CredentialInfoLike, LlmDiscoveredModelLike } from '../ports/services.js'
 import {
   deriveKeyRef,
   isEnvironmentCredentialSource,
@@ -26,7 +28,6 @@ import type {
   ProviderPlan,
   ProviderPlanWarning,
 } from './plan.js'
-import type { CredentialInfoLike, LlmDiscoveredModelLike } from '../ports/services.js'
 
 export interface WizardError {
   readonly key: ProviderMessageKey
@@ -456,6 +457,7 @@ export class ProviderWizard {
   private readonly snapshot: ProviderSnapshot
   private draft: AddDraft = {}
   private step: AddStep = 'mode'
+  private discoveryVersion = 0
 
   constructor(snapshot: ProviderSnapshot) {
     this.snapshot = snapshot
@@ -849,7 +851,7 @@ export class ProviderWizard {
           return { ok: true }
         }
         if (answer === 'use-env') {
-          if (this.draft.keyInfo?.source !== 'env' || this.draft.keyInfo.configured !== true) {
+          if (!isEnvironmentCredentialSource(this.draft.keyInfo?.source) || this.draft.keyInfo?.configured !== true) {
             return fail('provider.error.invalidChoice')
           }
           this.draft.keyMode = 'env'
@@ -858,7 +860,7 @@ export class ProviderWizard {
           return { ok: true }
         }
         if (answer === 'use-existing') {
-          if (this.draft.keyInfo?.configured !== true || this.draft.keyInfo.source === 'env') {
+          if (this.draft.keyInfo?.configured !== true || isEnvironmentCredentialSource(this.draft.keyInfo.source)) {
             return fail('provider.error.invalidChoice')
           }
           this.draft.keyMode = 'existing'
@@ -961,10 +963,16 @@ export class ProviderWizard {
   /** Run discovery against the draft endpoint; failure falls back to manual models. */
   async discover(host: ProviderGateway, signal?: AbortSignal): Promise<WizardSubmitResult> {
     if (this.step !== 'discovering') return fail('provider.error.invalidStep')
+    const version = this.discoveryVersion
     const ref = this.keyRef()
     const apiKey = this.draft.keyMode === 'store' ? this.draft.keyValue : undefined
     const credentialRef =
-      (this.draft.keyMode === 'env' || this.draft.keyMode === 'existing') && ref !== undefined ? ref : undefined
+      this.draft.keyMode !== 'none' &&
+      this.draft.keyMode !== 'skip' &&
+      (this.draft.keyMode === 'env' || this.draft.keyMode === 'existing') &&
+      ref !== undefined
+        ? ref
+        : undefined
     const request = {
       ...(this.draft.mode === 'catalog' && this.draft.route !== undefined ? { provider: this.draft.route } : {}),
       ...(this.draft.baseURL === undefined ? {} : { baseURL: this.draft.baseURL }),
@@ -977,6 +985,15 @@ export class ProviderWizard {
       outcome = { kind: 'unavailable', message: '', error: { code: 'PROVIDER_SETTINGS_UNAVAILABLE' } }
     } else {
       outcome = await host.discoverModels(this.draft.settingsNs, request, signal)
+    }
+    if (version !== this.discoveryVersion) {
+      return { ok: false, error: { key: 'provider.error.discoveryAborted' } }
+    }
+    if (signal?.aborted === true) {
+      const error: WizardError = { key: 'provider.error.discoveryAborted' }
+      this.draft.manualReason = error
+      this.step = 'manualModels'
+      return { ok: false, error }
     }
     if (outcome.kind === 'found') {
       const normalized = normalizeDiscoveredModels(outcome.models)
@@ -1005,8 +1022,17 @@ export class ProviderWizard {
     this.clearSecret()
   }
 
+  /** Stop waiting for a discovery request; late host responses are ignored. */
+  abortDiscovery(error: WizardError = { key: 'provider.error.discoveryAborted' }): void {
+    this.discoveryVersion += 1
+    if (this.step === 'discovering') {
+      this.draft.manualReason = error
+      this.step = 'manualModels'
+    }
+  }
+
   /** Build and apply the reviewed draft through the gateway transaction. */
-  async apply(host: ProviderGateway): Promise<ProviderApplyResult> {
+  async apply(host: ProviderGateway, signal?: AbortSignal): Promise<ProviderApplyResult> {
     if (this.step !== 'ready') {
       this.clearSecret()
       return {
@@ -1101,7 +1127,7 @@ export class ProviderWizard {
         },
         beforeSettings,
       }
-      const outcome = await host.applyPlan(plan)
+      const outcome = await host.applyPlan(plan, signal === undefined ? undefined : { signal })
       this.clearSecret()
       const allWarnings = [...warnings, ...mapPlanWarnings(outcome.warnings)]
       const detail = outcomeDetail(outcome)
@@ -1261,6 +1287,7 @@ export class ProviderEditWizard {
   private readonly flows: readonly ProviderFlowView[]
   private readonly resetOnly: boolean
   private readonly keyRef: string
+  private discoveryVersion = 0
 
   constructor(
     private readonly route: ProviderRouteView,
@@ -1306,6 +1333,15 @@ export class ProviderEditWizard {
 
   cancel(): void {
     this.keyValue = undefined
+  }
+
+  /** Stop waiting for a discovery request; late host responses are ignored. */
+  abortDiscovery(error: WizardError = { key: 'provider.error.discoveryAborted' }): void {
+    this.discoveryVersion += 1
+    if (this.step === 'discovering') {
+      this.manualReason = error
+      this.step = 'manualModels'
+    }
   }
 
   private sharedRoutes(ref: string): readonly string[] {
@@ -1707,16 +1743,27 @@ export class ProviderEditWizard {
 
   async discover(host: ProviderGateway, signal?: AbortSignal): Promise<WizardSubmitResult> {
     if (this.step !== 'discovering') return fail('provider.error.invalidStep')
+    const version = this.discoveryVersion
+    const usesCredential = this.route.auth.source !== 'none'
     const request = {
       provider: this.route.route,
       ...(this.route.baseURL === undefined ? {} : { baseURL: this.route.baseURL }),
       ...(this.route.api === undefined ? {} : { api: this.route.api }),
-      credentialRef: this.keyRef,
+      ...(usesCredential ? { credentialRef: this.keyRef } : {}),
     }
     const outcome: ProviderDiscoveryOutcome =
       this.route.settingsNs === ''
         ? { kind: 'unavailable', message: '', error: { code: 'PROVIDER_SETTINGS_UNAVAILABLE' } }
         : await host.discoverModels(this.route.settingsNs, request, signal)
+    if (version !== this.discoveryVersion) {
+      return { ok: false, error: { key: 'provider.error.discoveryAborted' } }
+    }
+    if (signal?.aborted === true) {
+      const error: WizardError = { key: 'provider.error.discoveryAborted' }
+      this.manualReason = error
+      this.step = 'manualModels'
+      return { ok: false, error }
+    }
     if (outcome.kind === 'found') {
       const normalized = normalizeDiscoveredModels(outcome.models)
       if (normalized.models.length > 0) {
@@ -1753,8 +1800,9 @@ export class ProviderEditWizard {
     host: ProviderGateway,
     plan: ProviderPlan,
     warnings: readonly WizardError[],
+    signal?: AbortSignal,
   ): Promise<ProviderEditApplyResult> {
-    const outcome = await host.applyPlan(plan)
+    const outcome = await host.applyPlan(plan, signal === undefined ? undefined : { signal })
     const allWarnings = [...warnings, ...mapPlanWarnings(outcome.warnings)]
     const detail = outcomeDetail(outcome)
     if (outcome.kind === 'noop') return { kind: 'noop', warnings: allWarnings }
@@ -1781,20 +1829,22 @@ export class ProviderEditWizard {
     }
   }
 
-  async apply(host: ProviderGateway): Promise<ProviderEditApplyResult> {
+  async apply(host: ProviderGateway, signal?: AbortSignal): Promise<ProviderEditApplyResult> {
     if (this.step === 'cancelled') return { kind: 'noop', warnings: [] }
     if (this.step !== 'ready') {
       return { kind: 'refused', error: { key: 'provider.error.invalidStep' }, warnings: [] }
     }
     switch (this.action) {
       case 'apiKey':
-        return this.applyApiKey(host)
+        return this.applyApiKey(host, signal)
       case 'displayName':
         return this.applyProfileField(
           host,
           this.displayNameValue === undefined
             ? { op: 'unset', path: ['displayName'] }
             : { op: 'set', path: ['displayName'], value: this.displayNameValue },
+          this.warnings,
+          signal,
         )
       case 'baseURL': {
         if (this.route.declared !== true) {
@@ -1804,7 +1854,12 @@ export class ProviderEditWizard {
         if (this.baseURLValue === undefined) {
           return { kind: 'refused', error: { key: 'provider.error.baseUrlRequired' }, warnings }
         }
-        return this.applyProfileField(host, { op: 'set', path: ['baseURL'], value: this.baseURLValue }, warnings)
+        return this.applyProfileField(
+          host,
+          { op: 'set', path: ['baseURL'], value: this.baseURLValue },
+          warnings,
+          signal,
+        )
       }
       case 'protocol': {
         if (this.route.declared !== true) {
@@ -1813,12 +1868,12 @@ export class ProviderEditWizard {
         if (this.apiValue === undefined) {
           return { kind: 'refused', error: { key: 'provider.error.protocolInvalid' }, warnings: [] }
         }
-        return this.applyProfileField(host, { op: 'set', path: ['api'], value: this.apiValue })
+        return this.applyProfileField(host, { op: 'set', path: ['api'], value: this.apiValue }, this.warnings, signal)
       }
       case 'models':
-        return this.applyModels(host)
+        return this.applyModels(host, signal)
       case 'delete':
-        return this.applyDelete(host)
+        return this.applyDelete(host, signal)
     }
   }
 
@@ -1826,6 +1881,7 @@ export class ProviderEditWizard {
     host: ProviderGateway,
     op: { op: 'set'; path: string[]; value: unknown } | { op: 'unset'; path: string[] },
     warnings: readonly WizardError[] = this.warnings,
+    signal?: AbortSignal,
   ): Promise<ProviderEditApplyResult> {
     if (this.route.settingsPath.length === 0) {
       return { kind: 'refused', error: { key: 'provider.error.invalidStep' }, warnings }
@@ -1844,10 +1900,11 @@ export class ProviderEditWizard {
         },
       },
       warnings,
+      signal,
     )
   }
 
-  private async applyModels(host: ProviderGateway): Promise<ProviderEditApplyResult> {
+  private async applyModels(host: ProviderGateway, signal?: AbortSignal): Promise<ProviderEditApplyResult> {
     if (this.route.settingsPath.length === 0) {
       return { kind: 'refused', error: { key: 'provider.error.invalidStep' }, warnings: [...this.warnings] }
     }
@@ -1880,10 +1937,11 @@ export class ProviderEditWizard {
         settings: { ns: guard.ns, expectedRevision: guard.revision, ops: [op] },
       },
       [...this.warnings],
+      signal,
     )
   }
 
-  private async applyApiKey(host: ProviderGateway): Promise<ProviderEditApplyResult> {
+  private async applyApiKey(host: ProviderGateway, signal?: AbortSignal): Promise<ProviderEditApplyResult> {
     const warnings = [...this.warnings]
     if (this.keyAction === 'keep' || this.keyAction === 'keepEnvironment') {
       return { kind: 'noop', warnings }
@@ -1906,6 +1964,7 @@ export class ProviderEditWizard {
           beforeSettings: [{ op: 'remove', ref: this.keyRef, shared: false }],
         },
         warnings,
+        signal,
       )
       this.keyValue = undefined
       return result
@@ -1961,13 +2020,14 @@ export class ProviderEditWizard {
           ],
         },
         warnings,
+        signal,
       )
     }
     this.keyValue = undefined
     return { kind: 'refused', error: { key: 'provider.error.invalidStep' }, warnings }
   }
 
-  private async applyDelete(host: ProviderGateway): Promise<ProviderEditApplyResult> {
+  private async applyDelete(host: ProviderGateway, signal?: AbortSignal): Promise<ProviderEditApplyResult> {
     if (this.route.settingsPath.length === 0) {
       return { kind: 'refused', error: { key: 'provider.error.invalidStep' }, warnings: [...this.warnings] }
     }
@@ -2009,6 +2069,7 @@ export class ProviderEditWizard {
         afterSettings,
       },
       [...this.warnings],
+      signal,
     )
   }
 }

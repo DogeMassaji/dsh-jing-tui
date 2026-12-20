@@ -308,7 +308,7 @@ test('an old generation cannot begin or restore the new generation stderr and te
 
     await first.dispose()
     assert.equal(process.stderr.write, secondWrapper, 'the old generation cannot restore stderr')
-    assert.equal(h.tuis[0]?.stops, 0, 'the old generation cannot stop the new terminal')
+    assert.equal(h.tuis[0]?.stops, 1, 'the superseded generation restored its own terminal before the new one started')
     await firstStart
     await second.dispose()
     assert.equal(second.state, 'disposed')

@@ -9,6 +9,8 @@ interface PendingApproval {
   settled: boolean
   resolve: (outcome: ApprovalOutcome) => void
   onAbort: () => void
+  abortWait: Promise<void>
+  signalAbort: () => void
 }
 
 /**
@@ -20,6 +22,7 @@ export class ApprovalBroker {
   private readonly host: ApprovalHost
   private readonly unsubscribe: () => boolean
   private readonly queue: PendingApproval[] = []
+  private active: PendingApproval | undefined
   private pumping = false
   private closed = false
 
@@ -37,8 +40,14 @@ export class ApprovalBroker {
     this.closed = true
     this.unsubscribe()
     this.host.close?.()
+    const active = this.active
+    if (active !== undefined) {
+      this.settle(active, 'cancelled')
+      active.signalAbort()
+    }
     for (const pending of this.queue.splice(0)) {
       this.settle(pending, 'cancelled')
+      pending.signalAbort()
     }
   }
 
@@ -47,6 +56,10 @@ export class ApprovalBroker {
     if (request.signal?.aborted === true) return Promise.resolve('cancelled')
 
     return new Promise<ApprovalOutcome>((resolve) => {
+      let signalAbort!: () => void
+      const abortWait = new Promise<void>((settle) => {
+        signalAbort = settle
+      })
       const pending: PendingApproval = {
         prompt: {
           toolName: request.toolName,
@@ -58,8 +71,11 @@ export class ApprovalBroker {
         },
         settled: false,
         resolve,
+        abortWait,
+        signalAbort,
         onAbort: () => {
           this.settle(pending, 'cancelled')
+          signalAbort()
           this.pump()
         },
       }
@@ -77,10 +93,22 @@ export class ApprovalBroker {
         const pending = this.queue.shift()
         if (pending === undefined) break
         if (pending.settled) continue
+        this.active = pending
         try {
-          const outcome = await this.host.approval(pending.prompt)
-          this.settle(pending, outcome)
+          // Race the host prompt against abort/close so one abandoned modal
+          // can never hold the queue behind a settled request.
+          const result = await Promise.race([
+            this.host.approval(pending.prompt).then(
+              (outcome) => ({ kind: 'outcome' as const, outcome }),
+              () => ({ kind: 'error' as const }),
+            ),
+            pending.abortWait.then(() => ({ kind: 'aborted' as const })),
+          ])
+          if (this.active === pending) this.active = undefined
+          if (pending.settled || this.closed || result.kind === 'aborted') continue
+          this.settle(pending, result.kind === 'outcome' ? result.outcome : 'unavailable')
         } catch {
+          if (this.active === pending) this.active = undefined
           this.settle(pending, 'unavailable')
         }
       }

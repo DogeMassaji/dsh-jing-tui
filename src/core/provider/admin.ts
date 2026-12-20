@@ -250,6 +250,7 @@ export function sharedKeyRefRoutes(
 }
 
 export { redactSecretText } from '../security/redact.js'
+
 import { redactSecretText } from '../security/redact.js'
 
 export function cleanViewText(value: string): string {
@@ -346,9 +347,11 @@ export function deriveAuth(args: {
   readonly entry: LlmConfigurableProviderLike
   readonly credentialInfo: Readonly<Record<string, CredentialInfoLike>> | undefined
   readonly recordInfo: Readonly<Record<string, CredentialRecordInfoLike>> | undefined
-  readonly flow: ProviderFlowInput | undefined
+  readonly flow?: ProviderFlowInput | undefined
+  readonly flows?: readonly ProviderFlowInput[] | undefined
 }): ProviderAuthView {
   const { route, profile, apiKeyEnv, declared, entry, credentialInfo, recordInfo, flow } = args
+  const flows = args.flows ?? (flow === undefined ? [] : [flow])
   const infoFor = (ref: string): CredentialInfoLike | undefined => credentialInfo?.[ref]
   if (apiKeyEnv !== undefined) {
     const info = infoFor(apiKeyEnv)
@@ -360,15 +363,13 @@ export function deriveAuth(args: {
       ...(isEnv ? { envNames: [apiKeyEnv] } : {}),
     }
   }
-  if (flow !== undefined) {
-    const record = recordInfo?.[flow.key]
-    if (record?.configured === true) {
-      return {
-        source: 'account',
-        configured: true,
-        origin: 'stored',
-        recordKey: flow.key,
-      }
+  const configuredFlow = flows.find((candidate) => recordInfo?.[candidate.key]?.configured === true)
+  if (configuredFlow !== undefined) {
+    return {
+      source: 'account',
+      configured: true,
+      origin: 'stored',
+      recordKey: configuredFlow.key,
     }
   }
   const derived = deriveKeyRef(route)
@@ -393,8 +394,9 @@ export function deriveAuth(args: {
       envNames,
     }
   }
-  if (flow !== undefined) {
-    return { source: 'account', configured: false, recordKey: flow.key }
+  const firstFlow = flows[0]
+  if (firstFlow !== undefined) {
+    return { source: 'account', configured: false, recordKey: firstFlow.key }
   }
   if (envNames.length > 0) {
     return { source: 'env', configured: false, envNames }
@@ -409,10 +411,13 @@ export function deriveAuth(args: {
 export function mergeProviderSnapshot(input: ProviderMergeInput): ProviderSnapshot {
   const namespaces = new Map(input.namespaces.map((view) => [view.ns, view]))
   const flows = input.flows ?? []
-  const flowByRoute = new Map<string, ProviderFlowInput>()
+  const flowsByRoute = new Map<string, ProviderFlowInput[]>()
   for (const flow of flows) {
     const route = flowRouteId(flow.key)
-    if (route !== undefined && !flowByRoute.has(route)) flowByRoute.set(route, flow)
+    if (route === undefined) continue
+    const existing = flowsByRoute.get(route)
+    if (existing === undefined) flowsByRoute.set(route, [flow])
+    else existing.push(flow)
   }
 
   const routes: ProviderRouteView[] = joinProviderRoutes(input.registered, input.directory).map(
@@ -433,7 +438,7 @@ export function mergeProviderSnapshot(input: ProviderMergeInput): ProviderSnapsh
       const configured = namespace !== undefined && (settingsPath.length === 0 || profile !== undefined)
       const baseURL = stringField(profile, 'baseURL') ?? entry.defaultBaseURL
       const api = stringField(profile, 'api')
-      const flow = flowByRoute.get(route)
+      const routeFlows = flowsByRoute.get(route) ?? []
       const isAccountRoute = route === 'deepseek-account' || settingsNs === 'llm-deepseek-account'
       let auth = deriveAuth({
         route,
@@ -443,7 +448,7 @@ export function mergeProviderSnapshot(input: ProviderMergeInput): ProviderSnapsh
         entry,
         credentialInfo: input.credentialInfo,
         recordInfo: input.recordInfo,
-        flow,
+        flows: routeFlows,
       })
       if (input.account !== undefined && isAccountRoute) {
         auth = {

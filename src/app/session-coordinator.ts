@@ -237,9 +237,15 @@ export class SessionCoordinator {
             startupCwd: this.deps.runtime.cwd,
           })
         : undefined)
-    const prepared = await this.deps.runtime.prepare(sessionId, {
-      ...(cwd === undefined ? {} : { cwd }),
-    })
+    let prepared: PreparedSession
+    try {
+      prepared = await this.deps.runtime.prepare(sessionId, {
+        ...(cwd === undefined ? {} : { cwd }),
+      })
+    } catch (error) {
+      if (this.transitionCancelled(token)) throw new Error('TUI is quitting')
+      throw error
+    }
     if (this.transitionCancelled(token)) {
       await this.deps.runtime.rollback(prepared)
       throw new Error('TUI is quitting')
@@ -437,10 +443,16 @@ export class SessionCoordinator {
           this.deps.notice?.('error', 'command.permission.failed', { reason: warning.reason })
         }
       }
-      const pendingAttachWarning = await this.deps.runtime.flushPendingAttachments()
-      if (pendingAttachWarning !== undefined) {
-        this.deps.notice?.('warn', 'notice.workspace.attachFailed', { reason: pendingAttachWarning })
-      }
+      // Workspace registration is best-effort background work: never await it
+      // on the switch path, but still surface a late failure once.
+      void this.deps.runtime
+        .flushPendingAttachments()
+        .then((pendingAttachWarning) => {
+          if (pendingAttachWarning !== undefined && !this.closing && !this.deps.isClosing()) {
+            this.deps.notice?.('warn', 'notice.workspace.attachFailed', { reason: pendingAttachWarning })
+          }
+        })
+        .catch(() => {})
       this.deps.onSessionReady?.(created.agent)
       this.deps.onStatusChanged?.()
       presentation.syncPending(created.pendingSubmissions)

@@ -135,3 +135,13 @@ test('row window, budget and listWindow handle static, dynamic and empty cases',
   assert.deepEqual(listWindow(2, 1, 8), { start: 0, end: 2 })
   assert.deepEqual(listWindow(5, 99, 3), { start: 2, end: 5 })
 })
+
+test('external text sanitization never preserves pi-tui private cursor markers', () => {
+  const markers = ['\u001b_pi:c\u0007', '\u001b_pi:fc\u0007', '\u001b_pi:/fc\u0007']
+  for (const marker of markers) {
+    const cleaned = sanitizeExternalText(`before${marker}after`)
+    assert.equal(cleaned.includes('\u001b'), false)
+    assert.equal(cleaned.includes('\u0007'), false)
+    assert.match(cleaned, /beforeafter/u)
+  }
+})

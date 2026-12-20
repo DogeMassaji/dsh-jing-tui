@@ -94,6 +94,20 @@ export interface ProviderApplyOptions {
   readonly signal?: AbortSignal
 }
 
+/** Live authorization flow state re-read from the host right before logout. */
+export interface ProviderLiveFlowState {
+  readonly key: string
+  readonly inFlight: boolean
+}
+
+/** Outcome of deleting one stored credential record; logout is per-record. */
+export interface ProviderRecordDeleteResult {
+  readonly key: string
+  readonly deleted: boolean
+  readonly error?: string
+  readonly code?: string
+}
+
 /** The only provider surface controllers and wizards consume. */
 export interface ProviderGateway {
   /** Project the redacted provider state. */
@@ -110,6 +124,10 @@ export interface ProviderGateway {
   }): Promise<ProviderAuthorizationOutcome>
   cancelAuthorization?(key: string): void | Promise<void>
   waitForAuthorizationSettled?(key: string, timeoutMs?: number): Promise<boolean>
+  /** Re-read live authorization flow state; older fakes omit this capability. */
+  listAuthorizationFlows?(): Promise<readonly ProviderLiveFlowState[]>
+  /** Delete stored credential records one by one, reporting partial success. */
+  deleteCredentialRecords?(keys: readonly string[]): Promise<readonly ProviderRecordDeleteResult[]>
   deepSeekSignOut?(metadata: DeepSeekClientMetadataLike): Promise<ProviderCredentialOutcome>
   subscribe?(listener: (event: ProviderHostEvent) => void): () => void
 }

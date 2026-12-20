@@ -381,3 +381,12 @@ test('parked session brokers stay owned and background requests fail closed and 
   assert.equal(runningBroker.closeCalls, 1)
   assert.equal(runtime.approvalBrokers[1]?.closeCalls, 1)
 })
+
+test('a hanging workspace flush never blocks session commit or startup', async () => {
+  const { runtime, coordinator } = setup()
+  runtime.flushPendingAttachments = () => new Promise<undefined>(() => {})
+  await coordinator.startSession('a')
+  assert.equal(coordinator.currentSessionId, 'a')
+  assert.equal(coordinator.busy, false)
+  await coordinator.shutdown()
+})

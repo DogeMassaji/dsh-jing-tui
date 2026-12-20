@@ -299,3 +299,51 @@ test('inserts Chinese, space and emoji paths as visible text and continues after
     ['src/main.ts'],
   )
 })
+
+test('a late result from the previous scope is dropped and cannot poison the new scope cache', async () => {
+  let resolveA: ((value: WorkspaceFileSearchResult) => void) | undefined
+  let resolveB: ((value: WorkspaceFileSearchResult) => void) | undefined
+  const seenScopes: string[] = []
+  const files: WorkspaceFilesLike = {
+    search: (scope) => {
+      seenScopes.push(scope.workspaceRoot)
+      return new Promise<WorkspaceFileSearchResult>((resolve) => {
+        if (scope.workspaceRoot === '/a') resolveA = resolve
+        else resolveB = resolve
+      })
+    },
+    list: async () => ({ path: '', entries: [], truncated: false }),
+  }
+  const completion = new FileCompletionProvider({
+    files,
+    scope: { sessionId: 'a', workspaceRoot: '/a' },
+    i18n,
+  })
+  const signal = new AbortController().signal
+  const pendingA = completion.getSuggestions(['@src'], 0, 4, { signal })
+  completion.setScope({ sessionId: 'b', workspaceRoot: '/b' })
+  const pendingB = completion.getSuggestions(['@src'], 0, 4, { signal })
+  resolveB?.({
+    matches: [{ path: 'from-b.ts', type: 'file' }],
+    truncated: false,
+    incomplete: false,
+  })
+  const resultB = await pendingB
+  assert.deepEqual(
+    resultB?.items.map((item) => item.value),
+    ['from-b.ts'],
+  )
+  resolveA?.({
+    matches: [{ path: 'from-a.ts', type: 'file' }],
+    truncated: false,
+    incomplete: false,
+  })
+  assert.equal(await pendingA, null, 'the stale A request is ignored after the scope switch')
+  const cachedB = await completion.getSuggestions(['@src'], 0, 4, { signal })
+  assert.deepEqual(
+    cachedB?.items.map((item) => item.value),
+    ['from-b.ts'],
+    'B cache still holds B results',
+  )
+  assert.deepEqual(seenScopes, ['/a', '/b'])
+})

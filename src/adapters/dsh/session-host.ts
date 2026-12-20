@@ -178,10 +178,49 @@ export type SessionReclaim = (sessionId: string) => Promise<ReclaimResult>
 export interface DshSessionHostOptions {
   /** Best-effort removal of unused sessions; absent disables reclaim. */
   reclaim?: SessionReclaim
+  /** Upper bound for one background workspace attach; defaults to 3000 ms. */
+  attachTimeoutMs?: number
 }
+
+interface AttachToken {
+  readonly controller: AbortController
+}
+
+const DEFAULT_ATTACH_TIMEOUT_MS = 3_000
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
+}
+
+function cancelledError(): Error {
+  const error = new Error('operation was cancelled')
+  error.name = 'AbortError'
+  return error
+}
+
+/** Race a host call against abort without leaving a late rejection unhandled. */
+function raceAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(cancelledError())
+  return new Promise<T>((resolve, reject) => {
+    const cleanup = (): void => {
+      signal.removeEventListener('abort', onAbort)
+    }
+    const onAbort = (): void => {
+      cleanup()
+      reject(cancelledError())
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+    promise.then(
+      (value) => {
+        cleanup()
+        resolve(value)
+      },
+      (error: unknown) => {
+        cleanup()
+        reject(error)
+      },
+    )
+  })
 }
 
 function sessionCwd(agent: Agent): string | undefined {
@@ -221,11 +260,22 @@ export class DshSessionHost implements TuiSessionHost {
   private readonly attached = new Map<string, WorkspaceEntityLike>()
   /** Created sessions waiting for a late workspace registry. */
   private readonly pendingAttach = new Map<string, string>()
+  private readonly attachTokens = new Map<string, AttachToken>()
+  private readonly attachTasks = new Set<Promise<void>>()
+  private readonly attachWarnings: string[] = []
+  private disposed = false
+  private disposePromise: Promise<void> | undefined
+  /** Owned prepared handles not yet committed, rolled back or released. */
+  private readonly outstanding = new Set<AgentHandle>()
+  /** In-flight release/reclaim operations that dispose must await before sweeping. */
+  private readonly releases = new Set<Promise<void>>()
+  private readonly attachTimeoutMs: number
 
   constructor(services: RuntimeServices, options: DshSessionHostOptions = {}) {
     this.services = services
     this.cwd = services.cwd ?? process.cwd()
     this.reclaim = options.reclaim
+    this.attachTimeoutMs = Math.max(1, Math.floor(options.attachTimeoutMs ?? DEFAULT_ATTACH_TIMEOUT_MS))
   }
 
   get agents(): AgentRegistryLike {
@@ -330,6 +380,7 @@ export class DshSessionHost implements TuiSessionHost {
    * @param overrides - draft choices; only used when creating.
    */
   async prepare(sessionId?: string, overrides: NewSessionOverrides = {}): Promise<PreparedSession> {
+    if (this.disposed) throw new Error('session host is disposed')
     const warnings: SessionWarning[] = []
     if (sessionId !== undefined) {
       // Switching to the session that already owns the UI is a no-op: returning
@@ -349,6 +400,7 @@ export class DshSessionHost implements TuiSessionHost {
       const parked = this.parked.get(sessionId)
       if (parked !== undefined) {
         this.parked.delete(sessionId)
+        this.outstanding.add(parked)
         return {
           agent: parked.agent,
           owned: true,
@@ -369,17 +421,24 @@ export class DshSessionHost implements TuiSessionHost {
         }
       }
       const cachedPreset = await this.cachedPreset(sessionId)
+      if (this.disposed) throw new Error('session host is disposed')
       const setup =
         cachedPreset !== undefined
           ? this.presetSetup(await this.applyRecordedPreset(cachedPreset, warnings))
           : this.agentPresets !== undefined && this.sessionPersistence !== undefined
             ? this.presetSetupForResume(sessionId, warnings)
             : this.presetSetup(await this.presetForResume(sessionId, warnings))
+      if (this.disposed) throw new Error('session host is disposed')
       const handle = await this.agents.resume({
         resumeSessionId: sessionId as SessionId,
         ...(this.agentOptions() === undefined ? {} : { agentOptions: this.agentOptions() }),
         ...(setup === undefined ? {} : { setup }),
       })
+      if (this.disposed) {
+        await this.disposeLateHandle(handle)
+        throw new Error('session host is disposed')
+      }
+      this.outstanding.add(handle)
       return {
         agent: handle.agent,
         owned: true,
@@ -390,6 +449,7 @@ export class DshSessionHost implements TuiSessionHost {
     }
 
     const presetId = overrides.presetId ?? (await this.defaultPresetId(warnings))
+    if (this.disposed) throw new Error('session host is disposed')
     const setup = this.presetSetup(presetId)
     const cwd =
       overrides.cwd ?? resolveNewSessionContext({ entry: 'startup', configCwd: this.cwd, startupCwd: this.cwd })
@@ -400,19 +460,24 @@ export class DshSessionHost implements TuiSessionHost {
       ...(setup === undefined ? {} : { setup }),
     })
     const createdId = String(handle.agent.id)
+    if (this.disposed) {
+      await this.disposeLateHandle(handle)
+      this.created.add(createdId)
+      await this.reclaimUnused(createdId)
+      throw new Error('session host is disposed')
+    }
     this.created.add(createdId)
     this.used.delete(createdId)
     const contextCwd = sessionCwd(handle.agent) ?? cwd
-    const attachWarning = await this.attachCreatedSession(createdId, contextCwd)
-    if (attachWarning !== undefined) warnings.push({ kind: 'workspace-attach', reason: attachWarning })
+    this.scheduleAttach(createdId, contextCwd)
     this.applyPermission(handle.agent, overrides.permission ?? this.defaults?.permission(), warnings)
+    this.outstanding.add(handle)
     return {
       agent: handle.agent,
       owned: true,
       handle,
       warnings,
       contextCwd,
-      ...(attachWarning === undefined ? {} : { attachWarning }),
     }
   }
 
@@ -425,6 +490,7 @@ export class DshSessionHost implements TuiSessionHost {
    * as {@link prepare}; the caller owns it until commit or rollback.
    */
   async prepareFork(boundary: number | null): Promise<PreparedSession> {
+    if (this.disposed) throw new Error('session host is disposed')
     const warnings: SessionWarning[] = []
     const current = this.handle
     if (current === undefined) throw new Error('no live session to branch from')
@@ -443,6 +509,7 @@ export class DshSessionHost implements TuiSessionHost {
     // must compose the same preset. The header is durable; the log fallback
     // covers a legacy session that predates it.
     const presetId = session.header.agentPreset ?? (await this.presetForResume(String(parentSession), warnings))
+    if (this.disposed) throw new Error('session host is disposed')
     const setup = this.presetSetup(presetId)
     const agentOptions = this.agentOptions()
     const handle = await this.agents.create({
@@ -458,18 +525,23 @@ export class DshSessionHost implements TuiSessionHost {
       ...(setup === undefined ? {} : { setup }),
     })
     const createdId = String(handle.agent.id)
+    if (this.disposed) {
+      await this.disposeLateHandle(handle)
+      this.created.add(createdId)
+      await this.reclaimUnused(createdId)
+      throw new Error('session host is disposed')
+    }
     this.created.add(createdId)
     this.used.delete(createdId)
     const contextCwd = sessionCwd(handle.agent) ?? cwd
-    const attachWarning = await this.attachCreatedSession(createdId, contextCwd)
-    if (attachWarning !== undefined) warnings.push({ kind: 'workspace-attach', reason: attachWarning })
+    this.scheduleAttach(createdId, contextCwd)
+    this.outstanding.add(handle)
     return {
       agent: handle.agent,
       owned: true,
       handle,
       warnings,
       contextCwd,
-      ...(attachWarning === undefined ? {} : { attachWarning }),
     }
   }
 
@@ -642,6 +714,8 @@ export class DshSessionHost implements TuiSessionHost {
   }
 
   async commit(prepared: PreparedSession, options: CommitOptions = {}): Promise<void> {
+    this.outstanding.delete(prepared.handle)
+    if (this.disposed) throw new Error('session host is disposed')
     const adapter = this.pendingAdapters.get(prepared.handle)
     this.pendingAdapters.delete(prepared.handle)
     const previous = this.handle
@@ -687,19 +761,31 @@ export class DshSessionHost implements TuiSessionHost {
   }
 
   async rollback(prepared: PreparedSession): Promise<void> {
+    this.outstanding.delete(prepared.handle)
     this.pendingAdapters.delete(prepared.handle)
     // The UI never took ownership of a claimed parked session, and a same-id
     // prepare is still the current binding: return it untouched.
     if (prepared.handle === this.handle) return
+    // A disposed host already released every outstanding prepared handle; never
+    // park or re-dispose a late handle against the dead generation.
+    if (this.disposed) return
     if (prepared.parked === true) {
       this.parked.set(String(prepared.agent.id), prepared.handle)
       return
     }
     if (prepared.owned) {
-      await prepared.handle.dispose()
-      // A session created just before the failure may be empty; reclaim it
-      // rather than leaving the aborted attempt on disk.
-      await this.reclaimUnused(String(prepared.agent.id))
+      const id = String(prepared.agent.id)
+      const release = (async (): Promise<void> => {
+        try {
+          await prepared.handle.dispose()
+        } finally {
+          // A session created just before the failure may be empty; reclaim it
+          // rather than leaving the aborted attempt on disk.
+          await this.reclaimUnused(id)
+        }
+      })()
+      this.trackRelease(release)
+      await release
     }
   }
 
@@ -776,6 +862,7 @@ export class DshSessionHost implements TuiSessionHost {
     const adapter = new SessionAdapter({
       ...options,
       agent: prepared.agent,
+      owned: prepared.owned,
       ...(this.tools === undefined ? {} : { tools: this.tools }),
       ...(this.sessionQuery === undefined ? {} : { sessionQuery: this.sessionQuery }),
       ...(this.tokenMeter === undefined ? {} : { tokenMeter: this.tokenMeter }),
@@ -825,48 +912,109 @@ export class DshSessionHost implements TuiSessionHost {
     this.owned = false
     if (handle !== undefined) this.pendingAdapters.delete(handle)
     if (handle === undefined || !owned) return
-    if (options.park === true) {
+    if (options.park === true && !this.disposed) {
       this.parked.set(String(handle.agent.id), handle)
       return
     }
-    try {
-      // The parent handle is going away either way; a failed drain is worth a
-      // diagnostic but must not keep the exit path alive.
-      await this.drainSubagentsBestEffort(handle.agent)
-      await handle.dispose()
-    } finally {
-      // Even a failed teardown gets a reclaim attempt: the lock probe decides
-      // whether it is safe, and the caller still sees the dispose error.
-      await this.reclaimUnused(String(handle.agent.id))
-    }
+    const id = String(handle.agent.id)
+    const release = (async (): Promise<void> => {
+      try {
+        // The parent handle is going away either way; a failed drain is worth a
+        // diagnostic but must not keep the exit path alive.
+        await this.drainSubagentsBestEffort(handle.agent)
+        await handle.dispose()
+      } finally {
+        // Even a failed teardown gets a reclaim attempt: the lock probe decides
+        // whether it is safe, and the caller still sees the dispose error.
+        await this.reclaimUnused(id)
+      }
+    })()
+    this.trackRelease(release)
+    await release
   }
 
   async closeCurrent(): Promise<void> {
     await this.releaseCurrent()
   }
 
-  async dispose(): Promise<void> {
-    this.pendingAdapters.clear()
-    // Teardown is best effort: one handle that fails to dispose must not strand
-    // the rest, and an exit path should not reject because of it.
+  private trackRelease(release: Promise<void>): void {
+    this.releases.add(release)
+    void release.then(
+      () => {
+        this.releases.delete(release)
+      },
+      () => {
+        this.releases.delete(release)
+      },
+    )
+  }
+
+  private async disposeLateHandle(handle: AgentHandle): Promise<void> {
     try {
-      await this.closeCurrent()
+      await handle.dispose()
     } catch (error) {
-      // Keep releasing the parked sessions, but leave a diagnostic: a silent
-      // failure here strands an unused session's writer lock and its log.
-      console.warn(`[dsh-jing-tui] could not close the current session: ${errorMessage(error)}`)
+      console.warn(`[dsh-jing-tui] could not release session ${String(handle.agent.id)}: ${errorMessage(error)}`)
     }
-    const handles = [...this.parked.values()]
-    this.parked.clear()
-    for (const handle of handles) {
+  }
+
+  private async disposeOne(handle: AgentHandle): Promise<void> {
+    this.outstanding.delete(handle)
+    try {
+      // Best effort: one handle that fails to dispose must not strand the rest.
       await this.drainSubagentsBestEffort(handle.agent)
-      try {
-        await handle.dispose()
-      } catch (error) {
-        console.warn(`[dsh-jing-tui] could not release session ${String(handle.agent.id)}: ${errorMessage(error)}`)
-      }
+      await handle.dispose()
+    } catch (error) {
+      console.warn(`[dsh-jing-tui] could not release session ${String(handle.agent.id)}: ${errorMessage(error)}`)
+    } finally {
       await this.reclaimUnused(String(handle.agent.id))
     }
+  }
+
+  async dispose(): Promise<void> {
+    this.disposed = true
+    this.disposePromise ??= this.runDispose()
+    return this.disposePromise
+  }
+
+  private async runDispose(): Promise<void> {
+    this.pendingAdapters.clear()
+    this.cancelAllAttachments()
+    const current = this.handle
+    const currentOwned = this.owned
+    this.handle = undefined
+    this.owned = false
+    const parked = [...this.parked.values()]
+    this.parked.clear()
+    const outstanding = [...this.outstanding]
+    this.outstanding.clear()
+    if (current !== undefined && currentOwned) {
+      const id = String(current.agent.id)
+      const release = (async (): Promise<void> => {
+        try {
+          await this.drainSubagentsBestEffort(current.agent)
+          await current.dispose()
+        } finally {
+          await this.reclaimUnused(id)
+        }
+      })()
+      this.trackRelease(release)
+      try {
+        await release
+      } catch (error) {
+        console.warn(`[dsh-jing-tui] could not close the current session: ${errorMessage(error)}`)
+      }
+    }
+    for (const handle of parked) {
+      await this.disposeOne(handle)
+    }
+    for (const handle of outstanding) {
+      if (handle === current) continue
+      await this.disposeOne(handle)
+    }
+    // Wait for releases already started by rollback/releaseCurrent, and for
+    // attachment tasks to observe cancellation, before the final reclaim sweep.
+    await Promise.allSettled([...this.releases])
+    await Promise.allSettled([...this.attachTasks])
     // Anything still marked as created either failed to dispose or was left
     // behind by an earlier path; one best-effort sweep gives it another chance.
     for (const sessionId of [...this.created]) {
@@ -874,53 +1022,136 @@ export class DshSessionHost implements TuiSessionHost {
     }
   }
 
+  /** Cancel one pending/in-flight workspace attach before its session settles. */
+  private cancelAttach(sessionId: string): void {
+    const token = this.attachTokens.get(sessionId)
+    if (token !== undefined) {
+      token.controller.abort()
+      this.attachTokens.delete(sessionId)
+    }
+    this.pendingAttach.delete(sessionId)
+  }
+
+  private cancelAllAttachments(): void {
+    for (const token of this.attachTokens.values()) token.controller.abort()
+    this.attachTokens.clear()
+    this.pendingAttach.clear()
+  }
+
   /**
-   * Account a session created by this runtime in the workspace registered at
-   * its cwd. An unregistered cwd or absent service is not a failure; a present
-   * registry that rejects the attach yields a warning the UI can show without
-   * losing the live session. A late registry keeps the request pending.
+   * Account a created session in its workspace in the background. A hang in
+   * registry resolution or attach never blocks prepare/commit/shutdown; each
+   * attempt is bounded by `attachTimeoutMs` and invalidated by cancellation,
+   * rollback, reclaim or host disposal.
    */
-  private async attachCreatedSession(sessionId: string, cwd: string): Promise<string | undefined> {
+  private scheduleAttach(sessionId: string, cwd: string): void {
+    if (this.disposed || !this.created.has(sessionId)) return
     const registry = this.workspaceRegistry
     if (registry === undefined) {
       this.pendingAttach.set(sessionId, cwd)
-      return undefined
+      return
     }
+    const previous = this.attachTokens.get(sessionId)
+    if (previous !== undefined) {
+      previous.controller.abort()
+      this.attachTokens.delete(sessionId)
+    }
+    const token: AttachToken = { controller: new AbortController() }
+    this.attachTokens.set(sessionId, token)
+    const timeout = setTimeout(() => {
+      if (this.attachTokens.get(sessionId) === token) token.controller.abort()
+    }, this.attachTimeoutMs)
+    timeout.unref?.()
+    let task!: Promise<void>
+    task = this.runAttach(sessionId, cwd, token).finally(() => {
+      clearTimeout(timeout)
+      this.attachTasks.delete(task)
+      if (this.attachTokens.get(sessionId) === token) this.attachTokens.delete(sessionId)
+    })
+    this.attachTasks.add(task)
+  }
+
+  private async runAttach(sessionId: string, cwd: string, token: AttachToken): Promise<void> {
+    const alive = (): boolean =>
+      !this.disposed &&
+      !token.controller.signal.aborted &&
+      this.attachTokens.get(sessionId) === token &&
+      this.created.has(sessionId)
     try {
-      const workspace = await registry.resolveByPath(cwd)
-      if (workspace === undefined) return undefined
-      await workspace.attachSession(sessionId)
+      const registry = this.workspaceRegistry
+      if (registry === undefined) {
+        if (alive()) this.pendingAttach.set(sessionId, cwd)
+        return
+      }
+      if (!alive()) return
+      let workspace: WorkspaceEntityLike | undefined
+      try {
+        workspace = await raceAbort(registry.resolveByPath(cwd), token.controller.signal)
+      } catch (error) {
+        if (alive()) this.attachWarnings.push(errorMessage(error))
+        return
+      }
+      if (!alive() || workspace === undefined) return
+      if (this.attached.has(sessionId)) return
+      const attaching = Promise.resolve().then(() => workspace.attachSession(sessionId))
+      try {
+        await raceAbort(attaching, token.controller.signal)
+      } catch (error) {
+        if (alive()) {
+          this.attachWarnings.push(errorMessage(error))
+          return
+        }
+        // A timed-out or cancelled attach may still complete later: remove the
+        // ghost membership instead of letting a disposed session reappear.
+        void attaching.then(
+          () => {
+            const current = this.attachTokens.get(sessionId)
+            if (current !== undefined && current !== token && !this.disposed && this.created.has(sessionId)) {
+              return undefined
+            }
+            return this.detachWorkspace(sessionId, workspace)
+          },
+          () => {},
+        )
+        return
+      }
+      // Re-check after await and before publishing the membership.
+      if (!alive()) {
+        await this.detachWorkspace(sessionId, workspace)
+        return
+      }
       this.attached.set(sessionId, workspace)
-      return undefined
     } catch (error) {
-      return errorMessage(error)
+      if (alive()) this.attachWarnings.push(errorMessage(error))
     }
   }
 
   /**
-   * Retry attachments that were queued before the workspace service arrived.
-   * Returns the last failure so the caller can surface it once.
+   * Retry attachments queued before the workspace service arrived and wait for
+   * the active background attempts to settle. Bounded by each attempt's timeout;
+   * returns the last failure for an explicit caller to surface.
    */
   async flushPendingAttachments(): Promise<string | undefined> {
+    if (this.disposed) return undefined
     const registry = this.workspaceRegistry
-    if (registry === undefined || this.pendingAttach.size === 0) return undefined
-    let warning: string | undefined
-    for (const [sessionId, cwd] of [...this.pendingAttach]) {
-      if (!this.created.has(sessionId)) {
+    if (registry !== undefined && this.pendingAttach.size > 0) {
+      for (const [sessionId, cwd] of [...this.pendingAttach]) {
         this.pendingAttach.delete(sessionId)
-        continue
-      }
-      this.pendingAttach.delete(sessionId)
-      try {
-        const workspace = await registry.resolveByPath(cwd)
-        if (workspace === undefined) continue
-        await workspace.attachSession(sessionId)
-        this.attached.set(sessionId, workspace)
-      } catch (error) {
-        warning ??= errorMessage(error)
+        if (this.created.has(sessionId)) this.scheduleAttach(sessionId, cwd)
       }
     }
-    return warning
+    if (this.attachTasks.size > 0) await Promise.allSettled([...this.attachTasks])
+    const warnings = this.attachWarnings.splice(0)
+    return warnings.at(-1)
+  }
+
+  /** Remove one workspace membership; a failure only leaves a diagnostic. */
+  private async detachWorkspace(sessionId: string, workspace: WorkspaceEntityLike): Promise<void> {
+    try {
+      await workspace.detachSession(sessionId)
+    } catch (error) {
+      console.warn(`[dsh-jing-tui] could not detach reclaimed session ${sessionId}: ${errorMessage(error)}`)
+    }
   }
 
   /** Remove one attached session from its workspace; a failure only leaves a diagnostic. */
@@ -928,11 +1159,7 @@ export class DshSessionHost implements TuiSessionHost {
     const workspace = this.attached.get(sessionId)
     this.attached.delete(sessionId)
     if (workspace === undefined) return
-    try {
-      await workspace.detachSession(sessionId)
-    } catch (error) {
-      console.warn(`[dsh-jing-tui] could not detach reclaimed session ${sessionId}: ${errorMessage(error)}`)
-    }
+    await this.detachWorkspace(sessionId, workspace)
   }
 
   /**
@@ -944,8 +1171,8 @@ export class DshSessionHost implements TuiSessionHost {
     // One attempt per created session: a failed attempt is reported and left
     // to `npm run prune` rather than retried on every later teardown.
     if (!this.created.delete(sessionId)) return
+    this.cancelAttach(sessionId)
     const used = this.used.delete(sessionId)
-    this.pendingAttach.delete(sessionId)
     const reclaim = this.reclaim
     if (reclaim === undefined || used) {
       // The log stays on disk, so its workspace accounting stays too.

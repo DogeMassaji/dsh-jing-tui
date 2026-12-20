@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type {
+  CredentialInfoLike,
+  LlmModelDiscoveryRequestLike,
+  ResolvedCredentialLike,
+} from '../src/core/ports/services.js'
+import type {
   ProviderAuthorizationOutcome,
   ProviderCredentialOutcome,
   ProviderDiscoveryOutcome,
@@ -8,6 +13,12 @@ import type {
   ProviderSnapshot,
   ProviderWriteOutcome,
 } from '../src/core/provider/admin.js'
+import type {
+  ProviderApplyOptions,
+  ProviderApplyOutcome,
+  ProviderGateway,
+  ProviderPlan,
+} from '../src/core/provider/plan.js'
 import {
   buildAddProfile,
   buildModelsValue,
@@ -20,13 +31,7 @@ import {
   validateRouteId,
   type WizardPrompt,
 } from '../src/core/provider/wizard.js'
-import type { ProviderApplyOutcome, ProviderGateway, ProviderPlan } from '../src/core/provider/plan.js'
 import { applyPlanWithFake } from './fakes/provider-gateway.js'
-import type {
-  CredentialInfoLike,
-  LlmModelDiscoveryRequestLike,
-  ResolvedCredentialLike,
-} from '../src/core/ports/services.js'
 
 function route(overrides: Partial<ProviderRouteView> = {}): ProviderRouteView {
   return {
@@ -72,6 +77,7 @@ class FakeHost implements ProviderGateway {
   readonly sets: Array<{ ref: string; value: string }> = []
   readonly removes: string[] = []
   readonly discoveryRequests: Array<{ ns: string; request: LlmModelDiscoveryRequestLike }> = []
+  readonly applySignals: Array<AbortSignal | undefined> = []
   readonly credentialInfo: Record<string, CredentialInfoLike | undefined>
   readonly resolved: Record<string, ResolvedCredentialLike | undefined>
   mutateOutcome: ProviderWriteOutcome = { kind: 'written' }
@@ -99,8 +105,9 @@ class FakeHost implements ProviderGateway {
     return this.view
   }
 
-  async applyPlan(plan: ProviderPlan): Promise<ProviderApplyOutcome> {
-    return applyPlanWithFake(this, plan)
+  async applyPlan(plan: ProviderPlan, options?: ProviderApplyOptions): Promise<ProviderApplyOutcome> {
+    this.applySignals.push(options?.signal)
+    return applyPlanWithFake(this, plan, options)
   }
 
   async mutate(ns: string, ops: readonly unknown[], revision: number | undefined): Promise<ProviderWriteOutcome> {
@@ -112,13 +119,16 @@ class FakeHost implements ProviderGateway {
   async setCredential(ref: string, value: string): Promise<ProviderCredentialOutcome> {
     this.calls.push(`set:${ref}`)
     this.sets.push({ ref, value })
+    if (this.setOutcome.kind === 'ok') this.resolved[ref] = { value, source: 'stored' }
     return this.setOutcome
   }
 
   async removeCredential(ref: string): Promise<ProviderCredentialOutcome> {
     this.calls.push(`remove:${ref}`)
     this.removes.push(ref)
-    return this.removeOutcomes.shift() ?? this.removeOutcome
+    const outcome = this.removeOutcomes.shift() ?? this.removeOutcome
+    if (outcome.kind === 'ok') delete this.resolved[ref]
+    return outcome
   }
 
   async describeCredential(ref: string): Promise<CredentialInfoLike | undefined> {
@@ -941,4 +951,85 @@ test('account mode returns a start-auth prompt and invalid choices stay on the c
   assert.equal(prompt.kind, 'start-auth')
   assert.equal(wizard.isFinished, false)
   assert.equal(wizard.submit('anything').ok, false)
+})
+
+test('use-env accepts project-env and user-env credential sources consistently', async () => {
+  for (const source of ['env', 'project-env', 'user-env']) {
+    const host = new FakeHost(snapshot(), {
+      credentialInfo: { OPENAI_API_KEY: { configured: true, source } },
+    })
+    const wizard = new ProviderWizard(host.view)
+    assert.equal(wizard.submit('catalog').ok, true)
+    await promptOf(wizard, host)
+    assert.equal(wizard.submit('openai').ok, true)
+    await promptOf(wizard, host)
+    assert.equal(wizard.submit('').ok, true)
+    const keyPrompt = await promptOf(wizard, host)
+    assert.equal(keyPrompt.kind, 'choice')
+    if (keyPrompt.kind === 'choice') {
+      assert.equal(keyPrompt.initialId, 'use-env')
+      assert.deepEqual(
+        keyPrompt.items.map((item) => item.id),
+        ['use-env', 'store', 'skip'],
+      )
+    }
+    assert.equal(wizard.submit('use-existing').ok, false)
+    assert.equal(wizard.submit('use-env').ok, true)
+    assert.equal((await promptOf(wizard, host)).id, 'baseURL')
+    assert.equal(wizard.submit('').ok, true)
+    assert.equal((await promptOf(wizard, host)).id, 'discovery')
+    assert.equal(wizard.submit('manual').ok, true)
+    assert.equal((await promptOf(wizard, host)).kind, 'text')
+    assert.equal(wizard.submit('m1').ok, true)
+    const review = await promptOf(wizard, host)
+    assert.equal(review.kind, 'review')
+    assert.equal(wizard.submit('confirm').ok, true)
+    const applied = await wizard.apply(host)
+    assert.equal(applied.kind, 'applied')
+    assert.equal(host.sets.length, 0)
+    assert.deepEqual(host.mutations[0]?.ops, [
+      { op: 'set', path: ['providers', 'openai'], value: { apiKeyEnv: 'OPENAI_API_KEY', models: [{ id: 'm1' }] } },
+    ])
+  }
+})
+
+test('no-auth custom discovery omits credentialRef and draft-key discovery stays scoped', async () => {
+  const host = new FakeHost(snapshot(), {
+    resolved: { MY_GATEWAY_API_KEY: undefined },
+    credentialInfo: { MY_GATEWAY_API_KEY: { configured: false } },
+  })
+  const wizard = new ProviderWizard(host.view)
+  assert.equal(wizard.submit('custom').ok, true)
+  await promptOf(wizard, host)
+  assert.equal(wizard.submit('my-gateway').ok, true)
+  await promptOf(wizard, host)
+  assert.equal(wizard.submit('').ok, true)
+  await promptOf(wizard, host)
+  assert.equal(wizard.submit('none').ok, true)
+  await promptOf(wizard, host)
+  assert.equal(wizard.submit('https://gateway.example/v1').ok, true)
+  await promptOf(wizard, host)
+  assert.equal(wizard.submit('openai-completions').ok, true)
+  await promptOf(wizard, host)
+  assert.equal(wizard.submit('discover').ok, true)
+  await promptOf(wizard, host)
+  assert.equal((await wizard.discover(host)).ok, true)
+  assert.equal('credentialRef' in (host.discoveryRequests[0]?.request ?? {}), false)
+  assert.equal('apiKey' in (host.discoveryRequests[0]?.request ?? {}), false)
+})
+
+test('wizard apply forwards the abort signal and stops before writes when cancelled', async () => {
+  const host = new FakeHost(snapshot(), {
+    credentialInfo: { OPENAI_API_KEY: { configured: false } },
+  })
+  const wizard = new ProviderWizard(host.view)
+  await toCatalogReview(wizard, host, { keyChoice: 'store', keyValue: 'custom-draft-credential', models: ['m1'] })
+  assert.equal(wizard.submit('confirm').ok, true)
+  const controller = new AbortController()
+  const pending = wizard.apply(host, controller.signal)
+  controller.abort()
+  const result = await pending
+  assert.equal(result.kind, 'refused')
+  assert.equal(host.applySignals.at(-1), controller.signal)
+  assert.equal(JSON.stringify(result).includes('custom-draft-credential'), false)
 })

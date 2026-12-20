@@ -214,6 +214,8 @@ export class TranscriptView implements Component {
   private blocks: RenderedBlock[] = []
   private flat: string[] = []
   private blockEnds: number[] = []
+  /** Indices of rendered blocks whose tool is still running (animated per bucket). */
+  private runningBlockIndices: number[] = []
   private layoutWidth = -1
   private layoutThinking = false
   private layoutTools = false
@@ -726,6 +728,7 @@ export class TranscriptView implements Component {
     this.blocks.length = first
     this.blockEnds.length = first
     this.flat.length = prefixEnd
+    this.runningBlockIndices = this.runningBlockIndices.filter((index) => index < first)
   }
 
   /** True while a spinner or streaming-thinking frame still needs repainting. */
@@ -741,6 +744,7 @@ export class TranscriptView implements Component {
     this.blocks = []
     this.flat = []
     this.blockEnds = []
+    this.runningBlockIndices = []
     this.blockCache = new WeakMap()
     this.draftBlock = undefined
     this.draftCacheKey = ''
@@ -843,6 +847,7 @@ export class TranscriptView implements Component {
     if (sources.length === 0) {
       this.blocks.length = 0
       this.blockEnds.length = 0
+      this.runningBlockIndices = []
       this.flat = banner.length === 0 ? [] : [...banner]
       this.lastBucket = bucket
       this.renderedHitRegions = []
@@ -865,23 +870,23 @@ export class TranscriptView implements Component {
         this.stats = { blocks: sources.length, renderedBlocks: 0, reusedBlocks: sources.length }
         return this.flat
       }
-      const running = this.blocks.findIndex(
-        (block) =>
-          block.source !== DRAFT_SOURCE && block.source.kind === 'tool' && block.source.tool.status === 'running',
-      )
-      const draftAnimating = this.draftThinkingRunning()
-      if (running < 0 && !draftAnimating) {
+      const animated = this.animatedBlockIndices(sources)
+      if (animated.length === 0) {
         this.lastBucket = bucket
         this.stats = { blocks: sources.length, renderedBlocks: 0, reusedBlocks: sources.length }
         return this.flat
       }
-      first = running >= 0 ? running : sources.length - 1
+      this.lastBucket = bucket
+      this.renderAnimatedBlocks(animated, width, now, bucket, frame, plan, banner.length)
+      this.trimMarkdownCache()
+      return this.flat
     }
     this.lastBucket = bucket
 
     const prefixEnd = first === 0 ? 0 : (this.blockEnds[first - 1] ?? 0)
     this.blocks.length = first
     this.blockEnds.length = first
+    this.runningBlockIndices = this.runningBlockIndices.filter((index) => index < first)
     this.flat.length = prefixEnd
     // A full rebuild starts the flat buffer with the banner, so the retained
     // prefix and the freshly rendered blocks share one coordinate space.
@@ -903,14 +908,12 @@ export class TranscriptView implements Component {
       this.flat.push(...block.lines)
       this.blocks.push({ ...block, start })
       this.blockEnds.push(this.flat.length)
-    }
-
-    if (this.markdownCache.size > MAX_MARKDOWN_CACHE) {
-      for (const key of this.markdownCache.keys()) {
-        if (this.markdownCache.size <= MAX_MARKDOWN_CACHE) break
-        this.markdownCache.delete(key)
+      if (source !== DRAFT_SOURCE && source.kind === 'tool' && source.tool.status === 'running') {
+        this.runningBlockIndices.push(index)
       }
     }
+
+    this.trimMarkdownCache()
     this.stats = {
       blocks: sources.length,
       renderedBlocks,
@@ -919,6 +922,103 @@ export class TranscriptView implements Component {
     this.renderedHitRegions = this.buildHitRegions()
     this.renderedHoverRegions = this.buildHoverRegions(plan)
     return this.flat
+  }
+
+  /** Indices whose spinner/streaming-thinking frame changes with the bucket. */
+  private animatedBlockIndices(sources: readonly (TranscriptEntry | typeof DRAFT_SOURCE)[]): number[] {
+    const indices = [...this.runningBlockIndices]
+    const draftIndex = sources.length - 1
+    if (
+      draftIndex >= 0 &&
+      sources[draftIndex] === DRAFT_SOURCE &&
+      this.draftThinkingRunning() &&
+      !indices.includes(draftIndex)
+    ) {
+      indices.push(draftIndex)
+    }
+    indices.sort((left, right) => left - right)
+    return indices
+  }
+
+  /**
+   * Re-render only the blocks whose animation changed this frame, patching the
+   * flat buffer around them. Settled blocks before and after keep their cached
+   * lines and offsets, so an early running tool no longer rebuilds the tail on
+   * every spinner frame.
+   */
+  private renderAnimatedBlocks(
+    indices: readonly number[],
+    width: number,
+    now: number,
+    bucket: number,
+    frame: string,
+    plan: StepPlan,
+    bannerLength: number,
+  ): void {
+    let renderedBlocks = 0
+    let layoutChanged = false
+    for (const index of indices) {
+      const oldBlock = this.blocks[index]
+      const source = this.sources[index]
+      if (oldBlock === undefined || source === undefined) continue
+      const oldStart = oldBlock.start
+      const oldEnd = this.blockEnds[index] ?? oldStart + oldBlock.lines.length
+      const previousEnd = index === 0 ? bannerLength : (this.blockEnds[index - 1] ?? 0)
+      const oldSeparator = oldBlock.lines.length > 0 && oldStart > previousEnd ? 1 : 0
+      const removeStart = oldStart - oldSeparator
+      const rendered =
+        source === DRAFT_SOURCE
+          ? this.renderDraft(width, bucket, frame)
+          : this.renderEntry(source, width, now, bucket, frame, plan)
+      if (rendered.reused !== true) renderedBlocks += 1
+      const separator = rendered.lines.length > 0 && previousEnd > 0 ? 1 : 0
+      const newStart = previousEnd + separator
+      const newEnd = newStart + rendered.lines.length
+      const replacement: string[] = []
+      if (separator === 1) replacement.push('')
+      replacement.push(...rendered.lines)
+      this.flat.splice(removeStart, oldEnd - removeStart, ...replacement)
+      const nextBlock: RenderedBlock = { ...rendered, start: newStart }
+      this.blocks[index] = nextBlock
+      this.blockEnds[index] = newEnd
+      const delta = newEnd - oldEnd
+      if (
+        delta !== 0 ||
+        oldBlock.thinkingOffset !== nextBlock.thinkingOffset ||
+        oldBlock.textOffset !== nextBlock.textOffset ||
+        oldBlock.stepSummaryOffset !== nextBlock.stepSummaryOffset ||
+        oldBlock.toolTitleOffset !== nextBlock.toolTitleOffset ||
+        oldBlock.labelOffset !== nextBlock.labelOffset ||
+        JSON.stringify(oldBlock.copyButton) !== JSON.stringify(nextBlock.copyButton)
+      ) {
+        layoutChanged = true
+      }
+      if (delta !== 0) {
+        for (let next = index + 1; next < this.blocks.length; next += 1) {
+          const block = this.blocks[next]
+          if (block !== undefined) this.blocks[next] = { ...block, start: block.start + delta }
+          this.blockEnds[next] = (this.blockEnds[next] ?? 0) + delta
+        }
+      }
+    }
+    this.stats = {
+      blocks: this.sources.length,
+      renderedBlocks,
+      reusedBlocks: this.sources.length - renderedBlocks,
+    }
+    if (layoutChanged) {
+      this.renderedHitRegions = this.buildHitRegions()
+      this.renderedHoverRegions = this.buildHoverRegions(plan)
+    }
+  }
+
+  private trimMarkdownCache(): void {
+    if (this.markdownCache.size > MAX_MARKDOWN_CACHE) {
+      for (const key of this.markdownCache.keys()) {
+        if (this.markdownCache.size <= MAX_MARKDOWN_CACHE) break
+        this.markdownCache.delete(key)
+      }
+    }
   }
 
   private rebuildFirstEntryTurns(): void {
@@ -1027,6 +1127,7 @@ export class TranscriptView implements Component {
     const prefixEnd = first <= 0 ? 0 : (this.blockEnds[first - 1] ?? 0)
     this.blocks.length = first
     this.blockEnds.length = first
+    this.runningBlockIndices = this.runningBlockIndices.filter((index) => index < first)
     this.flat.length = prefixEnd
   }
 
@@ -1045,6 +1146,7 @@ export class TranscriptView implements Component {
     const prefixEnd = index === 0 ? 0 : (this.blockEnds[index - 1] ?? 0)
     this.blocks.length = index
     this.blockEnds.length = index
+    this.runningBlockIndices = this.runningBlockIndices.filter((running) => running < index)
     this.flat.length = prefixEnd
   }
 
