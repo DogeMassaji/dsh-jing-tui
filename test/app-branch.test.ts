@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
-import type { AdmittedPromptContentPart } from '@deepseek-ai/dsh-attachment'
+import type { AdmittedPromptContentPartLike } from '../src/core/ports/services.js'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import { stripTerminalSequences, TuiAltScreen } from '@earendil-works/pi-tui'
 import { type AgentRegistryLike, DshRuntime } from '../src/dsh/runtime.js'
@@ -98,7 +98,7 @@ async function harness(columns = 120, rows = 40, options: { failRename?: boolean
     },
     attachments: {
       readImage: async (ref) => ({ ref, data: imageBytes }),
-      admitPromptContent: async (parts) => parts as unknown as AdmittedPromptContentPart[],
+      admitPromptContent: async (parts) => parts as unknown as AdmittedPromptContentPartLike[],
     },
     cwd: '/tmp/project',
   })

@@ -1,5 +1,10 @@
-import type { AdmittedPromptContentPart, AttachmentAdmissionPart, ImageMediaType } from '@deepseek-ai/dsh-attachment'
+import type {
+  AttachmentAdmissionPart,
+  ImageAttachmentRef as DshImageAttachmentRef,
+  ImageMediaType,
+} from '@deepseek-ai/dsh-attachment'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
+import type { AdmittedPromptContentPartLike } from '../core/ports/services.js'
 
 /** UI cap; the focused attachment list keeps four numbered rows bounded. */
 export const MAX_PENDING_IMAGES = 4
@@ -59,15 +64,15 @@ export function buildPromptParts(text: string, images: readonly OutgoingImage[])
 }
 
 /** Convert admitted parts back into the durable content blocks of a UserMessage. */
-export function admittedContent(parts: readonly AdmittedPromptContentPart[]): ContentBlock[] {
+export function admittedContent(parts: readonly AdmittedPromptContentPartLike[]): ContentBlock[] {
   return parts.map((part) => {
     switch (part.type) {
       case 'text':
         return { type: 'text', text: part.text }
       case 'image':
-        return { type: 'image', attachment: part.attachment }
+        return { type: 'image', attachment: part.attachment as unknown as DshImageAttachmentRef }
       case 'file':
-        return { type: 'file', attachment: part.attachment }
+        return { type: 'file', attachment: part.attachment as unknown as Extract<ContentBlock, { type: 'file' }>['attachment'] }
       default: {
         const unreachable: never = part
         throw new Error(`unknown admitted content part: ${String(unreachable)}`)

@@ -16,12 +16,12 @@ import {
   type SubagentSummary,
   type TaskSummary,
   taskRunState,
-} from '../dsh/background.js'
-import { isLiveJobStatus } from '../dsh/job-history.js'
-import { workspaceLabel } from '../dsh/session-browser.js'
-import { aggregateStatus, type SessionStatusSource } from '../dsh/session-status.js'
-import { type WorkspaceBoard, type WorkspaceRow, type WorkspaceSessionRow, workspaceKey } from '../dsh/workspaces.js'
-import type { Scheduler } from '../shared/scheduler.js'
+} from '../core/session/background.js'
+import { isLiveJobStatus } from '../core/session/jobs.js'
+import { workspaceLabel } from '../core/session/catalog.js'
+import { aggregateStatus, type SessionStatusSource } from '../core/session/status.js'
+import { type WorkspaceBoard, type WorkspaceRow, type WorkspaceSessionRow, workspaceKey } from '../core/session/workspaces.js'
+import type { Scheduler } from '../core/ports/scheduler.js'
 import type { I18n } from '../i18n/index.js'
 import { BackgroundController, type BackgroundTabState } from './background-controller.js'
 import { formatJobClock, formatJobElapsed, formatRelativeTime } from './format.js'

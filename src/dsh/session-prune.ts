@@ -96,32 +96,9 @@ export interface PruneRemoveResult {
   skipped: PruneSkip[]
 }
 
-/** Events a brand-new session records without any user content. */
-const INERT_EVENTS: ReadonlySet<string> = new Set([
-  'permission/preset',
-  'sandbox/mode',
-  'approval/policy',
-  'agent-preset/selected',
-  'model/selection',
-])
+import { emptinessOf } from '../core/session/empty-session.js'
 
-/**
- * Whether a session with these event types is empty enough to delete.
- *
- * A named session is kept on purpose: `/rename` in the draft creates exactly
- * such a session, and the user asked for it. Anything outside the inert set
- * (messages, turns, tools, commands, goals, …) also blocks deletion, so a new
- * event type can never turn this into a data-loss tool by default.
- */
-export function emptinessOf(eventTypes: readonly string[]): PruneSkipReason | undefined {
-  if (eventTypes.some((type) => type === 'user/message' || type === 'assistant/message')) {
-    return 'has-messages'
-  }
-  if (eventTypes.some((type) => type.startsWith('turn/'))) return 'has-turns'
-  if (eventTypes.includes('session/title')) return 'named'
-  if (eventTypes.some((type) => !INERT_EVENTS.has(type))) return 'has-events'
-  return undefined
-}
+export { emptinessOf } from '../core/session/empty-session.js'
 
 /**
  * List empty sessions. Pure with respect to DSH: it only reads the on-disk

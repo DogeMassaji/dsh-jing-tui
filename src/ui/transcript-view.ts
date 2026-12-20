@@ -5,7 +5,7 @@ import {
   truncateToWidth,
   visibleWidth,
 } from '@earendil-works/pi-tui'
-import type { StepsViewSetting } from '../dsh/defaults.js'
+import type { StepsViewSetting } from '../core/preferences/settings.js'
 import type { StreamDraft } from '../core/transcript/stream-draft.js'
 import { hasVisibleDraft } from '../core/transcript/stream-draft.js'
 import type { TranscriptEntry, TranscriptState } from '../core/transcript/types.js'

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import type { SessionRunState } from '../src/dsh/session-status.js'
-import { subagentIsLive } from '../src/dsh/subagent-status.js'
+import type { SessionRunState } from '../src/core/session/status.js'
+import { subagentIsLive } from '../src/core/session/subagent.js'
 
 function source(state: SessionRunState | undefined): { get(id: string): SessionRunState | undefined } {
   return { get: () => state }

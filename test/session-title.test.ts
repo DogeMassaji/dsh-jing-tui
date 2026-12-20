@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { FORK_TITLE_PREFIX, forkSessionTitle } from '../src/dsh/session-title.js'
+import { FORK_TITLE_PREFIX, forkSessionTitle } from '../src/core/session/title.js'
 
 test('a fork title prefixes the parent title once', () => {
   assert.equal(forkSessionTitle('Fix login page'), 'Fork: Fix login page')

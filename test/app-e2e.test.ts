@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
-import type { AdmittedPromptContentPart } from '@deepseek-ai/dsh-attachment'
 import type { CommandRuntime } from '@deepseek-ai/dsh-commands'
+import type { AdmittedPromptContentPartLike } from '../src/core/ports/services.js'
 import type { LlmAttemptId, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import type { SessionQueryEngine, SessionRecord } from '@deepseek-ai/dsh-session-query'
 import type { ApprovalRequest } from '@deepseek-ai/dsh-user-approval'
@@ -3582,7 +3582,7 @@ test('Ctrl+V attaches an image to the next message instead of inserting a path',
     attachments: {
       readImage: async (ref) => ({ ref, data: imageBytes }),
       admitPromptContent: async (parts) =>
-        parts.map((part, index): AdmittedPromptContentPart => {
+        parts.map((part, index): AdmittedPromptContentPartLike => {
           if (part.type !== 'image' || 'attachment' in part) return part
           return {
             type: 'image',
@@ -3647,7 +3647,7 @@ test('Shift+Tab focuses the attachment strip, selects and deletes images', async
     cwd: '/tmp',
     attachments: {
       readImage: async (ref) => ({ ref, data: imageBytes }),
-      admitPromptContent: async (parts) => parts as unknown as AdmittedPromptContentPart[],
+      admitPromptContent: async (parts) => parts as unknown as AdmittedPromptContentPartLike[],
     },
   })
   setCellDimensions({ widthPx: 9, heightPx: 18 })

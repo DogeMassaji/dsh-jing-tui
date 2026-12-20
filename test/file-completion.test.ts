@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { FileCompletionProvider, findFileToken } from '../src/dsh/file-completion.js'
+import { FileCompletionProvider } from '../src/dsh/file-completion.js'
+import { findFileToken } from '../src/core/completion/completion.js'
 import type {
   WorkspaceDirectoryListing,
   WorkspaceFileSearchRequest,

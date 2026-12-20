@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { resolveNewSessionContext } from '../src/shared/new-session-context.js'
+import { resolveNewSessionContext } from '../src/core/session/new-session-context.js'
 
 test('startup prefers the configured cwd and falls back to the startup cwd', () => {
   assert.equal(

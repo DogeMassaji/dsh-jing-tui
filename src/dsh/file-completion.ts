@@ -1,15 +1,10 @@
-import { type AutocompleteItem, type AutocompleteSuggestions, fuzzyMatch } from '@earendil-works/pi-tui'
+import type { AutocompleteItem, AutocompleteSuggestions } from '@earendil-works/pi-tui'
 import type { I18n } from '../i18n/index.js'
-import type { WorkspaceEntryType, WorkspaceFileScope, WorkspaceFilesLike } from './services.js'
+import type { WorkspaceEntryType, WorkspaceFileScope, WorkspaceFilesLike } from '../core/ports/services.js'
+import { applyFileCompletion, findFileToken, rankFileEntries } from '../core/completion/completion.js'
 
-export interface FileToken {
-  /** Index of the `@` character. */
-  start: number
-  /** Text between `@` (or `@"`) and the cursor. */
-  query: string
-  /** True when the token uses pi-tui's quoted `@"path"` form. */
-  quoted?: boolean
-}
+export { findFileToken } from '../core/completion/completion.js'
+export type { FileToken } from '../core/completion/completion.js'
 
 export interface FileCompletionResult {
   items: AutocompleteItem[]
@@ -102,24 +97,7 @@ export class FileCompletionProvider {
     item: AutocompleteItem,
     _prefix?: string,
   ): { lines: string[]; cursorLine: number; cursorCol: number } {
-    const line = lines[cursorLine] ?? ''
-    const token = findFileToken(line, cursorCol)
-    const directory = item.value.endsWith('/')
-    // Spaces require pi-tui's quoted form. A directory leaves the quote open so
-    // typing can continue inside the same token; a file closes it and gets a
-    // trailing space so prose can follow immediately.
-    const needsQuotes = token?.quoted === true || /\s/u.test(item.value) || item.value.includes('"')
-    const needsSpace = !directory && !/\s/u.test(line[cursorCol] ?? '')
-    const suffix = needsSpace ? ' ' : ''
-    const insertion = needsQuotes ? `@"${item.value}${directory ? '' : '"'}${suffix}` : `@${item.value}${suffix}`
-    if (token === undefined) {
-      const next = [...lines]
-      next[cursorLine] = `${line.slice(0, cursorCol)}${insertion}${line.slice(cursorCol)}`
-      return { lines: next, cursorLine, cursorCol: cursorCol + insertion.length }
-    }
-    const next = [...lines]
-    next[cursorLine] = `${line.slice(0, token.start)}${insertion}${line.slice(cursorCol)}`
-    return { lines: next, cursorLine, cursorCol: token.start + insertion.length }
+    return applyFileCompletion(lines, cursorLine, cursorCol, item.value)
   }
 
   shouldTriggerFileCompletion(lines: string[], cursorLine: number, cursorCol: number): boolean {
@@ -203,21 +181,14 @@ export class FileCompletionProvider {
 
     // The service already bounds one listing/search; keep every match so the
     // scrollable completion list can reach files beyond its visible rows.
-    const ranked = entries
-      .filter((entry) => entry.type === 'file' || entry.type === 'directory')
-      .map((entry) => ({ ...entry, score: scoreEntry(entry.path, query) }))
-      .sort((a, b) => a.score - b.score || a.path.localeCompare(b.path))
-
-    const items: AutocompleteItem[] = ranked.map((entry) => {
-      const directory = entry.type === 'directory'
-      return {
-        value: directory ? `${entry.path}/` : entry.path,
-        label: directory ? `${entry.path}/` : entry.path,
-        description: directory
-          ? this.options.i18n.t('completion.file.directory')
-          : this.options.i18n.t('completion.file.file'),
-      }
-    })
+    const ranked = rankFileEntries(entries, query)
+    const items: AutocompleteItem[] = ranked.map((entry) => ({
+      value: entry.value,
+      label: entry.value,
+      description: entry.directory
+        ? this.options.i18n.t('completion.file.directory')
+        : this.options.i18n.t('completion.file.file'),
+    }))
     return items.length === 0 ? null : { items, prefix: `@${query}` }
   }
 
@@ -230,42 +201,6 @@ export class FileCompletionProvider {
     this.diagnosed = true
     this.options.onDiagnostic?.(level, messageKey, params)
   }
-}
-
-const BOUNDARY = /(?:^|[\s，。！？、；：（）【】《》「」『』〈〉…—·,.;:!?()[\]{}<>`])[([{<`]*$/u
-
-/**
- * Locate the `@` token under the cursor using pi-tui's token boundaries.
- * Only the last `@` is considered: if it is not at a legal boundary (for
- * example `mail@host`), this is not a completion token and we must not scan
- * back to an earlier `@` and splice a cross-token query.
- */
-export function findFileToken(line: string, cursorCol: number): FileToken | undefined {
-  const col = Math.max(0, Math.min(cursorCol, line.length))
-  const at = line.lastIndexOf('@', col - 1)
-  if (at < 0) return undefined
-  const prefix = line.slice(0, at)
-  if (!BOUNDARY.test(prefix)) return undefined
-  const quoted = line[at + 1] === '"'
-  const queryStart = at + (quoted ? 2 : 1)
-  if (queryStart > col) return undefined
-  return { start: at, query: line.slice(queryStart, col), ...(quoted ? { quoted: true } : {}) }
-}
-
-function scoreEntry(path: string, query: string): number {
-  const lowerQuery = query.toLocaleLowerCase()
-  const lowerPath = path.toLocaleLowerCase()
-  if (lowerQuery === '') return path.split('/').length
-  const base = lowerPath.slice(lowerPath.lastIndexOf('/') + 1)
-  let score = 1000
-  if (base.startsWith(lowerQuery)) score = 0
-  else if (lowerPath.startsWith(lowerQuery)) score = 10
-  else if (lowerPath.includes(lowerQuery)) score = 20
-  else {
-    const match = fuzzyMatch(lowerQuery, lowerPath)
-    score = match.matches ? 100 + match.score : 10_000
-  }
-  return score + path.split('/').length
 }
 
 function errorMessage(error: unknown): string {

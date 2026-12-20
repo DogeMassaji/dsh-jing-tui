@@ -6,11 +6,11 @@
  * numbers, and the StatusBar renders the result. Every mapping is pure, so the
  * green / yellow / red rules are testable without a terminal or a live agent.
  *
- * @module dsh/dock-status
+ * @module core/session/dock
  */
 import { jobRunState, type SubagentSummary } from './background.js'
-import type { JobLike } from './services.js'
-import type { SessionRunState, SessionStatusSource } from './session-status.js'
+import type { JobLike } from '../ports/services.js'
+import type { SessionRunState, SessionStatusSource } from './status.js'
 
 /** The three dock groups, in render order. */
 export type DockGroupKey = 'sessions' | 'subagents' | 'jobs'

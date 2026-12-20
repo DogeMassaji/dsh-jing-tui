@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { stripTerminalSequences, visibleWidth } from '@earendil-works/pi-tui'
-import type { DockGroups } from '../src/dsh/dock-status.js'
+import type { DockGroups } from '../src/core/session/dock.js'
 import { en } from '../src/i18n/en.js'
 import { I18n } from '../src/i18n/index.js'
 import { StatusBar } from '../src/ui/status-bar.js'

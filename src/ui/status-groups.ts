@@ -10,7 +10,7 @@
  * @module ui/status-groups
  */
 import { visibleWidth } from '@earendil-works/pi-tui'
-import type { DockGroupCount, DockGroupKey, DockGroups } from '../dsh/dock-status.js'
+import type { DockGroupCount, DockGroupKey, DockGroups } from '../core/session/dock.js'
 import type { I18n } from '../i18n/index.js'
 import type { Theme } from './theme.js'
 

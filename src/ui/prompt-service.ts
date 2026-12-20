@@ -1,6 +1,6 @@
 import type { DialogHandlers, DialogHost, DialogRequest } from '../app/dialog-host.js'
 import type { ApprovalPrompt } from '../dsh/approval-broker.js'
-import type { CommandChoice } from '../dsh/commands.js'
+import type { CommandChoice } from '../core/command/commands.js'
 import type { QuestionPrompt } from '../dsh/question-broker.js'
 import type { ApprovalOutcome, AskUserQuestionAnswer } from '../core/interaction/types.js'
 import type { I18n } from '../i18n/index.js'

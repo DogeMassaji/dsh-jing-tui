@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto'
 import type { Agent, AssistantStreamFrame } from '@deepseek-ai/dsh-agent'
-import type { AdmittedPromptContentPart } from '@deepseek-ai/dsh-attachment'
 import type { ImageAttachmentRef } from '../core/attachment/types.js'
 import type { ContentBlock, MessageId, UserMessage } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
@@ -17,7 +16,7 @@ import {
 } from './image-attachments.js'
 import { JobHistory, type JobHistoryRow } from './job-history.js'
 import { contentImages, contentText } from '../core/transcript/messages.js'
-import type { AttachmentsLike, LlmLike } from './services.js'
+import type { AdmittedPromptContentPartLike, AttachmentsLike, LlmLike } from './services.js'
 import { applyStatusEvent } from '../adapters/dsh/status-projector.js'
 import { type ContextPressure, clearModelPending, createStatusState, markCancelling, markIdle, markModelPending, markRunning, type StatusSnapshot, type StatusState, setContext, setModel, snapshotStatus } from '../core/transcript/status.js'
 import { applyStreamFrame, createStreamDraft, draftSettled, hasVisibleDraft, type StreamDraft } from '../core/transcript/stream-draft.js'
@@ -305,7 +304,7 @@ export class SessionAdapter {
     await this.assertImageSupport(images)
     const attachments = this.options.attachments?.()
     if (attachments === undefined) throw new ImageAttachmentsUnavailableError()
-    let admitted: readonly AdmittedPromptContentPart[]
+    let admitted: readonly AdmittedPromptContentPartLike[]
     try {
       admitted = await attachments.admitPromptContent(buildPromptParts(text, images))
     } catch (error) {

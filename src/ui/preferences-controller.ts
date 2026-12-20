@@ -1,8 +1,8 @@
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { DialogHost } from '../app/dialog-host.js'
 import type { NoticeService } from '../app/notice-service.js'
-import type { CommandChoice, CommandChoiceItem } from '../dsh/commands.js'
-import { DEFAULT_AGENT_PRESET, DEFAULT_PERMISSION_PRESET, type GlobalSettings } from '../dsh/defaults.js'
+import type { CommandChoice, CommandChoiceItem } from '../core/command/commands.js'
+import { DEFAULT_AGENT_PRESET, DEFAULT_PERMISSION_PRESET, type GlobalSettings } from '../core/preferences/settings.js'
 import type {
   AgentPresetSummary,
   AgentPresetsLike,

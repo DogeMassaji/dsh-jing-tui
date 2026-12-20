@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { DialogHost } from '../src/app/dialog-host.js'
-import type { CommandChoice } from '../src/dsh/commands.js'
+import type { CommandChoice } from '../src/core/command/commands.js'
 import { en } from '../src/i18n/en.js'
 import { I18n } from '../src/i18n/index.js'
 import { PromptService } from '../src/ui/prompt-service.js'

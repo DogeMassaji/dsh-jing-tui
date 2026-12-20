@@ -1,15 +1,15 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import type { SubagentSummary } from '../src/dsh/background.js'
+import type { SubagentSummary } from '../src/core/session/background.js'
 import {
   buildDockGroups,
   countDockStates,
   groupDockJobs,
   groupDockSessions,
   groupDockSubagents,
-} from '../src/dsh/dock-status.js'
+} from '../src/core/session/dock.js'
 import type { JobLike } from '../src/dsh/services.js'
-import type { SessionRunState } from '../src/dsh/session-status.js'
+import type { SessionRunState } from '../src/core/session/status.js'
 
 function child(id: string, activity?: 'running' | 'inactive'): SubagentSummary {
   return { kind: 'child', id, ...(activity === undefined ? {} : { activity }) }

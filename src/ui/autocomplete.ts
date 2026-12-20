@@ -1,6 +1,7 @@
 import type { AutocompleteItem, AutocompleteProvider, AutocompleteSuggestions } from '@earendil-works/pi-tui'
-import type { CommandItem } from '../dsh/commands.js'
-import { type FileCompletionProvider, findFileToken } from '../dsh/file-completion.js'
+import type { CommandItem } from '../core/command/commands.js'
+import type { FileCompletionProvider } from '../dsh/file-completion.js'
+import { findFileToken } from '../core/completion/completion.js'
 
 export class SlashCommandProvider implements AutocompleteProvider {
   triggerCharacters = ['/']

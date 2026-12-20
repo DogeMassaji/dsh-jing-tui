@@ -8,10 +8,12 @@
  * a build or runtime failure.
  */
 
-import type { ImageAttachmentRef } from '../attachment/types.js'
+import type { ImageAttachmentRef, ImageMediaType } from '../attachment/types.js'
 
 /** Opaque live-agent handle used by controller/adapters across the port boundary. */
-export type AgentLike = unknown
+export interface AgentLike {
+  readonly id?: unknown
+}
 /** Opaque live-session handle used by controller/adapters across the port boundary. */
 export type SessionLike = unknown
 
@@ -21,17 +23,24 @@ export interface SessionHeaderLike {
   readonly createdAt: number
   readonly origin?: string
   readonly agentPreset?: string
-  readonly [key: string]: unknown
 }
 
 export interface StoredImageAttachmentLike {
   readonly data: Uint8Array
-  readonly ref: { readonly mediaType: string; readonly [key: string]: unknown }
+  readonly ref: { readonly mediaType: string; readonly attachmentId?: string }
+}
+
+export interface FileAttachmentRefLike {
+  readonly attachmentId: string
+  readonly name: string
+  readonly bytes: number
 }
 
 export type AttachmentAdmissionPartLike =
   | { readonly type: 'text'; readonly text: string }
-  | { readonly type: 'image'; readonly mediaType: string; readonly data: string; readonly name?: string }
+  | { readonly type: 'image'; readonly mediaType: ImageMediaType; readonly data: string; readonly name?: string }
+  | { readonly type: 'file'; readonly attachment: FileAttachmentRefLike }
+  | { readonly type: 'image'; readonly attachment: ImageAttachmentRef; readonly encodedBytes: number }
 
 export type AdmittedPromptContentPartLike =
   | { readonly type: 'text'; readonly text: string }

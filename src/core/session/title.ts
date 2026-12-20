@@ -1,3 +1,17 @@
+/** Pure session title validation and fork-title rules. */
+
+/** UTF-8 byte length without Node Buffer so validation stays pure. */
+function utf8ByteLength(value: string): number {
+  let bytes = 0
+  for (const char of value) {
+    const code = char.codePointAt(0) ?? 0
+    if (code <= 0x7f) bytes += 1
+    else if (code <= 0x7ff) bytes += 2
+    else if (code <= 0xffff) bytes += 3
+    else bytes += 4
+  }
+  return bytes
+}
 export type TitleValidation = { ok: true; title: string } | { ok: false; messageKey: string }
 
 /**
@@ -10,7 +24,7 @@ export function validateSessionTitle(raw: string): TitleValidation {
   const title = raw.trim()
   if (title === '') return { ok: false, messageKey: 'command.rename.empty' }
   if (/[\u0000-\u001f\u007f]/u.test(title)) return { ok: false, messageKey: 'command.rename.control' }
-  if (Buffer.byteLength(title, 'utf8') > 400) return { ok: false, messageKey: 'command.rename.tooLong' }
+  if (utf8ByteLength(title) > 400) return { ok: false, messageKey: 'command.rename.tooLong' }
   return { ok: true, title }
 }
 
@@ -31,8 +45,8 @@ export function forkSessionTitle(parentTitle: string | undefined): string | unde
   const base = title.replace(/^Fork:\s*/u, '').trim()
   if (base === '') return undefined
   const candidate = `${FORK_TITLE_PREFIX}${base}`
-  if (Buffer.byteLength(candidate, 'utf8') <= 400) return candidate
+  if (utf8ByteLength(candidate) <= 400) return candidate
   const chars = [...candidate]
-  while (chars.length > 0 && Buffer.byteLength(chars.join(''), 'utf8') > 400) chars.pop()
+  while (chars.length > 0 && utf8ByteLength(chars.join('')) > 400) chars.pop()
   return chars.join('')
 }

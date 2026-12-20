@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { decidePark, type ParkFacts } from '../src/dsh/park-decision.js'
+import { decidePark, type ParkFacts } from '../src/core/session/park-decision.js'
 import type { JobLike, SubagentDescendantLike } from '../src/dsh/services.js'
 
 function facts(overrides: Partial<ParkFacts> = {}): ParkFacts {

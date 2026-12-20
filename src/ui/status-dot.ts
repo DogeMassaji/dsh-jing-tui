@@ -1,4 +1,4 @@
-import type { SessionRunState } from '../dsh/session-status.js'
+import type { SessionRunState } from '../core/session/status.js'
 import type { Theme } from './theme.js'
 
 /** One status dot cell: the three session outcomes plus a queued / not-started state. */

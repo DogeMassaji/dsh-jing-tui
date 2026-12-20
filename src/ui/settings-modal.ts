@@ -6,8 +6,8 @@ import {
   truncateToWidth,
   visibleWidth,
 } from '@earendil-works/pi-tui'
-import type { GlobalSettings, SettingsKey, StepsViewSetting, ToggleSetting } from '../dsh/defaults.js'
-import { DEFAULT_SETTINGS } from '../dsh/defaults.js'
+import type { GlobalSettings, SettingsKey, StepsViewSetting, ToggleSetting } from '../core/preferences/settings.js'
+import { DEFAULT_SETTINGS } from '../core/preferences/settings.js'
 import type { I18n } from '../i18n/index.js'
 import { MODAL_CHROME_ROWS, modalRows } from './modal.js'
 import { capLines, wrapHintLines } from './modal-primitives.js'

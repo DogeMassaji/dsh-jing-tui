@@ -8,7 +8,7 @@
  *
  * @module ui/resume-view
  */
-import type { SessionRow } from '../dsh/session-browser.js'
+import type { SessionRow } from '../core/session/catalog.js'
 
 /** One workspace heading and the visited sessions under it, in display order. */
 export interface ResumeGroup {

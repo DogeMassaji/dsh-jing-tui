@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import type { AdmittedPromptContentPart, ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
+import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
+import type { AdmittedPromptContentPartLike } from '../src/core/ports/services.js'
 import type { LlmAttemptId, UserMessage } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type { SendWhileRunning } from '../src/dsh/defaults.js'
@@ -950,7 +951,7 @@ test('admits images and builds an image UserMessage', async () => {
     readImage: async (ref) => ({ ref, data: new Uint8Array([1]) }),
     admitPromptContent: async (parts) => {
       admitted.push(...parts)
-      return parts.map((part, index): AdmittedPromptContentPart => {
+      return parts.map((part, index): AdmittedPromptContentPartLike => {
         if (part.type !== 'image' || 'attachment' in part) return part
         return {
           type: 'image',
@@ -1018,7 +1019,7 @@ test('keeps image submissions in order when admission is slow', async () => {
     readImage: async (ref) => ({ ref, data: new Uint8Array([1]) }),
     admitPromptContent: async (parts) => {
       await gate
-      return parts as unknown as AdmittedPromptContentPart[]
+      return parts as unknown as AdmittedPromptContentPartLike[]
     },
   }
   const { adapter } = createAdapter(agent, query, undefined, { attachments: () => attachments, llm: () => imageLLM() })

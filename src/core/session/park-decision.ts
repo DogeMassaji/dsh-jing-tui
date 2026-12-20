@@ -6,10 +6,10 @@
  * disposing a session that still owns background work settles that work as
  * killed.
  */
-import { isLiveJobStatus } from './job-history.js'
-import type { JobLike, SubagentDescendantLike } from './services.js'
-import type { SessionStatusSource } from './session-status.js'
-import { subagentIsLive } from './subagent-status.js'
+import { isLiveJobStatus } from './jobs.js'
+import type { JobLike, SubagentDescendantLike } from '../ports/services.js'
+import type { SessionStatusSource } from './status.js'
+import { subagentIsLive } from './subagent.js'
 
 export type OpenTurnFact = 'open' | 'closed' | 'unknown'
 

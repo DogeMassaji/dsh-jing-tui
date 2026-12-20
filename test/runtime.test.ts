@@ -95,7 +95,7 @@ interface FakeSubagents extends SubagentsLike {
 
 function fakeSubagents(
   rows: readonly SubagentDescendantLike[] = [],
-  onDrain?: (parents: readonly Agent[]) => Promise<void> | void,
+  onDrain?: (parents: readonly { readonly id?: unknown }[]) => Promise<void> | void,
 ): FakeSubagents {
   const service: FakeSubagents = {
     drained: [],

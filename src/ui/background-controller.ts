@@ -3,28 +3,28 @@ import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import type { DialogHost } from '../app/dialog-host.js'
 import type { NoticeService } from '../app/notice-service.js'
 import type { I18n } from '../i18n/index.js'
-import { resolveNewSessionContext } from '../shared/new-session-context.js'
-import type { Scheduler, ScheduledTimer } from '../shared/scheduler.js'
+import { resolveNewSessionContext } from '../core/session/new-session-context.js'
+import type { Scheduler, ScheduledTimer } from '../core/ports/scheduler.js'
 import { systemScheduler } from '../shared/scheduler.js'
 import {
   type BackgroundData,
   type BackgroundTab,
   type JobSummary,
   jobRunState,
-  loadBackgroundData,
   type SubagentSummary,
   taskRunState,
-} from '../dsh/background.js'
-import type { SessionStatusSource } from '../dsh/session-status.js'
+} from '../core/session/background.js'
+import { loadBackgroundData } from '../dsh/background.js'
+import type { SessionStatusSource } from '../core/session/status.js'
 import type {
   AgentTeamsLike,
   JobsLike,
   SessionProjectionCacheLike,
   SubagentsLike,
   WorkspaceRegistryLike,
-} from '../dsh/services.js'
-import { validateSessionTitle } from '../dsh/session-title.js'
-import { type WorkspaceRow, type WorkspaceSessionRow, workspaceKey } from '../dsh/workspaces.js'
+} from '../core/ports/services.js'
+import { validateSessionTitle } from '../core/session/title.js'
+import { type WorkspaceRow, type WorkspaceSessionRow, workspaceKey } from '../core/session/workspaces.js'
 import type { BackgroundJobActions, BackgroundSubagentActions, BackgroundWorkspaceActions } from './background-modal.js'
 import { BackgroundModal } from './background-modal.js'
 import type { PromptService } from './prompt-service.js'

@@ -1,71 +1,29 @@
 /**
  * Read-only data behind `/bg`, `/jobs`, `/team` and `/subagents`.
  *
- * The four views share one dock modal; this module turns each host service
- * into detached summaries so the modal stays a pure renderer and every branch
- * is testable without a terminal, a live agent or a real service.
- *
  * @module dsh/background
  */
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import { type JobHistoryRow, type JobSummary, mergeJobRows } from './job-history.js'
+import { type JobHistoryRow, mergeJobRows } from '../core/session/jobs.js'
 import type {
   AgentTeamsLike,
-  JobLike,
   JobsLike,
   SessionProjectionCacheLike,
   SubagentDescendantLike,
   SubagentsLike,
-  TeamTaskLike,
   WorkspaceRegistryLike,
 } from './services.js'
-import type { SessionRunState } from './session-status.js'
 import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
-import { loadWorkspaceBoard, type WorkspaceBoard } from './workspaces.js'
+import { loadWorkspaceBoard } from './workspaces.js'
+import { type BackgroundData, type BackgroundTab, summarizeSubagents, summarizeTasks } from '../core/session/background.js'
 
-export type { JobSummary } from './job-history.js'
-
-/** Tabs of the background view, in render order. */
-export type BackgroundTab = 'workspace' | 'jobs' | 'subagents' | 'team'
-
-export const BACKGROUND_TABS: readonly BackgroundTab[] = ['workspace', 'jobs', 'subagents', 'team']
+export type { JobSummary } from '../core/session/jobs.js'
+export type { BackgroundData, BackgroundTab, SubagentSummary, TaskSummary } from '../core/session/background.js'
+export { BACKGROUND_TABS, jobRunState, summarizeJobs, summarizeSubagents, summarizeTasks, taskRunState } from '../core/session/background.js'
 
 /** Cap concurrent cold observations so a large subagent tree cannot burst disk reads. */
 const SUBAGENT_READ_CONCURRENCY = 4
-
-/** One Team task row. */
-export interface TaskSummary {
-  id: string
-  status: string
-  subject: string
-}
-
-/** One recursive subagent row; a diagnostic row carries `reason` instead. */
-export interface SubagentSummary {
-  kind: 'child' | 'diagnostic'
-  id: string
-  path?: string
-  name?: string
-  label?: string
-  mode?: string
-  activity?: 'running' | 'inactive'
-  /** Last closed turn for an inactive child; absent when it never closed one. */
-  outcome?: 'completed' | 'failed'
-  reason?: string
-}
-
-/**
- * One tab's read result. `unavailable` separates a composition without the
- * service (`service`) from a draft session that has nothing to read yet
- * (`noSession`); neither is an error.
- */
-export type BackgroundData =
-  | { readonly kind: 'workspace'; readonly board: WorkspaceBoard }
-  | { readonly kind: 'jobs'; readonly items: readonly JobSummary[] }
-  | { readonly kind: 'team'; readonly items: readonly TaskSummary[] }
-  | { readonly kind: 'subagents'; readonly items: readonly SubagentSummary[] }
-  | { readonly kind: 'unavailable'; readonly reason: 'service' | 'noSession' }
 
 export interface BackgroundLoadOptions {
   tab: BackgroundTab
@@ -147,90 +105,6 @@ export async function loadBackgroundData(options: BackgroundLoadOptions): Promis
       return { kind: 'subagents', items: summarizeSubagents(rows, outcomes) }
     }
   }
-}
-
-/** Keep only the fields the jobs tab renders. */
-export function summarizeJobs(jobs: readonly JobLike[]): JobSummary[] {
-  return jobs.map((job) => {
-    const summary: JobSummary = {
-      id: job.id,
-      label: job.label,
-      status: job.status,
-    }
-    if (job.progress !== undefined) summary.progress = job.progress
-    if (job.detail !== undefined) summary.detail = job.detail
-    if (job.startedAt !== undefined) summary.startedAt = job.startedAt
-    if (job.finishedAt !== undefined) summary.finishedAt = job.finishedAt
-    return summary
-  })
-}
-
-/** Keep only the fields the team tab renders. */
-export function summarizeTasks(tasks: readonly TeamTaskLike[]): TaskSummary[] {
-  return tasks.map((task) => ({ id: task.id, status: task.status, subject: task.subject }))
-}
-
-/**
- * Background job lifecycle to the shared dot state. `completed` is green,
- * `running` / `stopping` are yellow, and `failed` / `killed` / `interrupted`
- * are red; other states keep the empty status column. The `/bg` jobs tab uses
- * this mapping; the dock keeps only live rows, so it never renders a settled
- * job's dot.
- */
-export function jobRunState(status: string): SessionRunState | undefined {
-  switch (status) {
-    case 'completed':
-      return 'completed'
-    case 'running':
-    case 'stopping':
-      return 'running'
-    case 'failed':
-    case 'killed':
-    case 'interrupted':
-      return 'failed'
-    default:
-      return undefined
-  }
-}
-
-/**
- * Team task lifecycle to the shared dot state. `completed` is green,
- * `pending` / `in_progress` are yellow, and `failed` / `cancelled` are red;
- * `deleted` and unknown states keep the empty status column.
- */
-export function taskRunState(status: string): SessionRunState | 'pending' | undefined {
-  switch (status) {
-    case 'completed':
-      return 'completed'
-    case 'pending':
-      return 'pending'
-    case 'in_progress':
-      return 'running'
-    case 'failed':
-    case 'cancelled':
-      return 'failed'
-    default:
-      return undefined
-  }
-}
-
-/** Keep the fields the subagents tab renders, diagnostics included. */
-export function summarizeSubagents(
-  rows: readonly SubagentDescendantLike[],
-  outcomes?: ReadonlyMap<string, 'completed' | 'failed'>,
-): SubagentSummary[] {
-  return rows.map((row) => {
-    const summary: SubagentSummary = { kind: row.kind, id: row.id }
-    if (row.path !== undefined) summary.path = row.path
-    if (row.name !== undefined) summary.name = row.name
-    if (row.label !== undefined) summary.label = row.label
-    if (row.mode !== undefined) summary.mode = row.mode
-    if (row.activity !== undefined) summary.activity = row.activity
-    const outcome = row.kind === 'child' ? outcomes?.get(row.id) : undefined
-    if (outcome !== undefined) summary.outcome = outcome
-    if (row.reason !== undefined) summary.reason = row.reason
-    return summary
-  })
 }
 
 /**

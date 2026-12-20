@@ -10,14 +10,14 @@ import {
 } from '@earendil-works/pi-tui'
 import type { ApprovalHost } from '../dsh/approval-broker.js'
 import { ApprovalBroker } from '../dsh/approval-broker.js'
-import type { SubagentSummary } from '../dsh/background.js'
+import type { SubagentSummary } from '../core/session/background.js'
 import {
   DEFAULT_SETTINGS,
   RESUME_HISTORY_LIMIT,
   type SendWhileRunning,
   type StepsViewSetting,
-} from '../dsh/defaults.js'
-import { buildDockGroups, type DockGroups } from '../dsh/dock-status.js'
+} from '../core/preferences/settings.js'
+import { buildDockGroups, type DockGroups } from '../core/session/dock.js'
 import { FileCompletionProvider } from '../dsh/file-completion.js'
 import { readGitBranch } from '../dsh/git-branch.js'
 import {
@@ -26,26 +26,28 @@ import {
   ImageUnsupportedError,
   MAX_PENDING_IMAGES,
   type PendingImage,
-} from '../dsh/image-attachments.js'
+} from '../core/attachment/types.js'
 import { LastActivityIndex } from '../dsh/last-activity.js'
 import { applyModelSelection, currentSelection } from '../core/provider/model-catalog.js'
 import type { QuestionHost } from '../dsh/question-broker.js'
 import { QuestionBroker } from '../dsh/question-broker.js'
 import type { DshRuntime, PreparedSession } from '../dsh/runtime.js'
-import type { JobLike } from '../dsh/services.js'
+import type { JobLike } from '../core/ports/services.js'
 import type { PendingSubmission, SessionAdapter } from '../dsh/session-adapter.js'
-import { orderByVisit, SessionBrowser, type SessionRow } from '../dsh/session-browser.js'
-import { statusFromTranscript } from '../dsh/session-status.js'
-import { validateSessionTitle } from '../dsh/session-title.js'
+import { orderByVisit, type SessionRow } from '../core/session/catalog.js'
+import { SessionBrowser } from '../dsh/session-browser.js'
+import { statusFromTranscript } from '../core/session/status.js'
+import { validateSessionTitle } from '../core/session/title.js'
 import { skillCatalogForAgent } from '../dsh/skill-catalog.js'
 import type { StatusSnapshot } from '../core/transcript/status.js'
 import type { StreamDraft } from '../core/transcript/stream-draft.js'
 import { type LocalTranscriptEntry, mergeLocalEntries } from '../core/transcript/overlay.js'
 import type { TranscriptEntry, TranscriptState } from '../core/transcript/types.js'
-import { dockWorkspaceName } from '../dsh/workspaces.js'
+import { dockWorkspaceName } from '../core/session/workspaces.js'
 import type { I18n } from '../i18n/index.js'
-import { resolveNewSessionContext } from '../shared/new-session-context.js'
-import { createSystemScheduler, type ScheduledTimer, type Scheduler } from '../shared/scheduler.js'
+import { resolveNewSessionContext } from '../core/session/new-session-context.js'
+import { createSystemScheduler } from '../shared/scheduler.js'
+import type { ScheduledTimer, Scheduler } from '../core/ports/scheduler.js'
 import { DialogHost } from '../app/dialog-host.js'
 import { type SessionPhase, SessionStateMachine, type SessionTransition } from '../app/session-state-machine.js'
 import { NoticeService } from '../app/notice-service.js'
