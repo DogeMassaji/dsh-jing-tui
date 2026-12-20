@@ -15,14 +15,7 @@ export interface TodoItem {
   status: TodoStatus
 }
 
-export type TurnEndReasonKind =
-  | 'completed'
-  | 'aborted'
-  | 'blocked'
-  | 'error'
-  | 'max-tokens'
-  | 'interrupted'
-  | 'forked'
+export type TurnEndReasonKind = 'completed' | 'aborted' | 'blocked' | 'error' | 'max-tokens' | 'interrupted' | 'forked'
 
 /* ------------------------------------------------------------------ */
 /* Content blocks (structural DSH-compatible subset used by the TUI).  */
@@ -67,13 +60,7 @@ export interface ToolRemovalBlock {
 }
 
 export type ContentBlock =
-  | TextBlock
-  | ReasoningBlock
-  | ImageBlock
-  | FileBlock
-  | ToolCallBlock
-  | ToolAdditionBlock
-  | ToolRemovalBlock
+  TextBlock | ReasoningBlock | ImageBlock | FileBlock | ToolCallBlock | ToolAdditionBlock | ToolRemovalBlock
 
 /* ------------------------------------------------------------------ */
 /* Provider-neutral tool presentation views (structural DTOs).         */
@@ -211,12 +198,7 @@ export interface WebFetchResultView {
 export type WebResultView = WebSearchResultView | WebFetchResultView
 
 export type ToolResultView =
-  | GenericResultView
-  | TerminalResultView
-  | DiffResultView
-  | SearchResultView
-  | ReadResultView
-  | WebResultView
+  GenericResultView | TerminalResultView | DiffResultView | SearchResultView | ReadResultView | WebResultView
 
 export interface ToolCardData {
   callId: string

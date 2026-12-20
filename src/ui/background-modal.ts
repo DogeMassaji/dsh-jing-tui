@@ -20,7 +20,12 @@ import {
 import { isLiveJobStatus } from '../core/session/jobs.js'
 import { workspaceLabel } from '../core/session/catalog.js'
 import { aggregateStatus, type SessionStatusSource } from '../core/session/status.js'
-import { type WorkspaceBoard, type WorkspaceRow, type WorkspaceSessionRow, workspaceKey } from '../core/session/workspaces.js'
+import {
+  type WorkspaceBoard,
+  type WorkspaceRow,
+  type WorkspaceSessionRow,
+  workspaceKey,
+} from '../core/session/workspaces.js'
 import type { Scheduler } from '../core/ports/scheduler.js'
 import type { I18n } from '../i18n/index.js'
 import { BackgroundController, type BackgroundTabState } from './background-controller.js'

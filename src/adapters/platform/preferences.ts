@@ -330,7 +330,6 @@ export class DefaultsStore {
   }
 }
 
-
 function isEexist(error: unknown): boolean {
   return (error as { code?: unknown } | undefined)?.code === 'EEXIST'
 }

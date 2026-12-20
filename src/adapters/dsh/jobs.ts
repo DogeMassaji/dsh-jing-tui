@@ -224,4 +224,3 @@ export class JobHistory {
     }
   }
 }
-

@@ -37,7 +37,8 @@ function coreFiles(directory = 'src/core'): string[] {
 }
 
 test('core sources use only relative core imports, no DSH/Node/UI/third-party imports', () => {
-  const forbiddenImport = /from\s+['"](node:|@deepseek-ai\/|@earendil-works\/|@silvia-odwyer\/|\.\.\/\.\.\/|\.\.\/(?:dsh|ui|app|plugin|presets|adapters|i18n|shared)\/)/u
+  const forbiddenImport =
+    /from\s+['"](node:|@deepseek-ai\/|@earendil-works\/|@silvia-odwyer\/|\.\.\/\.\.\/|\.\.\/(?:dsh|ui|app|plugin|presets|adapters|i18n|shared)\/)/u
   for (const file of coreFiles()) {
     const text = readFileSync(file, 'utf8')
     for (const line of text.split('\n')) {
@@ -48,7 +49,8 @@ test('core sources use only relative core imports, no DSH/Node/UI/third-party im
 })
 
 test('core sources do not read ambient time, randomness or timers', () => {
-  const impure = /\b(?:Date\.now|Math\.random)\s*\(|\bnew Date\s*\(\s*\)|\b(?:setTimeout|setInterval|queueMicrotask)\s*\(/u
+  const impure =
+    /\b(?:Date\.now|Math\.random)\s*\(|\bnew Date\s*\(\s*\)|\b(?:setTimeout|setInterval|queueMicrotask)\s*\(/u
   for (const file of coreFiles()) {
     if (relative('.', file).endsWith('core/ports/scheduler.ts')) continue
     const text = readFileSync(file, 'utf8')
@@ -82,7 +84,11 @@ test('sanitize strips terminal control sequences but preserves SGR and sanitizes
   assert.equal(sanitizeLine('a\tb'), 'a   b')
   assert.equal(sanitizeLine('a\nb\rc'), 'a bc')
   assert.equal(sanitizeLine('a\u0007b\u001b]0;title\u0007c'), 'a bc')
-  assert.deepEqual(createImageLineCodec('nonce-1').sanitizeLines(['a\tb', 'c\nd', 'e\u001b[2Jf']), ['a   b', 'c d', 'ef'])
+  assert.deepEqual(createImageLineCodec('nonce-1').sanitizeLines(['a\tb', 'c\nd', 'e\u001b[2Jf']), [
+    'a   b',
+    'c d',
+    'ef',
+  ])
 })
 
 test('secret redaction covers assignments, schemes, URLs, query params and explicit copies', () => {

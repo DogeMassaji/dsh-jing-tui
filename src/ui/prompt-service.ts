@@ -1,6 +1,11 @@
 import type { DialogHandlers, DialogHost, DialogRequest } from '../app/dialog-host.js'
 import type { CommandChoice } from '../core/command/commands.js'
-import type { ApprovalOutcome, ApprovalPrompt, AskUserQuestionAnswer, QuestionPrompt } from '../core/interaction/types.js'
+import type {
+  ApprovalOutcome,
+  ApprovalPrompt,
+  AskUserQuestionAnswer,
+  QuestionPrompt,
+} from '../core/interaction/types.js'
 import type { I18n } from '../i18n/index.js'
 import { ChoiceModal } from './choice-modal.js'
 import { ApprovalModal, QuestionModal } from './modal.js'

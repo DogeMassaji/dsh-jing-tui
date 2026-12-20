@@ -1,7 +1,12 @@
 export type StreamChunkLike =
   | { readonly type: 'text-delta'; readonly index?: number; readonly text: string }
   | { readonly type: 'reasoning-delta'; readonly index?: number; readonly text: string }
-  | { readonly type: 'tool-call-delta'; readonly index?: number; readonly name?: string; readonly argumentsDelta: string }
+  | {
+      readonly type: 'tool-call-delta'
+      readonly index?: number
+      readonly name?: string
+      readonly argumentsDelta: string
+    }
   | { readonly type: string }
 
 /** Structural subset of the live assistant stream frame used by the draft state. */

@@ -18,8 +18,27 @@ import { JobHistory, type JobHistoryRow } from './jobs.js'
 import { contentImages, contentText } from '../../core/transcript/messages.js'
 import type { AdmittedPromptContentPartLike, AttachmentsLike, LlmLike } from './services.js'
 import { applyStatusEvent } from '../dsh/status-projector.js'
-import { type ContextPressure, clearModelPending, createStatusState, markCancelling, markIdle, markModelPending, markRunning, type StatusSnapshot, type StatusState, setContext, setModel, snapshotStatus } from '../../core/transcript/status.js'
-import { applyStreamFrame, createStreamDraft, draftSettled, hasVisibleDraft, type StreamDraft } from '../../core/transcript/stream-draft.js'
+import {
+  type ContextPressure,
+  clearModelPending,
+  createStatusState,
+  markCancelling,
+  markIdle,
+  markModelPending,
+  markRunning,
+  type StatusSnapshot,
+  type StatusState,
+  setContext,
+  setModel,
+  snapshotStatus,
+} from '../../core/transcript/status.js'
+import {
+  applyStreamFrame,
+  createStreamDraft,
+  draftSettled,
+  hasVisibleDraft,
+  type StreamDraft,
+} from '../../core/transcript/stream-draft.js'
 import { noteTokenRate, startTokenRate, stopTokenRate, streamChunkTokens } from '../../core/transcript/token-rate.js'
 import { createToolResolvers, type ToolRegistryLike } from './tool-presenters.js'
 import { applySessionEvent, applySessionEvents, emptyTranscriptState } from '../dsh/transcript-fold.js'

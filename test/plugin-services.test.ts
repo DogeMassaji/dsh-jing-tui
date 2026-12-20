@@ -4,7 +4,11 @@ import { Context } from '@deepseek-ai/cordis'
 import type { SessionHeader } from '@deepseek-ai/dsh-session'
 import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import { DshRuntime } from '../src/adapters/dsh/session-host.js'
-import type { ProjectionSnapshotLike, SessionProjectionCacheLike, SessionTitleLike } from '../src/core/ports/services.js'
+import type {
+  ProjectionSnapshotLike,
+  SessionProjectionCacheLike,
+  SessionTitleLike,
+} from '../src/core/ports/services.js'
 import { SessionBrowser } from '../src/adapters/dsh/session-browser.js'
 import { runtimeServices } from '../src/plugin.js'
 

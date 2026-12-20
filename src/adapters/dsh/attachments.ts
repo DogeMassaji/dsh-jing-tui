@@ -1,7 +1,4 @@
-import type {
-  AttachmentAdmissionPart,
-  ImageAttachmentRef as DshImageAttachmentRef,
-} from '@deepseek-ai/dsh-attachment'
+import type { AttachmentAdmissionPart, ImageAttachmentRef as DshImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { AdmittedPromptContentPartLike } from '../../core/ports/services.js'
 import type { OutgoingImage } from '../../core/attachment/types.js'
@@ -43,7 +40,10 @@ export function admittedContent(parts: readonly AdmittedPromptContentPartLike[])
       case 'image':
         return { type: 'image', attachment: part.attachment as unknown as DshImageAttachmentRef }
       case 'file':
-        return { type: 'file', attachment: part.attachment as unknown as Extract<ContentBlock, { type: 'file' }>['attachment'] }
+        return {
+          type: 'file',
+          attachment: part.attachment as unknown as Extract<ContentBlock, { type: 'file' }>['attachment'],
+        }
       default: {
         const unreachable: never = part
         throw new Error(`unknown admitted content part: ${String(unreachable)}`)

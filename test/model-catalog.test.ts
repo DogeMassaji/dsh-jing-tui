@@ -2,7 +2,12 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { stripTerminalSequences, visibleWidth } from '@earendil-works/pi-tui'
-import { applyModelSelection, currentSelection, ModelCatalog, sameSelection } from '../src/core/provider/model-catalog.js'
+import {
+  applyModelSelection,
+  currentSelection,
+  ModelCatalog,
+  sameSelection,
+} from '../src/core/provider/model-catalog.js'
 import type { LlmLike } from '../src/core/ports/services.js'
 import { en } from '../src/i18n/en.js'
 import { I18n } from '../src/i18n/index.js'

@@ -593,7 +593,10 @@ test('incremental prefix + suffix equals full replay at every cut', () => {
     let incremental = applySessionEvents(emptyTranscriptState(), events.slice(0, cut))
     incremental = applySessionEvents(incremental, events.slice(cut))
     assert.deepEqual(incremental.entries, full.entries)
-    assert.deepEqual([...incremental.seenSeq].sort((a, b) => a - b), [...full.seenSeq].sort((a, b) => a - b))
+    assert.deepEqual(
+      [...incremental.seenSeq].sort((a, b) => a - b),
+      [...full.seenSeq].sort((a, b) => a - b),
+    )
     assert.equal(incremental.lastSeq, full.lastSeq)
     assert.equal(incremental.turnCount, full.turnCount)
     assert.equal(incremental.turnOpen, full.turnOpen)

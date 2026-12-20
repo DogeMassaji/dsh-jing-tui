@@ -48,7 +48,9 @@ export function statusFromReasonKind(
 }
 
 /** Derive the status of the session on screen from its loaded transcript. */
-export function statusFromTranscript(state: Pick<TranscriptState, 'turnOpen' | 'entries'>): SessionRunState | undefined {
+export function statusFromTranscript(
+  state: Pick<TranscriptState, 'turnOpen' | 'entries'>,
+): SessionRunState | undefined {
   if (state.turnOpen) return 'running'
   for (let index = state.entries.length - 1; index >= 0; index -= 1) {
     const entry = state.entries[index]

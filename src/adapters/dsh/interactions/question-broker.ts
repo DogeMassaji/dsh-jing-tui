@@ -7,7 +7,12 @@ import type {
   QuestionPrompt,
 } from '../../../core/interaction/types.js'
 
-export type { AskUserQuestionAnswer, AskUserQuestionRequest, QuestionHost, QuestionPrompt } from '../../../core/interaction/types.js'
+export type {
+  AskUserQuestionAnswer,
+  AskUserQuestionRequest,
+  QuestionHost,
+  QuestionPrompt,
+} from '../../../core/interaction/types.js'
 
 interface PendingQuestion {
   prompt: QuestionPrompt

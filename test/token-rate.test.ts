@@ -1,7 +1,16 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { StreamChunk } from '@deepseek-ai/dsh-llm'
-import { noteTokenRate, startTokenRate, stopTokenRate, streamChunkTokens, TOKEN_RATE_BUCKET_MS, TOKEN_RATE_MAX_SAMPLES, TOKEN_RATE_WINDOW_MS, tokenRateAt } from '../src/core/transcript/token-rate.js'
+import {
+  noteTokenRate,
+  startTokenRate,
+  stopTokenRate,
+  streamChunkTokens,
+  TOKEN_RATE_BUCKET_MS,
+  TOKEN_RATE_MAX_SAMPLES,
+  TOKEN_RATE_WINDOW_MS,
+  tokenRateAt,
+} from '../src/core/transcript/token-rate.js'
 
 test('token rate is undefined until an active stream emits tokens', () => {
   assert.equal(tokenRateAt(undefined, 1_000), undefined)

@@ -6,7 +6,6 @@ import type {
   LlmResolvedModelLike,
 } from '../ports/services.js'
 
-
 /** Minimal live-agent model face used by selection helpers. */
 export interface ModelAgentLike {
   readonly model: {

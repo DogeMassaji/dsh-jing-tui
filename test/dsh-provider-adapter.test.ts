@@ -46,11 +46,14 @@ test('provider host returns structured outcomes for unavailable services and red
     kind: 'unavailable',
     message: 'model discovery is unavailable',
   })
-  assert.deepEqual(await host.beginAuthorization({
-    key: 'flow',
-    interaction: { notify() {}, prompt: async () => '' },
-  }), {
-    kind: 'unavailable',
-    message: 'authorization service is unavailable',
-  })
+  assert.deepEqual(
+    await host.beginAuthorization({
+      key: 'flow',
+      interaction: { notify() {}, prompt: async () => '' },
+    }),
+    {
+      kind: 'unavailable',
+      message: 'authorization service is unavailable',
+    },
+  )
 })

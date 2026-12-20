@@ -3,8 +3,21 @@ import test from 'node:test'
 import type { AssistantStreamFrame } from '@deepseek-ai/dsh-agent'
 import type { LlmAttemptId } from '@deepseek-ai/dsh-llm'
 import { applyStatusEvent } from '../src/adapters/dsh/status-projector.js'
-import { createStatusState, markCancelling, markIdle, markModelPending, setContext, setModel, snapshotStatus } from '../src/core/transcript/status.js'
-import { applyStreamFrame, createStreamDraft, draftSettled, hasVisibleDraft } from '../src/core/transcript/stream-draft.js'
+import {
+  createStatusState,
+  markCancelling,
+  markIdle,
+  markModelPending,
+  setContext,
+  setModel,
+  snapshotStatus,
+} from '../src/core/transcript/status.js'
+import {
+  applyStreamFrame,
+  createStreamDraft,
+  draftSettled,
+  hasVisibleDraft,
+} from '../src/core/transcript/stream-draft.js'
 import { noteTokenRate, startTokenRate, stopTokenRate, tokenRateAt } from '../src/core/transcript/token-rate.js'
 import {
   assistantMessage,

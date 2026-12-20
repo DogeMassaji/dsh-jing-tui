@@ -523,4 +523,3 @@ export function mergeProviderSnapshot(input: ProviderMergeInput): ProviderSnapsh
     ...(input.settingsError === undefined ? {} : { settingsError: input.settingsError }),
   }
 }
-

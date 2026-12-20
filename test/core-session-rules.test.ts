@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { localCommand, parseSlashCommand } from '../src/core/command/commands.js'
-import { applyFileCompletion, findFileToken, rankFileEntries, scoreFileEntry } from '../src/core/completion/completion.js'
+import {
+  applyFileCompletion,
+  findFileToken,
+  rankFileEntries,
+  scoreFileEntry,
+} from '../src/core/completion/completion.js'
 import { emptinessOf } from '../src/core/session/empty-session.js'
 import {
   aggregateStatus,
@@ -13,17 +18,18 @@ import { subagentIsLive } from '../src/core/session/subagent.js'
 import { decidePark } from '../src/core/session/park-decision.js'
 import { forkSessionTitle, validateSessionTitle } from '../src/core/session/title.js'
 import { resolveNewSessionContext } from '../src/core/session/new-session-context.js'
-import { jobRunState, summarizeJobs, summarizeSubagents, summarizeTasks, taskRunState } from '../src/core/session/background.js'
+import {
+  jobRunState,
+  summarizeJobs,
+  summarizeSubagents,
+  summarizeTasks,
+  taskRunState,
+} from '../src/core/session/background.js'
 import { isLiveJobStatus, mergeJobRows } from '../src/core/session/jobs.js'
 import { filterSessionRows, orderByVisit, sessionLabel, workspaceLabel } from '../src/core/session/catalog.js'
 import { dockWorkspaceName, workspaceKey, workspaceName } from '../src/core/session/workspaces.js'
 import { emptyTranscriptState } from '../src/adapters/dsh/transcript-fold.js'
-import {
-  DEFAULT_SETTINGS,
-  normalizeResumeHistory,
-  readSettings,
-  requireId,
-} from '../src/core/preferences/settings.js'
+import { DEFAULT_SETTINGS, normalizeResumeHistory, readSettings, requireId } from '../src/core/preferences/settings.js'
 
 test('new-session cwd resolves all five entry points without falling back to process cwd', () => {
   assert.equal(resolveNewSessionContext({ entry: 'startup', configCwd: '/cfg', startupCwd: '/start' }), '/cfg')
@@ -78,10 +84,7 @@ test('park decision is conservative on errors and live work', () => {
     }).park,
     true,
   )
-  assert.equal(
-    decidePark({ ...base, subagents: { kind: 'error', sessionId: 's', message: 'boom' } }).park,
-    true,
-  )
+  assert.equal(decidePark({ ...base, subagents: { kind: 'error', sessionId: 's', message: 'boom' } }).park, true)
   const diagnostic = decidePark({
     ...base,
     subagents: {
@@ -141,7 +144,10 @@ test('file completion tokens, ranking and insertion are pure and quoted correctl
     ],
     'sr',
   )
-  assert.deepEqual(ranked.map((row) => row.value), ['src/', 'src/main.ts'])
+  assert.deepEqual(
+    ranked.map((row) => row.value),
+    ['src/', 'src/main.ts'],
+  )
   const inserted = applyFileCompletion(['@my'], 0, 3, 'my dir/')
   assert.equal(inserted.lines[0], '@"my dir/')
   assert.equal(inserted.cursorCol, '@"my dir/'.length)
@@ -154,8 +160,14 @@ test('session catalog ordering, filtering and labels stay pure', () => {
     { id: 'b', cwd: '/w', createdAt: 1, live: false, title: 'Beta' },
     { id: 'a', cwd: '/w', createdAt: 2, live: true },
   ]
-  assert.deepEqual(orderByVisit(rows, ['a'], 'b').map((row) => row.id), ['b', 'a'])
-  assert.deepEqual(filterSessionRows(rows, { cwd: '/w', query: 'beta' }).map((row) => row.id), ['b'])
+  assert.deepEqual(
+    orderByVisit(rows, ['a'], 'b').map((row) => row.id),
+    ['b', 'a'],
+  )
+  assert.deepEqual(
+    filterSessionRows(rows, { cwd: '/w', query: 'beta' }).map((row) => row.id),
+    ['b'],
+  )
   assert.equal(workspaceLabel('/home/me/p', '/home/me'), '~/p')
   assert.equal(sessionLabel({ ...rows[0]!, title: ' \u001b[31mClean\u001b[0m\n title ' }), 'Clean title')
 })
@@ -181,10 +193,9 @@ test('background/job DTO summaries and merge rules stay pure', () => {
   assert.deepEqual(summarizeJobs([{ id: 'j', label: 'Job', status: 'running', progress: '1/2' }]), [
     { id: 'j', label: 'Job', status: 'running', progress: '1/2' },
   ])
-  assert.deepEqual(
-    summarizeSubagents([{ kind: 'child', id: 'c', activity: 'running' }], new Map([['c', 'failed']])),
-    [{ kind: 'child', id: 'c', activity: 'running', outcome: 'failed' }],
-  )
+  assert.deepEqual(summarizeSubagents([{ kind: 'child', id: 'c', activity: 'running' }], new Map([['c', 'failed']])), [
+    { kind: 'child', id: 'c', activity: 'running', outcome: 'failed' },
+  ])
   const merged = mergeJobRows(
     [{ id: 'live', label: 'Live', status: 'running', startedAt: 2 }],
     [
@@ -193,7 +204,10 @@ test('background/job DTO summaries and merge rules stay pure', () => {
     ],
     true,
   )
-  assert.deepEqual(merged.map((row) => `${row.id}:${row.status}`), ['live:running', 'old:completed', 'ghost:interrupted'])
+  assert.deepEqual(
+    merged.map((row) => `${row.id}:${row.status}`),
+    ['live:running', 'old:completed', 'ghost:interrupted'],
+  )
 })
 
 test('settings schema normalization degrades field by field and caps resume history', () => {
@@ -201,7 +215,10 @@ test('settings schema normalization degrades field by field and caps resume hist
     settings: { ...DEFAULT_SETTINGS, toolsView: 'expand' },
   })
   assert.deepEqual(readSettings({}), {})
-  assert.deepEqual(normalizeResumeHistory([' a ', 'a', '', 7, 'b', ...Array.from({ length: 30 }, (_, i) => `s${i}`)]).slice(0, 4), ['a', 'b', 's0', 's1'])
+  assert.deepEqual(
+    normalizeResumeHistory([' a ', 'a', '', 7, 'b', ...Array.from({ length: 30 }, (_, i) => `s${i}`)]).slice(0, 4),
+    ['a', 'b', 's0', 's1'],
+  )
   assert.equal(normalizeResumeHistory(Array.from({ length: 30 }, (_, i) => `s${i}`)).length, 20)
   assert.equal(requireId('  id  '), 'id')
   assert.throws(() => requireId('  '), /must not be empty/u)
