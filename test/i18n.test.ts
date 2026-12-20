@@ -30,20 +30,60 @@ test('unknown keys remain visible instead of throwing', () => {
   assert.equal(i18n.has('status.working'), true)
 })
 
-test('every static t() key in source exists in the English catalog', () => {
+test('every static t()/has() key and literal key union exists in the English catalog', () => {
   const missing: string[] = []
+  const placeholderMismatches: string[] = []
   let references = 0
-  for (const file of sourceFiles(join(process.cwd(), 'src'))) {
-    const text = readFileSync(file, 'utf8')
-    for (const match of text.matchAll(/\.t\(\s*'([a-zA-Z0-9_.-]+)'/g)) {
-      const key = match[1]
-      if (key === undefined) continue
-      references += 1
-      if (!(key in en)) missing.push(`${file}: ${key}`)
+  for (const file of projectFiles()) {
+    const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true)
+    const visit = (node: ts.Node): void => {
+      if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+        const method = node.expression.name.text
+        if (method === 't' || method === 'has') {
+          const keys = literalKeys(node.arguments[0])
+          if (method === 't' && keys.length > 0) references += keys.length
+          for (const key of keys) {
+            if (!(key in en)) missing.push(`${file}: ${key}`)
+          }
+          if (method === 't' && keys.length > 0 && node.arguments[0] !== undefined) {
+            const params = paramKeys(node.arguments[1])
+            if (params !== undefined) {
+              for (const key of keys) {
+                const template = en[key as keyof typeof en]
+                if (template === undefined) continue
+                const expected = [...new Set(placeholdersOf(template))].sort()
+                const actual = [...new Set(params)].sort()
+                if (expected.join('\u0000') !== actual.join('\u0000')) {
+                  placeholderMismatches.push(
+                    `${file}: ${key} expects [${expected.join(',')}] got [${actual.join(',')}]`,
+                  )
+                }
+              }
+            } else if (node.arguments.length < 2) {
+              for (const key of keys) {
+                const template = en[key as keyof typeof en]
+                if (template !== undefined && placeholdersOf(template).length > 0) {
+                  placeholderMismatches.push(`${file}: ${key} is missing its params object`)
+                }
+              }
+            }
+          }
+        }
+      }
+      ts.forEachChild(node, visit)
     }
+    visit(source)
   }
   assert.ok(references > 100, 'scanner should see the UI key surface')
   assert.deepEqual(missing, [])
+  assert.deepEqual(placeholderMismatches, [])
+
+  const providerKeys = unionStringLiterals('src/core/provider/keys.ts', 'ProviderMessageKey')
+  assert.ok(providerKeys.length > 150, `expected a full provider key union, got ${providerKeys.length}`)
+  for (const key of providerKeys) assert.ok(key in en, `ProviderMessageKey ${key} is missing from en`)
+  const noticeKeys = unionStringLiterals('src/core/transcript/types.ts', 'NoticeMessageKey')
+  assert.ok(noticeKeys.length > 80, `expected a full notice key union, got ${noticeKeys.length}`)
+  for (const key of noticeKeys) assert.ok(key in en, `NoticeMessageKey ${key} is missing from en`)
 })
 
 test('catalog templates have balanced, well-formed unique placeholders', () => {
@@ -60,7 +100,7 @@ test('catalog templates have balanced, well-formed unique placeholders', () => {
 
 test('source string literals contain no hard-coded CJK UI text', () => {
   const offenders: string[] = []
-  for (const file of sourceFiles(join(process.cwd(), 'src'))) {
+  for (const file of projectFiles()) {
     const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true)
     const visit = (node: ts.Node): void => {
       if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
@@ -72,6 +112,105 @@ test('source string literals contain no hard-coded CJK UI text', () => {
   }
   assert.deepEqual(offenders, [])
 })
+
+const ENGLISH_HARDCODE_WHITELIST = new Set([
+  'BackgroundController requires dialogs for show()',
+  'BackgroundController requires prompts for actions',
+  'BackgroundController requires i18n for actions',
+  'BackgroundController requires theme for show()',
+  'BackgroundModal requires a controller or tab/load options',
+  'TUI is quitting',
+  'TUI is busy',
+  'No live session',
+  'clipboard paths contain control characters',
+  'clipboard image writer is unavailable',
+])
+
+test('UI/App string literals contain no untranslated English prose outside the internal-error allowlist', () => {
+  const offenders: string[] = []
+  for (const file of ['src/ui', 'src/app'].flatMap((dir) => sourceFiles(join(process.cwd(), dir)))) {
+    if (file.endsWith('src/ui/highlight.ts')) continue
+    const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true)
+    const visit = (node: ts.Node): void => {
+      if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
+        const text = node.text
+        if (
+          /\b[A-Za-z]{2,}\s+[A-Za-z]{2,}\b/u.test(text) &&
+          !/^[a-z0-9_.-]+$/u.test(text) &&
+          !ENGLISH_HARDCODE_WHITELIST.has(text)
+        ) {
+          offenders.push(`${file}: ${JSON.stringify(text)}`)
+        }
+      }
+      ts.forEachChild(node, visit)
+    }
+    visit(source)
+  }
+  assert.deepEqual(offenders, [])
+})
+
+function projectFiles(): string[] {
+  return ['src', 'scripts'].flatMap((dir) => sourceFiles(join(process.cwd(), dir)))
+}
+
+function literalKeys(node: ts.Expression | undefined): string[] {
+  if (node === undefined) return []
+  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return [node.text]
+  if (ts.isParenthesizedExpression(node)) return literalKeys(node.expression)
+  if (ts.isConditionalExpression(node)) return [...literalKeys(node.whenTrue), ...literalKeys(node.whenFalse)]
+  if (
+    ts.isBinaryExpression(node) &&
+    (node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken ||
+      node.operatorToken.kind === ts.SyntaxKind.BarBarToken)
+  ) {
+    return [...literalKeys(node.left), ...literalKeys(node.right)]
+  }
+  return []
+}
+
+function placeholdersOf(template: string): string[] {
+  return [...template.matchAll(/\{([a-zA-Z0-9_]+)\}/g)].map((match) => match[1] ?? '')
+}
+
+function paramKeys(node: ts.Expression | undefined): string[] | undefined {
+  if (node === undefined) return []
+  if (!ts.isObjectLiteralExpression(node)) return undefined
+  const keys: string[] = []
+  for (const property of node.properties) {
+    if (
+      ts.isPropertyAssignment(property) ||
+      ts.isShorthandPropertyAssignment(property) ||
+      ts.isMethodDeclaration(property)
+    ) {
+      if (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name)) keys.push(property.name.text)
+      else return undefined
+    } else {
+      return undefined
+    }
+  }
+  return keys
+}
+
+function unionStringLiterals(path: string, typeName: string): string[] {
+  const source = ts.createSourceFile(
+    path,
+    readFileSync(join(process.cwd(), path), 'utf8'),
+    ts.ScriptTarget.Latest,
+    true,
+  )
+  const keys: string[] = []
+  const visit = (node: ts.Node): void => {
+    if (ts.isTypeAliasDeclaration(node) && node.name.text === typeName) {
+      const types = ts.isUnionTypeNode(node.type) ? node.type.types : [node.type]
+      for (const member of types) {
+        if (ts.isLiteralTypeNode(member) && ts.isStringLiteral(member.literal)) keys.push(member.literal.text)
+      }
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(source)
+  return keys
+}
 
 function sourceFiles(directory: string): string[] {
   const files: string[] = []

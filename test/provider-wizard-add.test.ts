@@ -716,7 +716,7 @@ test('discovery empty, unavailable and abort report distinct errors and allow ma
   }
 })
 
-test('custom discovery sends draft endpoint, protocol and transient key without persisting it', async () => {
+test('custom discovery sends a stored credential reference for an env key without persisting it', async () => {
   const secret = 'sk-draft-secret-123'
   const host = new FakeHost(snapshot(), {
     resolved: { MY_GATEWAY_API_KEY: { value: secret, source: 'env' } },
@@ -744,6 +744,39 @@ test('custom discovery sends draft endpoint, protocol and transient key without 
     api: 'anthropic-messages',
     credentialRef: 'MY_GATEWAY_API_KEY',
   })
+  assert.equal(JSON.stringify(wizard).includes(secret), false)
+})
+
+test('custom discovery sends a newly typed draft key as apiKey without persisting it', async () => {
+  const secret = 'sk-draft-secret-789'
+  const host = new FakeHost(snapshot(), {
+    resolved: { MY_GATEWAY_API_KEY: undefined },
+    credentialInfo: { MY_GATEWAY_API_KEY: { configured: false } },
+  })
+  const wizard = new ProviderWizard(host.view)
+  assert.equal(wizard.submit('custom').ok, true)
+  await promptOf(wizard, host)
+  assert.equal(wizard.submit('my-gateway').ok, true)
+  await promptOf(wizard, host)
+  assert.equal(wizard.submit('').ok, true)
+  await promptOf(wizard, host)
+  assert.equal(wizard.submit('store').ok, true)
+  assert.equal((await promptOf(wizard, host)).kind, 'secret')
+  assert.equal(wizard.submit(secret).ok, true)
+  await promptOf(wizard, host)
+  assert.equal(wizard.submit('https://gateway.example/v1').ok, true)
+  await promptOf(wizard, host)
+  assert.equal(wizard.submit('anthropic-messages').ok, true)
+  await promptOf(wizard, host)
+  assert.equal(wizard.submit('discover').ok, true)
+  await promptOf(wizard, host)
+  assert.equal((await wizard.discover(host)).ok, true)
+  assert.deepEqual(host.discoveryRequests[0]?.request, {
+    baseURL: 'https://gateway.example/v1',
+    api: 'anthropic-messages',
+    apiKey: secret,
+  })
+  wizard.cancel()
   assert.equal(JSON.stringify(wizard).includes(secret), false)
 })
 
