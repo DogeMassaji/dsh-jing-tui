@@ -374,6 +374,7 @@ export class BackgroundController {
   private notify(): void {
     for (const listener of [...this.listeners]) listener()
     this.options.onChange?.()
+    this.options.requestRender?.()
   }
 
   private hasRunning(): boolean {

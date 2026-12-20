@@ -478,3 +478,26 @@ test('session and job actions delegate to injected callbacks and report failures
   )
   assert.deepEqual(h.actions.killed, ['j1'])
 })
+
+test('async state changes request a repaint through the injected renderer', async () => {
+  const scheduler = new FakeScheduler()
+  const gate = deferred<BackgroundData>()
+  let renders = 0
+  const controller = new BackgroundController({
+    tab: 'workspace',
+    load: () => gate.promise,
+    scheduler,
+    requestRender: () => {
+      renders += 1
+    },
+  })
+  const initial = renders
+  gate.resolve(workspace('s1'))
+  await tick()
+  assert.equal(controller.state('workspace')?.phase, 'ready')
+  assert.ok(renders > initial, 'a completed read repaints the dock without another input')
+
+  const beforeToggle = renders
+  controller.toggleHints()
+  assert.ok(renders > beforeToggle, 'toggling hints repaints')
+})

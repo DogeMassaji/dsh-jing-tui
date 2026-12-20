@@ -2301,6 +2301,68 @@ test('/bg lists workspaces, jobs, team tasks and subagents and reloads each tab'
   await app.quit(0)
 })
 
+test('/bg repaints when an async tab read settles without another input', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  terminal.columns = 100
+  terminal.rows = 30
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const registry = new Registry()
+  let release: (() => void) | undefined
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const runtime = new DshRuntime({
+    agents: registry,
+    sessionQuery: {
+      ...fakeQuery(),
+      listSessions: async () => {
+        await gate
+        return [sessionRecord('s1', '/tmp/project', 1)]
+      },
+    } as unknown as SessionQueryEngine,
+    cwd: '/tmp/project',
+  })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+    startupHintMs: 0,
+  })
+  const settle = async (): Promise<void> => {
+    for (let step = 0; step < 4; step += 1) await tick()
+  }
+  const screen = (): string => stripTerminalSequences(tui.getScreenLines().join('\n'))
+  let renders = 0
+  const requestRender = tui.requestRender.bind(tui)
+  tui.requestRender = (force?: boolean) => {
+    renders += 1
+    requestRender(force)
+  }
+
+  await app.start()
+  await startLive(terminal, registry)
+  terminal.input('/bg')
+  terminal.input('\r')
+  await settle()
+  tui.renderNow(true)
+  assert.match(screen(), /Loading/u)
+
+  renders = 0
+  release?.()
+  await settle()
+  assert.ok(renders > 0, 'a completed background read requests a repaint')
+  tui.renderNow(true)
+  assert.match(screen(), /project/u)
+
+  terminal.input('\u001b')
+  await settle()
+  await app.quit(0)
+})
+
 test('/jobs, /team and /subagents query the live session and show their empty states', async () => {
   resetFixtureSeq()
   const terminal = new FakeTerminal()
