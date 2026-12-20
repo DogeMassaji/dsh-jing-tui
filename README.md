@@ -15,6 +15,7 @@ DSH 的终端前端：把 DSH Agent 的对话、工具调用、审批与提问�
 
 - Node `>=24.9.0`（验证环境 `v24.22.3`）
 - DSH `0.2.2-rc.5`（已验证版本；升级后需按本文步骤复核预设与宿主接口）
+- pi-tui `1.6.1`（固定版本；私有协议/方法集中在 `src/ui/runtime/pi-tui-compat.ts`，升级时按兼容层检查清单执行）
 - 可交互 TTY
 
 运行时只静态依赖 bundle 自身需要的包；DSH 运行时类型/辅助值不向 `dependencies` 追加第二份宿主包（`@deepseek-ai/dsh-session`、`@deepseek-ai/dsh-attachment` 等 type-only 依赖保持在 `devDependencies`，TUI 所需的少量纯语义在仓库内实现）。`dependencies` 中的 DSH 包仅允许 `cordis.patch.yml` 插入的 `@deepseek-ai/dsh-workspace` 与 `@deepseek-ai/dsh-api-workspace-files`；`preset-host` 的宿主解析是唯一动态例外，由 `pack:check` 白名单校验。`.npmrc` 同时用 `allow-scripts=esbuild` 批准 tsx 依赖的 esbuild postinstall（npm 12 默认阻止依赖安装脚本）；`overrides.undici=8.14.1` 修复 DSH `0.2.2-rc.5` 传递锁定的 `undici@8.11.2` 审计漏洞，不改变 DSH 包版本。
@@ -265,15 +266,28 @@ npm run arch:check
 npm run pack:check
 ```
 
+架构不变量与自动检查的逐项映射见 [`架构不变量检查清单.md`](docs/03-设计决策/架构不变量检查清单.md)。
+
 `npm run clean` 清空 `dist`；`npm run prepack` 在打包前自动 clean+build；`npm run pack:check` 校验 `dist` 外部 import 分类、tarball 文件列表与陈旧产物，并解包 tarball 在最小依赖环境中解析全部运行时 import。`npm test` 默认离线且拒绝未预期的运行时告警（listener 泄漏、YAML 解析告警等）。
 
-测试使用 fake Terminal 与 fake DSH 服务，不需要真实终端、真实模型或网络。默认 `npm test` 不包含 live 用例；需要联网验证 Provider 端点时显式运行：
+测试使用 fake Terminal 与 fake DSH 服务，不需要真实终端、真实模型或网络。默认 `npm test` 只发现顶层 `test/*.test.ts`，不包含 `test/live/**`、`test/l6/**` 与 bench 脚本。按需的独立入口：
 
 ```sh
+# L6 墙钟/内存趋势（不是默认门禁）
+npm run test:bench
+npx tsx scripts/bench-resume.ts --synthetic 1000
+
+# opt-in 真实 DSH host 契约（需已安装 dsh 0.2.2-rc.5 并先构建）
+DSH_TUI_REAL_DSH=1 npm run test:contract
+
+# opt-in 真实 profile/PTY 启动退出冒烟（需 dsh、tmux 与构建产物；使用隔离 DSH_HOME）
+DSH_TUI_PTY_SMOKE=1 npm run test:smoke
+
+# 需要联网验证 Provider 端点时显式运行（30 秒超时，opt-in 未开启或 key 为空不发请求）
 DSH_TUI_PROVIDER_LIVE=1 DEEPSEEK_API_KEY=... npm run test:live
 ```
 
-live 入口带 30 秒超时，opt-in 未开启或 key 为空时不会发起请求。
+`test:contract`/`test:smoke` 未开启对应环境变量时显式跳过、不联网、不启动真实终端或 profile；开启后缺少前置工具会明确失败。升级 DSH/pi-tui 的步骤与已验证 Node/DSH/pi-tui 组合见 [`升级与兼容检查清单.md`](docs/03-设计决策/升级与兼容检查清单.md)。
 
 ### 清理历史空会话
 

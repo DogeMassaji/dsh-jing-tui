@@ -1,5 +1,7 @@
 # DSH 适配层设计
 
+> **历史文档（v0.1.0-dev.0 早期蓝图）**：本文中的 `UiEvent`/`UiState`、`approval-bridge.ts`、`question-bridge.ts`、`session-commands.ts` 等契约/文件已不存在，不再代表当前实现。当前分层、会话/投影与维护约定以 [`项目架构建议与改善.md`](./项目架构建议与改善.md)、[`Transcript 投影 ADR.md`](./Transcript%20投影%20ADR.md) 与 [`架构不变量检查清单.md`](./架构不变量检查清单.md) 为准。
+
 > 日期：2026-11-27 | 状态：草稿
 >
 > 对象：dsh-jing-tui v0.1.0-dev.0。对照 DSH `0.2.2-rc.5`，依据本机安装的 `@deepseek-ai/dsh` 文档与源码；本文只做前端适配设计，不修改 DSH。
