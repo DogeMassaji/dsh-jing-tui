@@ -1,0 +1,27 @@
+name: DSH Smoke (opt-in)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  real-dsh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.3'
+          cache: npm
+      - run: npm ci
+      - name: Install DSH and tmux
+        run: |
+          npm install -g @deepseek-ai/dsh@0.2.2-rc.5
+          if ! command -v tmux >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y tmux
+          fi
+      - run: DSH_TUI_REAL_DSH=1 npm run test:contract
+      - run: DSH_TUI_PTY_SMOKE=1 npm run test:smoke

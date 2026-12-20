@@ -39,7 +39,8 @@
     "format": "biome format --write .",
     "format:check": "biome format .",
     "test:bench": "tsx --test test/l6/bench-resume.test.ts",
-    "test:contract": "npm run build && tsx --test test/live/dsh-contract-live.test.ts"
+    "test:contract": "npm run build && tsx --test test/live/dsh-contract-live.test.ts",
+    "test:smoke": "npm run build && tsx --test test/live/profile-pty-smoke.test.ts"
   },
   "dependencies": {
     "@deepseek-ai/dsh-api-workspace-files": "0.2.2-rc.5",
