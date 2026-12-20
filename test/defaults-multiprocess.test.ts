@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 
-const defaultsModuleUrl = new URL('../dist/dsh/defaults.js', import.meta.url).href
+const defaultsModuleUrl = new URL('../dist/adapters/platform/preferences.js', import.meta.url).href
 
 const runChild = (script: string, env: Record<string, string>): Promise<void> =>
   new Promise((resolve, reject) => {

@@ -1,4 +1,5 @@
 import { getCapabilities, setImageTranscoder } from '@earendil-works/pi-tui'
+import type { ImageCodec } from '../../core/ports/platform.js'
 
 type PhotonModule = typeof import('@silvia-odwyer/photon-node')
 
@@ -63,4 +64,9 @@ export function ensurePngTranscoder(onRegistered: () => void): void {
   void transcoderLoad.then((registered) => {
     if (registered) onRegistered()
   })
+}
+
+/** Build the core image codec port backed by lazy Photon loading. */
+export function createImageCodec(): ImageCodec {
+  return { convertImageBytesToPng }
 }

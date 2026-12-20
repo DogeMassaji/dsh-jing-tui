@@ -1,4 +1,4 @@
-import type { Scheduler, ScheduledTimer } from '../src/shared/scheduler.js'
+import type { Scheduler, ScheduledTimer } from '../src/core/ports/scheduler.js'
 
 interface FakeTimer {
   id: number

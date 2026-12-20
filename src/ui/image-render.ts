@@ -1,6 +1,6 @@
 import type { ImageAttachmentRef } from '../core/attachment/types.js'
 import { getCapabilities, Image, imageFallback, truncateToWidth } from '@earendil-works/pi-tui'
-import { ensurePngTranscoder } from './image-convert.js'
+import { ensurePngTranscoder } from '../adapters/platform/image-codec.js'
 import { isImageLine } from './image-line.js'
 import { markImageLine } from './sanitize.js'
 import type { Theme } from './theme.js'

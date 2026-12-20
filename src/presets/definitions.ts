@@ -1,6 +1,6 @@
 import { access, readdir, readFile } from 'node:fs/promises'
-import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { defaultDshHome } from '../adapters/platform/paths.js'
 import type {
   PresetDefinitionRow,
   PresetDiagnostic,
@@ -15,14 +15,6 @@ export const PRESET_COMPOSITION_FILE = 'agent.cordis.yml'
 export const BUILTIN_PRESETS_DIR = 'presets'
 export const USER_PRESETS_DIR = '.agent-presets'
 export const PRESET_ID_PATTERN = /^[a-z0-9][a-z0-9-]*$/u
-
-/** `$DSH_HOME`, falling back to `~/.dsh`. */
-export function defaultDshHome(
-  env: Readonly<Record<string, string | undefined>> = process.env,
-  home: string = homedir(),
-): string {
-  return env.DSH_HOME ?? join(home, '.dsh')
-}
 
 /** Node-backed file access; the loader only needs reads. */
 export function createNodePresetFileSystem(): PresetFileSystem {

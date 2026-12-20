@@ -5,7 +5,7 @@ import type { NoticeService } from '../app/notice-service.js'
 import type { I18n } from '../i18n/index.js'
 import { resolveNewSessionContext } from '../core/session/new-session-context.js'
 import type { Scheduler, ScheduledTimer } from '../core/ports/scheduler.js'
-import { systemScheduler } from '../shared/scheduler.js'
+import { systemScheduler } from '../adapters/platform/scheduler.js'
 import {
   type BackgroundData,
   type BackgroundTab,

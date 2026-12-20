@@ -9,7 +9,7 @@ import {
   selectPreferredImageMimeType,
   sniffImageMimeType,
   writeClipboardImage,
-} from '../src/ui/clipboard-image.js'
+} from '../src/adapters/platform/clipboard.js'
 
 const PNG = readFileSync(new URL('../docs/assets/Jing-logo.png', import.meta.url))
 

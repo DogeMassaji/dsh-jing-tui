@@ -4,7 +4,7 @@ import type { CommandRuntime } from '@deepseek-ai/dsh-commands'
 import type { SessionEvent, SessionHeader, SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionObservation, SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import { resolveNewSessionContext } from '../core/session/new-session-context.js'
-import type { DefaultsStore } from './defaults.js'
+import type { DefaultsStorePort } from '../core/ports/preferences.js'
 import { buildForkSeed, SessionLogOffset, SessionSeq } from './fork-seed.js'
 import { decidePark, type JobsFact, type OpenTurnFact, type SubagentsFact } from '../core/session/park-decision.js'
 import type { ProviderAdminHost } from '../core/provider/admin.js'
@@ -26,7 +26,7 @@ import type {
   WorkspaceRegistryLike,
 } from './services.js'
 import type { ContextPressureService } from './session-adapter.js'
-import type { ReclaimResult } from './session-reclaim.js'
+import type { ReclaimResult } from '../core/session/reclaim.js'
 import { SessionAdapter, type SessionAdapterOptions } from './session-adapter.js'
 import type { SessionStatusStore } from './session-status.js'
 import type { ToolRegistryLike } from './tool-presenters.js'
@@ -100,7 +100,7 @@ export interface RuntimeServices {
   /** Live session status observed by this process; absent in bare test compositions. */
   sessionStatus?: SessionStatusStore
   /** Persisted defaults for future sessions (agent preset and permission). */
-  defaults?: DefaultsStore
+  defaults?: DefaultsStorePort
   cwd?: string
 }
 
@@ -286,7 +286,7 @@ export class DshRuntime {
     return this.services.providerAdmin
   }
 
-  get defaults(): DefaultsStore | undefined {
+  get defaults(): DefaultsStorePort | undefined {
     return this.services.defaults
   }
 

@@ -4,30 +4,20 @@ import { writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { getNativeClipboard, type NativeClipboard } from '@earendil-works/pi-tui'
-import { convertImageBytesToPng } from './image-convert.js'
+import { convertImageBytesToPng } from './image-codec.js'
+import type {
+  ClipboardImage,
+  ClipboardImageMediaType,
+  ClipboardPaste,
+  ClipboardPasteSource,
+} from '../../core/ports/platform.js'
 
-/** Raster formats the paste path accepts after MIME sniffing. */
-export type ClipboardImageMediaType = 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif'
-
-export interface ClipboardImage {
-  data: Uint8Array
-  mediaType: ClipboardImageMediaType
-}
-
-/**
- * One clipboard read. `files` is the macOS Finder case: the clipboard holds a
- * file URL list, not pixels. `image` is a raster prepared for `read_image`.
- */
-export type ClipboardPaste =
-  | { kind: 'files'; paths: readonly string[] }
-  | { kind: 'image'; image: ClipboardImage }
-  | { kind: 'text'; text: string }
-  | null
-
-/** Injectable seam used by App and tests; null means the clipboard is empty. */
-export interface ClipboardPasteSource {
-  read(signal?: AbortSignal): Promise<ClipboardPaste>
-}
+export type {
+  ClipboardImage,
+  ClipboardImageMediaType,
+  ClipboardPaste,
+  ClipboardPasteSource,
+} from '../../core/ports/platform.js'
 
 const SUPPORTED_IMAGE_MIME_TYPES: readonly ClipboardImageMediaType[] = [
   'image/png',

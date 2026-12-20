@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import test from 'node:test'
+import { defaultDshHome } from '../src/adapters/platform/paths.js'
 import {
   BUILTIN_PRESETS_DIR,
-  defaultDshHome,
   type LoadPresetDefinitionsOptions,
   loadPresetDefinitions,
 } from '../src/presets/definitions.js'

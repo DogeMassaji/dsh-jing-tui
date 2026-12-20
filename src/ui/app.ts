@@ -19,7 +19,7 @@ import {
 } from '../core/preferences/settings.js'
 import { buildDockGroups, type DockGroups } from '../core/session/dock.js'
 import { FileCompletionProvider } from '../dsh/file-completion.js'
-import { readGitBranch } from '../dsh/git-branch.js'
+import { readGitBranch } from '../adapters/platform/git.js'
 import {
   ImageAttachmentsUnavailableError,
   ImageRejectedError,
@@ -45,7 +45,7 @@ import type { TranscriptEntry, TranscriptState } from '../core/transcript/types.
 import { dockWorkspaceName } from '../core/session/workspaces.js'
 import type { I18n } from '../i18n/index.js'
 import { resolveNewSessionContext } from '../core/session/new-session-context.js'
-import { createSystemScheduler } from '../shared/scheduler.js'
+import { createSystemScheduler } from '../adapters/platform/scheduler.js'
 import type { ScheduledTimer, Scheduler } from '../core/ports/scheduler.js'
 import { DialogHost } from '../app/dialog-host.js'
 import { type SessionPhase, SessionStateMachine, type SessionTransition } from '../app/session-state-machine.js'
@@ -60,7 +60,7 @@ import {
   extensionForImageMimeType,
   hasUnsafePathCharacters,
   writeClipboardImage,
-} from './clipboard-image.js'
+} from '../adapters/platform/clipboard.js'
 import { type ClipboardTextWriter, createSystemClipboardTextWriter } from './clipboard-text.js'
 import { EditorPane } from './editor-pane.js'
 import { AttachmentImageCache, createImageBlockRenderer, type ImageBlockRenderer } from './image-render.js'

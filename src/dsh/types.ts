@@ -12,7 +12,7 @@ import type {
   AskUserQuestionItem,
   AskUserQuestionRequest,
 } from '@deepseek-ai/dsh-user-questions'
-import type { SendWhileRunning } from './defaults.js'
+import type { SendWhileRunning } from '../core/preferences/settings.js'
 
 export type ToolStatus = 'running' | 'ok' | 'failed' | 'rejected' | 'cancelled'
 

@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
-import { DefaultsStore } from '../src/dsh/defaults.js'
+import { DefaultsStore } from '../src/adapters/platform/preferences.js'
 import { type AgentRegistryLike, DshRuntime, type RuntimeServices } from '../src/dsh/runtime.js'
 import type {
   AgentPresetsLike,

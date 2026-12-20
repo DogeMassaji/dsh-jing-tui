@@ -19,7 +19,7 @@ import {
 } from '@earendil-works/pi-tui'
 import { DialogHost } from '../src/app/dialog-host.js'
 import { PromptService } from '../src/ui/prompt-service.js'
-import { DefaultsStore } from '../src/dsh/defaults.js'
+import { DefaultsStore } from '../src/adapters/platform/preferences.js'
 import { type AgentRegistryLike, DshRuntime } from '../src/dsh/runtime.js'
 import type {
   AgentPresetsLike,

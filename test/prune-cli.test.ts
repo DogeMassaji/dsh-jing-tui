@@ -6,8 +6,8 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 import { zstdCompressSync } from 'node:zlib'
-import { runPrune } from '../src/dsh/prune-cli.js'
-import { SESSION_LOCK, SESSION_LOG_ZSTD } from '../src/dsh/session-prune.js'
+import { runPrune } from '../src/adapters/platform/prune-cli.js'
+import { SESSION_LOCK, SESSION_LOG_ZSTD } from '../src/adapters/platform/session-prune.js'
 
 interface FixtureOptions {
   cwd?: string

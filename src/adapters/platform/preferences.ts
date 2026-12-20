@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { closeSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { defaultDshHome } from '../presets/definitions.js'
+import { defaultDshHome } from './paths.js'
 import {
   DEFAULT_AGENT_PRESET,
   DEFAULT_PERMISSION_PRESET,
@@ -16,7 +16,7 @@ import {
   readSettings,
   requireId,
   sameIds,
-} from '../core/preferences/settings.js'
+} from '../../core/preferences/settings.js'
 
 export {
   DEFAULT_AGENT_PRESET,
@@ -31,7 +31,7 @@ export {
   type ToggleSetting,
   normalizeResumeHistory,
   readSettings,
-} from '../core/preferences/settings.js'
+} from '../../core/preferences/settings.js'
 
 export interface DefaultsStoreOptions {
   /** Override the JSON path; tests use a temporary file. */

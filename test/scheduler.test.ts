@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { createSystemScheduler, type ScheduledTimer, systemScheduler } from '../src/shared/scheduler.js'
+import type { ScheduledTimer } from '../src/core/ports/scheduler.js'
+import { createSystemScheduler, systemScheduler } from '../src/adapters/platform/scheduler.js'
 import { FakeScheduler } from './fake-scheduler.js'
 
 test('fake scheduler runs one-shot timers in due order and advances the clock', () => {

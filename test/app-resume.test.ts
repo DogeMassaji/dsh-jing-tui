@@ -6,7 +6,7 @@ import test from 'node:test'
 import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
 import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import { stripTerminalSequences, TuiAltScreen } from '@earendil-works/pi-tui'
-import { DefaultsStore } from '../src/dsh/defaults.js'
+import { DefaultsStore } from '../src/adapters/platform/preferences.js'
 import { type AgentRegistryLike, DshRuntime } from '../src/dsh/runtime.js'
 import type {
   SessionProjectionCacheLike,

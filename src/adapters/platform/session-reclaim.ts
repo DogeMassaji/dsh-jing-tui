@@ -20,15 +20,9 @@ import {
   probeWriterLock,
   removeEmptySessions,
 } from './session-prune.js'
+import type { ReclaimResult } from '../../core/session/reclaim.js'
 
-/** What happened to one reclaim attempt. */
-export type ReclaimStatus = 'removed' | 'kept' | 'failed'
-
-export interface ReclaimResult {
-  readonly status: ReclaimStatus
-  /** Why a reclaim failed or was declined; for the runtime's diagnostic line. */
-  readonly reason?: string
-}
+export type { ReclaimResult, ReclaimStatus } from '../../core/session/reclaim.js'
 
 export interface ReclaimOptions {
   /** Session root, normally `$DSH_HOME/sessions`. */

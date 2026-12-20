@@ -15,8 +15,8 @@ import {
   SESSION_LOCK,
   SESSION_LOG_PLAIN,
   SESSION_LOG_ZSTD,
-} from '../src/dsh/session-prune.js'
-import { reclaimUnusedSession } from '../src/dsh/session-reclaim.js'
+} from '../src/adapters/platform/session-prune.js'
+import { reclaimUnusedSession } from '../src/adapters/platform/session-reclaim.js'
 
 interface SessionSpec {
   cwd?: string

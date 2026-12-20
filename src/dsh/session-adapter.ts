@@ -5,7 +5,7 @@ import type { ContentBlock, MessageId, UserMessage } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type { SessionObservation, SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import { isAttachmentError } from './attachment-error.js'
-import type { SendWhileRunning } from './defaults.js'
+import type { SendWhileRunning } from '../core/preferences/settings.js'
 import {
   admittedContent,
   buildPromptParts,

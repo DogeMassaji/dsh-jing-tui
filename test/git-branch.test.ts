@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { parseGitHead, readGitBranch } from '../src/dsh/git-branch.js'
+import { parseGitHead, readGitBranch } from '../src/adapters/platform/git.js'
 
 function scratch(): string {
   return mkdtempSync(join(tmpdir(), 'jing-git-'))

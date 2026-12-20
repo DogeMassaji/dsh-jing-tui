@@ -4,7 +4,7 @@ import type { ApprovalOutcome, ApprovalRequest } from '@deepseek-ai/dsh-user-app
 import type { AskUserQuestionAnswer, AskUserQuestionRequest } from '@deepseek-ai/dsh-user-questions'
 import { stripTerminalSequences, visibleWidth } from '@earendil-works/pi-tui'
 import { ApprovalBroker } from '../src/adapters/dsh/interactions/approval-broker.js'
-import type { GlobalSettings } from '../src/dsh/defaults.js'
+import type { GlobalSettings } from '../src/core/preferences/settings.js'
 import { abortedQuestion, QuestionBroker } from '../src/adapters/dsh/interactions/question-broker.js'
 import type { SessionRow } from '../src/dsh/session-browser.js'
 import { en } from '../src/i18n/en.js'

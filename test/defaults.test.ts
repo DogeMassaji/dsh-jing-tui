@@ -10,7 +10,7 @@ import {
   DefaultsStore,
   type GlobalSettings,
   RESUME_HISTORY_LIMIT,
-} from '../src/dsh/defaults.js'
+} from '../src/adapters/platform/preferences.js'
 
 function withStore(run: (store: DefaultsStore, dir: string) => void): void {
   const dir = mkdtempSync(join(tmpdir(), 'jing-defaults-'))

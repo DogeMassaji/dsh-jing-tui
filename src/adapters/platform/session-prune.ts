@@ -96,9 +96,9 @@ export interface PruneRemoveResult {
   skipped: PruneSkip[]
 }
 
-import { emptinessOf } from '../core/session/empty-session.js'
+import { emptinessOf } from '../../core/session/empty-session.js'
 
-export { emptinessOf } from '../core/session/empty-session.js'
+export { emptinessOf } from '../../core/session/empty-session.js'
 
 /**
  * List empty sessions. Pure with respect to DSH: it only reads the on-disk

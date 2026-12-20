@@ -1,6 +1,6 @@
 import type { DialogHost } from '../app/dialog-host.js'
 import type { NoticeService } from '../app/notice-service.js'
-import type { ScheduledTimer, Scheduler } from '../shared/scheduler.js'
+import type { ScheduledTimer, Scheduler } from '../core/ports/scheduler.js'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { CommandChoice, CommandChoiceItem } from '../core/command/commands.js'
 import { type ModelChoice, ModelCatalog, type ModelSelectionChoice, currentSelection } from '../core/provider/model-catalog.js'
