@@ -20,7 +20,7 @@ import {
   type BackgroundJobActions,
   BackgroundModal,
   type BackgroundSubagentActions,
-} from '../src/ui/background-modal.js'
+} from '../src/app/background-modal.js'
 import { createTheme } from '../src/ui/theme.js'
 import { FakeAgent } from './fake-dsh.js'
 import { FakeTerminal } from './fake-terminal.js'

@@ -10,7 +10,7 @@ import { I18n } from '../src/i18n/index.js'
 import { PromptService } from '../src/app/prompt-service.js'
 import { createTheme } from '../src/ui/theme.js'
 import { SessionStatusStore } from '../src/adapters/dsh/session-status.js'
-import { BackgroundController } from '../src/ui/background-controller.js'
+import { BackgroundController } from '../src/app/background-controller.js'
 import { FakeScheduler } from './fake-scheduler.js'
 
 const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))

@@ -29,13 +29,13 @@ import {
 import type { Scheduler } from '../core/ports/scheduler.js'
 import type { I18n } from '../i18n/index.js'
 import { BackgroundController, type BackgroundTabState } from './background-controller.js'
-import { formatJobClock, formatJobElapsed, formatRelativeTime } from './format.js'
-import { MODAL_CHROME_ROWS, modalRows } from './modal.js'
-import { capLines, listWindow, resolveRowBudget, resolveRowWindow, sanitizeModalLine } from './modal-primitives.js'
-import { type StatusDotState, statusDot } from './status-dot.js'
-import type { Theme } from './theme.js'
-import { layoutSessionBody, layoutWorkspaceBody } from './workspace-row.js'
-import { buildWorkspaceTree, type WorkspaceTreeRow, workspaceTreeNodeId } from './workspace-tree.js'
+import { formatJobClock, formatJobElapsed, formatRelativeTime } from '../ui/format.js'
+import { MODAL_CHROME_ROWS, modalRows } from '../ui/modal.js'
+import { capLines, listWindow, resolveRowBudget, resolveRowWindow, sanitizeModalLine } from '../ui/modal-primitives.js'
+import { type StatusDotState, statusDot } from '../ui/status-dot.js'
+import type { Theme } from '../ui/theme.js'
+import { layoutSessionBody, layoutWorkspaceBody } from '../ui/workspace-row.js'
+import { buildWorkspaceTree, type WorkspaceTreeRow, workspaceTreeNodeId } from '../ui/workspace-tree.js'
 
 /** Search box row plus its blank separator. */
 const SEARCH_BLOCK_ROWS = 2

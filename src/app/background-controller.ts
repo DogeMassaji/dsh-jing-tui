@@ -1,9 +1,9 @@
-import type { DialogHost } from '../app/dialog-host.js'
-import type { NoticeService } from '../app/notice-service.js'
+import type { DialogHost } from './dialog-host.js'
+import type { NoticeService } from './notice-service.js'
 import type { I18n } from '../i18n/index.js'
 import { resolveNewSessionContext } from '../core/session/new-session-context.js'
 import type { Scheduler, ScheduledTimer } from '../core/ports/scheduler.js'
-import { fallbackScheduler } from './runtime-defaults.js'
+import { fallbackScheduler } from '../ui/runtime-defaults.js'
 import {
   type BackgroundData,
   type BackgroundTab,
@@ -29,7 +29,7 @@ import { type WorkspaceRow, type WorkspaceSessionRow, workspaceKey } from '../co
 import type { BackgroundJobActions, BackgroundSubagentActions, BackgroundWorkspaceActions } from './background-modal.js'
 import { BackgroundModal } from './background-modal.js'
 import type { PromptService } from '../app/prompt-service.js'
-import type { Theme } from './theme.js'
+import type { Theme } from '../ui/theme.js'
 
 export interface BackgroundTabState {
   readonly phase: 'loading' | 'ready' | 'failed'

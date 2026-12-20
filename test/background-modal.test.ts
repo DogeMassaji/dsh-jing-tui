@@ -6,7 +6,7 @@ import type { SessionStatusSource } from '../src/adapters/dsh/session-status.js'
 import { SessionStatusStore } from '../src/adapters/dsh/session-status.js'
 import { en } from '../src/i18n/en.js'
 import { I18n } from '../src/i18n/index.js'
-import { BackgroundModal, type BackgroundWorkspaceActions } from '../src/ui/background-modal.js'
+import { BackgroundModal, type BackgroundWorkspaceActions } from '../src/app/background-modal.js'
 import { createTheme } from '../src/ui/theme.js'
 
 const i18n = new I18n(en)
