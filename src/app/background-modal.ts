@@ -28,7 +28,7 @@ import {
 } from '../core/session/workspaces.js'
 import type { Scheduler } from '../core/ports/scheduler.js'
 import type { NoticeMessageKey } from '../core/transcript/types.js'
-import type { I18n } from '../i18n/index.js'
+import type { I18n, MessageKey } from '../i18n/index.js'
 import { BackgroundController, type BackgroundTabState } from './background-controller.js'
 import { formatJobClock, formatJobElapsed, formatRelativeTime } from '../ui/format.js'
 import { MODAL_CHROME_ROWS, modalRows } from '../ui/modal.js'
@@ -40,6 +40,55 @@ import { buildWorkspaceTree, type WorkspaceTreeRow, workspaceTreeNodeId } from '
 
 /** Search box row plus its blank separator. */
 const SEARCH_BLOCK_ROWS = 2
+
+const BG_TAB_KEYS: Readonly<Record<BackgroundTab, MessageKey>> = {
+  workspace: 'modal.bg.tab.workspace',
+  jobs: 'modal.bg.tab.jobs',
+  team: 'modal.bg.tab.team',
+  subagents: 'modal.bg.tab.subagents',
+}
+
+const BG_EMPTY_KEYS: Readonly<Record<BackgroundTab, MessageKey>> = {
+  workspace: 'modal.bg.workspaces.empty',
+  jobs: 'modal.bg.jobs.empty',
+  team: 'modal.bg.team.empty',
+  subagents: 'modal.bg.subagents.empty',
+}
+
+const BG_UNAVAILABLE_KEYS: Readonly<Record<BackgroundTab, MessageKey>> = {
+  workspace: 'modal.bg.workspace.unavailable',
+  jobs: 'modal.bg.jobs.unavailable',
+  team: 'modal.bg.team.unavailable',
+  subagents: 'modal.bg.subagents.unavailable',
+}
+
+const BG_NO_SESSION_KEYS: Readonly<Record<BackgroundTab, MessageKey>> = {
+  workspace: 'modal.bg.workspace.unavailable',
+  jobs: 'modal.bg.jobs.noSession',
+  team: 'modal.bg.team.noSession',
+  subagents: 'modal.bg.subagents.noSession',
+}
+
+const BG_JOB_STATUS_KEYS: Readonly<Record<string, MessageKey>> = {
+  running: 'modal.bg.jobStatus.running',
+  stopping: 'modal.bg.jobStatus.stopping',
+  completed: 'modal.bg.jobStatus.completed',
+  killed: 'modal.bg.jobStatus.killed',
+  failed: 'modal.bg.jobStatus.failed',
+  interrupted: 'modal.bg.jobStatus.interrupted',
+}
+
+const BG_TASK_STATUS_KEYS: Readonly<Record<string, MessageKey>> = {
+  pending: 'modal.bg.status.pending',
+  in_progress: 'modal.bg.status.in_progress',
+  completed: 'modal.bg.status.completed',
+  deleted: 'modal.bg.status.deleted',
+}
+
+const BG_ACTIVITY_KEYS: Readonly<Record<string, MessageKey>> = {
+  running: 'modal.bg.activity.running',
+  inactive: 'modal.bg.activity.inactive',
+}
 
 /** One rendered list row. `muted` marks a diagnostic that is not a child. */
 interface Row {
@@ -618,7 +667,7 @@ export class BackgroundModal implements Component, Focusable {
 
   /** Right-edge label: `1 session` / `N sessions`, always including zero. */
   private workspaceSessionsLabel(count: number): string {
-    const key = count === 1 ? 'modal.bg.workspace.sessionCountOne' : 'modal.bg.workspace.sessionCount'
+    const key: MessageKey = count === 1 ? 'modal.bg.workspace.sessionCountOne' : 'modal.bg.workspace.sessionCount'
     return this.options.i18n.t(key, { count })
   }
 
@@ -924,7 +973,7 @@ export class BackgroundModal implements Component, Focusable {
     const theme = this.options.theme
     const i18n = this.options.i18n
     return BACKGROUND_TABS.map((tab) => {
-      const label = ` ${i18n.t(`modal.bg.tab.${tab}`)} `
+      const label = ` ${i18n.t(BG_TAB_KEYS[tab])} `
       return tab === this.tab ? theme.selected(label) : theme.muted(label)
     }).join(' ')
   }
@@ -1060,8 +1109,8 @@ export class BackgroundModal implements Component, Focusable {
 
   private jobText(item: JobSummary): string {
     const i18n = this.options.i18n
-    const key = `modal.bg.jobStatus.${item.status}`
-    const status = i18n.has(key) ? i18n.t(key) : item.status
+    const key = BG_JOB_STATUS_KEYS[item.status]
+    const status = key === undefined ? item.status : i18n.t(key)
     const extra = item.progress ?? item.detail
     return sanitizeModalLine(`${item.id}  ·  ${status}  ·  ${item.label}${extra === undefined ? '' : `  ·  ${extra}`}`)
   }
@@ -1081,8 +1130,8 @@ export class BackgroundModal implements Component, Focusable {
 
   private taskText(item: TaskSummary): string {
     const i18n = this.options.i18n
-    const key = `modal.bg.status.${item.status}`
-    const status = i18n.has(key) ? i18n.t(key) : item.status
+    const key = BG_TASK_STATUS_KEYS[item.status]
+    const status = key === undefined ? item.status : i18n.t(key)
     return sanitizeModalLine(`${item.id}  ·  ${status}  ·  ${item.subject}`)
   }
 
@@ -1095,8 +1144,13 @@ export class BackgroundModal implements Component, Focusable {
       )
     }
     const mode = item.mode ?? i18n.t('modal.bg.unknown')
+    const activityKey = item.activity === undefined ? undefined : BG_ACTIVITY_KEYS[item.activity]
     const activity =
-      item.activity === undefined ? i18n.t('modal.bg.unknown') : i18n.t(`modal.bg.activity.${item.activity}`)
+      item.activity === undefined
+        ? i18n.t('modal.bg.unknown')
+        : activityKey === undefined
+          ? item.activity
+          : i18n.t(activityKey)
     return sanitizeModalLine(`${name}  ·  ${mode}  ·  ${activity}`)
   }
 
@@ -1105,7 +1159,7 @@ export class BackgroundModal implements Component, Focusable {
    * the App injected their control actions; otherwise they explain the
    * read-only degradation. Team keeps the shared hint.
    */
-  private hintKey(): string {
+  private hintKey(): MessageKey {
     if (this.tab === 'jobs') {
       return this.jobActions === undefined ? 'modal.bg.jobs.degradedHint' : 'modal.bg.jobs.hint'
     }
@@ -1118,12 +1172,12 @@ export class BackgroundModal implements Component, Focusable {
   private unavailableText(reason: 'service' | 'noSession'): string {
     const i18n = this.options.i18n
     const tab = this.tab
-    if (reason === 'noSession') return i18n.t(`modal.bg.${tab}.noSession`)
-    return i18n.t(`modal.bg.${tab}.unavailable`)
+    if (reason === 'noSession') return i18n.t(BG_NO_SESSION_KEYS[tab])
+    return i18n.t(BG_UNAVAILABLE_KEYS[tab])
   }
 
   private emptyText(): string {
-    return this.options.i18n.t(`modal.bg.${this.tab}.empty`)
+    return this.options.i18n.t(BG_EMPTY_KEYS[this.tab])
   }
 
   private move(delta: number): void {

@@ -1,7 +1,7 @@
 import type { NoticeService } from './notice-service.js'
 import type { CommandGateway } from '../core/ports/command.js'
 import { type CommandChoice, type CommandItem, parseSlashCommand } from '../core/command/commands.js'
-import type { I18n } from '../i18n/index.js'
+import type { I18n, MessageKey } from '../i18n/index.js'
 
 export interface LocalCommandInvocation {
   readonly rawInput: string
@@ -21,8 +21,8 @@ export type CommandRouterOptions = CommandRouterBaseOptions & { gateway: Command
 
 interface LocalCommandDescriptor {
   readonly name: string
-  readonly descriptionKey: string
-  readonly inputHintKey?: string
+  readonly descriptionKey: MessageKey
+  readonly inputHintKey?: MessageKey
 }
 
 /** Local commands in menu/help order; `/compact` is remote, `/help` is router-owned. */

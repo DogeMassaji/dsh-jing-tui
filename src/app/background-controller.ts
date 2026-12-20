@@ -1,7 +1,7 @@
 import type { DialogHost } from './dialog-host.js'
 import type { NoticeService } from './notice-service.js'
 import type { NoticeMessageKey } from '../core/transcript/types.js'
-import type { I18n } from '../i18n/index.js'
+import type { I18n, MessageKey } from '../i18n/index.js'
 import { resolveNewSessionContext } from '../core/session/new-session-context.js'
 import type { Scheduler, ScheduledTimer } from '../core/ports/scheduler.js'
 import { fallbackScheduler } from '../ui/runtime-defaults.js'
@@ -691,8 +691,8 @@ export class BackgroundController {
   }
 
   private askText(options: {
-    titleKey: string
-    hintKey?: string
+    titleKey: MessageKey
+    hintKey?: MessageKey
     value?: string
     placeholder?: string
     allowEmpty?: boolean
@@ -706,7 +706,7 @@ export class BackgroundController {
     })
   }
 
-  private confirmBackground(titleKey: string, hintKey: string): Promise<boolean> {
+  private confirmBackground(titleKey: MessageKey, hintKey: MessageKey): Promise<boolean> {
     return this.prompts.confirm({ title: this.i18n.t(titleKey), hint: this.i18n.t(hintKey) })
   }
 }

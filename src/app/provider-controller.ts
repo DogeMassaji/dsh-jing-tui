@@ -42,7 +42,7 @@ import {
 } from '../core/provider/wizard.js'
 import type { LlmLike, LlmReasoningEffortLike } from '../core/ports/services.js'
 import type { NoticeMessageKey } from '../core/transcript/types.js'
-import type { I18n } from '../i18n/index.js'
+import type { I18n, MessageKey } from '../i18n/index.js'
 import { ChoiceModal } from '../ui/choice-modal.js'
 import { AuthorizationModal, PROVIDER_ADD_ID, ProviderModal } from '../ui/provider-modal.js'
 import { ModelModal } from '../ui/model-modal.js'
@@ -169,7 +169,7 @@ export class ProviderController {
     return sanitizeExternalText(value)
   }
 
-  private wizardText(key: string, params?: Readonly<Record<string, string | number>>): string {
+  private wizardText(key: ProviderMessageKey, params?: Readonly<Record<string, string | number>>): string {
     return this.safeExternalText(this.i18n.t(key, params))
   }
 
@@ -878,7 +878,7 @@ export class ProviderController {
     let attempt: ProviderAuthorizationAttempt | undefined
     let authModal: AuthorizationModal | undefined
     let closeModal: (() => void) | undefined
-    const hint = (baseKey: string): string => this.authPromptHint(baseKey, latestNotice)
+    const hint = (baseKey: MessageKey): string => this.authPromptHint(baseKey, latestNotice)
     const surface: AuthorizationSurface = {
       notice: (notice) => {
         latestNotice = notice
@@ -945,7 +945,7 @@ export class ProviderController {
     this.requestRender()
   }
 
-  private authPromptHint(baseKey: string, notice: SanitizedNotice | undefined): string {
+  private authPromptHint(baseKey: MessageKey, notice: SanitizedNotice | undefined): string {
     const parts: string[] = []
     if (notice !== undefined) {
       if (notice.message !== '') parts.push(notice.message)
