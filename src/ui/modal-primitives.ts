@@ -1,9 +1,7 @@
 import { stripTerminalSequences, truncateToWidth, wrapTextWithAnsi } from '@earendil-works/pi-tui'
 import { redactSecretText } from '../core/security/redact.js'
 import { sanitizeLine } from '../core/text/sanitize.js'
-
-/** pi-tui's zero-width cursor/fake-cursor APC markers inside Input renders. */
-const TRUSTED_CURSOR_MARKERS = /\u001b_pi:(?:c|\/?fc)\u0007/g
+import { sanitizePreservingCursorMarkers } from './runtime/pi-tui-compat.js'
 
 /** Sanitize and redact external text before it enters a view model. */
 export function sanitizeExternalText(value: string): string {
@@ -12,15 +10,7 @@ export function sanitizeExternalText(value: string): string {
 
 /** Sanitize one modal line while preserving trusted pi-tui cursor markers. */
 export function sanitizeModalLine(value: string): string {
-  let out = ''
-  let last = 0
-  for (const match of value.matchAll(TRUSTED_CURSOR_MARKERS)) {
-    const index = match.index ?? 0
-    out += sanitizeLine(value.slice(last, index))
-    out += match[0]
-    last = index + match[0].length
-  }
-  return out + sanitizeLine(value.slice(last))
+  return sanitizePreservingCursorMarkers(value, sanitizeLine)
 }
 
 /** One ordered input or paste segment produced by the bracketed-paste parser. */

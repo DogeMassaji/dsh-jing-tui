@@ -3,22 +3,21 @@ import {
   Editor,
   type EditorOptions,
   type EditorTheme,
-  type SelectListLayoutOptions,
   stripTerminalSequences,
   type TUI,
   truncateToWidth,
   visibleWidth,
 } from '@earendil-works/pi-tui'
 import type { CommandItem } from '../core/command/commands.js'
+import { sanitizeLine } from '../core/text/sanitize.js'
 import type { I18n } from '../i18n/index.js'
 import { SlashCommandProvider } from './autocomplete.js'
-import { sanitizeLine } from '../core/text/sanitize.js'
+import {
+  installEditorCompat,
+  type PiTuiCompatDiagnostic,
+  stripFakeCursorMarkersFromLines,
+} from './runtime/pi-tui-compat.js'
 import type { Theme } from './theme.js'
-
-// pi-tui draws a reverse-video fake cursor even for an unfocused Editor; the
-// markers below are its zero-width APC protocol (pinned with pi-tui 1.6.1).
-const FAKE_CURSOR_START = '\x1b_pi:fc\x07'
-const FAKE_CURSOR_END = '\x1b_pi:/fc\x07'
 
 /**
  * pi-tui's SelectList hardcodes `→ ` for the selected row while every dock list
@@ -75,7 +74,7 @@ class FocusAwareEditor extends Editor {
     const rendered = super.render(width)
     const lines = hint === undefined ? rendered : [...applyArgumentHint(rendered, this.paintHint(sanitizeLine(hint)))]
     if (this.focused) return lines
-    return lines.map((line) => line.replaceAll(FAKE_CURSOR_START, '').replaceAll(FAKE_CURSOR_END, ''))
+    return stripFakeCursorMarkersFromLines(lines)
   }
 }
 
@@ -90,6 +89,8 @@ export interface EditorPaneOptions {
   hasAttachments?: () => boolean
   onSubmit: (text: string) => Promise<void>
   onError?: (error: unknown) => void
+  /** Diagnostic sink for pi-tui compatibility fallbacks (defaults to console.warn). */
+  onDiagnostic?: PiTuiCompatDiagnostic
 }
 
 /**
@@ -112,20 +113,9 @@ export class EditorPane {
     editor.argumentHint = () => this.resolveArgumentHint()
     // The editor builds its completion list internally; wrap the factory so the
     // rendered rows can use the dock's pointer glyph.
-    const internals = this.editor as unknown as {
-      createAutocompleteList?: (
-        prefix: string,
-        items: readonly unknown[],
-      ) => {
-        render: (width: number) => string[]
-        layout?: SelectListLayoutOptions
-      }
-      tryTriggerAutocomplete?: (explicitTab?: boolean) => void
-    }
-    const createList = internals.createAutocompleteList
-    if (createList !== undefined) {
-      internals.createAutocompleteList = (prefix, items) => {
-        const list = createList.call(this.editor, prefix, items)
+    const compat = installEditorCompat(this.editor, {
+      ...(options.onFocusChange === undefined ? {} : { onFocusChange: options.onFocusChange }),
+      onAutocompleteList: (list, prefix) => {
         const render = list.render.bind(list)
         list.render = (width: number) => render(width).map(swapAutocompletePointer)
         // pi-tui's default SelectList layout caps the primary column at 32
@@ -134,21 +124,8 @@ export class EditorPane {
         if (prefix.startsWith('@')) {
           list.layout = { minPrimaryColumnWidth: 12, maxPrimaryColumnWidth: 1_000 }
         }
-        return list
-      }
-    }
-    // pi-tui focuses the Editor directly on a mouse click; mirror that focus so
-    // the App's focus state never becomes stale.
-    let focused = this.editor.focused
-    Object.defineProperty(this.editor, 'focused', {
-      configurable: true,
-      enumerable: true,
-      get: () => focused,
-      set: (value: boolean) => {
-        if (focused === value) return
-        focused = value
-        options.onFocusChange?.(value)
       },
+      ...(options.onDiagnostic === undefined ? {} : { onDiagnostic: options.onDiagnostic }),
     })
     const provider = options.autocomplete ?? new SlashCommandProvider(options.commands)
     const shouldTrigger = provider.shouldTriggerFileCompletion
@@ -162,7 +139,7 @@ export class EditorPane {
         // ends in `/`, so immediately ask for its children instead of making
         // the user type another character.
         if (item.value.endsWith('/')) {
-          queueMicrotask(() => internals.tryTriggerAutocomplete?.())
+          queueMicrotask(() => compat.triggerAutocomplete())
         }
         return result
       },
