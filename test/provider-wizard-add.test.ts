@@ -747,6 +747,29 @@ test('custom discovery sends draft endpoint, protocol and transient key without 
   assert.equal(JSON.stringify(wizard).includes(secret), false)
 })
 
+test('apply clears the draft secret on every early return and when the gateway throws', async () => {
+  const secret = 'sk-draft-secret-999'
+  const readOnlyHost = new FakeHost(snapshot({ writable: false }))
+  const readOnly = new ProviderWizard(readOnlyHost.view)
+  await toCatalogReview(readOnly, readOnlyHost, { keyChoice: 'store', keyValue: secret, models: ['m1'] })
+  assert.equal(JSON.stringify(readOnly).includes(secret), true)
+  assert.equal(readOnly.submit('confirm').ok, true)
+  const refused = await readOnly.apply(readOnlyHost)
+  assert.equal(refused.kind, 'refused')
+  assert.equal(JSON.stringify(readOnly).includes(secret), false)
+
+  const throwingHost = new FakeHost(snapshot())
+  throwingHost.applyPlan = async () => {
+    throw new Error('gateway offline')
+  }
+  const throwing = new ProviderWizard(throwingHost.view)
+  await toCatalogReview(throwing, throwingHost, { keyChoice: 'store', keyValue: secret, models: ['m1'] })
+  assert.equal(JSON.stringify(throwing).includes(secret), true)
+  assert.equal(throwing.submit('confirm').ok, true)
+  await assert.rejects(() => throwing.apply(throwingHost), /gateway offline/u)
+  assert.equal(JSON.stringify(throwing).includes(secret), false)
+})
+
 test('apply rolls back a newly written key when the profile write fails', async () => {
   const host = new FakeHost(snapshot(), {
     credentialInfo: { OPENAI_API_KEY: { configured: false } },

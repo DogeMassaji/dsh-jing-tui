@@ -1008,121 +1008,126 @@ export class ProviderWizard {
   /** Build and apply the reviewed draft through the gateway transaction. */
   async apply(host: ProviderGateway): Promise<ProviderApplyResult> {
     if (this.step !== 'ready') {
+      this.clearSecret()
       return {
         kind: 'refused',
         error: { key: 'provider.error.invalidStep' },
         warnings: [],
       }
     }
-    const draft = this.draft
-    const route = draft.route
-    const settingsNs = draft.settingsNs
-    const settingsPath = draft.settingsPath
-    const warnings = this.collectWarnings()
-    if (route === undefined || settingsNs === undefined || settingsPath === undefined) {
-      return { kind: 'refused', error: { key: 'provider.error.invalidStep' }, warnings }
-    }
-    if (this.snapshot.capabilities.settings !== true) {
-      return {
-        kind: 'unavailable',
-        error: { key: 'provider.error.settingsUnavailable' },
-        warnings,
+    try {
+      const draft = this.draft
+      const route = draft.route
+      const settingsNs = draft.settingsNs
+      const settingsPath = draft.settingsPath
+      const warnings = this.collectWarnings()
+      if (route === undefined || settingsNs === undefined || settingsPath === undefined) {
+        return { kind: 'refused', error: { key: 'provider.error.invalidStep' }, warnings }
       }
-    }
-    if (this.snapshot.writable !== true) {
-      return { kind: 'refused', error: { key: 'provider.error.readOnly' }, warnings }
-    }
-    const namespace = this.snapshot.namespaces.find((view) => view.ns === settingsNs)
-    if (namespace === undefined) {
-      return {
-        kind: 'unavailable',
-        error: { key: 'provider.error.settingsUnavailable' },
-        warnings,
+      if (this.snapshot.capabilities.settings !== true) {
+        return {
+          kind: 'unavailable',
+          error: { key: 'provider.error.settingsUnavailable' },
+          warnings,
+        }
       }
-    }
+      if (this.snapshot.writable !== true) {
+        return { kind: 'refused', error: { key: 'provider.error.readOnly' }, warnings }
+      }
+      const namespace = this.snapshot.namespaces.find((view) => view.ns === settingsNs)
+      if (namespace === undefined) {
+        return {
+          kind: 'unavailable',
+          error: { key: 'provider.error.settingsUnavailable' },
+          warnings,
+        }
+      }
 
-    const routeView = this.snapshot.routes.find((candidate) => candidate.route === route)
-    const custom = draft.mode === 'custom'
-    if (custom) {
-      if (draft.baseURL === undefined || draft.api === undefined) {
-        return { kind: 'refused', error: { key: 'provider.error.baseUrlRequired' }, warnings }
+      const routeView = this.snapshot.routes.find((candidate) => candidate.route === route)
+      const custom = draft.mode === 'custom'
+      if (custom) {
+        if (draft.baseURL === undefined || draft.api === undefined) {
+          return { kind: 'refused', error: { key: 'provider.error.baseUrlRequired' }, warnings }
+        }
+        if (draft.modelIds === undefined || draft.modelIds.length === 0) {
+          return { kind: 'refused', error: { key: 'provider.error.modelsRequired' }, warnings }
+        }
       }
-      if (draft.modelIds === undefined || draft.modelIds.length === 0) {
-        return { kind: 'refused', error: { key: 'provider.error.modelsRequired' }, warnings }
+      let models: readonly unknown[] | undefined
+      if (custom) {
+        models = buildModelsValue(undefined, draft.modelIds ?? [])
+      } else if (draft.modelsMode === 'all') {
+        models = undefined
+      } else if (draft.modelIds !== undefined) {
+        const existingProfile = this.profileFor(routeView, namespace.value)
+        const existingModels = isRecord(existingProfile) ? existingProfile.models : undefined
+        const catalogIds = (draft.discovered ?? []).map((model) => model.id)
+        models = buildModelsValue(existingModels, draft.modelIds, {
+          ...(catalogIds.length === 0 ? {} : { allCatalogIds: catalogIds }),
+        })
       }
-    }
-    let models: readonly unknown[] | undefined
-    if (custom) {
-      models = buildModelsValue(undefined, draft.modelIds ?? [])
-    } else if (draft.modelsMode === 'all') {
-      models = undefined
-    } else if (draft.modelIds !== undefined) {
-      const existingProfile = this.profileFor(routeView, namespace.value)
-      const existingModels = isRecord(existingProfile) ? existingProfile.models : undefined
-      const catalogIds = (draft.discovered ?? []).map((model) => model.id)
-      models = buildModelsValue(existingModels, draft.modelIds, {
-        ...(catalogIds.length === 0 ? {} : { allCatalogIds: catalogIds }),
+      const apiKeyEnv =
+        draft.keyMode === 'env' || draft.keyMode === 'existing' || draft.keyMode === 'store'
+          ? (draft.keyRef ?? deriveKeyRef(route))
+          : undefined
+      const profile = buildAddProfile({
+        route,
+        ...(draft.displayName === undefined ? {} : { displayName: draft.displayName }),
+        ...(draft.baseURL === undefined ? {} : { baseURL: draft.baseURL }),
+        ...(draft.api === undefined ? {} : { api: draft.api }),
+        ...(apiKeyEnv === undefined ? {} : { apiKeyEnv }),
+        ...(models === undefined ? {} : { models }),
       })
-    }
-    const apiKeyEnv =
-      draft.keyMode === 'env' || draft.keyMode === 'existing' || draft.keyMode === 'store'
-        ? (draft.keyRef ?? deriveKeyRef(route))
-        : undefined
-    const profile = buildAddProfile({
-      route,
-      ...(draft.displayName === undefined ? {} : { displayName: draft.displayName }),
-      ...(draft.baseURL === undefined ? {} : { baseURL: draft.baseURL }),
-      ...(draft.api === undefined ? {} : { api: draft.api }),
-      ...(apiKeyEnv === undefined ? {} : { apiKeyEnv }),
-      ...(models === undefined ? {} : { models }),
-    })
 
-    const beforeSettings: ProviderCredentialOp[] = []
-    if (draft.keyMode === 'store') {
-      const ref = draft.keyRef ?? deriveKeyRef(route)
-      const value = draft.keyValue
-      if (value === undefined || value === '') {
-        return { kind: 'refused', error: { key: 'provider.error.keyBlank' }, warnings }
+      const beforeSettings: ProviderCredentialOp[] = []
+      if (draft.keyMode === 'store') {
+        const ref = draft.keyRef ?? deriveKeyRef(route)
+        const value = draft.keyValue
+        if (value === undefined || value === '') {
+          return { kind: 'refused', error: { key: 'provider.error.keyBlank' }, warnings }
+        }
+        const shared = sharedKeyRefRoutes(this.snapshot, ref, route).length > 0
+        const knownExisting = draft.keyInfo?.configured === true
+        beforeSettings.push({ op: knownExisting ? 'replace' : 'ensure', ref, value, shared })
       }
-      const shared = sharedKeyRefRoutes(this.snapshot, ref, route).length > 0
-      const knownExisting = draft.keyInfo?.configured === true
-      beforeSettings.push({ op: knownExisting ? 'replace' : 'ensure', ref, value, shared })
-    }
 
-    const plan: ProviderPlan = {
-      kind: 'add',
-      route,
-      settings: {
-        ns: settingsNs,
-        expectedRevision: namespace.revision,
-        ops: [{ op: 'set', path: [...settingsPath], value: profile }],
-      },
-      beforeSettings,
-    }
-    const outcome = await host.applyPlan(plan)
-    this.clearSecret()
-    const allWarnings = [...warnings, ...mapPlanWarnings(outcome.warnings)]
-    const detail = outcomeDetail(outcome)
-    if (outcome.kind === 'applied' || outcome.kind === 'noop') {
-      this.step = 'done'
-      return { kind: 'applied', route, warnings: allWarnings }
-    }
-    if (outcome.kind === 'conflict') {
-      return { kind: 'conflict', message: detail, warnings: allWarnings }
-    }
-    if (isUnavailableOutcome(outcome)) {
+      const plan: ProviderPlan = {
+        kind: 'add',
+        route,
+        settings: {
+          ns: settingsNs,
+          expectedRevision: namespace.revision,
+          ops: [{ op: 'set', path: [...settingsPath], value: profile }],
+        },
+        beforeSettings,
+      }
+      const outcome = await host.applyPlan(plan)
+      this.clearSecret()
+      const allWarnings = [...warnings, ...mapPlanWarnings(outcome.warnings)]
+      const detail = outcomeDetail(outcome)
+      if (outcome.kind === 'applied' || outcome.kind === 'noop') {
+        this.step = 'done'
+        return { kind: 'applied', route, warnings: allWarnings }
+      }
+      if (outcome.kind === 'conflict') {
+        return { kind: 'conflict', message: detail, warnings: allWarnings }
+      }
+      if (isUnavailableOutcome(outcome)) {
+        return {
+          kind: 'unavailable',
+          error: outcomeFailureKey(outcome, { key: 'provider.error.settingsUnavailable' }),
+          message: detail,
+          warnings: allWarnings,
+        }
+      }
       return {
-        kind: 'unavailable',
-        error: outcomeFailureKey(outcome, { key: 'provider.error.settingsUnavailable' }),
+        kind: 'refused',
+        error: outcomeFailureKey(outcome, { key: 'provider.error.writeFailed', params: { reason: detail } }),
         message: detail,
         warnings: allWarnings,
       }
-    }
-    return {
-      kind: 'refused',
-      error: outcomeFailureKey(outcome, { key: 'provider.error.writeFailed', params: { reason: detail } }),
-      message: detail,
-      warnings: allWarnings,
+    } finally {
+      this.clearSecret()
     }
   }
 
