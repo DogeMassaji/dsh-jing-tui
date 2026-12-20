@@ -247,7 +247,7 @@ fenced code block 按语言高亮：TypeScript / JavaScript / JSON / Python / Go
 
 ## 质量基线（P5，2026-12-20）
 
-- P5 后：`npm run typecheck`、`npm run lint`、`npm run format:check`、`npm run arch:check`、`npm run pack:check` 全部退出码 0；`npm test` 1,489 用例全部通过（0 fail / 0 skip / 0 cancel / 0 todo，约 7.3 秒），无未预期告警。验证环境 Node `v24.22.3`、npm `12.2.3`、DSH `0.2.2-rc.5`、pi-tui `1.6.1`。
+- P5 后：`npm run typecheck`、`npm run lint`、`npm run format:check`、`npm run arch:check`、`npm run pack:check` 全部退出码 0；`npm test` 1,491 用例全部通过（0 fail / 0 skip / 0 cancel / 0 todo，约 7.4 秒），无未预期告警。验证环境 Node `v24.22.3`、npm `12.2.3`、DSH `0.2.2-rc.5`、pi-tui `1.6.1`。
 - 测试组织：无头 e2e 按域拆为 `app-e2e-core/models/background/media`（共 62 个旅程）并共享 `test/harness/app-harness.ts`；L6 基准测试移至 `test/l6/`（`npm run test:bench`），默认测试不包含 live/L6/bench、网络、真实终端或本机绝对路径依赖。
 - pi-tui 私有协议/方法集中在 `src/ui/runtime/pi-tui-compat.ts`（能力探测+诊断降级），并由 `npm run arch:check` 静态守卫；架构不变量逐项映射见 [`架构不变量检查清单.md`](docs/03-设计决策/架构不变量检查清单.md)。
 - opt-in 实测：`DSH_TUI_REAL_DSH=1 npm run test:contract` 与 `DSH_TUI_PTY_SMOKE=1 npm run test:smoke` 在本机通过（隔离 `DSH_HOME`、临时 profile、tmux 3.8），未在远程 GitHub Actions 执行；Provider live 联网测试保持 opt-in 且本轮未运行。
