@@ -129,6 +129,31 @@ test('top-level observations exclude subagent sessions and unknown states', () =
   assert.deepEqual(store.topLevelSessions(), [])
 })
 
+test('bounds tracked sessions and activity rows and clears them on dispose', () => {
+  const store = new SessionStatusStore({ maxSessions: 2 })
+  store.set('a', 'running')
+  store.set('b', 'completed')
+  store.set('c', 'failed')
+  assert.equal(store.trackedSessionCount, 2)
+  assert.deepEqual(store.topLevelSessions(), [
+    { id: 'b', state: 'completed' },
+    { id: 'c', state: 'failed' },
+  ])
+  assert.equal(store.get('a'), undefined)
+
+  store.applySessionEvent('a', event('tool/result', {}, { time: 1 }))
+  store.applySessionEvent('b', event('tool/result', {}, { time: 2 }))
+  store.applySessionEvent('c', event('tool/result', {}, { time: 3 }))
+  assert.equal(store.activityCount, 2)
+  assert.equal(store.lastActivityAt('a'), undefined)
+  assert.equal(store.lastActivityAt('b'), 2)
+  assert.equal(store.lastActivityAt('c'), 3)
+  store.dispose()
+  assert.equal(store.trackedSessionCount, 0)
+  assert.equal(store.activityCount, 0)
+  assert.equal(store.topLevelSessions().length, 0)
+})
+
 test('the store keeps the newest event time independently of the dot', () => {
   const store = new SessionStatusStore()
   assert.equal(store.lastActivityAt('a'), undefined)

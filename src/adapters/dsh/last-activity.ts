@@ -24,7 +24,11 @@ export interface LastActivityOptions {
   statFile?: (path: string) => Promise<{ mtimeMs: number }>
   /** Parallel stat calls per resolve; defaults to 8. */
   concurrency?: number
+  /** Maximum cached `id + revision` mtimes; defaults to 1024. */
+  maxEntries?: number
 }
+
+export const DEFAULT_LAST_ACTIVITY_CACHE_ENTRIES = 1024
 
 interface CacheEntry {
   readonly revision: string
@@ -38,10 +42,17 @@ export class LastActivityIndex {
   private service: SessionPersistenceLike | undefined
   private readonly statFile: (path: string) => Promise<{ mtimeMs: number }>
   private readonly concurrency: number
+  private readonly maxEntries: number
 
   constructor(private readonly options: LastActivityOptions = {}) {
     this.statFile = options.statFile ?? ((path) => stat(path))
     this.concurrency = Math.max(1, Math.floor(options.concurrency ?? 8))
+    this.maxEntries = Math.max(1, Math.floor(options.maxEntries ?? DEFAULT_LAST_ACTIVITY_CACHE_ENTRIES))
+  }
+
+  /** Number of cached mtime rows retained (diagnostic/test seam). */
+  get cachedCount(): number {
+    return this.cache.size
   }
 
   /**
@@ -67,6 +78,8 @@ export class LastActivityIndex {
       const revision = String(snapshot.revision)
       const cached = this.cache.get(id)
       if (cached !== undefined && cached.revision === revision) {
+        this.cache.delete(id)
+        this.cache.set(id, cached)
         result.set(id, cached.mtime)
         continue
       }
@@ -81,7 +94,13 @@ export class LastActivityIndex {
         const { mtimeMs } = await this.statFile(path)
         if (!Number.isFinite(mtimeMs) || mtimeMs <= 0) return
         const revision = String(snapshot.revision)
+        this.cache.delete(id)
         this.cache.set(id, { revision, mtime: mtimeMs })
+        while (this.cache.size > this.maxEntries) {
+          const oldest = this.cache.keys().next().value
+          if (oldest === undefined) break
+          this.cache.delete(oldest)
+        }
         result.set(id, mtimeMs)
       } catch {
         // A missing or unreadable artifact keeps the createdAt fallback.

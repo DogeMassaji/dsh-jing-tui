@@ -374,6 +374,26 @@ test('a thinking-only assistant output never gets an Assistant badge', () => {
   assert.equal(assistantBadgeCount(collapsed.render(80)), 0)
 })
 
+test('markdown cache is bounded, cleared by reset and released on dispose', () => {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  for (let index = 0; index < 520; index += 1) {
+    state = applySessionEvent(state, userMessage(`message ${index}`))
+  }
+  const view = new TranscriptView(i18n, theme, () => NOW)
+  view.setState(state, undefined)
+  view.render(80)
+  assert.ok(view.markdownCacheSize <= 512, `retained ${view.markdownCacheSize} markdown entries`)
+  assert.ok(view.markdownCacheSize > 0)
+  view.reset()
+  assert.equal(view.markdownCacheSize, 0)
+  view.setState(state, undefined)
+  view.render(80)
+  assert.ok(view.markdownCacheSize > 0)
+  view.dispose()
+  assert.equal(view.markdownCacheSize, 0)
+})
+
 test('reuses the user Markdown component until the text or width changes', () => {
   const cache = new Map<string, CachedMarkdown>()
   const entry = { kind: 'user' as const, key: 'u1', seq: 1, text: 'hello' }

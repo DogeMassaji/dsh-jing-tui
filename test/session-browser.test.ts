@@ -284,6 +284,21 @@ test('two hundred rows build from the cache inside the picker budget', async () 
   browser.dispose()
 })
 
+test('caches applied titles in a bounded LRU and releases them on dispose', async () => {
+  const query = new FakeQuery([record('s1', 100), record('s2', 200), record('s3', 300)])
+  const browser = new SessionBrowser({ query: query.asQuery(), cwd: '/w/a', maxCachedTitles: 2 })
+  browser.applyTitle('s1', 'One')
+  browser.applyTitle('s2', 'Two')
+  browser.applyTitle('s3', 'Three')
+  assert.equal(browser.cachedTitleCount, 2, 'the oldest title override is evicted')
+  await browser.load()
+  assert.equal(browser.currentRows.find((row) => row.id === 's1')?.title, undefined)
+  assert.equal(browser.currentRows.find((row) => row.id === 's2')?.title, 'Two')
+  assert.equal(browser.currentRows.find((row) => row.id === 's3')?.title, 'Three')
+  browser.dispose()
+  assert.equal(browser.cachedTitleCount, 0)
+})
+
 test('filters by workspace, title and path', () => {
   const rows = [
     { id: '1', cwd: '/w/a', createdAt: 1, live: false, title: 'Parser fix' },

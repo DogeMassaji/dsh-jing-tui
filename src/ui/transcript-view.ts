@@ -413,6 +413,11 @@ export class TranscriptView implements Component {
     return this.stats
   }
 
+  /** Number of parsed Markdown components currently retained (bounded). */
+  get markdownCacheSize(): number {
+    return this.markdownCache.size
+  }
+
   /** Clear transient copy-button hover (called when the pointer leaves the transcript). */
   clearHover(): boolean {
     return this.setHoveredLabel(undefined)
@@ -762,12 +767,20 @@ export class TranscriptView implements Component {
     this.invalidate()
   }
 
-  /** Release timers and transient hover state when the shell tears down. */
+  /** Release timers and transient hover/markdown state when the shell tears down. */
   dispose(): void {
     this.cancelHoverClear()
     this.hoveredLabelId = undefined
     this.pendingHoverEntries.clear()
     this.renderedHoverRegions = []
+    this.markdownCache.clear()
+    this.revealedTurns.clear()
+    this.thinkingOverrides.clear()
+    this.toolOverrides.clear()
+    this.firstEntryTurn.clear()
+    this.firstUserTurn.clear()
+    this.planCache = undefined
+    this.assistantLabelCache = undefined
   }
 
   render(width: number): readonly string[] {

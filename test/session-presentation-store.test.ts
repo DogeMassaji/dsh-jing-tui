@@ -182,6 +182,34 @@ test('used content signal is injected once per session and ignores empty/notice 
   assert.deepEqual(used, ['s1', 's2'])
 })
 
+test('local overlay rows and used-session tracking are bounded and releasable', () => {
+  const used: string[] = []
+  const store = new SessionPresentationStore({
+    markUsed: (id) => used.push(id),
+    maxLocalEntries: 3,
+    maxUsedSessions: 2,
+  })
+  store.setBaseState(runnableState())
+  for (let index = 0; index < 5; index += 1) store.appendNotice('info', `notice.${index}`)
+  assert.equal(store.localEntries.length, 3)
+  assert.equal(store.state?.entries.filter((entry) => entry.kind === 'notice').length, 3)
+
+  store.syncPending([pending('m1', 'a'), pending('m2', 'b'), pending('m3', 'c'), pending('m4', 'd')])
+  assert.equal(store.pendingSubmissions.length, 3, 'pending rows share the overlay bound')
+  assert.equal(store.state?.entries.filter((entry) => entry.key.startsWith('pending:')).length, 3)
+
+  store.noteContentSignal('s1', true)
+  store.noteContentSignal('s2', true)
+  store.noteContentSignal('s3', true)
+  store.noteContentSignal('s1', true)
+  assert.deepEqual(used, ['s1', 's2', 's3', 's1'], 'the oldest used id is evicted from the bounded set')
+  store.dispose()
+  assert.equal(store.baseState, undefined)
+  assert.equal(store.localEntries.length, 0)
+  assert.equal(store.pendingSubmissions.length, 0)
+  assert.equal(store.state, undefined)
+})
+
 test('snapshot versions advance for overlay, draft and status changes and notify subscribers', () => {
   const store = new SessionPresentationStore()
   let notifications = 0

@@ -87,6 +87,8 @@ export interface BackgroundControllerOptions {
       }
     | undefined
   readonly lastActivity?: (ids: readonly string[]) => Promise<ReadonlyMap<string, number>>
+  /** Called after a workspace registry mutation so the shell can refresh its title cache. */
+  readonly onWorkspaceRegistryChanged?: () => void
   readonly session?: {
     readonly switchSession: (sessionId?: string, cwd?: string) => Promise<void> | void
     readonly renameSession: (title: string) => Promise<void> | void
@@ -562,6 +564,7 @@ export class BackgroundController {
         if (entity === undefined) throw new Error(this.i18n.t('command.bg.workspaceGone'))
         await entity.setTitle(validation.title)
       }
+      this.options.onWorkspaceRegistryChanged?.()
       this.pushNotice('info', 'notice.workspace.renamed', { title: validation.title })
     } catch (error) {
       this.pushNotice('error', 'command.bg.failed', { reason: errorMessage(error) })
@@ -584,6 +587,7 @@ export class BackgroundController {
       const before = new Set(registry.list().map((entity) => String(entity.id)))
       const workspace = await registry.create(path)
       const created = !before.has(String(workspace.id))
+      this.options.onWorkspaceRegistryChanged?.()
       this.pushNotice(
         'info',
         created ? 'notice.workspace.created' : 'notice.workspace.exists',
@@ -610,6 +614,7 @@ export class BackgroundController {
     if (!(await this.confirmBackground('command.bg.deleteTitle', 'command.bg.deleteHint'))) return
     try {
       await registry.delete(row.id)
+      this.options.onWorkspaceRegistryChanged?.()
       this.pushNotice('info', 'notice.workspace.deleted', { title: row.title })
     } catch (error) {
       this.pushNotice('error', 'command.bg.failed', { reason: errorMessage(error) })

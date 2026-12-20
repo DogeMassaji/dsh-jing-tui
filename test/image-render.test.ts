@@ -6,7 +6,11 @@ import { resetCapabilitiesCache, setCapabilities, setCellDimensions } from '@ear
 import { applySessionEvent, emptyTranscriptState } from '../src/adapters/dsh/transcript-fold.js'
 import { en } from '../src/i18n/en.js'
 import { I18n } from '../src/i18n/index.js'
-import { AttachmentImageCache, createImageBlockRenderer } from '../src/ui/image-render.js'
+import {
+  AttachmentImageCache,
+  createImageBlockRenderer,
+  type StoredImageAttachmentLike,
+} from '../src/ui/image-render.js'
 import { createImageLineCodec } from '../src/core/text/sanitize.js'
 import { createTheme } from '../src/ui/theme.js'
 import { TranscriptView } from '../src/ui/transcript-view.js'
@@ -205,4 +209,166 @@ test('a user message with an image block renders inline above the composer', asy
     'user image row reaches the terminal',
   )
   assert.ok(lines.some((line) => line.includes('what is this?')))
+})
+
+const B64_BYTES = Buffer.from(PNG).toString('base64').length
+
+test('image cache bounds entries and base64 bytes with LRU eviction', async () => {
+  capabilities('kitty')
+  const reads: string[] = []
+  const cache = new AttachmentImageCache(
+    () => ({
+      readImage: async (ref) => {
+        reads.push(String(ref.attachmentId))
+        return { ref, data: PNG }
+      },
+    }),
+    () => {},
+    { maxEntries: 2, maxBase64Bytes: B64_BYTES * 2 },
+  )
+  const a = { ...REF, attachmentId: 'img-a' as ImageAttachmentRef['attachmentId'] }
+  const b = { ...REF, attachmentId: 'img-b' as ImageAttachmentRef['attachmentId'] }
+  const c = { ...REF, attachmentId: 'img-c' as ImageAttachmentRef['attachmentId'] }
+
+  cache.get(a)
+  await tick()
+  cache.get(b)
+  await tick()
+  assert.equal(cache.entryCount, 2)
+  assert.equal(cache.base64ByteCount, B64_BYTES * 2)
+  cache.get(a)
+  cache.get(c)
+  await tick()
+  assert.equal(cache.entryCount, 2)
+  assert.ok(cache.base64ByteCount <= B64_BYTES * 2)
+  assert.deepEqual(reads, ['img-a', 'img-b', 'img-c'])
+  assert.equal(cache.get(a)?.state, 'ready', 'touching a kept it over b')
+  assert.equal(cache.get(b), undefined, 'b was evicted and starts a fresh load')
+  await tick()
+
+  const byteBounded = new AttachmentImageCache(
+    () => ({ readImage: async (ref) => ({ ref, data: PNG }) }),
+    () => {},
+    { maxEntries: 8, maxBase64Bytes: B64_BYTES },
+  )
+  byteBounded.get(a)
+  await tick()
+  byteBounded.get(b)
+  await tick()
+  assert.equal(byteBounded.entryCount, 1)
+  assert.equal(byteBounded.base64ByteCount, B64_BYTES)
+  assert.equal(byteBounded.get(b)?.state, 'ready')
+  assert.equal(byteBounded.get(a), undefined, 'the larger payload evicted the older entry')
+  await tick()
+})
+
+test('failed image loads are retried after the injected TTL', async () => {
+  capabilities('kitty')
+  let now = 1_000
+  let calls = 0
+  let fail = true
+  const cache = new AttachmentImageCache(
+    () => ({
+      readImage: async (ref) => {
+        calls += 1
+        if (fail) throw new Error('disk offline')
+        return { ref, data: PNG }
+      },
+    }),
+    () => {},
+    { failureTtlMs: 500, now: () => now },
+  )
+  assert.equal(cache.get(REF), undefined)
+  await tick()
+  assert.equal(calls, 1)
+  assert.equal(cache.get(REF), undefined)
+  await tick()
+  assert.equal(calls, 1, 'a failure is cached until the TTL expires')
+  now += 499
+  cache.get(REF)
+  await tick()
+  assert.equal(calls, 1)
+  now += 1
+  fail = false
+  cache.get(REF)
+  await tick()
+  assert.equal(calls, 2, 'expired failures retry instead of latching')
+  assert.equal(cache.get(REF)?.state, 'ready')
+})
+
+test('image cache clear cancels in-flight loads and invalidates components', async () => {
+  capabilities('kitty')
+  let resolveRead: ((value: StoredImageAttachmentLike) => void) | undefined
+  const cache = new AttachmentImageCache(
+    () => ({
+      readImage: () =>
+        new Promise<StoredImageAttachmentLike>((resolve) => {
+          resolveRead = resolve
+        }),
+    }),
+    () => {},
+  )
+  cache.get(REF)
+  assert.equal(cache.entryCount, 1)
+  cache.clear()
+  assert.equal(cache.entryCount, 0)
+  resolveRead?.({ ref: REF, data: PNG })
+  await tick()
+  assert.equal(cache.entryCount, 0, 'a stale load cannot repopulate a cleared cache')
+  assert.equal(cache.base64ByteCount, 0)
+})
+
+test('capability changes invalidate cached images and reload them', async () => {
+  capabilities('kitty')
+  let reads = 0
+  const cache = new AttachmentImageCache(
+    () => ({
+      readImage: async (ref) => {
+        reads += 1
+        return { ref, data: PNG }
+      },
+    }),
+    () => {},
+  )
+  const render = createImageBlockRenderer(cache, theme, imageOptions)
+  render([REF], 40)
+  await tick()
+  assert.match(render([REF], 40).join('\n'), /\u001b_G/)
+  assert.equal(reads, 1)
+
+  capabilities('iterm2')
+  assert.match(render([REF], 40).join('\n'), /\[Image:/, 'the changed capability drops cached bytes first')
+  await tick()
+  assert.match(render([REF], 40).join('\n'), /\u001b\]1337;File=/)
+  assert.equal(reads, 2, 'the image reloads through the new capability path')
+})
+
+test('image components share the cache entry bound and release on eviction and clear', async () => {
+  capabilities('kitty')
+  const reads: string[] = []
+  const cache = new AttachmentImageCache(
+    () => ({
+      readImage: async (ref) => {
+        reads.push(String(ref.attachmentId))
+        return { ref, data: PNG }
+      },
+    }),
+    () => {},
+    { maxEntries: 1 },
+  )
+  const render = createImageBlockRenderer(cache, theme, imageOptions)
+  const other = { ...REF, attachmentId: 'img-other' as ImageAttachmentRef['attachmentId'] }
+  render([REF], 40)
+  await tick()
+  assert.match(render([REF], 40).join('\n'), /\u001b_G/)
+  render([other], 40)
+  await tick()
+  assert.match(render([other], 40).join('\n'), /\u001b_G/)
+  assert.equal(cache.entryCount, 1)
+  render([REF], 40)
+  await tick()
+  assert.equal(reads.length, 3, 'the evicted component is rebuilt from a fresh load')
+  cache.clear()
+  assert.equal(cache.entryCount, 0)
+  assert.equal(cache.base64ByteCount, 0)
 })

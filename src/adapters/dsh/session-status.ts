@@ -11,6 +11,14 @@ export {
   statusFromTurnEnd,
 } from '../../core/session/status.js'
 
+export interface SessionStatusStoreOptions {
+  /** Maximum observed sessions kept in memory; defaults to 1024. */
+  readonly maxSessions?: number
+}
+
+/** Default cap for remembered observed-session status/activity rows. */
+export const DEFAULT_MAX_TRACKED_SESSIONS = 1024
+
 /**
  * In-memory status of the sessions this process has observed.
  *
@@ -26,6 +34,21 @@ export class SessionStatusStore implements SessionStatusSource {
   private readonly listeners = new Set<(sessionId: string) => void>()
   /** Sessions explicitly classified as subagent children; excluded from the dock. */
   private readonly subagentSessions = new Set<string>()
+  private readonly maxSessions: number
+
+  constructor(options: SessionStatusStoreOptions = {}) {
+    this.maxSessions = Math.max(1, Math.floor(options.maxSessions ?? DEFAULT_MAX_TRACKED_SESSIONS))
+  }
+
+  /** Number of tracked status rows (diagnostic/test seam). */
+  get trackedSessionCount(): number {
+    return this.states.size
+  }
+
+  /** Number of retained activity timestamps (diagnostic/test seam). */
+  get activityCount(): number {
+    return this.activity.size
+  }
 
   get(sessionId: string): SessionRunState | undefined {
     return this.states.get(sessionId)
@@ -41,8 +64,12 @@ export class SessionStatusStore implements SessionStatusSource {
    * counts as top-level. Omitting the header keeps the top-level default.
    */
   observe(sessionId: string, header?: { readonly origin?: string }): void {
-    if (header?.origin === 'subagent') this.subagentSessions.add(sessionId)
-    else this.subagentSessions.delete(sessionId)
+    if (header?.origin === 'subagent') {
+      this.subagentSessions.add(sessionId)
+      trimSet(this.subagentSessions, this.maxSessions)
+    } else {
+      this.subagentSessions.delete(sessionId)
+    }
   }
 
   /**
@@ -75,6 +102,7 @@ export class SessionStatusStore implements SessionStatusSource {
     } else {
       if (previous === state) return false
       this.states.set(sessionId, state)
+      this.trimSessions()
     }
     this.emit(sessionId)
     return true
@@ -96,6 +124,7 @@ export class SessionStatusStore implements SessionStatusSource {
       const previous = this.activity.get(sessionId)
       if (previous === undefined || event.time >= previous) {
         this.activity.set(sessionId, event.time)
+        trimMap(this.activity, this.maxSessions)
       }
     }
     if (event.type === 'turn/start') {
@@ -112,6 +141,16 @@ export class SessionStatusStore implements SessionStatusSource {
     this.listeners.clear()
   }
 
+  private trimSessions(): void {
+    while (this.states.size > this.maxSessions) {
+      const oldest = this.states.keys().next().value
+      if (oldest === undefined) break
+      this.states.delete(oldest)
+      this.activity.delete(oldest)
+      this.subagentSessions.delete(oldest)
+    }
+  }
+
   private emit(sessionId: string): void {
     for (const listener of this.listeners) {
       try {
@@ -120,5 +159,21 @@ export class SessionStatusStore implements SessionStatusSource {
         // One broken view must not stop the others.
       }
     }
+  }
+}
+
+function trimMap<K, V>(map: Map<K, V>, max: number): void {
+  while (map.size > max) {
+    const oldest = map.keys().next().value
+    if (oldest === undefined) break
+    map.delete(oldest)
+  }
+}
+
+function trimSet(set: Set<string>, max: number): void {
+  while (set.size > max) {
+    const oldest = set.values().next().value
+    if (oldest === undefined) break
+    set.delete(oldest)
   }
 }

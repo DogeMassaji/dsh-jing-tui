@@ -538,6 +538,61 @@ test('dock shows the registered workspace title in the status bar', async () => 
   await app.quit(0)
 })
 
+test('status and dock refresh use cached workspace titles without reading the registry', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  terminal.columns = 120
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const workspaces = fakeWorkspaceRegistry({
+    workspaces: [{ id: 'w1', path: '/tmp/project', title: 'Project A', sessionIds: [] }],
+  })
+  let listCalls = 0
+  const originalList = workspaces.registry.list.bind(workspaces.registry)
+  workspaces.registry.list = () => {
+    listCalls += 1
+    return originalList()
+  }
+  const status = new SessionStatusStore()
+  const runtime = new DshRuntime({
+    agents: new Registry(),
+    sessionQuery: fakeQuery(),
+    sessionStatus: status,
+    workspaceRegistry: workspaces.registry,
+    cwd: '/tmp/project',
+  })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+  })
+  const screen = (): string => stripTerminalSequences(tui.getScreenLines().join('\n'))
+
+  await app.start()
+  tui.renderNow(true)
+  assert.match(screen(), /Project A · -- · --/)
+  const callsAfterStart = listCalls
+  assert.ok(callsAfterStart >= 1, 'startup loaded the title cache')
+  status.set('session-test', 'completed')
+  await tick()
+  tui.renderNow(true)
+  assert.equal(listCalls, callsAfterStart, 'status refresh never reads the workspace registry')
+  assert.match(screen(), /Project A · -- · --/)
+
+  workspaces.registry.list = () => {
+    listCalls += 1
+    throw new Error('registry offline')
+  }
+  status.set('session-test', 'failed')
+  await tick()
+  tui.renderNow(true)
+  assert.equal(listCalls, callsAfterStart)
+  assert.match(screen(), /Project A · -- · --/, 'the dock keeps the cached title on a refresh')
+  await app.quit(0)
+})
+
 test('status bar reports permission, branch and composed preset, and follows /permission', async () => {
   resetFixtureSeq()
   const root = mkdtempSync(join(tmpdir(), 'jing-status-'))

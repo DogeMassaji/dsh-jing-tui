@@ -147,6 +147,9 @@ export class TuiApp {
   private readonly lastActivity: LastActivityIndexLike
   /** Session ids in most-recently-used order; current first, persisted on success. */
   private readonly visitedSessionIds: string[] = []
+  /** Bounded registry-title cache; status/dock refreshes never read the registry. */
+  private readonly workspaceTitles = new Map<string, string | null>()
+  private workspaceTitleGeneration = 0
   private readonly fileCompletion: FileCompletionProvider
   private readonly scheduler: Scheduler
   private readonly clock: () => number
@@ -292,6 +295,7 @@ export class TuiApp {
       onTitleChanged: (sessionId, title) => this.sessionBrowser?.applyTitle(sessionId, title),
       resetTranscriptView: () => {
         this.viewResetCount += 1
+        this.imageCache.invalidate()
         this.transcriptView.reset()
       },
       bindSessionLocation: (sessionId, cwd) => this.bindSessionLocation(sessionId, cwd),
@@ -393,6 +397,11 @@ export class TuiApp {
             }
       },
       lastActivity: (ids) => this.lastActivity.resolve(ids),
+      onWorkspaceRegistryChanged: () => {
+        void this.refreshWorkspaceTitles().then(() => {
+          if (this.mounted && !this.quitting) this.publishDockGroups()
+        })
+      },
       session: {
         switchSession: (sessionId, cwd) => this.switchSession(sessionId, cwd),
         renameSession: (title) => this.renameSession(title),
@@ -631,6 +640,7 @@ export class TuiApp {
     // Create the picker before the session opens so live title events and
     // `/rename` during the first turn still reach its in-memory title map.
     this.ensureSessionBrowser()
+    await this.refreshWorkspaceTitles()
     try {
       const started = await this.coordinator.startSession(sessionId)
       if (!started) return
@@ -712,21 +722,50 @@ export class TuiApp {
   }
 
   /**
+   * Load workspace titles into a bounded cache off the status/dock paint path.
+   * The registry read is asynchronous from the caller's perspective and is only
+   * performed on session boundaries and explicit workspace mutations.
+   */
+  private async refreshWorkspaceTitles(): Promise<void> {
+    const registry = this.options.runtime.workspaceRegistry
+    const generation = ++this.workspaceTitleGeneration
+    if (registry === undefined) {
+      this.workspaceTitles.clear()
+      return
+    }
+    // Defer the registry read out of the synchronous status-bar render path.
+    await Promise.resolve()
+    if (this.quitting || generation !== this.workspaceTitleGeneration) return
+    let entities: ReturnType<typeof registry.list>
+    try {
+      entities = registry.list()
+    } catch {
+      return
+    }
+    const next = new Map<string, string | null>()
+    for (const entity of entities) {
+      const title = entity.title.trim()
+      next.delete(entity.path)
+      next.set(entity.path, title === '' ? null : title)
+      while (next.size > MAX_WORKSPACE_TITLE_CACHE) {
+        const oldest = next.keys().next().value
+        if (oldest === undefined) break
+        next.delete(oldest)
+      }
+    }
+    if (generation !== this.workspaceTitleGeneration) return
+    this.workspaceTitles.clear()
+    for (const [path, title] of next) this.workspaceTitles.set(path, title)
+  }
+
+  /**
    * Registry title for one resume workspace heading. The picker renders
-   * synchronously, so this uses the registry's zero-I/O listing and matches
-   * the canonical path exactly; an absent or blank title lets the modal fall
-   * back to the path tail.
+   * synchronously, so this reads only the bounded cache; an absent or blank
+   * entry lets the modal fall back to the path tail.
    */
   private workspaceNameOf(cwd: string): string | undefined {
-    const registry = this.options.runtime.workspaceRegistry
-    if (registry === undefined) return undefined
-    try {
-      const entity = registry.list().find((candidate) => candidate.path === cwd)
-      const title = entity?.title.trim()
-      return title === undefined || title === '' ? undefined : title
-    } catch {
-      return undefined
-    }
+    const title = this.workspaceTitles.get(cwd)
+    return title === null ? undefined : title
   }
 
   /** Dock workspace field: registry title, else the path tail, else `--`. */
@@ -793,6 +832,13 @@ export class TuiApp {
     this.stopStatusTimer()
     this.stopDockGroups()
     this.clearStartupHint()
+    this.workspaceTitleGeneration += 1
+    this.workspaceTitles.clear()
+    try {
+      this.imageCache.clear()
+    } catch {
+      // Image cache release is isolated from session/runtime teardown.
+    }
     try {
       this.transcriptView.dispose()
     } catch {
@@ -818,6 +864,7 @@ export class TuiApp {
     } catch {
       // View cleanup is independent from session/runtime teardown.
     }
+    this.presentation.dispose()
     try {
       await this.options.runtime.dispose()
     } catch {
@@ -849,6 +896,11 @@ export class TuiApp {
     this.gitBranch = this.options.readGitBranch?.(cwd)
     this.fileCompletion.setScope({ sessionId, workspaceRoot: cwd })
     this.sessionBrowser?.setCwd(cwd)
+    if (!this.workspaceTitles.has(cwd)) {
+      void this.refreshWorkspaceTitles().then(() => {
+        if (this.mounted && !this.quitting && this.coordinator.currentCwd === cwd) this.publishDockGroups()
+      })
+    }
   }
 
   /** Build the command surface for the live session. */
@@ -892,6 +944,7 @@ export class TuiApp {
   }
 
   async switchSession(sessionId?: string, cwd?: string): Promise<void> {
+    await this.refreshWorkspaceTitles()
     await this.coordinator.switchSession(sessionId, cwd)
   }
 
@@ -1522,6 +1575,7 @@ export class TuiApp {
       return
     }
     browser.setCwd(this.coordinator.currentCwd)
+    await this.refreshWorkspaceTitles()
     let finished = false
     let unsubscribe = (): void => {}
     let modal: ResumeModal | undefined
@@ -1638,6 +1692,9 @@ function errorMessage(error: unknown): string {
 
 /** Coalesce a burst of session transitions into one subagent catalog read. */
 const DOCK_GROUPS_DEBOUNCE_MS = 200
+
+/** Upper bound for the cached workspace-path -> registry-title map. */
+const MAX_WORKSPACE_TITLE_CACHE = 256
 
 let attemptFailureReported = false
 let resumeHistoryFailureReported = false

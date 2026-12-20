@@ -172,6 +172,33 @@ test('clear drops every cached mtime', async () => {
   assert.deepEqual(stats, ['/logs/a', '/logs/a'])
 })
 
+test('bounds cached mtimes and releases them on clear', async () => {
+  const stats: string[] = []
+  const service: SessionPersistenceLike = {
+    list: async () => [snapshot('a', 'r1', '/logs/a'), snapshot('b', 'r1', '/logs/b'), snapshot('c', 'r1', '/logs/c')],
+  }
+  const index = new LastActivityIndex({
+    maxEntries: 2,
+    concurrency: 1,
+    persistence: () => service,
+    statFile: async (path) => {
+      stats.push(path)
+      return { mtimeMs: 1 }
+    },
+  })
+  await index.resolve(['a', 'b'])
+  assert.equal(index.cachedCount, 2)
+  await index.resolve(['a'])
+  await index.resolve(['c'])
+  assert.equal(index.cachedCount, 2, 'a was refreshed before c evicted the oldest row')
+  await index.resolve(['a'])
+  assert.equal(stats.filter((path) => path === '/logs/a').length, 1, 'a stayed cached')
+  await index.resolve(['b'])
+  assert.equal(stats.filter((path) => path === '/logs/b').length, 2, 'b was evicted and restatted')
+  index.clear()
+  assert.equal(index.cachedCount, 0)
+})
+
 test('a replaced persistence service invalidates revision-compatible cache entries', async () => {
   const stats: string[] = []
   let revision = 'r1'

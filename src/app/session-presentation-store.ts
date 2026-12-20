@@ -31,6 +31,10 @@ export interface SessionPresentationStats {
 export interface SessionPresentationStoreOptions {
   /** Called once the first durable content signal for a session is observed. */
   readonly markUsed?: (sessionId: string) => void
+  /** Maximum local notice/pending overlay rows retained; defaults to 256. */
+  readonly maxLocalEntries?: number
+  /** Maximum session ids remembered for the one-shot used signal; defaults to 1024. */
+  readonly maxUsedSessions?: number
 }
 
 export interface ContentSignal {
@@ -87,6 +91,8 @@ export class SessionPresentationStore {
   private localVersion = 0
   private versionValue = 0
   private readonly markUsed: ((sessionId: string) => void) | undefined
+  private readonly maxLocalEntries: number
+  private readonly maxUsedSessions: number
   private readonly usedSessions = new Set<string>()
   private readonly listeners = new Set<() => void>()
   private sortedLocalsCache: { localVersion: number; locals: LocalTranscriptEntry[] } | undefined
@@ -100,6 +106,8 @@ export class SessionPresentationStore {
 
   constructor(options: SessionPresentationStoreOptions = {}) {
     this.markUsed = options.markUsed
+    this.maxLocalEntries = Math.max(1, Math.floor(options.maxLocalEntries ?? DEFAULT_MAX_LOCAL_ENTRIES))
+    this.maxUsedSessions = Math.max(1, Math.floor(options.maxUsedSessions ?? DEFAULT_MAX_USED_SESSIONS))
   }
 
   get baseState(): TranscriptState | undefined {
@@ -250,7 +258,9 @@ export class SessionPresentationStore {
   }
 
   /** Replace the view-only pending rows from the adapter projection. */
-  syncPending(next: readonly PendingSubmission[]): void {
+  syncPending(nextInput: readonly PendingSubmission[]): void {
+    const next =
+      nextInput.length > this.maxLocalEntries ? nextInput.slice(nextInput.length - this.maxLocalEntries) : nextInput
     const ids = new Set(next.map((pending) => String(pending.messageId)))
     let changed = false
     for (const id of [...this.pendingEntries.keys()]) {
@@ -276,6 +286,12 @@ export class SessionPresentationStore {
         entry,
         afterSeq: this.base?.lastSeq ?? 0,
       })
+      changed = true
+    }
+    while (this.pendingEntries.size > this.maxLocalEntries) {
+      const oldest = this.pendingEntries.keys().next().value
+      if (oldest === undefined) break
+      this.pendingEntries.delete(oldest)
       changed = true
     }
     if (!samePendingList(this.pending, next)) {
@@ -314,6 +330,11 @@ export class SessionPresentationStore {
   noteContentSignal(sessionId: string, hasContent: boolean): void {
     if (!hasContent || sessionId === '' || this.usedSessions.has(sessionId)) return
     this.usedSessions.add(sessionId)
+    while (this.usedSessions.size > this.maxUsedSessions) {
+      const oldest = this.usedSessions.values().next().value
+      if (oldest === undefined) break
+      this.usedSessions.delete(oldest)
+    }
     this.markUsed?.(sessionId)
   }
 
@@ -345,6 +366,9 @@ export class SessionPresentationStore {
 
   private appendLocal(entry: TranscriptEntry): void {
     this.localEntriesValue.push({ entry, afterSeq: this.base?.lastSeq ?? 0 })
+    if (this.localEntriesValue.length > this.maxLocalEntries) {
+      this.localEntriesValue.splice(0, this.localEntriesValue.length - this.maxLocalEntries)
+    }
     this.localVersion += 1
     this.overlayVersionValue += 1
     this.bumpVersion()
@@ -373,6 +397,7 @@ export class SessionPresentationStore {
 
   private bumpVersion(): void {
     this.versionValue += 1
+    this.snapshotCache = undefined
     for (const listener of [...this.listeners]) {
       try {
         listener()
@@ -381,4 +406,24 @@ export class SessionPresentationStore {
       }
     }
   }
+
+  /** Release all retained presentation state on teardown. */
+  dispose(): void {
+    this.base = undefined
+    this.draftValue = undefined
+    this.statusValue = undefined
+    this.localEntriesValue = []
+    this.pendingEntries.clear()
+    this.pending = []
+    this.sortedLocalsCache = undefined
+    this.turnAnchorsCache = undefined
+    this.mergeCache = undefined
+    this.snapshotCache = undefined
+    this.runningToolCache = undefined
+    this.usedSessions.clear()
+    this.listeners.clear()
+  }
 }
+
+const DEFAULT_MAX_LOCAL_ENTRIES = 256
+const DEFAULT_MAX_USED_SESSIONS = 1024

@@ -5,6 +5,9 @@ import { compareSessionRows, type SessionRow } from '../../core/session/catalog.
 export type { SessionFilter, SessionRow } from '../../core/session/catalog.js'
 export { filterSessionRows, orderByVisit, sessionLabel, workspaceLabel } from '../../core/session/catalog.js'
 
+/** Default bound for rename-title overrides cached between corpus loads. */
+export const DEFAULT_MAX_CACHED_TITLES = 512
+
 export interface SessionBrowserOptions {
   query: SessionQueryEngineLike
   cwd: string
@@ -12,6 +15,8 @@ export interface SessionBrowserOptions {
   cache?: SessionProjectionCacheLike
   /** Newest rows kept across all workspaces; unlimited when omitted. */
   maxSessions?: number
+  /** Bounded LRU of title events kept before the next corpus reload. */
+  maxCachedTitles?: number
   /** Resolve cold-session activity once per load; absence leaves the field out. */
   lastActivity?: (ids: readonly string[]) => Promise<ReadonlyMap<string, number>>
 }
@@ -32,6 +37,7 @@ export interface SessionBrowserOptions {
  */
 export class SessionBrowser {
   private readonly options: SessionBrowserOptions
+  private readonly maxCachedTitles: number
   private rows: SessionRow[] = []
   private readonly titles = new Map<string, string>()
   private generation = 0
@@ -42,6 +48,12 @@ export class SessionBrowser {
 
   constructor(options: SessionBrowserOptions) {
     this.options = options
+    this.maxCachedTitles = Math.max(1, Math.floor(options.maxCachedTitles ?? DEFAULT_MAX_CACHED_TITLES))
+  }
+
+  /** Number of in-memory title overrides retained (diagnostic/test seam). */
+  get cachedTitleCount(): number {
+    return this.titles.size
   }
 
   get currentRows(): readonly SessionRow[] {
@@ -102,7 +114,13 @@ export class SessionBrowser {
 
   /** Apply a title event immediately so the list does not wait for a reload. */
   applyTitle(sessionId: string, title: string): void {
+    this.titles.delete(sessionId)
     this.titles.set(sessionId, title)
+    while (this.titles.size > this.maxCachedTitles) {
+      const oldest = this.titles.keys().next().value
+      if (oldest === undefined) break
+      this.titles.delete(oldest)
+    }
     let changed = false
     this.rows = this.rows.map((row) => {
       if (row.id !== sessionId || row.title === title) return row

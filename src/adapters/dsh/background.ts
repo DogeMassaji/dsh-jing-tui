@@ -26,6 +26,9 @@ export {
 /** Cap concurrent cold observations so a large subagent tree cannot burst disk reads. */
 const SUBAGENT_READ_CONCURRENCY = 4
 
+/** Bound the one-shot subagent outcome cache across tabs/refreshes. */
+const MAX_SUBAGENT_OUTCOME_CACHE = 512
+
 /**
  * Read one tab. Service failures propagate so the modal can show an error row
  * for that tab only; a missing service or a missing live object is reported as
@@ -120,11 +123,11 @@ async function readSubagentOutcomes(
             const timing = (observation.projections?.values as Readonly<Record<string, unknown>> | undefined)
               ?.subagentTiming as { lastTurnCompleted?: boolean } | undefined
             if (timing?.lastTurnCompleted === undefined) {
-              if (cacheable) cache?.set(row.id, 'none')
+              if (cacheable) rememberOutcome(cache, row.id, 'none')
             } else {
               const outcome = timing.lastTurnCompleted ? 'completed' : 'failed'
               outcomes.set(row.id, outcome)
-              if (cacheable) cache?.set(row.id, outcome)
+              if (cacheable) rememberOutcome(cache, row.id, outcome)
             }
           } finally {
             observation[Symbol.dispose]()
@@ -144,4 +147,19 @@ function isObservationFailure(error: unknown): boolean {
   if (typeof error !== 'object' || error === null || !('code' in error)) return false
   const code = (error as { code?: unknown }).code
   return typeof code === 'string' && code.startsWith('SESSION_QUERY_')
+}
+
+function rememberOutcome(
+  cache: Map<string, 'completed' | 'failed' | 'none'> | undefined,
+  id: string,
+  outcome: 'completed' | 'failed' | 'none',
+): void {
+  if (cache === undefined) return
+  cache.delete(id)
+  cache.set(id, outcome)
+  while (cache.size > MAX_SUBAGENT_OUTCOME_CACHE) {
+    const oldest = cache.keys().next().value
+    if (oldest === undefined) break
+    cache.delete(oldest)
+  }
 }
