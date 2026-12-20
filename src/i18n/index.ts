@@ -1,3 +1,5 @@
+import type { MessageKey } from './en.js'
+
 export type { MessageKey } from './en.js'
 
 export type Catalog = Readonly<Record<string, string>>
@@ -21,12 +23,12 @@ export class I18n {
     this.catalog = catalog
   }
 
-  has(key: string): boolean {
+  has(key: string): key is MessageKey {
     return Object.hasOwn(this.catalog, key)
   }
 
-  t(key: string, params?: Readonly<Record<string, string | number>>): string {
-    const template = this.catalog[key]
+  t(key: MessageKey, params?: Readonly<Record<string, string | number>>): string {
+    const template = this.catalog[key] as string | undefined
     if (template === undefined) return key
     if (params === undefined) return template
     return template.replace(/\{([a-zA-Z0-9_]+)\}/g, (match, name: string) => {

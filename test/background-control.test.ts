@@ -14,7 +14,7 @@ import type {
 } from '../src/core/ports/services.js'
 import { SessionStatusStore } from '../src/adapters/dsh/session-status.js'
 import { en } from '../src/i18n/en.js'
-import { I18n } from '../src/i18n/index.js'
+import { I18n, type MessageKey } from '../src/i18n/index.js'
 import { App } from '../src/app/tui-app.js'
 import {
   type BackgroundJobActions,
@@ -41,7 +41,7 @@ interface JobModalHarness {
   calls: BackgroundTab[]
   signals: Array<AbortSignal | undefined>
   jobActions: Array<{ kind: 'kill' | 'killAll'; ids: string[] }>
-  notices: string[]
+  notices: MessageKey[]
   color: boolean
 }
 
@@ -69,7 +69,7 @@ function jobModalHarness(
   const calls: BackgroundTab[] = []
   const signals: Array<AbortSignal | undefined> = []
   const actionCalls: Array<{ kind: 'kill' | 'killAll'; ids: string[] }> = []
-  const notices: string[] = []
+  const notices: MessageKey[] = []
   const data =
     options.data ??
     jobsData([
@@ -134,7 +134,7 @@ interface SubagentModalHarness {
   calls: BackgroundTab[]
   signals: Array<AbortSignal | undefined>
   subagentActions: Array<{ kind: 'kill' | 'killAll'; ids: string[] }>
-  notices: string[]
+  notices: MessageKey[]
   color: boolean
 }
 
@@ -174,7 +174,7 @@ function subagentModalHarness(
   const calls: BackgroundTab[] = []
   const signals: Array<AbortSignal | undefined> = []
   const actionCalls: Array<{ kind: 'kill' | 'killAll'; ids: string[] }> = []
-  const notices: string[] = []
+  const notices: MessageKey[] = []
   const data =
     options.data ?? subagentsData([child('c1', 'running'), child('c2', 'inactive', { outcome: 'completed' })])
   const defaultActions: BackgroundSubagentActions = {
@@ -492,7 +492,7 @@ test('jobs modal full kill an empty roster only notifies and false callbacks do 
   assert.deepEqual(empty.jobActions, [])
   assert.equal(empty.calls.length, 1, 'an empty full kill does not reload')
   assert.equal(empty.notices.length, 1)
-  assert.equal(i18n.t(empty.notices[0] ?? ''), 'No running jobs to stop.')
+  assert.equal(i18n.t(empty.notices[0] ?? 'notice.attempt'), 'No running jobs to stop.')
 
   const cancelled = jobModalHarness({
     data: jobsData([{ id: 'j1', status: 'running' }]),
@@ -955,7 +955,7 @@ test('subagents modal full kill handles empty rosters and cancelled callbacks wi
   assert.deepEqual(empty.subagentActions, [])
   assert.equal(empty.calls.length, 1)
   assert.equal(empty.notices.length, 1)
-  assert.equal(i18n.t(empty.notices[0] ?? ''), 'No running subagents to stop.')
+  assert.equal(i18n.t(empty.notices[0] ?? 'notice.attempt'), 'No running subagents to stop.')
 
   const cancelled = subagentModalHarness({
     data: subagentsData([child('c1', 'running')]),
