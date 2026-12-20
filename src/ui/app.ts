@@ -40,10 +40,6 @@ import type { JobLike } from '../core/ports/services.js'
 import { orderByVisit, type SessionRow } from '../core/session/catalog.js'
 import { statusFromTranscript } from '../core/session/status.js'
 import { validateSessionTitle } from '../core/session/title.js'
-import type { StatusSnapshot } from '../core/transcript/status.js'
-import type { StreamDraft } from '../core/transcript/stream-draft.js'
-import { type LocalTranscriptEntry, mergeLocalEntries } from '../core/transcript/overlay.js'
-import type { TranscriptEntry, TranscriptState } from '../core/transcript/types.js'
 import { dockWorkspaceName } from '../core/session/workspaces.js'
 import type { I18n } from '../i18n/index.js'
 import { resolveNewSessionContext } from '../core/session/new-session-context.js'
@@ -52,6 +48,7 @@ import { createFallbackScheduler, fallbackImageLineCodec } from './runtime-defau
 import { DialogHost } from '../app/dialog-host.js'
 import { type SessionPhase, SessionStateMachine, type SessionTransition } from '../app/session-state-machine.js'
 import { NoticeService } from '../app/notice-service.js'
+import { SessionPresentationStore } from '../app/session-presentation-store.js'
 import { AttachmentStrip } from './attachment-strip.js'
 import { BackgroundController } from '../app/background-controller.js'
 import { BranchController, type BranchForkInput, type BranchForkOutcome } from '../app/branch-controller.js'
@@ -173,13 +170,7 @@ export class App {
   private approvalBroker: InteractionBrokerLike | undefined
   private questionBroker: InteractionBrokerLike | undefined
   private commands: CommandRouter | undefined
-  private transcriptState: TranscriptState | undefined
-  private mergedState: TranscriptState | undefined
-  private localEntries: LocalTranscriptEntry[] = []
-  private pendingEntries = new Map<string, LocalTranscriptEntry>()
-  private pendingSubmissions: PendingSubmission[] = []
-  private draft: StreamDraft | undefined
-  private statusSnapshot: StatusSnapshot | undefined
+  private readonly presentation: SessionPresentationStore
   private statusTimer: ScheduledTimer | undefined
   private spinnerTimer: ScheduledTimer | undefined
   /** Latest dock second-row counts; undefined until the first session is bound. */
@@ -197,7 +188,6 @@ export class App {
   private readonly removeSessionStatusListener: (() => void) | undefined
   private removeProviderListener: (() => void) | undefined
   private dockGroupsStopped = false
-  private localSeq = 0
   private viewResetCount = 0
   private quitting = false
   private shutdownPromise: Promise<void> | undefined
@@ -235,7 +225,7 @@ export class App {
 
   /** Number of queued/interjected messages still pending in the live session. */
   get pendingSubmissionCount(): number {
-    return this.pendingSubmissions.length
+    return this.presentation.pendingSubmissions.length
   }
 
   /** Narrow seam for the background workspace action dispatch (no controller reference). */
@@ -283,6 +273,9 @@ export class App {
     this.imageLineCodec = options.imageLineCodec ?? fallbackImageLineCodec
     this.clock = options.clock ?? (() => this.scheduler.now())
     this.dialogs = new DialogHost({ onChange: () => this.renderDialogs() })
+    this.presentation = new SessionPresentationStore({
+      markUsed: (sessionId) => this.options.runtime.markUsed(sessionId),
+    })
     this.notices = new NoticeService({
       notice: (level, messageKey, params) => this.pushNotice(level, messageKey, params),
       output: (text) => this.pushTextNotice(text),
@@ -402,6 +395,7 @@ export class App {
         onHoverChange: () => {
           if (this.mounted && !this.quitting) this.tui.requestRender()
         },
+        onExpandChange: () => this.presentation.noteTemporaryExpansionChange(),
         scheduler: this.scheduler,
         imageLineCodec: this.imageLineCodec,
       },
@@ -530,11 +524,11 @@ export class App {
         isStarted: () => this.started,
         isQuitting: () => this.quitting,
         isRunning: () => this.isRunning(),
-        hasPendingSubmissions: () => this.pendingSubmissions.length > 0,
+        hasPendingSubmissions: () => this.presentation.pendingSubmissions.length > 0,
         hasPendingImages: () => this.pendingImages.length > 0,
         editorHasText: () => this.editor.text !== '',
-        transcriptState: () => this.transcriptState,
-        viewState: () => this.mergedState ?? this.transcriptState,
+        transcriptState: () => this.presentation.baseState,
+        viewState: () => this.presentation.state,
       },
       session: {
         busy: () => this.sessionFsm.busy,
@@ -930,8 +924,10 @@ export class App {
         onState: (state) => {
           if (!this.acceptsAdapterUpdate(created)) return
           const previousTitle = this.lastTitle
-          this.transcriptState = state
-          this.mergedState = undefined
+          this.presentation.setBaseState(state, {
+            sessionId: created.sessionId,
+            hasContent: created.hasContent,
+          })
           this.lastTitle = state.title
           if (state.title !== undefined && state.title !== previousTitle) {
             this.sessionBrowser?.applyTitle(created.sessionId, state.title)
@@ -940,12 +936,12 @@ export class App {
         },
         onDraft: (draft) => {
           if (!this.acceptsAdapterUpdate(created)) return
-          this.draft = draft
+          this.presentation.setDraft(draft)
           this.refreshTranscript()
         },
         onStatus: (status) => {
           if (!this.acceptsAdapterUpdate(created)) return
-          this.statusSnapshot = status
+          this.presentation.setStatus(status)
           this.refreshStatus()
         },
         onPending: (pending) => {
@@ -1025,15 +1021,15 @@ export class App {
       }
       previousApproval?.close()
       previousQuestion?.close()
-      this.localEntries = []
-      this.pendingEntries.clear()
-      this.pendingSubmissions = []
-      this.mergedState = undefined
+      this.presentation.clearOverlay()
       this.viewResetCount += 1
       this.transcriptView.reset()
-      this.transcriptState = created.state
-      this.draft = created.currentDraft
-      this.statusSnapshot = created.currentStatus
+      this.presentation.setBaseState(created.state, {
+        sessionId: created.sessionId,
+        hasContent: created.hasContent,
+      })
+      this.presentation.setDraft(created.currentDraft)
+      this.presentation.setStatus(created.currentStatus)
       this.lastTitle = created.state.title ?? this.lastTitle
       this.bindSessionLocation(created.sessionId, this.sessionCwdForResume(prepared))
       this.root.scrollTranscriptToEnd()
@@ -1338,7 +1334,7 @@ export class App {
     }
 
     if (matchesKey(data, 'ctrl+z')) {
-      if (this.quitting || this.sessionFsm.busy || this.pendingSubmissions.length === 0) return undefined
+      if (this.quitting || this.sessionFsm.busy || this.presentation.pendingSubmissions.length === 0) return undefined
       this.undoPending()
       return { consume: true }
     }
@@ -1447,42 +1443,19 @@ export class App {
   }
 
   /**
-   * Replace the view-only pending rows from the adapter projection. New rows
-   * are pinned to the current fold point so later streamed output cannot push
-   * them above the events that existed when they were submitted.
+   * Replace the view-only pending rows from the adapter projection. The store
+   * pins new rows to the current fold point so later streamed output cannot
+   * push them above the events that existed when they were submitted.
    */
   private syncPending(next: readonly PendingSubmission[]): void {
-    const ids = new Set(next.map((pending) => String(pending.messageId)))
-    for (const id of [...this.pendingEntries.keys()]) {
-      if (!ids.has(id)) this.pendingEntries.delete(id)
-    }
-    for (const pending of next) {
-      const id = String(pending.messageId)
-      if (this.pendingEntries.has(id)) continue
-      this.localSeq += 1
-      const entry: TranscriptEntry = {
-        kind: 'user',
-        key: `pending:${id}`,
-        seq: -this.localSeq,
-        text: pending.text,
-        time: pending.time,
-        ...(pending.images.length === 0 ? {} : { images: pending.images }),
-        pending: { mode: pending.mode },
-      }
-      this.pendingEntries.set(id, {
-        entry,
-        afterSeq: this.transcriptState?.lastSeq ?? 0,
-      })
-    }
-    this.pendingSubmissions = [...next]
-    this.mergedState = undefined
+    this.presentation.syncPending(next)
     this.refreshTranscript()
   }
 
   /** Ctrl+Z: remove the newest message DSH still holds in the inbox. */
   private undoPending(): void {
     const adapter = this.adapter
-    const latest = this.pendingSubmissions.at(-1)
+    const latest = this.presentation.pendingSubmissions.at(-1)
     if (adapter === undefined || latest === undefined) return
     try {
       if (!adapter.removePending(latest.messageId)) {
@@ -1497,42 +1470,16 @@ export class App {
   /** Refresh the visible transcript projection; safe after teardown (no repaint). */
   refreshTranscript(): void {
     if (this.quitting) return
-    const state = this.transcriptState
+    const state = this.presentation.state
     if (state === undefined) return
-    if (this.mergedState === undefined) {
-      const locals = [...this.localEntries, ...this.pendingEntries.values()].sort((a, b) => a.afterSeq - b.afterSeq)
-      const entries = mergeLocalEntries(state.entries, locals)
-      if (locals.length > 0 && state.turnCount > 0) {
-        const turnIndexByKey = new Map(state.turnIndexByKey)
-        const turnAt = state.entries
-          .map((entry) => ({ seq: entry.seq, turn: state.turnIndexByKey.get(entry.key) }))
-          .filter((item): item is { seq: number; turn: number } => item.turn !== undefined)
-          .sort((a, b) => a.seq - b.seq)
-        for (const local of locals) {
-          // A pending row is not part of the durable turn; assigning it would
-          // make /tree group an unsent prompt under the previous turn.
-          if (local.entry.key.startsWith('pending:')) continue
-          if (turnIndexByKey.has(local.entry.key)) continue
-          let turn: number | undefined
-          for (const candidate of turnAt) {
-            if (candidate.seq > local.afterSeq) break
-            turn = candidate.turn
-          }
-          if (turn !== undefined) turnIndexByKey.set(local.entry.key, turn)
-        }
-        this.mergedState = { ...state, entries, turnIndexByKey }
-      } else {
-        this.mergedState = { ...state, entries }
-      }
-    }
-    this.transcriptView.setState(this.mergedState, this.draft)
+    this.transcriptView.setState(state, this.presentation.draft)
     this.syncSpinnerTimer()
     this.tui.requestRender()
   }
 
   private refreshStatus(): void {
     if (this.quitting) return
-    const snapshot = this.statusSnapshot
+    const snapshot = this.presentation.status
     this.workingLabel.setIndicator(
       snapshot?.compacting === true
         ? 'compacting'
@@ -1731,7 +1678,7 @@ export class App {
     // adapter applies its own default, resolved for display but never saved.
     const defaults = attempt(() => this.options.runtime.agentDefaultModel?.currentSelection())
     const effort = selection?.reasoningEffort ?? this.providerController.effectiveEffort ?? defaults?.reasoningEffort
-    const sessionName = this.transcriptState?.title
+    const sessionName = this.presentation.baseState?.title
     // Optional services: a deployment without permission presets or a preset
     // registry still renders, with `--` in the affected field.
     const permission =
@@ -1746,7 +1693,7 @@ export class App {
       ...(permission === undefined ? {} : { permission }),
       ...(preset === undefined ? {} : { preset }),
       ...(this.dockGroups === undefined ? {} : { groups: this.dockGroups }),
-      ...(this.statusSnapshot === undefined ? {} : { snapshot: this.statusSnapshot }),
+      ...(this.presentation.status === undefined ? {} : { snapshot: this.presentation.status }),
     }
   }
 
@@ -1783,7 +1730,7 @@ export class App {
     if (this.statusTimer !== undefined) return
     this.statusTimer = this.scheduler.setInterval(() => {
       if (this.adapter === undefined) return
-      this.statusSnapshot = this.adapter.currentStatus
+      this.presentation.setStatus(this.adapter.currentStatus)
       this.statusBar.setData(this.statusData())
       this.tui.requestRender()
     }, 1_000)
@@ -1798,8 +1745,8 @@ export class App {
 
   isRunning(): boolean {
     return (
-      this.statusSnapshot?.phase === 'running' ||
-      this.statusSnapshot?.phase === 'cancelling' ||
+      this.presentation.status?.phase === 'running' ||
+      this.presentation.status?.phase === 'cancelling' ||
       this.adapter?.currentStatus.phase === 'running' ||
       this.adapter?.currentStatus.phase === 'cancelling' ||
       this.options.runtime.agent?.status === 'running'
@@ -1970,37 +1917,12 @@ export class App {
     messageKey: string,
     params?: Readonly<Record<string, string | number>>,
   ): void {
-    this.localSeq += 1
-    this.appendLocal({
-      kind: 'notice',
-      key: `app-notice:${this.localSeq}`,
-      seq: -this.localSeq,
-      level,
-      messageKey,
-      ...(params === undefined ? {} : { params }),
-    })
+    this.presentation.appendNotice(level, messageKey, params)
+    this.refreshTranscript()
   }
 
   private pushTextNotice(text: string): void {
-    this.localSeq += 1
-    this.appendLocal({
-      kind: 'notice',
-      key: `app-notice:${this.localSeq}`,
-      seq: -this.localSeq,
-      level: 'info',
-      text,
-    })
-  }
-
-  /**
-   * Append a UI-owned row at its fold point. Command output can only be
-   * rendered once the remote call resolves, well after the events it
-   * describes; pinning it to the transcript's current `lastSeq` keeps it next
-   * to those events instead of floating at the bottom of the session.
-   */
-  private appendLocal(entry: TranscriptEntry): void {
-    this.localEntries.push({ entry, afterSeq: this.transcriptState?.lastSeq ?? 0 })
-    this.mergedState = undefined
+    this.presentation.appendTextNotice(text)
     this.refreshTranscript()
   }
 

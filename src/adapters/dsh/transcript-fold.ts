@@ -23,6 +23,7 @@ export function emptyTranscriptState(): TranscriptState {
     turnCount: 0,
     turnOpen: false,
     turnIndexByKey: new Map<string, number>(),
+    runningToolCount: 0,
   }
 }
 
@@ -318,6 +319,7 @@ export function applySessionEvents(
       turnCount: state.turnCount,
       turnOpen: state.turnOpen,
       turnIndexByKey: state.turnIndexByKey,
+      runningToolCount: state.runningToolCount,
       ...(state.turnStartedAt === undefined ? {} : { turnStartedAt: state.turnStartedAt }),
       ...(state.lastTurnDurationMs === undefined ? {} : { lastTurnDurationMs: state.lastTurnDurationMs }),
       ...(state.title === undefined ? {} : { title: state.title }),
@@ -335,6 +337,7 @@ export function applySessionEvents(
     turnCount: state.turnCount,
     turnOpen: state.turnOpen,
     turnIndexByKey: new Map(state.turnIndexByKey),
+    runningToolCount: state.runningToolCount,
     ...(state.turnStartedAt === undefined ? {} : { turnStartedAt: state.turnStartedAt }),
     ...(state.lastTurnDurationMs === undefined ? {} : { lastTurnDurationMs: state.lastTurnDurationMs }),
     ...(state.title === undefined ? {} : { title: state.title }),
@@ -354,6 +357,7 @@ function foldOne(state: TranscriptState, event: SessionEvent, resolvers: ToolRes
   let lastTurnDurationMs = state.lastTurnDurationMs
   let turnCount = state.turnCount
   let turnOpen = state.turnOpen
+  let runningToolCount = state.runningToolCount
   // `applySessionEvents` already cloned the map for this batch; fold directly.
   const turnIndexByKey = state.turnIndexByKey as Map<string, number>
   const ensureTurn = (): number => {
@@ -433,6 +437,7 @@ function foldOne(state: TranscriptState, event: SessionEvent, resolvers: ToolRes
         const entry: TranscriptEntry = { kind: 'tool', key: `tool:${event.data.callId}`, seq: event.seq, tool }
         entries.push(entry)
         markTurn(entry.key)
+        runningToolCount += 1
         break
       }
 
@@ -458,6 +463,7 @@ function foldOne(state: TranscriptState, event: SessionEvent, resolvers: ToolRes
                   isError,
                   meta: event.data.meta,
                 })
+          if (existingTool?.status === 'running' && status !== 'running') runningToolCount -= 1
           updateTool(entries, index, {
             status,
             endedAt: event.time,
@@ -490,7 +496,10 @@ function foldOne(state: TranscriptState, event: SessionEvent, resolvers: ToolRes
           const entry = entries[index]
           if (entry?.kind === 'tool') {
             const tool = settleRunningTool(entry.tool, event.time, cancelled)
-            if (tool !== entry.tool) entries[index] = { ...entry, tool }
+            if (tool !== entry.tool) {
+              if (entry.tool.status === 'running') runningToolCount -= 1
+              entries[index] = { ...entry, tool }
+            }
           }
         }
         const outcome = cancelled ? 'stopped' : event.data.reason.kind === 'error' ? 'failed' : 'completed'
@@ -559,6 +568,7 @@ function foldOne(state: TranscriptState, event: SessionEvent, resolvers: ToolRes
   state.turnCount = turnCount
   state.turnOpen = turnOpen
   state.turnIndexByKey = turnIndexByKey
+  state.runningToolCount = runningToolCount
   state.title = title
   state.todos = todos
   state.todosUpdatedAt = todosUpdatedAt

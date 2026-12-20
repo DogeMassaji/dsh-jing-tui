@@ -52,6 +52,8 @@ export interface TranscriptViewOptions {
   copyHoverKeepMs?: number
   /** Repaint hook used when the delayed hover clear fires. */
   onHoverChange?: () => void
+  /** Notified when temporary expand/fold overlay state changes. */
+  onExpandChange?: () => void
   /** Timer source for hover cleanup; defaults to the system scheduler. */
   scheduler?: Scheduler
 }
@@ -228,6 +230,7 @@ export class TranscriptView implements Component {
   private readonly copyButtonMode: CopyButtonMode
   private readonly copyHoverKeepMs: number
   private readonly onHoverChange: (() => void) | undefined
+  private readonly onExpandChange: (() => void) | undefined
   private readonly scheduler: Scheduler
   private readonly imageLineCodec: ImageLineCodec | undefined
   private hoveredLabelId: string | undefined
@@ -255,6 +258,7 @@ export class TranscriptView implements Component {
     this.copyButtonMode = options.copyButtonMode ?? 'always'
     this.copyHoverKeepMs = Math.max(0, options.copyHoverKeepMs ?? COPY_HOVER_KEEP_MS)
     this.onHoverChange = options.onHoverChange
+    this.onExpandChange = options.onExpandChange
     this.scheduler = options.scheduler ?? fallbackScheduler
     this.imageLineCodec = options.imageLineCodec
   }
@@ -339,6 +343,7 @@ export class TranscriptView implements Component {
     if (this.revealedTurns.has(turn)) this.revealedTurns.delete(turn)
     else this.revealedTurns.add(turn)
     this.planCache = undefined
+    this.onExpandChange?.()
     return true
   }
 
@@ -348,6 +353,7 @@ export class TranscriptView implements Component {
     if (this.isForcedCollapsed(key)) return false
     this.thinkingOverrides.set(key, !this.effectiveThinkingExpanded(key))
     this.invalidateFromEntry(key)
+    this.onExpandChange?.()
     return true
   }
 
@@ -356,6 +362,7 @@ export class TranscriptView implements Component {
     if (this.isForcedCollapsed(entryKey)) return false
     this.toolOverrides.set(entryKey, !this.effectiveToolsExpanded(entryKey))
     this.invalidateFromEntry(entryKey)
+    this.onExpandChange?.()
     return true
   }
 
@@ -386,6 +393,7 @@ export class TranscriptView implements Component {
     if (changed) {
       this.planCache = undefined
       this.invalidate()
+      this.onExpandChange?.()
     }
     return true
   }
@@ -718,7 +726,10 @@ export class TranscriptView implements Component {
   /** True while a spinner or streaming-thinking frame still needs repainting. */
   get needsAnimationTick(): boolean {
     if (this.draftThinkingRunning()) return true
-    return this.state?.entries.some((entry) => entry.kind === 'tool' && entry.tool.status === 'running') ?? false
+    const state = this.state
+    if (state === undefined) return false
+    // The fold maintains this count; never scan every transcript entry here.
+    return state.runningToolCount > 0
   }
 
   invalidate(): void {

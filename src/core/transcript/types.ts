@@ -284,6 +284,8 @@ export interface TranscriptState {
   turnOpen: boolean
   /** Entry key -> 1-based turn number; notices outside a turn are absent. */
   turnIndexByKey: ReadonlyMap<string, number>
+  /** Number of top-level tool cards still running; drives the animation tick without scanning entries. */
+  runningToolCount: number
   turnStartedAt?: number
   lastTurnDurationMs?: number
   title?: string
