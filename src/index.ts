@@ -1,8 +1,9 @@
 import type { Context } from '@deepseek-ai/cordis'
-import { type Config, startPlugin } from './plugin/index.js'
+import { startPlugin } from './plugin/index.js'
+import type { Config } from './plugin/config.js'
 
 export const name = 'dsh-jing-tui'
-export type { Config }
+export { Config } from './plugin/config.js'
 
 /**
  * Cordis plugin entry. Startup waits for the core services inside the

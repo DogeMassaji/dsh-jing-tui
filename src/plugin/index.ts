@@ -2,7 +2,7 @@
  * Plugin public surface: Cordis entry (`startPlugin`, `Config`) plus the
  * composition helpers re-exported for tests and consumers.
  */
-export type { Config } from './config.js'
+export { Config } from './config.js'
 export { startPlugin } from './lifecycle.js'
 export {
   diagnoseMissingServices,
