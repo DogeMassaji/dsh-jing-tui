@@ -8,6 +8,8 @@ import type {
   ProviderWriteOutcome,
 } from '../src/core/provider/admin.js'
 import { editMenuItems, ProviderEditWizard, type WizardPrompt } from '../src/core/provider/wizard.js'
+import type { ProviderApplyOutcome, ProviderPlan } from '../src/core/provider/plan.js'
+import { applyPlanWithFake } from './fakes/provider-gateway.js'
 import type {
   CredentialInfoLike,
   LlmModelDiscoveryRequestLike,
@@ -105,6 +107,14 @@ class FakeHost implements ProviderAdminHost {
 
   async describe(): Promise<ProviderSnapshot> {
     return this.view
+  }
+
+  async snapshot(): Promise<ProviderSnapshot> {
+    return this.view
+  }
+
+  async applyPlan(plan: ProviderPlan): Promise<ProviderApplyOutcome> {
+    return applyPlanWithFake(this, plan)
   }
 
   async mutate(ns: string, ops: readonly unknown[], revision: number | undefined): Promise<ProviderWriteOutcome> {

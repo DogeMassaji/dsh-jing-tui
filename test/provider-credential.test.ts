@@ -9,7 +9,9 @@ import {
   type ProviderWriteOutcome,
 } from '../src/core/provider/admin.js'
 import { ProviderWizard } from '../src/core/provider/wizard.js'
+import type { ProviderApplyOutcome, ProviderPlan } from '../src/core/provider/plan.js'
 import type { CredentialInfoLike } from '../src/core/ports/services.js'
+import { applyPlanWithFake } from './fakes/provider-gateway.js'
 
 function snapshot(): ProviderSnapshot {
   const route: ProviderRouteView = {
@@ -49,6 +51,14 @@ class FailingHost implements ProviderAdminHost {
 
   async describe(): Promise<ProviderSnapshot> {
     return snapshot()
+  }
+
+  async snapshot(): Promise<ProviderSnapshot> {
+    return snapshot()
+  }
+
+  async applyPlan(plan: ProviderPlan): Promise<ProviderApplyOutcome> {
+    return applyPlanWithFake(this, plan)
   }
   async mutate(): Promise<ProviderWriteOutcome> {
     return { kind: 'refused', message: 'write failed' }
@@ -90,6 +100,56 @@ async function addProviderWithStoreKey(host: FailingHost): Promise<Awaited<Retur
   assert.equal(wizard.submit('confirm').ok, true)
   return wizard.apply(host)
 }
+
+test('applyPlanWithFake mirrors rollback and shared-reference semantics', async () => {
+  const values = new Map<string, string>()
+  const removed: string[] = []
+  const sets: Array<{ ref: string; value: string }> = []
+  const host = {
+    async mutate() {
+      return { kind: 'refused' as const, message: 'write failed' }
+    },
+    async setCredential(ref: string, value: string) {
+      sets.push({ ref, value })
+      values.set(ref, value)
+      return { kind: 'ok' as const }
+    },
+    async removeCredential(ref: string) {
+      removed.push(ref)
+      values.delete(ref)
+      return { kind: 'ok' as const }
+    },
+    async resolveCredential(ref: string) {
+      const value = values.get(ref)
+      return value === undefined ? undefined : { value, source: 'stored' }
+    },
+    async deleteRecord() {
+      return { kind: 'ok' as const }
+    },
+  }
+
+  const shared = await applyPlanWithFake(host, {
+    kind: 'add',
+    settings: { ns: 'llm', expectedRevision: 1, ops: [{ op: 'set', path: ['providers', 'x'], value: {} }] },
+    beforeSettings: [{ op: 'replace', ref: 'SHARED_KEY', value: 'new', shared: true }],
+  })
+  assert.equal(shared.kind, 'refused')
+  assert.equal(values.get('SHARED_KEY'), 'new')
+  assert.ok(shared.warnings.some((warning) => warning.code === 'credentialMaybeChanged'))
+
+  values.clear()
+  sets.length = 0
+  removed.length = 0
+  const plain = await applyPlanWithFake(host, {
+    kind: 'add',
+    settings: { ns: 'llm', expectedRevision: 1, ops: [{ op: 'set', path: ['providers', 'x'], value: {} }] },
+    beforeSettings: [{ op: 'ensure', ref: 'PLAIN_KEY', value: 'new', shared: false }],
+  })
+  assert.equal(plain.kind, 'refused')
+  assert.deepEqual(removed, ['PLAIN_KEY'])
+  assert.equal(values.has('PLAIN_KEY'), false)
+  assert.deepEqual(sets, [{ ref: 'PLAIN_KEY', value: 'new' }])
+})
 
 test('unavailable or throwing credential resolution never treats a key as missing during rollback', async () => {
   for (const failure of [
