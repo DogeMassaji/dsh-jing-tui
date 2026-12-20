@@ -12,7 +12,7 @@
  */
 
 import type { JobLike } from './services.js'
-import type { SessionEvent } from './types.js'
+import type { SessionEvent } from '@deepseek-ai/dsh-session'
 
 /** A durable job lifecycle state; `interrupted` is synthesized by the TUI. */
 export type JobHistoryStatus = 'running' | 'completed' | 'killed' | 'failed'

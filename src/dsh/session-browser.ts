@@ -1,6 +1,6 @@
 import type { SessionHeader } from '@deepseek-ai/dsh-session'
 import type { SessionProjectionCacheLike } from './services.js'
-import type { SessionQueryEngine } from './types.js'
+import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 
 export interface SessionRow {
   id: string

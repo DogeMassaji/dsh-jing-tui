@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
-import type { ToolCardData } from '../src/dsh/types.js'
+import type { ToolCardData } from '../src/core/transcript/types.js'
 import { en } from '../src/i18n/en.js'
 import { I18n } from '../src/i18n/index.js'
 import { markImageLine } from '../src/ui/sanitize.js'

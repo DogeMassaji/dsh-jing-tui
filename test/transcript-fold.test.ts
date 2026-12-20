@@ -1,12 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {
-  applySessionEvent,
-  applySessionEvents,
-  emptyTranscriptState,
-  mergeLocalEntries,
-} from '../src/dsh/transcript-fold.js'
-import type { ToolCardData, TranscriptEntry } from '../src/dsh/types.js'
+import { applySessionEvent, applySessionEvents, emptyTranscriptState } from '../src/adapters/dsh/transcript-fold.js'
+import { mergeLocalEntries } from '../src/core/transcript/overlay.js'
+import type { ToolCardData, TranscriptEntry } from '../src/core/transcript/types.js'
 import {
   assistantMessage,
   compactCheckpoint,
@@ -555,4 +551,52 @@ test('batch folding does not mutate the previous state turn index', () => {
   assert.deepEqual([...previous.turnIndexByKey.entries()], [...indexBefore.entries()])
   assert.notEqual(next.turnIndexByKey, previous.turnIndexByKey)
   assert.ok(next.turnIndexByKey.size > previous.turnIndexByKey.size)
+})
+
+test('unknown events preserve the state reference while advancing the seq watermark', () => {
+  resetFixtureSeq()
+  const state = applySessionEvents(emptyTranscriptState(), [userMessage('hello')])
+  const unknown = event('plugin/unknown', { payload: true })
+  const next = applySessionEvent(state, unknown)
+  assert.equal(next.entries, state.entries)
+  assert.equal(next.toolIndex, state.toolIndex)
+  assert.equal(next.subCallIndex, state.subCallIndex)
+  assert.equal(next.turnIndexByKey, state.turnIndexByKey)
+  assert.equal(next.seenSeq.has(unknown.seq), true)
+  assert.equal(next.lastSeq, unknown.seq)
+  const replay = applySessionEvent(next, unknown)
+  assert.equal(replay, next)
+})
+
+test('a batch with no unseen seq returns the original state reference', () => {
+  resetFixtureSeq()
+  const prompt = userMessage('hello')
+  const state = applySessionEvents(emptyTranscriptState(), [prompt])
+  assert.equal(applySessionEvents(state, [prompt]), state)
+  assert.equal(applySessionEvents(state, []), state)
+})
+
+test('incremental prefix + suffix equals full replay at every cut', () => {
+  resetFixtureSeq()
+  const events = [
+    userMessage('first'),
+    assistantMessage('thinking...', 'plan', { id: 'a1' }),
+    toolCall('call-1', 'read', '{"path":"README.md"}'),
+    toolResult('call-1', 'contents'),
+    event('plugin/unknown', { value: 1 }),
+    turnEnd(),
+    userMessage('second'),
+    assistantMessage('done', '', { id: 'a2' }),
+  ]
+  const full = applySessionEvents(emptyTranscriptState(), events)
+  for (let cut = 0; cut <= events.length; cut += 1) {
+    let incremental = applySessionEvents(emptyTranscriptState(), events.slice(0, cut))
+    incremental = applySessionEvents(incremental, events.slice(cut))
+    assert.deepEqual(incremental.entries, full.entries)
+    assert.deepEqual([...incremental.seenSeq].sort((a, b) => a - b), [...full.seenSeq].sort((a, b) => a - b))
+    assert.equal(incremental.lastSeq, full.lastSeq)
+    assert.equal(incremental.turnCount, full.turnCount)
+    assert.equal(incremental.turnOpen, full.turnOpen)
+    assert.deepEqual([...incremental.turnIndexByKey], [...full.turnIndexByKey])
+  }
 })

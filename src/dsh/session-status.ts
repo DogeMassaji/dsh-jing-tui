@@ -1,6 +1,7 @@
 import type { AgentStatus } from '@deepseek-ai/dsh-agent'
 import type { TurnEndReason } from '@deepseek-ai/dsh-session'
-import type { SessionEvent, TranscriptState } from './types.js'
+import type { SessionEvent } from '@deepseek-ai/dsh-session'
+import type { TranscriptState } from '../core/transcript/types.js'
 
 /** Status shown as the colored dot before a session or workspace row. */
 export type SessionRunState = 'running' | 'completed' | 'failed'

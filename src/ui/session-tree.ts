@@ -1,4 +1,4 @@
-import type { TranscriptEntry, TranscriptState } from '../dsh/types.js'
+import type { TranscriptEntry, TranscriptState } from '../core/transcript/types.js'
 import type { I18n } from '../i18n/index.js'
 import { sanitizeLine } from './sanitize.js'
 import { toolCardSummary } from './tool-card-view.js'

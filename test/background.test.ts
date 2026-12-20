@@ -18,7 +18,7 @@ import type {
   WorkspaceEntityLike,
   WorkspaceRegistryLike,
 } from '../src/dsh/services.js'
-import type { SessionQueryEngine } from '../src/dsh/types.js'
+import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import { FakeAgent } from './fake-dsh.js'
 
 function header(id: string, cwd: string | undefined, createdAt: number, origin = 'root'): SessionHeader {

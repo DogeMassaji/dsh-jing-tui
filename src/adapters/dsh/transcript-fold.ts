@@ -1,17 +1,17 @@
-import type { ContentBlock } from '@deepseek-ai/dsh-llm'
-import type { ToolCallView } from '@deepseek-ai/dsh-tools'
-import { contentImages, contentText, parseToolArguments, reasoningText } from './messages.js'
+import type { SessionEvent } from '@deepseek-ai/dsh-session'
+import { contentImages, contentText, parseToolArguments, reasoningText } from '../../core/transcript/messages.js'
 import type {
-  SessionEvent,
+  ContentBlock,
   SubCallSlot,
   TodoItem,
+  ToolCallView,
   ToolCardData,
   ToolResolvers,
   ToolStatus,
   TranscriptEntry,
   TranscriptState,
-} from './types.js'
-import { MAX_SUB_CALL_DEPTH } from './types.js'
+} from '../../core/transcript/types.js'
+import { MAX_SUB_CALL_DEPTH } from '../../core/transcript/types.js'
 
 export function emptyTranscriptState(): TranscriptState {
   return {
@@ -267,19 +267,64 @@ export function applySessionEvent(
  * uses this so a 10,000-event history is O(n) instead of copying the growing
  * transcript once per event.
  */
+function affectsTranscript(type: string): boolean {
+  switch (type) {
+    case 'todo/write':
+    case 'user/message':
+    case 'assistant/message':
+    case 'tool/call':
+    case 'tool/result':
+    case 'turn/start':
+    case 'turn/end':
+    case 'assistant/attempt':
+    case 'session/title':
+    case 'tool/ptc-dispatch-start':
+    case 'tool/ptc-dispatch':
+    case 'compaction/end':
+      return true
+    default:
+      return false
+  }
+}
+
 export function applySessionEvents(
   state: TranscriptState,
   events: readonly SessionEvent[],
   resolvers: ToolResolvers = {},
 ): TranscriptState {
   let pending = false
+  let affects = false
   for (const event of events) {
     if (!state.seenSeq.has(event.seq)) {
       pending = true
-      break
+      if (affectsTranscript(event.type as string)) affects = true
     }
   }
   if (!pending) return state
+  if (!affects) {
+    const seenSeq = new Set(state.seenSeq)
+    let lastSeq = state.lastSeq
+    for (const event of events) {
+      if (seenSeq.has(event.seq)) continue
+      seenSeq.add(event.seq)
+      lastSeq = Math.max(lastSeq, event.seq)
+    }
+    return {
+      entries: state.entries,
+      seenSeq,
+      lastSeq,
+      toolIndex: state.toolIndex,
+      subCallIndex: state.subCallIndex,
+      turnCount: state.turnCount,
+      turnOpen: state.turnOpen,
+      turnIndexByKey: state.turnIndexByKey,
+      ...(state.turnStartedAt === undefined ? {} : { turnStartedAt: state.turnStartedAt }),
+      ...(state.lastTurnDurationMs === undefined ? {} : { lastTurnDurationMs: state.lastTurnDurationMs }),
+      ...(state.title === undefined ? {} : { title: state.title }),
+      ...(state.todos === undefined ? {} : { todos: state.todos }),
+      ...(state.todosUpdatedAt === undefined ? {} : { todosUpdatedAt: state.todosUpdatedAt }),
+    }
+  }
 
   const draft: TranscriptState = {
     entries: [...state.entries],
@@ -517,42 +562,4 @@ function foldOne(state: TranscriptState, event: SessionEvent, resolvers: ToolRes
   state.title = title
   state.todos = todos
   state.todosUpdatedAt = todosUpdatedAt
-}
-
-/**
- * A UI-owned transcript row (command output, local failure) pinned to the fold
- * point it belongs to. `afterSeq` is the last durable event folded when the
- * row was pushed; merging by it keeps command output next to the events that
- * produced it instead of letting every later event stream past it.
- */
-export interface LocalTranscriptEntry {
-  entry: TranscriptEntry
-  afterSeq: number
-}
-
-/**
- * Interleave UI-owned rows into the folded transcript without re-sorting the
- * durable entries, whose order the fold already guarantees.
- */
-export function mergeLocalEntries(
-  entries: readonly TranscriptEntry[],
-  locals: readonly LocalTranscriptEntry[],
-): TranscriptEntry[] {
-  if (locals.length === 0) return [...entries]
-  const merged: TranscriptEntry[] = []
-  let cursor = 0
-  for (const local of locals) {
-    let entry = entries[cursor]
-    while (entry !== undefined && entry.seq <= local.afterSeq) {
-      merged.push(entry)
-      cursor += 1
-      entry = entries[cursor]
-    }
-    merged.push(local.entry)
-  }
-  for (let index = cursor; index < entries.length; index += 1) {
-    const entry = entries[index]
-    if (entry !== undefined) merged.push(entry)
-  }
-  return merged
 }

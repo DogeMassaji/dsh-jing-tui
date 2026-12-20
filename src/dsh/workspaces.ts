@@ -12,7 +12,7 @@
 import type { SessionRecord } from '@deepseek-ai/dsh-session-query'
 import type { SessionProjectionCacheLike, WorkspaceRegistryLike } from './services.js'
 import { cachedTitleOf } from './session-browser.js'
-import type { SessionQueryEngine } from './types.js'
+import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 
 /** One workspace row of the left pane. */
 export interface WorkspaceRow {

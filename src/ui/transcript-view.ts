@@ -6,9 +6,9 @@ import {
   visibleWidth,
 } from '@earendil-works/pi-tui'
 import type { StepsViewSetting } from '../dsh/defaults.js'
-import type { StreamDraft } from '../dsh/stream-draft.js'
-import { hasVisibleDraft } from '../dsh/stream-draft.js'
-import type { TranscriptEntry, TranscriptState } from '../dsh/types.js'
+import type { StreamDraft } from '../core/transcript/stream-draft.js'
+import { hasVisibleDraft } from '../core/transcript/stream-draft.js'
+import type { TranscriptEntry, TranscriptState } from '../core/transcript/types.js'
 import type { Scheduler, ScheduledTimer } from '../shared/scheduler.js'
 import { systemScheduler } from '../shared/scheduler.js'
 import type { I18n } from '../i18n/index.js'
@@ -27,17 +27,10 @@ import {
 } from './message-view.js'
 import { sanitizeLines } from './sanitize.js'
 import { renderStartupBanner, type StartupBannerData } from './startup-banner.js'
-import { buildStepPlan, type StepPlan } from './step-view.js'
+import { buildStepPlan, type StepPlan } from '../core/transcript/step-view.js'
 import type { Theme } from './theme.js'
 import { renderToolCard, SPINNER_FRAME_MS, spinnerFrame } from './tool-card-view.js'
-import {
-  DRAFT_LABEL_ID,
-  hitTestTranscriptMouse,
-  type LabelCopyPayload,
-  resolveDraftLabelCopyPayload,
-  resolveLabelCopyPayload,
-  type TranscriptHitRegion,
-} from './transcript-interaction.js'
+import { DRAFT_LABEL_ID, hitTestTranscriptMouse, type LabelCopyPayload, resolveDraftLabelCopyPayload, resolveLabelCopyPayload, type TranscriptHitRegion } from '../core/transcript/copy.js'
 
 export type CopyButtonMode = 'always' | 'hover'
 

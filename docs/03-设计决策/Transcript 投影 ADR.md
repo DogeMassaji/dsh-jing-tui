@@ -53,7 +53,7 @@ committed transcript 仍由 `adapters/dsh/transcript-fold.ts` 的纯增量 fold 
 ## 5. 约束与保证
 
 1. **唯一 fold**：任何 committed transcript 状态只由 `adapters/dsh/transcript-fold.ts` 生成；不得新增第二套重放 `SessionEvent` 的 transcript 折叠代码或注册 TUI transcript 投影单元。架构/代码检查与测试守护该边界。
-2. **引用与幂等**：未知/未处理事件不修改状态，返回原 `TranscriptState` 引用；`seq` 已见事件幂等；无新 `seq` 的批次返回原引用；批量 fold 为 O(N) 且批内不逐事件复制 `turnIndexByKey`（保持 `3062744`）。
+2. **引用与幂等**：未知/未处理事件不改变 transcript 数据，复用 `entries`/`toolIndex`/`subCallIndex`/`turnIndexByKey` 引用（仅推进 `seenSeq`/`lastSeq` 水位，使 seq 覆盖无空洞）；`seq` 已见事件幂等并返回原状态引用；无新 `seq` 的批次返回原状态引用；批量 fold 为 O(N) 且批内不逐事件复制 `turnIndexByKey`（保持 `3062744`）。
 3. **seq/asOfSeq 无空洞**：`seenSeq` 与 `lastSeq` 覆盖所有已折叠事件（含未知事件占用的 seq）；从快照切面（`observeSession` 返回的前缀）到缓冲/实时后缀按 seq 顺序应用后，与对同一前缀+后缀做一次全量重放得到的条目/索引/title/turn 状态等价；对任一切面单独重放等于顺序增量应用（无遗漏、无重复、无 seq 空洞）。
 4. **流式草稿与本地 overlay**：流式 token 仍只消费 live stream（`stream-draft`）；本地 notice、pending 行、临时展开/折叠与复制反馈只在 app/UI overlay 中合并，不写入 DSH 会话日志、宿主投影或投影缓存，也不进入 committed `TranscriptState`。
 5. **宿主 projection 的可选消费与回退**：

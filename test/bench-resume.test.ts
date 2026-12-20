@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { measureComponents, measureSwitchTimeline, parseSessionLog } from '../scripts/bench-resume.js'
-import type { SessionEvent } from '../src/dsh/types.js'
+import type { SessionEvent } from '@deepseek-ai/dsh-session'
 
 function syntheticEvents(count: number): SessionEvent[] {
   const events: SessionEvent[] = []

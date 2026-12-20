@@ -1,5 +1,5 @@
-import type { StepsViewSetting } from '../dsh/defaults.js'
-import type { TranscriptState } from '../dsh/types.js'
+import type { StepsViewSetting } from '../preferences/settings.js'
+import type { TranscriptState } from './types.js'
 
 export interface StepSummary {
   turn: number

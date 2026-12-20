@@ -1,5 +1,5 @@
 import { type Component, type Focusable, matchesKey, truncateToWidth } from '@earendil-works/pi-tui'
-import type { TranscriptState } from '../dsh/types.js'
+import type { TranscriptState } from '../core/transcript/types.js'
 import type { I18n } from '../i18n/index.js'
 import { MODAL_CHROME_ROWS, modalRows } from './modal.js'
 import { listWindow, resolveRowBudget, wrapHintLines } from './modal-primitives.js'

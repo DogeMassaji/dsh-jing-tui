@@ -21,7 +21,7 @@ import type {
   WorkspaceRegistryLike,
 } from './services.js'
 import type { SessionRunState } from './session-status.js'
-import type { SessionQueryEngine } from './types.js'
+import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import { loadWorkspaceBoard, type WorkspaceBoard } from './workspaces.js'
 
 export type { JobSummary } from './job-history.js'

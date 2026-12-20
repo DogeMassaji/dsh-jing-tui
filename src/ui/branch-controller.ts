@@ -1,7 +1,7 @@
 import type { DialogHost } from '../app/dialog-host.js'
 import type { NoticeService } from '../app/notice-service.js'
 import { forkSessionTitle } from '../dsh/session-title.js'
-import type { TranscriptState } from '../dsh/types.js'
+import type { TranscriptState } from '../core/transcript/types.js'
 import type { I18n } from '../i18n/index.js'
 import { sanitizeLine } from './sanitize.js'
 import type { TreeRow, TreeTarget } from './session-tree.js'

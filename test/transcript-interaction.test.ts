@@ -1,17 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { createStreamDraft } from '../src/dsh/stream-draft.js'
-import { applySessionEvent, emptyTranscriptState } from '../src/dsh/transcript-fold.js'
-import { buildStepPlan } from '../src/ui/step-view.js'
-import {
-  collectLabelCopyCandidates,
-  DRAFT_LABEL_ID,
-  hitTestTranscriptMouse,
-  resolveDraftLabelCopyPayload,
-  resolveLabelCopyPayload,
-  sanitizeCopyText,
-  type TranscriptHitRegion,
-} from '../src/ui/transcript-interaction.js'
+import { createStreamDraft } from '../src/core/transcript/stream-draft.js'
+import { applySessionEvent, emptyTranscriptState } from '../src/adapters/dsh/transcript-fold.js'
+import { buildStepPlan } from '../src/core/transcript/step-view.js'
+import { collectLabelCopyCandidates, DRAFT_LABEL_ID, hitTestTranscriptMouse, resolveDraftLabelCopyPayload, resolveLabelCopyPayload, sanitizeCopyText, type TranscriptHitRegion } from '../src/core/transcript/copy.js'
 import {
   assistantMessage,
   resetFixtureSeq,

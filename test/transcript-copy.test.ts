@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { stripTerminalSequences, type TuiMouseEvent } from '@earendil-works/pi-tui'
-import { createStreamDraft } from '../src/dsh/stream-draft.js'
-import { applySessionEvent, emptyTranscriptState } from '../src/dsh/transcript-fold.js'
+import { createStreamDraft } from '../src/core/transcript/stream-draft.js'
+import { applySessionEvent, emptyTranscriptState } from '../src/adapters/dsh/transcript-fold.js'
 import { en } from '../src/i18n/en.js'
 import { I18n } from '../src/i18n/index.js'
 import { renderUserEntryDetailed } from '../src/ui/message-view.js'
 import { createTheme } from '../src/ui/theme.js'
-import type { LabelCopyPayload } from '../src/ui/transcript-interaction.js'
+import type { LabelCopyPayload } from '../src/core/transcript/copy.js'
 import { TranscriptView } from '../src/ui/transcript-view.js'
 import {
   assistantMessage,

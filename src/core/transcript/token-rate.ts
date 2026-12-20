@@ -11,7 +11,7 @@
  *
  * @module dsh/token-rate
  */
-import type { StreamChunk } from '@deepseek-ai/dsh-llm'
+import type { StreamChunkLike } from './stream-draft.js'
 
 /** Sliding window used to smooth the live token rate. */
 export const TOKEN_RATE_WINDOW_MS = 2_000
@@ -124,13 +124,18 @@ function liveTokenRate(state: TokenRateState, now: number): number | undefined {
 }
 
 /** Heuristic output tokens carried by one accepted stream chunk. */
-export function streamChunkTokens(chunk: StreamChunk): number {
+export function streamChunkTokens(chunk: StreamChunkLike): number {
   switch (chunk.type) {
     case 'text-delta':
-    case 'reasoning-delta':
-      return chunk.text.length / CHARS_PER_TOKEN
-    case 'tool-call-delta':
-      return ((chunk.name?.length ?? 0) + chunk.argumentsDelta.length) / CHARS_PER_TOKEN
+    case 'reasoning-delta': {
+      const text = 'text' in chunk && typeof chunk.text === 'string' ? chunk.text : ''
+      return text.length / CHARS_PER_TOKEN
+    }
+    case 'tool-call-delta': {
+      const args = 'argumentsDelta' in chunk && typeof chunk.argumentsDelta === 'string' ? chunk.argumentsDelta : ''
+      const name = 'name' in chunk && typeof chunk.name === 'string' ? chunk.name : ''
+      return (name.length + args.length) / CHARS_PER_TOKEN
+    }
     default:
       return 0
   }

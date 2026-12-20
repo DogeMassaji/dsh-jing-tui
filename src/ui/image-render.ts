@@ -1,4 +1,4 @@
-import type { ImageAttachmentRef, StoredImageAttachment } from '@deepseek-ai/dsh-attachment'
+import type { ImageAttachmentRef } from '../core/attachment/types.js'
 import { getCapabilities, Image, imageFallback, truncateToWidth } from '@earendil-works/pi-tui'
 import { ensurePngTranscoder } from './image-convert.js'
 import { isImageLine } from './image-line.js'
@@ -6,8 +6,13 @@ import { markImageLine } from './sanitize.js'
 import type { Theme } from './theme.js'
 
 /** Narrow face of `ctx.attachments` used by the transcript renderer. */
+export interface StoredImageAttachmentLike {
+  readonly data: Uint8Array
+  readonly ref: { readonly mediaType: string }
+}
+
 export interface ImageAttachmentStoreLike {
-  readImage(ref: ImageAttachmentRef, signal?: AbortSignal): Promise<StoredImageAttachment>
+  readImage(ref: ImageAttachmentRef, signal?: AbortSignal): Promise<StoredImageAttachmentLike>
 }
 
 export type ImageBlockRenderer = (images: readonly ImageAttachmentRef[], width: number) => string[]

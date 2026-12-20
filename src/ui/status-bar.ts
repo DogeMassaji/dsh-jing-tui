@@ -1,6 +1,6 @@
 import { type Component, truncateToWidth, visibleWidth } from '@earendil-works/pi-tui'
 import type { DockGroups } from '../dsh/dock-status.js'
-import type { StatusSnapshot } from '../dsh/status-projector.js'
+import type { StatusSnapshot } from '../core/transcript/status.js'
 import type { I18n } from '../i18n/index.js'
 import { formatTokenCount, formatTokenRate } from './format.js'
 import { sanitizeLine } from './sanitize.js'

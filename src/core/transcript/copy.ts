@@ -1,6 +1,6 @@
-import type { StreamDraft } from '../dsh/stream-draft.js'
-import type { TranscriptState } from '../dsh/types.js'
-import { CONTROL_CHARACTERS, ESCAPE_SEQUENCE } from './sanitize.js'
+import { CONTROL_CHARACTERS, ESCAPE_SEQUENCE } from '../text/sanitize.js'
+import type { TranscriptState } from './types.js'
+import type { StreamDraft } from './stream-draft.js'
 import type { StepPlan } from './step-view.js'
 
 /** One copyable label: You or the assistant label that introduces one or more text blocks. */

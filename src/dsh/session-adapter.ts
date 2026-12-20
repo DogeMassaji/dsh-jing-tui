@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Agent, AssistantStreamFrame } from '@deepseek-ai/dsh-agent'
-import type { AdmittedPromptContentPart, ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
+import type { AdmittedPromptContentPart } from '@deepseek-ai/dsh-attachment'
+import type { ImageAttachmentRef } from '../core/attachment/types.js'
 import type { ContentBlock, MessageId, UserMessage } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type { SessionObservation, SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
@@ -15,28 +16,15 @@ import {
   type OutgoingImage,
 } from './image-attachments.js'
 import { JobHistory, type JobHistoryRow } from './job-history.js'
-import { contentImages, contentText } from './messages.js'
+import { contentImages, contentText } from '../core/transcript/messages.js'
 import type { AttachmentsLike, LlmLike } from './services.js'
-import {
-  applyStatusEvent,
-  type ContextPressure,
-  clearModelPending,
-  createStatusState,
-  markCancelling,
-  markIdle,
-  markModelPending,
-  markRunning,
-  type StatusSnapshot,
-  type StatusState,
-  setContext,
-  setModel,
-  snapshotStatus,
-} from './status-projector.js'
-import { applyStreamFrame, createStreamDraft, draftSettled, hasVisibleDraft, type StreamDraft } from './stream-draft.js'
-import { noteTokenRate, startTokenRate, stopTokenRate, streamChunkTokens } from './token-rate.js'
+import { applyStatusEvent } from '../adapters/dsh/status-projector.js'
+import { type ContextPressure, clearModelPending, createStatusState, markCancelling, markIdle, markModelPending, markRunning, type StatusSnapshot, type StatusState, setContext, setModel, snapshotStatus } from '../core/transcript/status.js'
+import { applyStreamFrame, createStreamDraft, draftSettled, hasVisibleDraft, type StreamDraft } from '../core/transcript/stream-draft.js'
+import { noteTokenRate, startTokenRate, stopTokenRate, streamChunkTokens } from '../core/transcript/token-rate.js'
 import { createToolResolvers, type ToolRegistryLike } from './tool-presenters.js'
-import { applySessionEvent, applySessionEvents, emptyTranscriptState } from './transcript-fold.js'
-import type { TranscriptState } from './types.js'
+import { applySessionEvent, applySessionEvents, emptyTranscriptState } from '../adapters/dsh/transcript-fold.js'
+import type { TranscriptState } from '../core/transcript/types.js'
 
 export interface ContextPressureService {
   contextPressure(session: Agent['session']): ContextPressure

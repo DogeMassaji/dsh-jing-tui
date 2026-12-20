@@ -1,6 +1,6 @@
 import type { ToolDefinition, ToolResult, ToolResultView } from '@deepseek-ai/dsh-tools'
-import { parseToolArguments } from './messages.js'
-import type { ToolResolvers } from './types.js'
+import { parseToolArguments } from '../core/transcript/messages.js'
+import type { ToolResolvers } from '../core/transcript/types.js'
 
 export interface ToolRegistryLike {
   get(name: string, scope?: unknown, toolSet?: unknown): ToolDefinition | undefined
@@ -46,7 +46,7 @@ export function createToolResolvers(tools: ToolRegistryLike | undefined, agent: 
       const definition = get(name)
       if (definition?.presentResult === undefined) return undefined
       const toolResult: ToolResult = {
-        content: [...result.content],
+        content: [...result.content] as unknown as ToolResult['content'],
         isError: result.isError,
         ...(result.meta === undefined ? {} : { meta: result.meta as ToolResult['meta'] }),
       }

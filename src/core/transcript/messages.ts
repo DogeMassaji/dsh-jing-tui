@@ -1,5 +1,5 @@
-import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
-import type { ContentBlock } from '@deepseek-ai/dsh-llm'
+import type { ImageAttachmentRef } from '../attachment/types.js'
+import type { ContentBlock } from './types.js'
 
 export function contentText(content: readonly ContentBlock[] | undefined): string {
   if (content === undefined) return ''

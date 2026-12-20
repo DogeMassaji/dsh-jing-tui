@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { applySessionEvent, emptyTranscriptState } from '../src/dsh/transcript-fold.js'
+import { applySessionEvent, emptyTranscriptState } from '../src/adapters/dsh/transcript-fold.js'
 import { en } from '../src/i18n/en.js'
 import { I18n } from '../src/i18n/index.js'
 import { buildBranchRows, buildSessionTree } from '../src/ui/session-tree.js'

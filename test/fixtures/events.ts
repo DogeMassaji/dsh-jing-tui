@@ -1,4 +1,4 @@
-import type { SessionEvent } from '../../src/dsh/types.js'
+import type { SessionEvent } from '@deepseek-ai/dsh-session'
 
 let nextSeq = 1
 

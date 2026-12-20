@@ -18,7 +18,7 @@ import type {
 import type { ContextPressureService } from './dsh/session-adapter.js'
 import { reclaimUnusedSession } from './dsh/session-reclaim.js'
 import { SessionStatusStore } from './dsh/session-status.js'
-import type { ContextPressure } from './dsh/status-projector.js'
+import type { ContextPressure } from './core/transcript/status.js'
 import { en } from './i18n/en.js'
 import { I18n } from './i18n/index.js'
 import { defaultDshHome } from './presets/definitions.js'

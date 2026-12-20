@@ -1,4 +1,33 @@
-import type { AssistantStreamFrame } from '@deepseek-ai/dsh-agent'
+export type StreamChunkLike =
+  | { readonly type: 'text-delta'; readonly index?: number; readonly text: string }
+  | { readonly type: 'reasoning-delta'; readonly index?: number; readonly text: string }
+  | { readonly type: 'tool-call-delta'; readonly index?: number; readonly name?: string; readonly argumentsDelta: string }
+  | { readonly type: string }
+
+/** Structural subset of the live assistant stream frame used by the draft state. */
+export type StreamFrame =
+  | {
+      readonly type: 'start'
+      readonly attemptId: string
+      readonly revision: number
+      readonly turn: number
+      readonly step: number
+    }
+  | {
+      readonly type: 'chunk'
+      readonly attemptId: string
+      readonly revision: number
+      readonly index: number
+      readonly time: number
+      readonly chunk: StreamChunkLike
+    }
+  | {
+      readonly type: 'end'
+      readonly attemptId: string
+      readonly revision: number
+      readonly index: number
+      readonly outcome: { readonly kind: 'committed' | 'abandoned'; readonly [key: string]: unknown }
+    }
 
 export interface StreamDraft {
   attemptId: string
@@ -26,7 +55,7 @@ export function createStreamDraft(): StreamDraft {
   }
 }
 
-export function applyStreamFrame(draft: StreamDraft, frame: AssistantStreamFrame): StreamDraft {
+export function applyStreamFrame(draft: StreamDraft, frame: StreamFrame): StreamDraft {
   switch (frame.type) {
     case 'start':
       if (frame.revision < draft.revision) return draft
@@ -54,10 +83,12 @@ export function applyStreamFrame(draft: StreamDraft, frame: AssistantStreamFrame
       const indexes = new Set(draft.indexes)
       indexes.add(frame.index)
       if (frame.chunk.type === 'text-delta') {
-        return { ...draft, revision: frame.revision, text: draft.text + frame.chunk.text, indexes }
+        const text = 'text' in frame.chunk && typeof frame.chunk.text === 'string' ? frame.chunk.text : ''
+        return { ...draft, revision: frame.revision, text: draft.text + text, indexes }
       }
       if (frame.chunk.type === 'reasoning-delta') {
-        return { ...draft, revision: frame.revision, thinking: draft.thinking + frame.chunk.text, indexes }
+        const text = 'text' in frame.chunk && typeof frame.chunk.text === 'string' ? frame.chunk.text : ''
+        return { ...draft, revision: frame.revision, thinking: draft.thinking + text, indexes }
       }
       return { ...draft, revision: frame.revision, indexes }
     }
