@@ -6,8 +6,8 @@ import type { GlobalSettings } from '../src/core/ports/preferences.js'
 import type { PreferencesStore } from '../src/core/ports/preferences.js'
 import type { Scheduler } from '../src/core/ports/scheduler.js'
 import type { ImageLineCodec } from '../src/core/text/sanitize.js'
-import type { InteractionDecision } from '../src/core/interaction/types.js'
-import { decideInteractionRoute } from '../src/core/interaction/types.js'
+import type { InteractionDecision } from '../src/core/interaction/router.js'
+import { decideInteractionRoute } from '../src/core/interaction/router.js'
 import {
   formatDate,
   formatJobClock,
@@ -17,6 +17,13 @@ import {
   formatTokenRate,
 } from '../src/core/format.js'
 import { redactSecretText } from '../src/core/security/redact.js'
+import {
+  ImageAttachmentsUnavailableError,
+  ImageRejectedError,
+  ImageUnsupportedError,
+  MAX_PENDING_IMAGES,
+  type PendingImage,
+} from '../src/core/attachment/types.js'
 import { createImageLineCodec, sanitizeLine, stripUnsafeEscapes } from '../src/core/text/sanitize.js'
 
 function coreFiles(directory = 'src/core'): string[] {
@@ -151,4 +158,14 @@ test('core ports are structurally implementable without external services', asyn
     { route: 'dialog' },
     { route: 'fail-closed', outcome: 'unavailable', reason: 'background-session' },
   ])
+})
+
+test('interaction/attachment core DTOs carry the expected policy and error semantics', () => {
+  const image: PendingImage = { name: 'a.png', mediaType: 'image/png', data: new Uint8Array([1]) }
+  assert.equal(MAX_PENDING_IMAGES, 4)
+  assert.equal(image.name, 'a.png')
+  assert.equal(new ImageUnsupportedError('m1').model, 'm1')
+  assert.match(new ImageUnsupportedError('m1').message, /does not support image input/u)
+  assert.match(new ImageRejectedError('too large').message, /too large/u)
+  assert.match(new ImageAttachmentsUnavailableError().message, /unavailable/u)
 })

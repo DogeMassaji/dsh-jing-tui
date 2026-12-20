@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test, { after } from 'node:test'
 import { resetCapabilitiesCache, setCapabilities, setCellDimensions } from '@earendil-works/pi-tui'
-import type { PendingImage } from '../src/dsh/image-attachments.js'
+import type { PendingImage } from '../src/core/attachment/types.js'
 import { createPendingImagePreview } from '../src/ui/pending-image-preview.js'
 import { createTheme } from '../src/ui/theme.js'
 

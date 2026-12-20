@@ -1,15 +1,12 @@
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import type { AskUserQuestionAnswer, AskUserQuestionRequest } from '@deepseek-ai/dsh-user-questions'
+import type {
+  AskUserQuestionAnswer,
+  AskUserQuestionRequest,
+  QuestionHost,
+  QuestionPrompt,
+} from '../../../core/interaction/types.js'
 
-export interface QuestionPrompt {
-  request: AskUserQuestionRequest
-  signal?: AbortSignal
-}
-
-export interface QuestionHost {
-  question(prompt: QuestionPrompt): Promise<AskUserQuestionAnswer>
-  close?(): void
-}
+export type { AskUserQuestionAnswer, AskUserQuestionRequest, QuestionHost, QuestionPrompt } from '../../../core/interaction/types.js'
 
 interface PendingQuestion {
   prompt: QuestionPrompt

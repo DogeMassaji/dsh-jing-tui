@@ -8,8 +8,8 @@ import {
   type TuiAltScreen,
   type TuiInputListenerResult,
 } from '@earendil-works/pi-tui'
-import type { ApprovalHost } from '../dsh/approval-broker.js'
-import { ApprovalBroker } from '../dsh/approval-broker.js'
+import type { ApprovalHost, QuestionHost } from '../core/interaction/types.js'
+import { ApprovalBroker } from '../adapters/dsh/interactions/approval-broker.js'
 import type { SubagentSummary } from '../core/session/background.js'
 import {
   DEFAULT_SETTINGS,
@@ -29,8 +29,7 @@ import {
 } from '../core/attachment/types.js'
 import { LastActivityIndex } from '../dsh/last-activity.js'
 import { applyModelSelection, currentSelection } from '../core/provider/model-catalog.js'
-import type { QuestionHost } from '../dsh/question-broker.js'
-import { QuestionBroker } from '../dsh/question-broker.js'
+import { QuestionBroker } from '../adapters/dsh/interactions/question-broker.js'
 import type { DshRuntime, PreparedSession } from '../dsh/runtime.js'
 import type { JobLike } from '../core/ports/services.js'
 import type { PendingSubmission, SessionAdapter } from '../dsh/session-adapter.js'

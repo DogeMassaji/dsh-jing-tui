@@ -1,17 +1,8 @@
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import type { ApprovalOutcome, ApprovalRequest } from '@deepseek-ai/dsh-user-approval'
+import type { ApprovalRequest } from '@deepseek-ai/dsh-user-approval'
+import type { ApprovalHost, ApprovalOutcome, ApprovalPrompt } from '../../../core/interaction/types.js'
 
-export interface ApprovalPrompt {
-  toolName: string
-  reason?: string
-  callId?: string
-  signal?: AbortSignal
-}
-
-export interface ApprovalHost {
-  approval(prompt: ApprovalPrompt): Promise<ApprovalOutcome>
-  close?(): void
-}
+export type { ApprovalHost, ApprovalOutcome, ApprovalPrompt } from '../../../core/interaction/types.js'
 
 interface PendingApproval {
   prompt: ApprovalPrompt

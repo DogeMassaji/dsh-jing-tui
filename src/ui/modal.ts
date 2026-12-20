@@ -7,8 +7,13 @@ import {
   visibleWidth,
   wrapTextWithAnsi,
 } from '@earendil-works/pi-tui'
-import type { ApprovalPrompt } from '../dsh/approval-broker.js'
-import type { ApprovalOutcome, AskUserQuestionAnswer, AskUserQuestionItem, AskUserQuestionRequest } from '../core/interaction/types.js'
+import type {
+  ApprovalOutcome,
+  ApprovalPrompt,
+  AskUserQuestionAnswer,
+  AskUserQuestionItem,
+  AskUserQuestionRequest,
+} from '../core/interaction/types.js'
 import type { I18n } from '../i18n/index.js'
 import { sanitizeModalLine } from './modal-primitives.js'
 import { sanitizeLine } from './sanitize.js'

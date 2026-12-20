@@ -16,10 +16,9 @@ export type {
   AskUserQuestionOption,
   AskUserQuestionRequest,
   ApprovalRequestLike,
-  InteractionDecision,
-  InteractionKind,
 } from '../interaction/types.js'
-export { decideInteractionRoute } from '../interaction/types.js'
+export type { InteractionDecision, InteractionKind } from '../interaction/router.js'
+export { decideInteractionRoute } from '../interaction/router.js'
 
 /** Unified interaction surface used by session hosts and routing policy. */
 export interface InteractionGateway {
