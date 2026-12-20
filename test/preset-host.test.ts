@@ -550,3 +550,95 @@ test('dispose during a hanging register call releases mounted fibers and waits f
   assert.equal(child.pluginDisposals, 1)
   assert.equal(child.injectionDisposals, 1)
 })
+
+function preset(id: string): {
+  id: string
+  name: string
+  source: 'builtin'
+  path: string
+  plugins: readonly unknown[]
+} {
+  return { id, name: `${id} mode`, source: 'builtin', path: `/pkg/presets/${id}/agent.cordis.yml`, plugins: [] }
+}
+
+test('disposing a mounted host releases registered preset definitions in reverse order', async () => {
+  const disposed: string[] = []
+  class TrackedRegistry extends FakeRegistry {
+    override async register(
+      definition: Parameters<NonNullable<PresetRegistryLike['register']>>[0],
+    ): Promise<() => Promise<void>> {
+      await super.register(definition)
+      return async () => {
+        disposed.push(definition.id)
+      }
+    }
+  }
+  const ctx = new FakeContext()
+  ctx.services.set('profileContext', { installAnchor: '/opt/dsh/package.json' })
+  apply(
+    ctx.asContext(),
+    { default: 'standard' },
+    {
+      resolveHostModules: async () => ({
+        AgentPresetRegistry: TrackedRegistry as unknown as HostModules['AgentPresetRegistry'],
+        parseYaml: (text: string) => JSON.parse(text),
+      }),
+      loadDefinitions: async () => ({ presets: [preset('standard'), preset('ptc')], diagnostics: [] }),
+    },
+  )
+  const adapter = adapterOf(ctx) as AgentPresetsLike & { dispose(): Promise<void> }
+  await adapter.ready?.()
+  assert.equal(adapter.available, true)
+  assert.deepEqual(disposed, [])
+  await adapter.dispose()
+  assert.deepEqual(disposed, ['ptc', 'standard'])
+  const child = ctx.children[0]
+  assert.ok(child !== undefined)
+  assert.equal(child.pluginDisposals, 1)
+  assert.equal(child.injectionDisposals, 1)
+  await adapter.dispose()
+  assert.deepEqual(disposed, ['ptc', 'standard'], 'repeated dispose is idempotent')
+})
+
+test('a registration resolving after cancellation has its disposer released', async () => {
+  let entered: (() => void) | undefined
+  const enteredPromise = new Promise<void>((resolve) => {
+    entered = resolve
+  })
+  let resolveRegistration: ((dispose: () => Promise<void>) => void) | undefined
+  let released = false
+  class LateRegistry extends FakeRegistry {
+    override register(): Promise<() => Promise<void>> {
+      entered?.()
+      return new Promise<() => Promise<void>>((resolve) => {
+        resolveRegistration = resolve
+      })
+    }
+  }
+  const ctx = new FakeContext()
+  ctx.services.set('profileContext', { installAnchor: '/opt/dsh/package.json' })
+  apply(
+    ctx.asContext(),
+    { default: 'standard' },
+    {
+      resolveHostModules: async () => ({
+        AgentPresetRegistry: LateRegistry as unknown as HostModules['AgentPresetRegistry'],
+        parseYaml: (text: string) => JSON.parse(text),
+      }),
+      loadDefinitions: async () => ({ presets: [preset('standard')], diagnostics: [] }),
+    },
+  )
+  await enteredPromise
+  const adapter = adapterOf(ctx) as AgentPresetsLike & { dispose(): Promise<void> }
+  await adapter.dispose()
+  resolveRegistration?.(async () => {
+    released = true
+  })
+  await new Promise((resolve) => setImmediate(resolve))
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(released, true)
+  const child = ctx.children[0]
+  assert.ok(child !== undefined)
+  assert.equal(child.pluginDisposals, 1)
+  assert.equal(child.injectionDisposals, 1)
+})

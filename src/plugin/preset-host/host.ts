@@ -389,8 +389,17 @@ async function initialize(
     signal,
     deps.registryReadyTimeoutMs ?? REGISTRY_READY_TIMEOUT_MS,
   )
-  const release: () => Promise<void> = mounted.release
-  attachRelease(release)
+  const unregister: Array<() => Promise<void> | void> = []
+  let released = false
+  const releaseAll = async (): Promise<void> => {
+    if (released) return
+    released = true
+    for (const dispose of unregister.splice(0).reverse()) {
+      await releaseSafely(dispose)
+    }
+    await releaseSafely(mounted.release)
+  }
+  attachRelease(releaseAll)
   try {
     const loaded = await abortable(
       (deps.loadDefinitions ?? loadPresetDefinitions)({
@@ -410,16 +419,29 @@ async function initialize(
       throwIfAborted(signal)
       if (mounted.registry.register !== undefined) {
         try {
-          await abortable(
-            mounted.registry.register({
-              id: preset.id,
-              ...(preset.name === undefined ? {} : { name: preset.name }),
-              ...(preset.description === undefined ? {} : { description: preset.description }),
-              ...(preset.order === undefined ? {} : { order: preset.order }),
-              plugins: preset.plugins,
-            }),
-            signal,
-          )
+          const registration = mounted.registry.register({
+            id: preset.id,
+            ...(preset.name === undefined ? {} : { name: preset.name }),
+            ...(preset.description === undefined ? {} : { description: preset.description }),
+            ...(preset.order === undefined ? {} : { order: preset.order }),
+            plugins: preset.plugins,
+          })
+          let disposeRegistration: (() => Promise<void>) | undefined
+          try {
+            disposeRegistration = await abortable(registration, signal)
+          } catch (error) {
+            if (signal.aborted) {
+              void registration.then(
+                (lateDispose) => releaseSafely(lateDispose),
+                () => {},
+              )
+            }
+            throw error
+          }
+          if (typeof disposeRegistration === 'function') {
+            if (released) await releaseSafely(disposeRegistration)
+            else unregister.push(disposeRegistration)
+          }
           throwIfAborted(signal)
         } catch (error) {
           if (signal.aborted) throw error
@@ -439,7 +461,7 @@ async function initialize(
       diagnostics,
     }
   } catch (error) {
-    await releaseSafely(release)
+    await releaseAll()
     throw error
   }
 }
