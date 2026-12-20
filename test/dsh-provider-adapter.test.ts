@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { Context } from '@deepseek-ai/cordis'
 import { createDshProviderAdminHost } from '../src/adapters/dsh/provider/admin.js'
-import type { ProviderAdminHost } from '../src/core/ports/provider.js'
+import type { ProviderGateway } from '../src/core/ports/provider.js'
 
 function ctxWith(host: Record<string, unknown>): Context {
   return {
@@ -12,8 +12,8 @@ function ctxWith(host: Record<string, unknown>): Context {
 
 test('real provider host implements the core port and probes late services lazily', async () => {
   const services: Record<string, unknown> = {}
-  const host: ProviderAdminHost = createDshProviderAdminHost(ctxWith(services))
-  const before = await host.describe()
+  const host: ProviderGateway = createDshProviderAdminHost(ctxWith(services))
+  const before = await host.snapshot()
   assert.equal(before.capabilities.llm, false)
   assert.equal(before.capabilities.settings, false)
   assert.deepEqual(before.routes, [])
@@ -23,7 +23,7 @@ test('real provider host implements the core port and probes late services lazil
     listModels: async () => [],
     resolveModelInfo: async (provider: string, model: string) => ({ provider, id: model, name: model }),
   }
-  const after = await host.describe()
+  const after = await host.snapshot()
   assert.equal(after.capabilities.llm, true)
   assert.deepEqual(
     after.routes.map((route) => route.route),
@@ -32,28 +32,32 @@ test('real provider host implements the core port and probes late services lazil
   assert.equal(after.routes[0]?.displayName, 'OpenAI')
 })
 
-test('provider host returns structured outcomes for unavailable services and redacts failures', async () => {
+test('provider gateway returns structured unavailable outcomes without fixed UI sentences', async () => {
   const host = createDshProviderAdminHost(ctxWith({}))
-  assert.deepEqual(await host.mutate('llm', [], undefined), {
-    kind: 'unavailable',
-    message: 'settings service is unavailable',
+  const noop = await host.applyPlan({ kind: 'edit' })
+  assert.equal(noop.kind, 'noop')
+  const write = await host.applyPlan({
+    kind: 'edit',
+    settings: { ns: 'llm-pi-ai', expectedRevision: 1, ops: [{ op: 'unset', path: ['providers', 'openai'] }] },
   })
-  assert.deepEqual(await host.setCredential('OPENAI_API_KEY', 'secret'), {
-    kind: 'unavailable',
-    message: 'credential service is unavailable',
+  assert.equal(write.kind, 'unavailable')
+  assert.equal(write.error?.code, 'PROVIDER_SETTINGS_UNAVAILABLE')
+
+  const credentials = await host.applyPlan({
+    kind: 'edit',
+    beforeSettings: [{ op: 'remove', ref: 'OPENAI_API_KEY', shared: false }],
   })
-  assert.deepEqual(await host.discoverModels('llm', {}), {
-    kind: 'unavailable',
-    message: 'model discovery is unavailable',
+  assert.equal(credentials.kind, 'unavailable')
+  assert.equal(credentials.error?.code, 'PROVIDER_CREDENTIALS_UNAVAILABLE')
+
+  const discovery = await host.discoverModels('llm', {})
+  assert.equal(discovery.kind, 'unavailable')
+  if (discovery.kind === 'unavailable') assert.equal(discovery.error?.code, 'PROVIDER_DISCOVERY_UNAVAILABLE')
+
+  const auth = await host.beginAuthorization({
+    key: 'flow',
+    interaction: { notify() {}, prompt: async () => '' },
   })
-  assert.deepEqual(
-    await host.beginAuthorization({
-      key: 'flow',
-      interaction: { notify() {}, prompt: async () => '' },
-    }),
-    {
-      kind: 'unavailable',
-      message: 'authorization service is unavailable',
-    },
-  )
+  assert.equal(auth.kind, 'unavailable')
+  if (auth.kind === 'unavailable') assert.equal(auth.error?.code, 'PROVIDER_AUTHORIZATION_UNAVAILABLE')
 })

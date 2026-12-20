@@ -12,11 +12,22 @@ import {
   redactSecretText,
   stringField,
 } from '../../../core/provider/admin.js'
+import { appError } from '../../../core/errors.js'
+import type { ErrorCode } from '../../../core/errors.js'
 import type {
-  ProviderAdminHost,
+  ProviderApplyOptions,
+  ProviderApplyOutcome,
+  ProviderGateway,
+  ProviderPlan,
+  ProviderPlanWarning,
+} from '../../../core/provider/plan.js'
+import { SecretRedactor } from '../../../core/security/redact.js'
+import type { ProviderAdminHost } from '../../../core/provider/admin.js'
+import type {
   ProviderAuthorizationOutcome,
   ProviderDeepSeekAccountView,
   ProviderDescribeContext,
+  ProviderDiscoveryRequest,
   ProviderFlowInput,
   ProviderHostEvent,
   ProviderNamespaceSnapshot,
@@ -64,8 +75,9 @@ function isSettingsConflict(error: unknown): boolean {
 }
 
 /** Real host implementation over the live Cordis context; every call probes lazily. */
-export function createDshProviderAdminHost(ctx: Context): ProviderAdminHost {
+export function createDshProviderAdminHost(ctx: Context): ProviderGateway & ProviderAdminHost {
   const seam = contextSeam(ctx)
+  const redactor = new SecretRedactor()
   const settings = (): SettingsLike | undefined => service<SettingsLike>(seam, 'settings')
   const credentials = (): CredentialsLike | undefined => service<CredentialsLike>(seam, 'credentials')
   const authorization = (): AuthorizationLike | undefined => service<AuthorizationLike>(seam, 'authorization')
@@ -203,42 +215,292 @@ export function createDshProviderAdminHost(ctx: Context): ProviderAdminHost {
   }
 
   const pendingAuthorization = new Map<string, Promise<ProviderAuthorizationOutcome>>()
+  const clean = (value: string, knownSecrets: readonly string[] = []): string =>
+    cleanViewText(redactor.redact(value, knownSecrets))
+
+  interface AppliedCredential {
+    readonly kind: 'write' | 'remove' | 'deleteRecord'
+    readonly ref?: string
+    readonly key?: string
+    readonly shared: boolean
+    readonly previous?: string
+    readonly hadPrevious: boolean
+    readonly unknown: boolean
+  }
+
+  const applyPlan = async (plan: ProviderPlan, options: ProviderApplyOptions = {}): Promise<ProviderApplyOutcome> => {
+    const warnings: ProviderPlanWarning[] = []
+    const pushWarning = (warning: ProviderPlanWarning): void => {
+      if (
+        warnings.some(
+          (existing) => existing.code === warning.code && existing.ref === warning.ref && existing.key === warning.key,
+        )
+      ) {
+        return
+      }
+      warnings.push(warning)
+    }
+    const finish = (kind: ProviderApplyOutcome['kind'], code?: ErrorCode, detail?: string): ProviderApplyOutcome => ({
+      kind,
+      ...(plan.route === undefined ? {} : { route: plan.route }),
+      ...(code === undefined ? {} : { error: appError(code, detail) }),
+      ...(detail === undefined || detail === '' ? {} : { detail }),
+      warnings: [...warnings],
+    })
+    const cancelled = (): boolean => options.signal !== undefined && options.signal.aborted
+    if (cancelled()) {
+      return finish('refused', 'PROVIDER_WRITE_FAILED', 'operation was cancelled')
+    }
+
+    const hasSettings = plan.settings !== undefined && plan.settings.ops.length > 0
+    const settingsService = settings()
+    if (hasSettings) {
+      if (settingsService === undefined) return finish('unavailable', 'PROVIDER_SETTINGS_UNAVAILABLE')
+      if (settingsService.writable !== true) return finish('refused', 'PROVIDER_SETTINGS_READ_ONLY')
+    }
+
+    const beforeOps = plan.beforeSettings ?? []
+    const afterOps = plan.afterSettings ?? []
+    const needsCredentials = beforeOps.length > 0 || afterOps.length > 0
+    const credentialsService = credentials()
+    if (needsCredentials && credentialsService === undefined) {
+      return finish('unavailable', 'PROVIDER_CREDENTIALS_UNAVAILABLE')
+    }
+
+    const applied: AppliedCredential[] = []
+    let didWork = false
+
+    const rollback = async (): Promise<void> => {
+      if (credentialsService === undefined) return
+      for (const entry of [...applied].reverse()) {
+        if (entry.kind === 'write' && entry.ref !== undefined) {
+          if (entry.unknown) {
+            pushWarning({ code: 'credentialMaybeChanged', ref: entry.ref })
+          } else if (!entry.hadPrevious) {
+            if (entry.shared) {
+              pushWarning({ code: 'credentialMaybeChanged', ref: entry.ref })
+            } else {
+              try {
+                await credentialsService.unset(entry.ref)
+              } catch (error) {
+                pushWarning({
+                  code: 'rollbackFailed',
+                  ref: entry.ref,
+                  detail: clean(errorMessage(error), [entry.previous ?? '']),
+                })
+              }
+            }
+          } else {
+            try {
+              await credentialsService.set(entry.ref, entry.previous ?? '')
+            } catch (error) {
+              pushWarning({
+                code: 'credentialMaybeChanged',
+                ref: entry.ref,
+                detail: clean(errorMessage(error), [entry.previous ?? '']),
+              })
+            }
+          }
+        } else if (entry.kind === 'remove' && entry.ref !== undefined) {
+          if (entry.hadPrevious) {
+            try {
+              await credentialsService.set(entry.ref, entry.previous ?? '')
+            } catch {
+              pushWarning({ code: 'credentialMaybeChanged', ref: entry.ref })
+            }
+          } else if (entry.unknown) {
+            pushWarning({ code: 'credentialMaybeChanged', ref: entry.ref })
+          }
+        } else if (entry.kind === 'deleteRecord') {
+          pushWarning({
+            code: 'credentialMaybeChanged',
+            ...(entry.key === undefined ? {} : { key: entry.key }),
+          })
+        }
+      }
+      applied.length = 0
+    }
+
+    for (const op of beforeOps) {
+      if (credentialsService === undefined) break
+      if (cancelled()) {
+        await rollback()
+        return finish('refused', 'PROVIDER_WRITE_FAILED', 'operation was cancelled')
+      }
+      didWork = true
+      if (op.op === 'deleteRecord') {
+        try {
+          await credentialsService.deleteRecord(op.key)
+          applied.push({ kind: 'deleteRecord', key: op.key, shared: false, hadPrevious: false, unknown: false })
+        } catch (error) {
+          const detail = clean(errorMessage(error))
+          await rollback()
+          return finish('refused', 'PROVIDER_CREDENTIAL_FAILED', detail)
+        }
+        continue
+      }
+      if (op.op === 'remove') {
+        let hadPrevious = false
+        let previous: string | undefined
+        let unknown = false
+        try {
+          const hit = await credentialsService.resolve(op.ref)
+          if (hit !== undefined) {
+            hadPrevious = true
+            previous = hit.value
+          }
+        } catch (error) {
+          unknown = true
+          void error
+        }
+        try {
+          await credentialsService.unset(op.ref)
+          applied.push({
+            kind: 'remove',
+            ref: op.ref,
+            shared: op.shared,
+            ...(previous === undefined ? {} : { previous }),
+            hadPrevious,
+            unknown,
+          })
+        } catch (error) {
+          const detail = clean(errorMessage(error))
+          await rollback()
+          return finish('refused', 'PROVIDER_CREDENTIAL_FAILED', detail)
+        }
+        continue
+      }
+      let hadPrevious = false
+      let previous: string | undefined
+      let unknown = false
+      try {
+        const hit = await credentialsService.resolve(op.ref)
+        if (hit !== undefined) {
+          hadPrevious = true
+          previous = hit.value
+        }
+      } catch {
+        unknown = true
+      }
+      try {
+        await credentialsService.set(op.ref, op.value)
+        applied.push({
+          kind: 'write',
+          ref: op.ref,
+          shared: op.shared,
+          ...(previous === undefined ? {} : { previous }),
+          hadPrevious,
+          unknown,
+        })
+      } catch (error) {
+        const detail = clean(errorMessage(error), [op.value])
+        await rollback()
+        return finish('refused', 'PROVIDER_CREDENTIAL_FAILED', detail)
+      }
+    }
+
+    if (plan.settings !== undefined && plan.settings.ops.length > 0 && settingsService !== undefined) {
+      didWork = true
+      try {
+        await settingsService.mutate(plan.settings.ns, plan.settings.ops, plan.settings.expectedRevision)
+      } catch (error) {
+        const detail = clean(errorMessage(error))
+        await rollback()
+        return isSettingsConflict(error)
+          ? finish('conflict', 'PROVIDER_CONFLICT', detail)
+          : finish('refused', 'PROVIDER_WRITE_FAILED', detail)
+      }
+    }
+
+    for (const op of afterOps) {
+      if (credentialsService === undefined) break
+      didWork = true
+      if (op.op === 'deleteRecord') {
+        try {
+          await credentialsService.deleteRecord(op.key)
+        } catch (error) {
+          pushWarning({ code: 'credentialCleanupFailed', key: op.key, detail: clean(errorMessage(error)) })
+        }
+        continue
+      }
+      if (op.op === 'remove') {
+        try {
+          await credentialsService.unset(op.ref)
+        } catch (error) {
+          pushWarning({ code: 'credentialCleanupFailed', ref: op.ref, detail: clean(errorMessage(error)) })
+        }
+        continue
+      }
+      try {
+        await credentialsService.set(op.ref, op.value)
+      } catch (error) {
+        pushWarning({
+          code: 'credentialCleanupFailed',
+          ref: op.ref,
+          detail: clean(errorMessage(error), [op.value]),
+        })
+      }
+    }
+
+    return finish(didWork ? 'applied' : 'noop')
+  }
 
   return {
     describe,
+    snapshot: describe,
+    applyPlan,
     async mutate(ns, ops, expectedRevision) {
       const live = settings()
-      if (live === undefined) return { kind: 'unavailable', message: 'settings service is unavailable' }
-      if (live.writable !== true) return { kind: 'refused', message: 'settings are read-only' }
+      if (live === undefined) {
+        return { kind: 'unavailable', message: '', error: appError('PROVIDER_SETTINGS_UNAVAILABLE') }
+      }
+      if (live.writable !== true) {
+        return { kind: 'refused', message: '', error: appError('PROVIDER_SETTINGS_READ_ONLY') }
+      }
       try {
         await live.mutate(ns, ops, expectedRevision)
         return { kind: 'written' }
       } catch (error) {
-        const message = cleanViewText(redactSecretText(errorMessage(error)))
-        return isSettingsConflict(error) ? { kind: 'conflict', message } : { kind: 'refused', message }
+        const message = clean(errorMessage(error))
+        return isSettingsConflict(error)
+          ? { kind: 'conflict', message, error: appError('PROVIDER_CONFLICT', message), detail: message }
+          : { kind: 'refused', message, error: appError('PROVIDER_WRITE_FAILED', message), detail: message }
       }
     },
     async setCredential(ref, value) {
       const live = credentials()
-      if (live === undefined) return { kind: 'unavailable', message: 'credential service is unavailable' }
+      if (live === undefined) {
+        return { kind: 'unavailable', message: '', error: appError('PROVIDER_CREDENTIALS_UNAVAILABLE') }
+      }
       try {
         await live.set(ref, value)
         return { kind: 'ok' }
       } catch (error) {
+        const message = clean(errorMessage(error), [value])
         return {
           kind: 'refused',
-          message: cleanViewText(redactSecretText(errorMessage(error), [value])),
+          message,
+          error: appError('PROVIDER_CREDENTIAL_FAILED', message),
+          detail: message,
         }
       }
     },
     async removeCredential(ref) {
       const live = credentials()
-      if (live === undefined) return { kind: 'unavailable', message: 'credential service is unavailable' }
+      if (live === undefined) {
+        return { kind: 'unavailable', message: '', error: appError('PROVIDER_CREDENTIALS_UNAVAILABLE') }
+      }
       try {
         await live.unset(ref)
         return { kind: 'ok' }
       } catch (error) {
-        return { kind: 'refused', message: cleanViewText(redactSecretText(errorMessage(error))) }
+        const message = clean(errorMessage(error))
+        return {
+          kind: 'refused',
+          message,
+          error: appError('PROVIDER_CREDENTIAL_FAILED', message),
+          detail: message,
+        }
       }
     },
     async describeCredential(ref) {
@@ -266,32 +528,70 @@ export function createDshProviderAdminHost(ctx: Context): ProviderAdminHost {
     },
     async deleteRecord(key) {
       const live = credentials()
-      if (live === undefined) return { kind: 'unavailable', message: 'credential service is unavailable' }
+      if (live === undefined) {
+        return { kind: 'unavailable', message: '', error: appError('PROVIDER_CREDENTIALS_UNAVAILABLE') }
+      }
       try {
         await live.deleteRecord(key)
         return { kind: 'ok' }
       } catch (error) {
-        return { kind: 'refused', message: cleanViewText(redactSecretText(errorMessage(error))) }
+        const message = clean(errorMessage(error))
+        return {
+          kind: 'refused',
+          message,
+          error: appError('PROVIDER_CREDENTIAL_FAILED', message),
+          detail: message,
+        }
       }
     },
-    async discoverModels(ns, request, signal) {
+    async discoverModels(ns, request: ProviderDiscoveryRequest, signal) {
       const live = llm()
       if (typeof live?.discoverModels !== 'function') {
-        return { kind: 'unavailable', message: 'model discovery is unavailable' }
+        return { kind: 'unavailable', message: '', error: appError('PROVIDER_DISCOVERY_UNAVAILABLE') }
       }
+      let apiKey = request.apiKey
+      if (apiKey === undefined && request.credentialRef !== undefined) {
+        const liveCredentials = credentials()
+        if (liveCredentials === undefined) {
+          return { kind: 'unavailable', message: '', error: appError('PROVIDER_CREDENTIALS_UNAVAILABLE') }
+        }
+        try {
+          const hit = await liveCredentials.resolve(request.credentialRef)
+          apiKey = hit?.value
+        } catch (error) {
+          const message = clean(errorMessage(error))
+          return {
+            kind: 'refused',
+            message,
+            error: appError('PROVIDER_CREDENTIAL_READ_FAILED', message),
+            detail: message,
+          }
+        }
+      }
+      const { credentialRef: _credentialRef, ...baseRequest } = request
       try {
-        const models = await live.discoverModels(ns, request, signal)
+        const models = await live.discoverModels(
+          ns,
+          apiKey === undefined ? baseRequest : { ...baseRequest, apiKey },
+          signal,
+        )
         return { kind: 'found', models }
       } catch (error) {
-        const message = cleanViewText(
-          redactSecretText(errorMessage(error), request.apiKey === undefined ? [] : [request.apiKey]),
-        )
-        return { kind: 'refused', message: signal?.aborted === true ? 'aborted' : message }
+        const aborted = signal?.aborted === true
+        const message = aborted ? 'aborted' : clean(errorMessage(error), apiKey === undefined ? [] : [apiKey])
+        return {
+          kind: 'refused',
+          message,
+          error: appError(aborted ? 'PROVIDER_DISCOVERY_ABORTED' : 'PROVIDER_DISCOVERY_FAILED', message),
+          ...(aborted ? {} : { detail: message }),
+        }
       }
     },
     async beginAuthorization(request) {
       const live = authorization()
-      if (live === undefined) return { kind: 'unavailable', message: 'authorization service is unavailable' }
+      if (live === undefined) {
+        return { kind: 'unavailable', message: '', error: appError('PROVIDER_AUTHORIZATION_UNAVAILABLE') }
+      }
       const key = request.key
       const run = (async (): Promise<ProviderAuthorizationOutcome> => {
         try {
@@ -304,10 +604,13 @@ export function createDshProviderAdminHost(ctx: Context): ProviderAdminHost {
           return outcome.status === 'authorized' ? { kind: 'authorized' } : { kind: 'cancelled' }
         } catch (error) {
           const code = errorCode(error)
+          const message = clean(errorMessage(error))
           return {
             kind: 'failed',
-            message: cleanViewText(redactSecretText(errorMessage(error))),
+            message,
             ...(code === undefined ? {} : { code }),
+            error: appError('PROVIDER_AUTHORIZATION_FAILED', message),
+            detail: message,
           }
         }
       })()
@@ -352,12 +655,20 @@ export function createDshProviderAdminHost(ctx: Context): ProviderAdminHost {
     },
     async deepSeekSignOut(metadata: DeepSeekClientMetadataLike) {
       const live = deepseekAccount()
-      if (live === undefined) return { kind: 'unavailable', message: 'DeepSeek account service is unavailable' }
+      if (live === undefined) {
+        return { kind: 'unavailable', message: '', error: appError('PROVIDER_ACCOUNT_UNAVAILABLE') }
+      }
       try {
         await live.signOut(metadata)
         return { kind: 'ok' }
       } catch (error) {
-        return { kind: 'refused', message: cleanViewText(redactSecretText(errorMessage(error))) }
+        const message = clean(errorMessage(error))
+        return {
+          kind: 'refused',
+          message,
+          error: appError('PROVIDER_ACCOUNT_FAILED', message),
+          detail: message,
+        }
       }
     },
     subscribe(listener) {
