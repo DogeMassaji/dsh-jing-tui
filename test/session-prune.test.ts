@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -404,4 +413,84 @@ test('reclaim reports a deletion failure instead of calling it kept', async () =
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
+})
+
+test('removal re-checks emptiness inside quarantine and restores the session on mismatch', async () => {
+  const root = tempRoot()
+  try {
+    const dir = writeSession(root, 'ws', 'race-session', { events: ['permission/preset'] })
+    let calls = 0
+    const result = await removeEmptySessions([{ id: 'race-session', dir, workspace: 'ws', bytes: 1 }], {
+      root,
+      probeLock: async () => false,
+      readLog: async (path) => {
+        calls += 1
+        if (calls === 1) return { header: { id: 'race-session', cwd: '/tmp/project' }, eventTypes: [] }
+        assert.match(path, /\.prune-quarantine/u)
+        return {
+          header: { id: 'race-session', cwd: '/tmp/project' },
+          eventTypes: ['session/title'],
+        }
+      },
+    })
+    assert.deepEqual(result.removed, [])
+    assert.equal(result.skipped[0]?.reason, 'named')
+    assert.equal(existsSync(dir), true)
+    assert.deepEqual(
+      readdirSync(join(root, '.prune-quarantine')).filter((name) => name !== ''),
+      [],
+    )
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('a writer lock acquired after quarantine check restores the session', async () => {
+  const root = tempRoot()
+  try {
+    const dir = writeSession(root, 'ws', 'locked-race', { events: ['permission/preset'] })
+    let probes = 0
+    const result = await removeEmptySessions([{ id: 'locked-race', dir, workspace: 'ws', bytes: 1 }], {
+      root,
+      probeLock: async () => {
+        probes += 1
+        return probes >= 2
+      },
+    })
+    assert.deepEqual(result.removed, [])
+    assert.equal(result.skipped[0]?.reason, 'locked')
+    assert.equal(existsSync(dir), true)
+    assert.equal(probes, 2)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('a removal failure restores the quarantined directory to its original path', async () => {
+  const root = tempRoot()
+  try {
+    const dir = writeSession(root, 'ws', 'stuck-remove', { events: ['permission/preset'] })
+    const result = await removeEmptySessions([{ id: 'stuck-remove', dir, workspace: 'ws', bytes: 1 }], {
+      root,
+      probeLock: async () => false,
+      removeDir: async (target) => {
+        assert.match(target, /\.prune-quarantine/u)
+        throw new Error('remove refused')
+      },
+    })
+    assert.deepEqual(result.removed, [])
+    assert.equal(result.skipped[0]?.reason, 'remove-failed')
+    assert.match(result.skipped[0]?.detail ?? '', /remove refused/u)
+    assert.equal(existsSync(dir), true)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('session prune uses asynchronous lock and decompression primitives only', () => {
+  const source = readFileSync(new URL('../src/adapters/platform/session-prune.ts', import.meta.url), 'utf8')
+  assert.equal(source.includes('spawnSync'), false)
+  assert.equal(source.includes('zstdDecompressSync'), false)
+  assert.match(source, /execFile\(/u)
+  assert.match(source, /zstdDecompress\(/u)
 })

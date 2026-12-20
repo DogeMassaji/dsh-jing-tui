@@ -1,8 +1,9 @@
-import { spawnSync } from 'node:child_process'
+import { execFile } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import type { Dirent } from 'node:fs'
-import { readdir, readFile, realpath, rm, stat } from 'node:fs/promises'
+import { mkdir, readdir, readFile, realpath, rename, rm, stat } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
-import { zstdDecompressSync } from 'node:zlib'
+import { zstdDecompress } from 'node:zlib'
 
 /** Artifact names owned by the JSONL session store. */
 export const SESSION_LOG_ZSTD = 'session.v4.jsonl.zstd'
@@ -121,7 +122,7 @@ export async function findEmptySessions(options: PruneScanOptions): Promise<Prun
   }
 
   for (const workspace of workspaces) {
-    if (!workspace.isDirectory()) continue
+    if (!workspace.isDirectory() || workspace.name.startsWith('.')) continue
     const workspaceDir = join(root, workspace.name)
     const entries = await readdir(workspaceDir, { withFileTypes: true }).catch(() => [])
     for (const entry of entries) {
@@ -217,72 +218,121 @@ export async function removeEmptySessions(
   const removed: string[] = []
   const skipped: PruneSkip[] = []
 
-  for (const candidate of candidates) {
-    const dir = resolve(candidate.dir)
-    // Resolve symlinks before trusting the layout: a replaced workspace or a
-    // symlinked session directory must not widen the deletion target.
+  const inspect = async (
+    targetDir: string,
+    candidate: PruneCandidate,
+    reportDir: string,
+    allowedParent: string | undefined,
+  ): Promise<PruneSkip | undefined> => {
     let realDir: string
     try {
-      realDir = await realpath(dir)
+      realDir = await realpath(targetDir)
     } catch {
-      skipped.push({ dir, id: candidate.id, reason: 'outside-root' })
-      continue
+      return { dir: reportDir, id: candidate.id, reason: 'outside-root' }
     }
-    if (dirname(dirname(realDir)) !== rootReal || basename(realDir) !== candidate.id) {
-      skipped.push({ dir, id: candidate.id, reason: 'outside-root' })
-      continue
-    }
+    const insideRoot =
+      allowedParent === undefined
+        ? dirname(dirname(realDir)) === rootReal && basename(realDir) === candidate.id
+        : dirname(realDir) === allowedParent
+    if (!insideRoot) return { dir: reportDir, id: candidate.id, reason: 'outside-root' }
 
     let files: string[]
     try {
-      files = await readdir(dir)
+      files = await readdir(realDir)
     } catch (error) {
-      skipped.push({ dir, id: candidate.id, reason: 'unreadable', detail: errorMessage(error) })
-      continue
+      return { dir: reportDir, id: candidate.id, reason: 'unreadable', detail: errorMessage(error) }
     }
     const logName = files.find((name) => name === SESSION_LOG_ZSTD || name === SESSION_LOG_PLAIN)
-    if (logName === undefined) {
-      skipped.push({ dir, id: candidate.id, reason: 'no-log' })
-      continue
-    }
+    if (logName === undefined) return { dir: reportDir, id: candidate.id, reason: 'no-log' }
     const extras = files.filter((name) => name !== logName && name !== SESSION_LOCK)
     if (extras.length > 0) {
-      skipped.push({ dir, id: candidate.id, reason: 'extra-files', detail: extras.join(', ') })
-      continue
+      return { dir: reportDir, id: candidate.id, reason: 'extra-files', detail: extras.join(', ') }
     }
 
     let log: PruneSessionLog
     try {
-      log = await readLog(join(dir, logName))
+      log = await readLog(join(realDir, logName))
     } catch (error) {
-      skipped.push({ dir, id: candidate.id, reason: 'unreadable', detail: errorMessage(error) })
-      continue
+      return { dir: reportDir, id: candidate.id, reason: 'unreadable', detail: errorMessage(error) }
     }
-    if (log.header.origin === 'subagent') {
-      skipped.push({ dir, id: candidate.id, reason: 'subagent' })
-      continue
-    }
+    if (log.header.origin === 'subagent') return { dir: reportDir, id: candidate.id, reason: 'subagent' }
     if (log.header.id !== candidate.id) {
-      skipped.push({ dir, id: candidate.id, reason: 'id-mismatch', detail: log.header.id })
-      continue
+      return { dir: reportDir, id: candidate.id, reason: 'id-mismatch', detail: log.header.id }
     }
     const reason = emptinessOf(log.eventTypes)
-    if (reason !== undefined) {
-      skipped.push({ dir, id: candidate.id, reason })
-      continue
-    }
+    if (reason !== undefined) return { dir: reportDir, id: candidate.id, reason }
 
-    const locked = await probeLock(join(dir, SESSION_LOCK))
+    const locked = await probeLock(join(realDir, SESSION_LOCK))
     if (locked !== false) {
-      skipped.push({ dir, id: candidate.id, reason: locked === true ? 'locked' : 'lock-unknown' })
+      return { dir: reportDir, id: candidate.id, reason: locked === true ? 'locked' : 'lock-unknown' }
+    }
+    return undefined
+  }
+
+  const quarantineRoot = join(rootReal, '.prune-quarantine')
+  let quarantineRootReal: string | undefined
+
+  for (const candidate of candidates) {
+    const dir = resolve(candidate.dir)
+    const skip = await inspect(dir, candidate, dir, undefined)
+    if (skip !== undefined) {
+      skipped.push(skip)
       continue
     }
 
     try {
-      await removeDir(dir)
-      removed.push(dir)
+      if (quarantineRootReal === undefined) {
+        await mkdir(quarantineRoot, { recursive: true })
+        quarantineRootReal = await realpath(quarantineRoot)
+      }
     } catch (error) {
       skipped.push({ dir, id: candidate.id, reason: 'remove-failed', detail: errorMessage(error) })
+      continue
+    }
+
+    const quarantineDir = join(quarantineRootReal, `${candidate.id}-${randomUUID()}`)
+    const restore = async (): Promise<boolean> => {
+      try {
+        await rename(quarantineDir, dir)
+        return true
+      } catch {
+        return false
+      }
+    }
+
+    try {
+      await rename(dir, quarantineDir)
+    } catch (error) {
+      skipped.push({ dir, id: candidate.id, reason: 'remove-failed', detail: errorMessage(error) })
+      continue
+    }
+
+    const quarantinedSkip = await inspect(quarantineDir, candidate, dir, quarantineRootReal)
+    if (quarantinedSkip !== undefined) {
+      if (!(await restore())) {
+        skipped.push({
+          dir,
+          id: candidate.id,
+          reason: 'remove-failed',
+          detail: 'quarantine check failed and restore failed',
+        })
+      } else {
+        skipped.push(quarantinedSkip)
+      }
+      continue
+    }
+
+    try {
+      await removeDir(quarantineDir)
+      removed.push(dir)
+    } catch (error) {
+      const restored = await restore()
+      skipped.push({
+        dir,
+        id: candidate.id,
+        reason: 'remove-failed',
+        detail: restored ? errorMessage(error) : `${errorMessage(error)} (left in quarantine)`,
+      })
     }
   }
 
@@ -292,7 +342,7 @@ export async function removeEmptySessions(
 /** Read one JSONL session artifact, decompressing the current generation. */
 export async function readSessionLog(path: string): Promise<PruneSessionLog> {
   const raw = await readFile(path)
-  const text = path.endsWith('.zstd') ? zstdDecompressSync(raw).toString('utf8') : raw.toString('utf8')
+  const text = path.endsWith('.zstd') ? (await decompressZstd(raw)).toString('utf8') : raw.toString('utf8')
   const lines = text.split('\n').filter((line) => line.trim() !== '')
   const first = lines[0]
   if (first === undefined) throw new Error('session log is empty')
@@ -330,20 +380,39 @@ export async function readSessionLog(path: string): Promise<PruneSessionLog> {
  */
 export async function probeWriterLock(lockPath: string): Promise<boolean | undefined> {
   if (process.platform === 'win32') return undefined
-  // `flock` opens the path with O_CREAT. A missing lock file means no writer
-  // ever materialized this session, so checking existence first keeps a
-  // dry-run from creating files inside candidate directories.
+  // A missing lock file means no writer ever materialized this session, so
+  // checking existence first keeps a dry-run from creating files inside
+  // candidate directories.
   try {
     await stat(lockPath)
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
     return undefined
   }
-  const result = spawnSync('flock', ['-n', lockPath, 'true'], { stdio: 'ignore' })
-  if (result.error !== undefined) return undefined
-  if (result.status === 0) return false
-  if (result.status === 1) return true
-  return undefined
+  return probeFlock(lockPath)
+}
+
+function probeFlock(lockPath: string): Promise<boolean | undefined> {
+  return new Promise((resolve) => {
+    execFile('flock', ['-n', lockPath, 'true'], { timeout: 2_000, windowsHide: true }, (error) => {
+      if (error === null) {
+        resolve(false)
+        return
+      }
+      const code = (error as { code?: unknown }).code
+      if (code === 1) resolve(true)
+      else resolve(undefined)
+    })
+  })
+}
+
+function decompressZstd(data: Uint8Array): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    zstdDecompress(data, (error, result) => {
+      if (error !== null) reject(error)
+      else resolve(result)
+    })
+  })
 }
 
 function errorMessage(error: unknown): string {
