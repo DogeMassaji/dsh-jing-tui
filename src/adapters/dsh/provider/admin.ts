@@ -247,7 +247,7 @@ export function createDshProviderAdminHost(ctx: Context): ProviderGateway {
       ...(detail === undefined || detail === '' ? {} : { detail }),
       warnings: [...warnings],
     })
-    const cancelled = (): boolean => options.signal !== undefined && options.signal.aborted
+    const cancelled = (): boolean => options.signal?.aborted === true
     if (cancelled()) {
       return finish('refused', 'PROVIDER_WRITE_FAILED', 'operation was cancelled')
     }

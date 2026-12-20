@@ -19,12 +19,12 @@ import {
   sharedKeyRefRoutes,
 } from './admin.js'
 import type { ProviderMessageKey } from './keys.js'
-import {
-  type ProviderApplyOutcome,
-  type ProviderCredentialOp,
-  type ProviderGateway,
-  type ProviderPlan,
-  type ProviderPlanWarning,
+import type {
+  ProviderApplyOutcome,
+  ProviderCredentialOp,
+  ProviderGateway,
+  ProviderPlan,
+  ProviderPlanWarning,
 } from './plan.js'
 import type { CredentialInfoLike, LlmDiscoveredModelLike } from '../ports/services.js'
 
@@ -347,16 +347,15 @@ function normalizeDiscoveredModels(raw: readonly LlmDiscoveredModelLike[]): {
 
 function mapPlanWarnings(warnings: readonly ProviderPlanWarning[]): WizardError[] {
   return warnings.map((warning) => {
-    switch (warning.code) {
-      case 'credentialMaybeChanged':
-        return { key: 'provider.warning.keyMayHaveChanged' }
-      case 'rollbackFailed':
-        return { key: 'provider.warning.rollbackFailed' }
-      case 'credentialCleanupFailed':
-        return {
-          key: 'provider.warning.credentialCleanupFailed',
-          ...(warning.detail === undefined ? {} : { params: { reason: redactSecretText(warning.detail) } }),
-        }
+    if (warning.code === 'credentialMaybeChanged') {
+      return { key: 'provider.warning.keyMayHaveChanged' }
+    }
+    if (warning.code === 'rollbackFailed') {
+      return { key: 'provider.warning.rollbackFailed' }
+    }
+    return {
+      key: 'provider.warning.credentialCleanupFailed',
+      ...(warning.detail === undefined ? {} : { params: { reason: redactSecretText(warning.detail) } }),
     }
   })
 }
