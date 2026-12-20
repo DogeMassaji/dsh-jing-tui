@@ -1090,7 +1090,7 @@ test('tracks the live token rate from accepted stream frames and clears on end a
   agent.emitStream({ type: 'start', attemptId, revision: 1, turn: 1, step: 1 })
   assert.equal(adapter.currentStatus.tokenRate, undefined, 'no output yet')
 
-  now = 10_500
+  now = 11_000
   agent.emitStream({
     type: 'chunk',
     attemptId,
@@ -1108,8 +1108,8 @@ test('tracks the live token rate from accepted stream frames and clears on end a
     time: now,
     chunk: { type: 'text-delta', index: 0, text: 'b'.repeat(4_000) },
   })
-  now = 11_500
-  assert.equal(adapter.currentStatus.tokenRate, 100, '100 estimated tokens over 1s')
+  now = 12_000
+  assert.equal(adapter.currentStatus.tokenRate, 50, '100 estimated tokens over the 2s window')
 
   agent.emitStream({
     type: 'chunk',
@@ -1119,7 +1119,7 @@ test('tracks the live token rate from accepted stream frames and clears on end a
     time: now,
     chunk: { type: 'reasoning-delta', index: 1, text: 'r'.repeat(40) },
   })
-  now = 12_500
+  now = 13_000
   assert.equal(adapter.currentStatus.tokenRate, 55, '110 tokens over the full 2s window')
 
   agent.emitStream({
@@ -1134,7 +1134,7 @@ test('tracks the live token rate from accepted stream frames and clears on end a
   // A new stream resets the window; a turn boundary clears it even without an end frame.
   now = 13_000
   agent.emitStream({ type: 'start', attemptId, revision: 5, turn: 2, step: 1 })
-  now = 13_500
+  now = 14_000
   agent.emitStream({
     type: 'chunk',
     attemptId,
@@ -1143,12 +1143,12 @@ test('tracks the live token rate from accepted stream frames and clears on end a
     time: now,
     chunk: { type: 'text-delta', index: 0, text: 'c'.repeat(400) },
   })
-  now = 14_000
-  assert.equal(adapter.currentStatus.tokenRate, 200, '100 tokens over 0.5s since the first delta')
-  agent.emitSession(turnStart(14_000))
+  now = 15_000
+  assert.equal(adapter.currentStatus.tokenRate, 50, 'a new stream resets the window from its start')
+  agent.emitSession(turnStart(15_000))
   assert.equal(adapter.currentStatus.tokenRate, undefined, 'turn/start clears the live rate')
 
-  now = 14_500
+  now = 15_500
   agent.emitStream({
     type: 'chunk',
     attemptId,
@@ -1158,6 +1158,6 @@ test('tracks the live token rate from accepted stream frames and clears on end a
     chunk: { type: 'text-delta', index: 0, text: 'd'.repeat(400) },
   })
   assert.equal(adapter.currentStatus.tokenRate, undefined, 'a chunk without a live window is ignored')
-  agent.emitSession(turnEnd('completed', 15_000))
+  agent.emitSession(turnEnd('completed', 16_000))
   assert.equal(adapter.currentStatus.tokenRate, undefined)
 })

@@ -13,7 +13,7 @@ import {
   snapshotStatus,
 } from '../src/dsh/status-projector.js'
 import { applyStreamFrame, createStreamDraft, draftSettled, hasVisibleDraft } from '../src/dsh/stream-draft.js'
-import { endTokenRate, noteTokenRate, startTokenRate, tokenRateAt } from '../src/dsh/token-rate.js'
+import { noteTokenRate, startTokenRate, stopTokenRate, tokenRateAt } from '../src/dsh/token-rate.js'
 import {
   assistantMessage,
   compactionEnd,
@@ -333,13 +333,14 @@ test('replaying a session history restores the interrupted marker', () => {
 test('snapshot exposes the live token rate and turn boundaries clear it', () => {
   let state = createStatusState()
   state = { ...state, streamRate: noteTokenRate(startTokenRate(1_000), 1_500, 100) }
-  assert.equal(snapshotStatus(state, 2_500).tokenRate, 100)
-  assert.equal(tokenRateAt(endTokenRate(state.streamRate), 2_500), undefined)
+  assert.equal(snapshotStatus(state, 2_000).tokenRate, 100)
+  const stopped = state.streamRate === undefined ? undefined : stopTokenRate(state.streamRate, 2_000)
+  assert.equal(tokenRateAt(stopped, 2_000), undefined)
 
   let started = { ...state, streamRate: startTokenRate(2_000) }
   assert.equal(snapshotStatus(started, 2_500).tokenRate, undefined, 'before the first delta')
   started = { ...started, streamRate: noteTokenRate(started.streamRate, 2_500, 100) }
-  assert.equal(snapshotStatus(started, 3_500).tokenRate, 100)
+  assert.equal(snapshotStatus(started, 4_000).tokenRate, 50)
 
   const nextTurn = applyStatusEvent(started, turnStart(3_500))
   assert.equal(snapshotStatus(nextTurn, 3_500).tokenRate, undefined, 'turn/start drops the previous rate')

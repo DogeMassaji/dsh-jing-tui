@@ -2,10 +2,12 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { StreamChunk } from '@deepseek-ai/dsh-llm'
 import {
-  endTokenRate,
   noteTokenRate,
   startTokenRate,
+  stopTokenRate,
   streamChunkTokens,
+  TOKEN_RATE_BUCKET_MS,
+  TOKEN_RATE_MAX_SAMPLES,
   TOKEN_RATE_WINDOW_MS,
   tokenRateAt,
 } from '../src/dsh/token-rate.js'
@@ -15,26 +17,27 @@ test('token rate is undefined until an active stream emits tokens', () => {
   const started = startTokenRate(1_000)
   assert.equal(tokenRateAt(started, 1_500), undefined)
   const noted = noteTokenRate(started, 1_500, 100)
-  assert.equal(tokenRateAt(noted, 2_500), 100, '100 estimated tokens over 1 second after the first delta')
+  assert.equal(tokenRateAt(noted, 2_000), 100, '100 tokens over 1s from stream start')
 })
 
 test('token rate uses a sliding window and decays when output stalls', () => {
   let state = startTokenRate(0)
   state = noteTokenRate(state, 1_000, 50)
   state = noteTokenRate(state, 2_000, 50)
-  assert.equal(tokenRateAt(state, 2_000), 100, '100 tokens over 1 second since the first delta')
+  assert.equal(tokenRateAt(state, 2_000), 50, '100 tokens over 2 seconds')
 
-  // At 3s both samples sit at the edge of the 2s window: 100 tokens over 2s.
-  assert.equal(tokenRateAt(state, 3_000), 50)
+  // At 3.5s the first sample has left the window: 50 tokens over 2s.
+  assert.equal(tokenRateAt(state, 3_500), 25)
 
   // Past both samples the stream is still active but emits nothing.
-  assert.equal(tokenRateAt(state, 4_500), 0)
+  assert.equal(tokenRateAt(state, 5_000), 0)
 })
 
-test('early samples divide by elapsed output time and respect the window cap', () => {
-  const early = noteTokenRate(startTokenRate(1_000), 1_250, 50)
-  assert.equal(tokenRateAt(early, 1_500), 200, '50 tokens over 0.25 seconds of output')
-  assert.equal(tokenRateAt(early, 4_000), 0, 'the only sample has aged out after the 2s window')
+test('early samples divide by time since stream start and respect the window cap', () => {
+  const early = noteTokenRate(startTokenRate(0), 1_000, 100)
+  assert.equal(tokenRateAt(early, 1_000), 100, '100 tokens over 1s from stream start')
+  const afterLatency = noteTokenRate(startTokenRate(0), 1_500, 150)
+  assert.equal(tokenRateAt(afterLatency, 1_500), 100, 'latency before the first delta counts in the window')
 
   let capped = startTokenRate(1_000)
   capped = noteTokenRate(capped, 1_000, 50)
@@ -44,7 +47,7 @@ test('early samples divide by elapsed output time and respect the window cap', (
 
 test('ending a stream removes the live rate and ignores later notes', () => {
   const started = noteTokenRate(startTokenRate(0), 1_000, 80)
-  const ended = endTokenRate(started)
+  const ended = stopTokenRate(started, 1_000)
   assert.equal(tokenRateAt(ended, 1_000), undefined)
   assert.equal(noteTokenRate(ended, 2_000, 40), ended, 'a closed window ignores late deltas')
   assert.equal(noteTokenRate(undefined, 2_000, 40), undefined)
@@ -66,6 +69,14 @@ test('stream chunks estimate output tokens from text, reasoning and tool argumen
   for (const [chunk, expected] of chunks) assert.equal(streamChunkTokens(chunk), expected, chunk.type)
 })
 
-test('the window constant stays two seconds', () => {
+test('the window stays bounded under high-frequency deltas', () => {
   assert.equal(TOKEN_RATE_WINDOW_MS, 2_000)
+  assert.equal(TOKEN_RATE_BUCKET_MS, 100)
+  assert.equal(TOKEN_RATE_MAX_SAMPLES, 21)
+  let state = startTokenRate(0)
+  for (let index = 0; index < 1_000; index += 1) {
+    state = noteTokenRate(state, index * 5, 1)
+  }
+  assert.ok(state.samples.length <= TOKEN_RATE_MAX_SAMPLES)
+  assert.equal(tokenRateAt(state, 5_000), 200, '20 buckets of 20 tokens over the 2s window')
 })

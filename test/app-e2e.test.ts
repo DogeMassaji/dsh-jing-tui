@@ -650,7 +650,7 @@ test('status bar shows the live token rate while streaming and clears at turn en
   })
   scheduler.advance(1_000)
   tui.renderNow(true)
-  assert.match(screen(), /fake-model · -- · ctx -- · 100 tok\/s$/mu)
+  assert.match(screen(), /fake-model · -- · ctx -- · 50 tok\/s$/mu)
 
   agent.emitSession(turnEnd('completed', 12_000))
   tui.renderNow(true)

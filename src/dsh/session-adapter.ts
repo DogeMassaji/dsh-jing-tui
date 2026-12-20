@@ -33,7 +33,7 @@ import {
   snapshotStatus,
 } from './status-projector.js'
 import { applyStreamFrame, createStreamDraft, draftSettled, hasVisibleDraft, type StreamDraft } from './stream-draft.js'
-import { endTokenRate, noteTokenRate, startTokenRate, streamChunkTokens } from './token-rate.js'
+import { noteTokenRate, startTokenRate, stopTokenRate, streamChunkTokens } from './token-rate.js'
 import { createToolResolvers, type ToolRegistryLike } from './tool-presenters.js'
 import { applySessionEvent, applySessionEvents, emptyTranscriptState } from './transcript-fold.js'
 import type { TranscriptState } from './types.js'
@@ -567,14 +567,15 @@ export class SessionAdapter {
     }
     if (frame.type === 'chunk') {
       const tokens = streamChunkTokens(frame.chunk)
-      if (tokens <= 0) return
-      const streamRate = noteTokenRate(this.status.streamRate, now, tokens)
-      if (streamRate !== undefined) this.status = { ...this.status, streamRate }
+      const streamRate = this.status.streamRate
+      if (tokens <= 0 || streamRate === undefined) return
+      this.status = { ...this.status, streamRate: noteTokenRate(streamRate, now, tokens) }
       return
     }
     if (frame.type === 'end') {
-      const streamRate = endTokenRate(this.status.streamRate)
-      if (streamRate !== undefined) this.status = { ...this.status, streamRate }
+      const streamRate = this.status.streamRate
+      if (streamRate === undefined) return
+      this.status = { ...this.status, streamRate: stopTokenRate(streamRate, now) }
     }
   }
 
