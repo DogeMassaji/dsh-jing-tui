@@ -9,6 +9,8 @@ import type {
   ProviderSnapshot,
   ProviderWriteOutcome,
 } from '../src/core/provider/admin.js'
+import type { ProviderApplyOutcome, ProviderPlan } from '../src/core/provider/plan.js'
+import { applyPlanWithFake } from './fakes/provider-gateway.js'
 import {
   type AuthorizationPromptInput,
   type AuthorizationSelectPromptInput,
@@ -83,7 +85,7 @@ class FakeHost implements ProviderAdminHost {
   readonly waitCalls: string[] = []
   readonly requests: AuthorizationRequestLike[] = []
   waitImpl: (() => Promise<boolean>) | undefined
-  snapshot: ProviderSnapshot
+  view: ProviderSnapshot
   beginImpl: (request: AuthorizationRequestLike) => Promise<ProviderAuthorizationOutcome>
   mutateOutcome: ProviderWriteOutcome = { kind: 'written' }
   deleteRecordOutcome: ProviderCredentialOutcome = { kind: 'ok' }
@@ -92,7 +94,7 @@ class FakeHost implements ProviderAdminHost {
   hasCancel = true
 
   constructor(view: ProviderSnapshot = snapshot()) {
-    this.snapshot = view
+    this.view = view
     this.beginImpl = async (request) => {
       this.requests.push(request)
       return { kind: 'authorized' }
@@ -101,7 +103,15 @@ class FakeHost implements ProviderAdminHost {
 
   async describe(): Promise<ProviderSnapshot> {
     this.calls.push('describe')
-    return this.snapshot
+    return this.view
+  }
+
+  async snapshot(): Promise<ProviderSnapshot> {
+    return this.describe()
+  }
+
+  async applyPlan(plan: ProviderPlan): Promise<ProviderApplyOutcome> {
+    return applyPlanWithFake(this, plan)
   }
 
   async mutate(ns: string, ops: readonly unknown[], revision: number | undefined): Promise<ProviderWriteOutcome> {

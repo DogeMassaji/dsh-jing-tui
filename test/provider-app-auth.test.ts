@@ -13,6 +13,7 @@ import type {
   ProviderSnapshot,
   ProviderWriteOutcome,
 } from '../src/core/provider/admin.js'
+import type { ProviderApplyOutcome, ProviderPlan } from '../src/core/provider/plan.js'
 import { type AgentRegistryLike, DshRuntime } from '../src/adapters/dsh/session-host.js'
 import type {
   AuthorizationInteractionLike,
@@ -25,6 +26,7 @@ import { App } from '../src/app/tui-app.js'
 import { createTheme } from '../src/ui/theme.js'
 import { FakeAgent } from './fake-dsh.js'
 import { FakeTerminal } from './fake-terminal.js'
+import { applyPlanWithFake } from './fakes/provider-gateway.js'
 
 const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
 
@@ -127,18 +129,26 @@ class FakeProviderHost implements ProviderAdminHost {
   readonly mutations: Array<{ ns: string; ops: readonly unknown[]; revision: number | undefined }> = []
   readonly deepSeekCalls: DeepSeekClientMetadataLike[] = []
   readonly listeners = new Set<(event: ProviderHostEvent) => void>()
-  snapshot: ProviderSnapshot
+  view: ProviderSnapshot
   beginImpl: (request: AuthorizationRequestLike) => Promise<ProviderAuthorizationOutcome>
   mutateOutcome: ProviderWriteOutcome = { kind: 'written' }
   deepSeekOutcome: ProviderCredentialOutcome = { kind: 'ok' }
 
   constructor(view: ProviderSnapshot) {
-    this.snapshot = view
+    this.view = view
     this.beginImpl = async () => ({ kind: 'authorized' })
   }
 
   async describe(): Promise<ProviderSnapshot> {
-    return this.snapshot
+    return this.view
+  }
+
+  async snapshot(): Promise<ProviderSnapshot> {
+    return this.view
+  }
+
+  async applyPlan(plan: ProviderPlan): Promise<ProviderApplyOutcome> {
+    return applyPlanWithFake(this, plan)
   }
 
   async mutate(ns: string, ops: readonly unknown[], revision: number | undefined): Promise<ProviderWriteOutcome> {

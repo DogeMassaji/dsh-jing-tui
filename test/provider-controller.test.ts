@@ -9,6 +9,7 @@ import type {
   ProviderRouteView,
   ProviderSnapshot,
 } from '../src/core/provider/admin.js'
+import type { ProviderApplyOutcome, ProviderPlan, ProviderGateway } from '../src/core/provider/plan.js'
 import { applyModelSelection } from '../src/core/provider/model-catalog.js'
 import type { AgentDefaultModelService } from '../src/adapters/dsh/session-host.js'
 import type { LlmLike } from '../src/core/ports/services.js'
@@ -19,6 +20,7 @@ import { PromptService } from '../src/app/prompt-service.js'
 import { createTheme } from '../src/ui/theme.js'
 import { FakeAgent } from './fake-dsh.js'
 import { FakeScheduler } from './fake-scheduler.js'
+import { applyPlanWithFake } from './fakes/provider-gateway.js'
 
 const i18n = new I18n(en)
 const theme = createTheme('256color')
@@ -89,18 +91,19 @@ interface Harness {
   notices: Array<{ level: string; key: string; params?: Readonly<Record<string, string | number>> }>
   saved: Array<Record<string, unknown>>
   applied: Array<{ selection: Record<string, unknown>; model: string }>
-  providerHost: ProviderAdminHost & {
-    snapshots: ProviderSnapshot[]
-    describes: number
-    deleted: string[]
-    cancelled: string[]
-  }
+  providerHost: ProviderGateway &
+    ProviderAdminHost & {
+      snapshots: ProviderSnapshot[]
+      describes: number
+      deleted: string[]
+      cancelled: string[]
+    }
   statusChanges: number
   hostChanges: number
 }
 
 function harness(
-  options: { agent?: FakeAgent; providerHost?: ProviderAdminHost | null; llm?: LlmLike | null } = {},
+  options: { agent?: FakeAgent; providerHost?: ProviderGateway | null; llm?: LlmLike | null } = {},
 ): Harness {
   const host = new DialogHost()
   const scheduler = new FakeScheduler(1_000)
@@ -114,12 +117,13 @@ function harness(
     deleted: [] as string[],
     cancelled: [] as string[],
   }
-  const providerHost: ProviderAdminHost & {
-    snapshots: ProviderSnapshot[]
-    describes: number
-    deleted: string[]
-    cancelled: string[]
-  } = {
+  const providerHost: ProviderGateway &
+    ProviderAdminHost & {
+      snapshots: ProviderSnapshot[]
+      describes: number
+      deleted: string[]
+      cancelled: string[]
+    } = {
     ...providerHostState,
     snapshots: providerHostState.snapshots,
     describes: 0,
@@ -128,6 +132,12 @@ function harness(
     async describe() {
       this.describes += 1
       return this.snapshots.at(-1) ?? snapshot()
+    },
+    async snapshot() {
+      return this.describe()
+    },
+    async applyPlan(plan: ProviderPlan): Promise<ProviderApplyOutcome> {
+      return applyPlanWithFake(this, plan)
     },
     async mutate() {
       return { kind: 'written' }
