@@ -318,6 +318,38 @@ export function findPiTuiPrivateUsage(files: readonly SourceFile[]): string[] {
   return found
 }
 
+const TERMINAL_OWNER_FILE = 'src/plugin/terminal-host.ts'
+const TERMINAL_CONSTRUCTORS = new Set(['ProcessTerminal', 'TuiAltScreen'])
+
+/** Only the plugin terminal host may construct the real terminal or install the stderr wrapper. */
+export function findTerminalOwnerViolations(files: readonly SourceFile[]): string[] {
+  const found: string[] = []
+  for (const file of files) {
+    if (normalizedPath(file.path) === TERMINAL_OWNER_FILE) continue
+    const source = parseSource(file)
+    const report = (node: ts.Node, reason: string): void => {
+      const position = source.getLineAndCharacterOfPosition(node.getStart(source))
+      found.push(`${file.path}:${position.line + 1}: ${reason}`)
+    }
+    const visit = (node: ts.Node): void => {
+      if (ts.isNewExpression(node)) {
+        const name = node.expression.getText(source)
+        if (TERMINAL_CONSTRUCTORS.has(name)) {
+          report(node, `terminal construction ${name} is owned by plugin/terminal-host`)
+        }
+      } else if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+        const left = node.left.getText(source)
+        if (left === 'process.stderr.write' || left === 'globalThis.process.stderr.write') {
+          report(node, 'stderr wrapper assignment is owned by plugin/terminal-host')
+        }
+      }
+      ts.forEachChild(node, visit)
+    }
+    visit(source)
+  }
+  return found
+}
+
 function sourceFiles(directory: string): SourceFile[] {
   const files: SourceFile[] = []
   for (const entry of readdirSync(directory)) {
@@ -335,6 +367,7 @@ function main(): void {
   errors.push(...findCoreImpurities(source).map((where) => `${where}: core impurity`))
   errors.push(...findExplicitAny(allFiles).map((where) => `${where}: explicit any is forbidden in src/test/scripts`))
   errors.push(...findPiTuiPrivateUsage(source).map((where) => `${where}: pi-tui private usage outside compat`))
+  errors.push(...findTerminalOwnerViolations(source))
   if (errors.length > 0) {
     for (const error of errors) process.stderr.write(`arch check: ${error}\n`)
     process.exitCode = 1

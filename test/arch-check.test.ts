@@ -5,6 +5,7 @@ import {
   findCoreImpurities,
   findExplicitAny,
   findPiTuiPrivateUsage,
+  findTerminalOwnerViolations,
   layerOf,
   newViolations,
   type SourceFile,
@@ -264,4 +265,38 @@ test('pi-tui private protocols and methods are allowed only in the compat module
   assert.match(joined, /private member tryTriggerAutocomplete/u)
   assert.match(joined, /private member doRender/u)
   assert.equal(joined.includes('comments'), false)
+})
+
+test('terminal construction and stderr wrapper assignment stay in the plugin terminal host', () => {
+  const owner: SourceFile = {
+    path: 'src/plugin/terminal-host.ts',
+    text: [
+      'export function create(terminal: unknown) {',
+      '  const real = new ProcessTerminal()',
+      '  const tui = new TuiAltScreen(real, false)',
+      '  process.stderr.write = () => true',
+      '  return { terminal, tui }',
+      '}',
+    ].join('\n'),
+  }
+  assert.deepEqual(findTerminalOwnerViolations([owner]), [])
+
+  const business: SourceFile = {
+    path: 'src/app/tui-app.ts',
+    text: [
+      'export function bad() {',
+      '  const terminal = new ProcessTerminal()',
+      '  const tui = new TuiAltScreen(terminal, false)',
+      '  process.stderr.write = () => true',
+      '  process.stderr.write("diagnostic only is allowed")',
+      '}',
+      '// new ProcessTerminal() and process.stderr.write = in comments are fine',
+    ].join('\n'),
+  }
+  const found = findTerminalOwnerViolations([business])
+  assert.equal(found.length, 3)
+  const joined = found.join('\n')
+  assert.match(joined, /terminal construction ProcessTerminal/u)
+  assert.match(joined, /terminal construction TuiAltScreen/u)
+  assert.match(joined, /stderr wrapper assignment/u)
 })
