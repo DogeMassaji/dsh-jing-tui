@@ -31,6 +31,15 @@ import { fakeQuery, Registry, startLive, tick } from './harness/app-harness.js'
 
 const LOGO_URL = new URL('../docs/assets/Jing-logo.png', import.meta.url)
 
+async function waitUntil(predicate: () => boolean, timeoutMs = 3_000): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    if (predicate()) return true
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  return predicate()
+}
+
 test('Ctrl+V writes a clipboard image to a temp path and submits that path', async () => {
   resetFixtureSeq()
   const terminal = new FakeTerminal()
@@ -56,9 +65,14 @@ test('Ctrl+V writes a clipboard image to a temp path and submits that path', asy
     await app.start()
     tui.renderNow(true)
     terminal.input('\u0016')
-    for (let step = 0; step < 10; step += 1) await tick()
+    const pasted = await waitUntil(() => {
+      tui.renderNow(true)
+      return stripTerminalSequences(tui.getScreenLines().join('\n')).includes('jing-clipboard-')
+    })
+    assert.ok(pasted, 'the pasted image path reaches the editor before submit')
     terminal.input('\r')
-    for (let step = 0; step < 10; step += 1) await tick()
+    const submitted = await waitUntil(() => (registry.agent?.followups.length ?? 0) === 1)
+    assert.ok(submitted, 'the pasted image path submits as a message')
 
     const agent = registry.agent
     assert.ok(agent !== undefined)

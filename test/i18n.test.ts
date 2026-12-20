@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { readFileSync, readdirSync, statSync } from 'node:fs'
+import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import * as ts from 'typescript'
@@ -124,6 +124,12 @@ const ENGLISH_HARDCODE_WHITELIST = new Set([
   'No live session',
   'clipboard paths contain control characters',
   'clipboard image writer is unavailable',
+  '[dsh-jing-tui] pi-tui compat:',
+  'focus property is not configurable; focus notifications are skipped',
+  'autocomplete list hook is unavailable; using pi-tui defaults',
+  'autocomplete retrigger is unavailable; skipping',
+  'render hook is unavailable; render tap is disabled',
+  'render hook is not configurable; render tap is disabled',
 ])
 
 test('UI/App string literals contain no untranslated English prose outside the internal-error allowlist', () => {
