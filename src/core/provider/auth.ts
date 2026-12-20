@@ -470,9 +470,10 @@ export async function logoutProviderFlow(
 export function deepSeekClientMetadata(options: {
   readonly version: string
   readonly locale?: string
-  readonly now?: Date
+  /** Injected clock; core never reads the wall clock directly. */
+  readonly now: Date
 }): DeepSeekClientMetadataLike {
-  const now = options.now ?? new Date()
+  const now = options.now
   return {
     version: options.version,
     locale: options.locale ?? 'en',

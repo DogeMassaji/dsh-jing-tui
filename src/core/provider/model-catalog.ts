@@ -35,7 +35,8 @@ export interface ModelSelectionChoice {
 export interface ModelCatalogOptions {
   llm?: LlmLike
   ttlMs?: number
-  now?: () => number
+  /** Injected clock; core never reads the wall clock directly. */
+  now: () => number
   concurrency?: number
 }
 
@@ -70,7 +71,7 @@ export class ModelCatalog {
   }
 
   async list(signal?: AbortSignal): Promise<readonly ModelChoice[]> {
-    const now = this.options.now?.() ?? Date.now()
+    const now = this.options.now()
     if (this.cached !== undefined && now - this.cached.at < (this.options.ttlMs ?? 30_000)) {
       return this.cached.rows
     }

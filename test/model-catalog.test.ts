@@ -104,7 +104,7 @@ test('builds the catalog from the DSH LLM directory and caches it', async () => 
 
 test('invalidate drops cached rows and re-reads the LLM catalog', async () => {
   const llm = new FakeLlm()
-  const catalog = new ModelCatalog({ llm, ttlMs: 300_000 })
+  const catalog = new ModelCatalog({ llm, now: () => 1_000, ttlMs: 300_000 })
   await catalog.list()
   const calls = llm.calls.length
   catalog.invalidate()
@@ -116,7 +116,7 @@ test('a broken provider or metadata lookup does not hide the rest', async () => 
   const llm = new FakeLlm()
   llm.failProvider = 'p2'
   llm.failResolve = 'm2'
-  const catalog = new ModelCatalog({ llm })
+  const catalog = new ModelCatalog({ llm, now: () => 1_000 })
   const rows = await catalog.list()
   assert.deepEqual(
     rows.map((row) => row.model),
@@ -127,7 +127,7 @@ test('a broken provider or metadata lookup does not hide the rest', async () => 
 })
 
 test('missing LLM service yields an empty catalog and reports unavailability', async () => {
-  const catalog = new ModelCatalog({})
+  const catalog = new ModelCatalog({ now: () => 1_000 })
   assert.equal(catalog.isAvailable, false)
   assert.deepEqual(await catalog.list(), [])
 })
