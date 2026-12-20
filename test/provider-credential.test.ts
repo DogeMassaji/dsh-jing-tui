@@ -9,7 +9,7 @@ import {
   type ProviderWriteOutcome,
 } from '../src/core/provider/admin.js'
 import { ProviderWizard } from '../src/core/provider/wizard.js'
-import type { CredentialInfoLike } from '../src/dsh/services.js'
+import type { CredentialInfoLike } from '../src/core/ports/services.js'
 
 function snapshot(): ProviderSnapshot {
   const route: ProviderRouteView = {

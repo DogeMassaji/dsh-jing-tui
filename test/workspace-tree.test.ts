@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import type { WorkspaceBoard, WorkspaceRow, WorkspaceSessionRow } from '../src/dsh/workspaces.js'
+import type { WorkspaceBoard, WorkspaceRow, WorkspaceSessionRow } from '../src/adapters/dsh/workspace.js'
 import {
   buildWorkspaceTree,
   sessionTreeNodeId,

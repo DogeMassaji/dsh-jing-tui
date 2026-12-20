@@ -3,11 +3,12 @@ import type { Agent, AgentHandle, AgentOptions, AgentSetup } from '@deepseek-ai/
 import type { CommandRuntime } from '@deepseek-ai/dsh-commands'
 import type { SessionEvent, SessionHeader, SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionObservation, SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
-import { resolveNewSessionContext } from '../core/session/new-session-context.js'
-import type { DefaultsStorePort } from '../core/ports/preferences.js'
+import { resolveNewSessionContext } from '../../core/session/new-session-context.js'
+import type { DefaultsStorePort } from '../../core/ports/preferences.js'
+import type { NewSessionOverrides, SessionWarning } from '../../core/ports/session.js'
 import { buildForkSeed, SessionLogOffset, SessionSeq } from './fork-seed.js'
-import { decidePark, type JobsFact, type OpenTurnFact, type SubagentsFact } from '../core/session/park-decision.js'
-import type { ProviderAdminHost } from '../core/provider/admin.js'
+import { decidePark, type JobsFact, type OpenTurnFact, type SubagentsFact } from '../../core/session/park-decision.js'
+import type { ProviderAdminHost } from '../../core/provider/admin.js'
 import type {
   AgentPresetsLike,
   AgentTeamsLike,
@@ -26,7 +27,7 @@ import type {
   WorkspaceRegistryLike,
 } from './services.js'
 import type { ContextPressureService } from './session-adapter.js'
-import type { ReclaimResult } from '../core/session/reclaim.js'
+import type { ReclaimResult } from '../../core/session/reclaim.js'
 import { SessionAdapter, type SessionAdapterOptions } from './session-adapter.js'
 import type { SessionStatusStore } from './session-status.js'
 import type { ToolRegistryLike } from './tool-presenters.js'
@@ -67,46 +68,68 @@ export interface AgentDefaultModelService {
   }): Promise<void>
 }
 
-export interface RuntimeServices {
+/** Session/query capability slice exposed by the composition root. */
+export interface SessionCapabilitySlice {
   agents: AgentRegistryLike
   sessionQuery?: SessionQueryEngine
+  sessionPersistence?: SessionPersistenceLike
+  sessionProjectionCache?: SessionProjectionCacheLike
+  sessionTitle?: SessionTitleLike
+  /** Live session status observed by this process; absent in bare test compositions. */
+  sessionStatus?: SessionStatusStore
+}
+
+/** Preset/permission/default/preference capability slice. */
+export interface PresetCapabilitySlice {
+  agentPresets?: AgentPresetsLike
+  permissionPresets?: PermissionPresetsLike
+  agentDefaultModel?: AgentDefaultModelService
+  defaults?: DefaultsStorePort
+}
+
+/** Command/tool/token-meter capability slice. */
+export interface InteractionCapabilitySlice {
   commands?: CommandRuntime
   tools?: ToolRegistryLike
   tokenMeter?: ContextPressureService
-  agentDefaultModel?: AgentDefaultModelService
+}
+
+/** Workspace capability slice. */
+export interface WorkspaceCapabilitySlice {
   workspaceFiles?: WorkspaceFilesLike
-  sessionTitle?: SessionTitleLike
-  /** Persisted projection cache; gives the picker zero-I/O row metadata. */
-  sessionProjectionCache?: SessionProjectionCacheLike
-  /** Durable session store; supplies the cold-session mtime when mounted. */
-  sessionPersistence?: SessionPersistenceLike
-  llm?: LlmLike
-  /** Durable attachment read capability; absent when the profile mounts no store. */
-  attachments?: AttachmentsLike
-  /** Background job roster (`ctx.jobs`); present in the base composition. */
-  jobs?: JobsLike
-  /** Preset capability from the bundle's `preset-host` row. */
-  agentPresets?: AgentPresetsLike
-  /** Permission-preset service from the host layer; absent when uncomposed. */
-  permissionPresets?: PermissionPresetsLike
-  /** Agent Teams task board; only Team compositions mount it. */
-  agentTeams?: AgentTeamsLike
-  /** Subagent roster; absent when the composition mounts no subagent service. */
-  subagents?: SubagentsLike
-  /** Durable workspace registry; absent when the composition mounts no workspace row. */
   workspaceRegistry?: WorkspaceRegistryLike
-  /** Provider administration boundary; absent in bare test compositions. */
+}
+
+/** Background jobs/team/subagent capability slice. */
+export interface BackgroundCapabilitySlice {
+  jobs?: JobsLike
+  agentTeams?: AgentTeamsLike
+  subagents?: SubagentsLike
+}
+
+/** Provider/model/attachment capability slice. */
+export interface ProviderCapabilitySlice {
+  llm?: LlmLike
   providerAdmin?: ProviderAdminHost
-  /** Live session status observed by this process; absent in bare test compositions. */
-  sessionStatus?: SessionStatusStore
-  /** Persisted defaults for future sessions (agent preset and permission). */
-  defaults?: DefaultsStorePort
+  attachments?: AttachmentsLike
+}
+
+/** Aggregated structural view of the optional DSH services; consumers depend on narrow slices. */
+export interface RuntimeServices
+  extends SessionCapabilitySlice,
+    PresetCapabilitySlice,
+    InteractionCapabilitySlice,
+    WorkspaceCapabilitySlice,
+    BackgroundCapabilitySlice,
+    ProviderCapabilitySlice {
   cwd?: string
 }
 
 export interface RuntimeSession {
   agent: Agent
   owned: boolean
+  /** Structured warnings gathered while preparing/opening this binding. */
+  warnings?: readonly SessionWarning[]
 }
 
 export interface PreparedSession extends RuntimeSession {
@@ -120,6 +143,8 @@ export interface PreparedSession extends RuntimeSession {
   attachWarning?: string
   /** Working directory resolved for this session entry; the UI binds it on commit. */
   contextCwd?: string
+  /** Structured warnings produced while preparing this binding. */
+  warnings: readonly SessionWarning[]
 }
 
 /** Commit options: park the previous owned handle instead of disposing it. */
@@ -127,32 +152,12 @@ export interface CommitOptions {
   park?: boolean
 }
 
-/**
- * Choices applied when the runtime creates a session. A resumed session keeps
- * its recorded state instead.
- */
-export interface NewSessionOverrides {
-  /** Agent preset to compose instead of the configured default. */
-  presetId?: string
-  /** Permission preset to pin instead of jing-tui's default. */
-  permission?: string
-  /** Working directory for a new session; defaults to the runtime cwd. */
-  cwd?: string
-}
-
 /** Disk-side reclaim for a session this process created but never used. */
 export type SessionReclaim = (sessionId: string) => Promise<ReclaimResult>
 
-export interface DshRuntimeOptions {
+export interface DshSessionHostOptions {
   /** Best-effort removal of unused sessions; absent disables reclaim. */
   reclaim?: SessionReclaim
-}
-
-/** One-shot preset degradation the UI should tell the user about. */
-export interface RuntimePresetWarning {
-  /** i18n key of the notice. */
-  key: string
-  params?: Readonly<Record<string, string | number>>
 }
 
 function errorMessage(error: unknown): string {
@@ -172,7 +177,7 @@ function presetValue(value: unknown): string | undefined {
  * A handle returned by create/resume is owned; a live agent obtained with
  * agents.get() is borrowed and is never disposed by this runtime.
  */
-export class DshRuntime {
+export class DshSessionHost {
   /**
    * The service source, not a snapshot: DSH services finish async init after
    * the TUI starts, and a health check can only gate input if the runtime
@@ -196,10 +201,8 @@ export class DshRuntime {
   private readonly attached = new Map<string, WorkspaceEntityLike>()
   /** Created sessions waiting for a late workspace registry. */
   private readonly pendingAttach = new Map<string, string>()
-  private presetWarning: RuntimePresetWarning | undefined
-  private permissionWarning: string | undefined
 
-  constructor(services: RuntimeServices, options: DshRuntimeOptions = {}) {
+  constructor(services: RuntimeServices, options: DshSessionHostOptions = {}) {
     this.services = services
     this.cwd = services.cwd ?? process.cwd()
     this.reclaim = options.reclaim
@@ -307,6 +310,7 @@ export class DshRuntime {
    * @param overrides - draft choices; only used when creating.
    */
   async prepare(sessionId?: string, overrides: NewSessionOverrides = {}): Promise<PreparedSession> {
+    const warnings: SessionWarning[] = []
     if (sessionId !== undefined) {
       // Switching to the session that already owns the UI is a no-op: returning
       // a borrowed handle would let commit dispose the live agent underneath it.
@@ -315,6 +319,7 @@ export class DshRuntime {
           agent: this.handle.agent,
           owned: this.owned,
           handle: this.handle,
+          warnings,
           contextCwd: this.resumeContextCwd(this.handle.agent),
         }
       }
@@ -329,6 +334,7 @@ export class DshRuntime {
           owned: true,
           handle: parked,
           parked: true,
+          warnings,
           contextCwd: this.resumeContextCwd(parked.agent),
         }
       }
@@ -338,25 +344,32 @@ export class DshRuntime {
           agent: live,
           owned: false,
           handle: { agent: live, dispose: async () => {} },
+          warnings,
           contextCwd: this.resumeContextCwd(live),
         }
       }
       const cachedPreset = await this.cachedPreset(sessionId)
       const setup =
         cachedPreset !== undefined
-          ? this.presetSetup(await this.applyRecordedPreset(cachedPreset))
+          ? this.presetSetup(await this.applyRecordedPreset(cachedPreset, warnings))
           : this.agentPresets !== undefined && this.sessionPersistence !== undefined
-            ? this.presetSetupForResume(sessionId)
-            : this.presetSetup(await this.presetForResume(sessionId))
+            ? this.presetSetupForResume(sessionId, warnings)
+            : this.presetSetup(await this.presetForResume(sessionId, warnings))
       const handle = await this.agents.resume({
         resumeSessionId: sessionId as SessionId,
         ...(this.agentOptions() === undefined ? {} : { agentOptions: this.agentOptions() }),
         ...(setup === undefined ? {} : { setup }),
       })
-      return { agent: handle.agent, owned: true, handle, contextCwd: this.resumeContextCwd(handle.agent) }
+      return {
+        agent: handle.agent,
+        owned: true,
+        handle,
+        warnings,
+        contextCwd: this.resumeContextCwd(handle.agent),
+      }
     }
 
-    const presetId = overrides.presetId ?? (await this.defaultPresetId())
+    const presetId = overrides.presetId ?? (await this.defaultPresetId(warnings))
     const setup = this.presetSetup(presetId)
     const cwd =
       overrides.cwd ?? resolveNewSessionContext({ entry: 'startup', configCwd: this.cwd, startupCwd: this.cwd })
@@ -371,11 +384,13 @@ export class DshRuntime {
     this.used.delete(createdId)
     const contextCwd = sessionCwd(handle.agent) ?? cwd
     const attachWarning = await this.attachCreatedSession(createdId, contextCwd)
-    this.applyPermission(handle.agent, overrides.permission ?? this.defaults?.permission())
+    if (attachWarning !== undefined) warnings.push({ kind: 'workspace-attach', reason: attachWarning })
+    this.applyPermission(handle.agent, overrides.permission ?? this.defaults?.permission(), warnings)
     return {
       agent: handle.agent,
       owned: true,
       handle,
+      warnings,
       contextCwd,
       ...(attachWarning === undefined ? {} : { attachWarning }),
     }
@@ -390,6 +405,7 @@ export class DshRuntime {
    * as {@link prepare}; the caller owns it until commit or rollback.
    */
   async prepareFork(boundary: number | null): Promise<PreparedSession> {
+    const warnings: SessionWarning[] = []
     const current = this.handle
     if (current === undefined) throw new Error('no live session to branch from')
     const session = current.agent.session
@@ -406,7 +422,7 @@ export class DshRuntime {
     // The seed replays the parent's preset and permission events, so the child
     // must compose the same preset. The header is durable; the log fallback
     // covers a legacy session that predates it.
-    const presetId = session.header.agentPreset ?? (await this.presetForResume(String(parentSession)))
+    const presetId = session.header.agentPreset ?? (await this.presetForResume(String(parentSession), warnings))
     const setup = this.presetSetup(presetId)
     const agentOptions = this.agentOptions()
     const handle = await this.agents.create({
@@ -426,10 +442,12 @@ export class DshRuntime {
     this.used.delete(createdId)
     const contextCwd = sessionCwd(handle.agent) ?? cwd
     const attachWarning = await this.attachCreatedSession(createdId, contextCwd)
+    if (attachWarning !== undefined) warnings.push({ kind: 'workspace-attach', reason: attachWarning })
     return {
       agent: handle.agent,
       owned: true,
       handle,
+      warnings,
       contextCwd,
       ...(attachWarning === undefined ? {} : { attachWarning }),
     }
@@ -465,7 +483,7 @@ export class DshRuntime {
    * sessions keep their recorded permission; failure degrades to the
    * composition default instead of blocking the new session.
    */
-  private applyPermission(agent: Agent, wanted: string | undefined): void {
+  private applyPermission(agent: Agent, wanted: string | undefined, warnings: SessionWarning[]): void {
     const service = this.permissionPresets
     const set = service?.set
     if (service === undefined || set === undefined || wanted === undefined) return
@@ -475,15 +493,10 @@ export class DshRuntime {
     } catch (error) {
       // The session stays usable under the composition default, but the user
       // asked for this preset and must hear that it did not apply.
-      this.permissionWarning ??= errorMessage(error)
+      if (!warnings.some((warning) => warning.kind === 'permission')) {
+        warnings.push({ kind: 'permission', reason: errorMessage(error) })
+      }
     }
-  }
-
-  /** One-shot degradation notice for the permission pinned at creation. */
-  takePermissionWarning(): string | undefined {
-    const warning = this.permissionWarning
-    this.permissionWarning = undefined
-    return warning
   }
 
   /**
@@ -537,8 +550,8 @@ export class DshRuntime {
     try {
       return turnBoundaryOf.call(this.agents, agent.session).openTurnStartSeq !== null ? 'open' : 'closed'
     } catch {
-      // A broken projection must not keep a dead session alive on its own.
-      return 'unknown'
+      // An unreadable projection is uncertain; the decision keeps the session resident.
+      return 'error'
     }
   }
 
@@ -678,7 +691,7 @@ export class DshRuntime {
       await this.rollback(prepared)
       throw error
     }
-    return { agent: prepared.agent, owned: prepared.owned }
+    return { agent: prepared.agent, owned: prepared.owned, warnings: prepared.warnings }
   }
 
   async newSession(): Promise<RuntimeSession> {
@@ -896,7 +909,7 @@ export class DshRuntime {
   }
 
   /** Resolve the deployment default; a missing or broken catalog means no preset setup. */
-  private async defaultPresetId(): Promise<string | undefined> {
+  private async defaultPresetId(warnings: SessionWarning[]): Promise<string | undefined> {
     const presets = this.agentPresets
     if (presets === undefined) return undefined
     // A jing-tui default wins when it still resolves to a usable definition;
@@ -906,29 +919,37 @@ export class DshRuntime {
     try {
       const row = await presets.resolve()
       if (row.broken !== undefined) {
-        this.presetWarning ??= { key: 'notice.preset.unavailable', params: { reason: row.broken } }
+        this.warnPreset(warnings, { key: 'notice.preset.unavailable', params: { reason: row.broken } })
         return undefined
       }
       return row.id
     } catch (error) {
-      this.presetWarning ??= { key: 'notice.preset.unavailable', params: { reason: errorMessage(error) } }
+      this.warnPreset(warnings, { key: 'notice.preset.unavailable', params: { reason: errorMessage(error) } })
       return undefined
     }
   }
 
+  private warnPreset(
+    warnings: SessionWarning[],
+    warning: { readonly key: string; readonly params?: Readonly<Record<string, string | number>> },
+  ): void {
+    if (warnings.some((row) => row.kind === 'preset')) return
+    warnings.push({ kind: 'preset', key: warning.key, ...(warning.params === undefined ? {} : { params: warning.params }) })
+  }
+
   /** Prefer the id recorded by the session log; fall back to the default. */
-  private async presetForResume(sessionId: string): Promise<string | undefined> {
+  private async presetForResume(sessionId: string, warnings: SessionWarning[]): Promise<string | undefined> {
     if (this.agentPresets === undefined) return undefined
     const recorded = (await this.cachedPreset(sessionId)) ?? (await this.observedPreset(sessionId))
-    return this.applyRecordedPreset(recorded)
+    return this.applyRecordedPreset(recorded, warnings)
   }
 
   /** Apply a recorded preset or produce the existing one-shot fallback warning. */
-  private async applyRecordedPreset(recorded: string | undefined): Promise<string | undefined> {
+  private async applyRecordedPreset(recorded: string | undefined, warnings: SessionWarning[]): Promise<string | undefined> {
     if (recorded !== undefined && (await this.presetUsable(recorded))) return recorded
-    const fallback = await this.defaultPresetId()
+    const fallback = await this.defaultPresetId(warnings)
     if (recorded !== undefined && fallback !== undefined) {
-      this.presetWarning ??= { key: 'notice.preset.fallback', params: { id: recorded, fallback } }
+      this.warnPreset(warnings, { key: 'notice.preset.fallback', params: { id: recorded, fallback } })
     }
     return fallback
   }
@@ -939,7 +960,7 @@ export class DshRuntime {
    * observation then reads the live session projections without a cold log read,
    * so resume stays exact without paying for a second full decode.
    */
-  private presetSetupForResume(sessionId: string): AgentSetup | undefined {
+  private presetSetupForResume(sessionId: string, warnings: SessionWarning[]): AgentSetup | undefined {
     const presets = this.agentPresets
     if (presets === undefined) return undefined
     return async (agentCtx, agent) => {
@@ -957,7 +978,7 @@ export class DshRuntime {
         }
       }
       if (!exact) recorded = await this.observedPreset(sessionId)
-      const presetId = await this.applyRecordedPreset(recorded)
+      const presetId = await this.applyRecordedPreset(recorded, warnings)
       if (presetId !== undefined) await presets.mount(agentCtx, presetId)
     }
   }
@@ -1040,16 +1061,6 @@ export class DshRuntime {
     }
   }
 
-  /**
-   * One-shot degradation notice produced while opening a session; the UI
-   * surfaces it once and clears it.
-   */
-  takePresetWarning(): RuntimePresetWarning | undefined {
-    const warning = this.presetWarning
-    this.presetWarning = undefined
-    return warning
-  }
-
   private agentOptions(): AgentOptions | undefined {
     try {
       const selection = this.agentDefaultModel?.currentSelection()
@@ -1064,3 +1075,7 @@ export class DshRuntime {
     }
   }
 }
+
+/** Backwards-compatible name for callers/tests written before the SessionHost boundary. */
+export { DshSessionHost as DshRuntime }
+export type { DshSessionHostOptions as DshRuntimeOptions }

@@ -7,8 +7,8 @@ import {
   SessionLogOffset as dshLogOffset,
   SessionSeq as dshSeq,
 } from '@deepseek-ai/dsh-session'
-import { isAttachmentError } from '../src/dsh/attachment-error.js'
-import { buildForkSeed, SessionLogOffset, SessionSeq } from '../src/dsh/fork-seed.js'
+import { isAttachmentError } from '../src/adapters/dsh/attachment-error.js'
+import { buildForkSeed, SessionLogOffset, SessionSeq } from '../src/adapters/dsh/fork-seed.js'
 
 const CODES = [
   'TOO_MANY_IMAGES',

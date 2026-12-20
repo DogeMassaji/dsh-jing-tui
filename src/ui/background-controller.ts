@@ -14,7 +14,7 @@ import {
   type SubagentSummary,
   taskRunState,
 } from '../core/session/background.js'
-import { loadBackgroundData } from '../dsh/background.js'
+import { loadBackgroundData } from '../adapters/dsh/background.js'
 import type { SessionStatusSource } from '../core/session/status.js'
 import type {
   AgentTeamsLike,
@@ -78,7 +78,7 @@ export interface BackgroundControllerOptions {
   readonly currentCwd?: () => string
   readonly jobHistory?: () =>
     | {
-        readonly rows: readonly import('../dsh/job-history.js').JobHistoryRow[]
+        readonly rows: readonly import('../adapters/dsh/jobs.js').JobHistoryRow[]
         readonly hydrated: boolean
         readonly isVisible?: (id: string) => boolean
       }

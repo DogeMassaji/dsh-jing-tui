@@ -10,8 +10,8 @@ import type {
   ProviderSnapshot,
 } from '../src/core/provider/admin.js'
 import { applyModelSelection } from '../src/core/provider/model-catalog.js'
-import type { AgentDefaultModelService } from '../src/dsh/runtime.js'
-import type { LlmLike } from '../src/dsh/services.js'
+import type { AgentDefaultModelService } from '../src/adapters/dsh/session-host.js'
+import type { LlmLike } from '../src/core/ports/services.js'
 import { en } from '../src/i18n/en.js'
 import { I18n } from '../src/i18n/index.js'
 import { ProviderController, type ProviderControllerDeps } from '../src/ui/provider-controller.js'

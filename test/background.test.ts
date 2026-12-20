@@ -9,7 +9,7 @@ import {
   summarizeSubagents,
   summarizeTasks,
   taskRunState,
-} from '../src/dsh/background.js'
+} from '../src/adapters/dsh/background.js'
 import type {
   AgentTeamsLike,
   JobsLike,
@@ -17,7 +17,7 @@ import type {
   SubagentsLike,
   WorkspaceEntityLike,
   WorkspaceRegistryLike,
-} from '../src/dsh/services.js'
+} from '../src/core/ports/services.js'
 import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import { FakeAgent } from './fake-dsh.js'
 

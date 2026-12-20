@@ -21,7 +21,7 @@ import type {
   LlmLike,
   SettingsLike,
   SettingsNamespaceLike,
-} from '../src/dsh/services.js'
+} from '../src/core/ports/services.js'
 
 function namespace(view: {
   ns: string

@@ -8,9 +8,9 @@ import type { SessionRecord } from '@deepseek-ai/dsh-session-query'
 import type { SessionProjectionCacheLike, WorkspaceRegistryLike } from './services.js'
 import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import { cachedTitleOf } from './session-browser.js'
-import { type WorkspaceBoard, type WorkspaceRow, type WorkspaceSessionRow, workspaceKey, workspaceName } from '../core/session/workspaces.js'
+import { type WorkspaceBoard, type WorkspaceRow, type WorkspaceSessionRow, workspaceKey, workspaceName } from '../../core/session/workspaces.js'
 
-export type { WorkspaceBoard, WorkspaceRow, WorkspaceSessionRow } from '../core/session/workspaces.js'
+export type { WorkspaceBoard, WorkspaceRow, WorkspaceSessionRow } from '../../core/session/workspaces.js'
 
 export interface WorkspaceBoardOptions {
   registry?: WorkspaceRegistryLike
@@ -24,7 +24,7 @@ export interface WorkspaceBoardOptions {
   signal?: AbortSignal
 }
 
-export { dockWorkspaceName, workspaceKey, workspaceName } from '../core/session/workspaces.js'
+export { dockWorkspaceName, workspaceKey, workspaceName } from '../../core/session/workspaces.js'
 
 /**
  * Load the workspace tab.

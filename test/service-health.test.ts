@@ -10,7 +10,7 @@ import {
   SOFT_SERVICES,
   type StartupReadiness,
   waitForServices,
-} from '../src/dsh/service-health.js'
+} from '../src/plugin/capabilities.js'
 
 /** A context slice whose services appear only when the test says so. */
 class FakeSource implements ServiceSource {

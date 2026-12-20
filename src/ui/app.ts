@@ -18,7 +18,7 @@ import {
   type StepsViewSetting,
 } from '../core/preferences/settings.js'
 import { buildDockGroups, type DockGroups } from '../core/session/dock.js'
-import { FileCompletionProvider } from '../dsh/file-completion.js'
+import { FileCompletionProvider } from './file-completion.js'
 import { readGitBranch } from '../adapters/platform/git.js'
 import {
   ImageAttachmentsUnavailableError,
@@ -27,17 +27,17 @@ import {
   MAX_PENDING_IMAGES,
   type PendingImage,
 } from '../core/attachment/types.js'
-import { LastActivityIndex } from '../dsh/last-activity.js'
+import { LastActivityIndex } from '../adapters/dsh/last-activity.js'
 import { applyModelSelection, currentSelection } from '../core/provider/model-catalog.js'
 import { QuestionBroker } from '../adapters/dsh/interactions/question-broker.js'
-import type { DshRuntime, PreparedSession } from '../dsh/runtime.js'
+import type { DshSessionHost as DshRuntime, PreparedSession } from '../adapters/dsh/session-host.js'
 import type { JobLike } from '../core/ports/services.js'
-import type { PendingSubmission, SessionAdapter } from '../dsh/session-adapter.js'
+import type { PendingSubmission, SessionAdapter } from '../adapters/dsh/session-adapter.js'
 import { orderByVisit, type SessionRow } from '../core/session/catalog.js'
-import { SessionBrowser } from '../dsh/session-browser.js'
+import { SessionBrowser } from '../adapters/dsh/session-browser.js'
 import { statusFromTranscript } from '../core/session/status.js'
 import { validateSessionTitle } from '../core/session/title.js'
-import { skillCatalogForAgent } from '../dsh/skill-catalog.js'
+import { skillCatalogForAgent } from '../adapters/dsh/skill-catalog.js'
 import type { StatusSnapshot } from '../core/transcript/status.js'
 import type { StreamDraft } from '../core/transcript/stream-draft.js'
 import { type LocalTranscriptEntry, mergeLocalEntries } from '../core/transcript/overlay.js'
@@ -1029,18 +1029,18 @@ export class App {
       this.lastTitle = created.state.title ?? this.lastTitle
       this.bindSessionLocation(created.sessionId, this.sessionCwdForResume(prepared))
       this.root.scrollTranscriptToEnd()
-      if (prepared.attachWarning !== undefined) {
-        this.pushNotice('warn', 'notice.workspace.attachFailed', { reason: prepared.attachWarning })
+      for (const warning of prepared.warnings) {
+        if (warning.kind === 'workspace-attach') {
+          this.pushNotice('warn', 'notice.workspace.attachFailed', { reason: warning.reason })
+        } else if (warning.kind === 'preset') {
+          this.pushNotice('warn', warning.key, warning.params)
+        } else {
+          this.pushNotice('error', 'command.permission.failed', { reason: warning.reason })
+        }
       }
       const pendingAttachWarning = await this.options.runtime.flushPendingAttachments()
       if (pendingAttachWarning !== undefined) {
         this.pushNotice('warn', 'notice.workspace.attachFailed', { reason: pendingAttachWarning })
-      }
-      const presetWarning = this.options.runtime.takePresetWarning()
-      if (presetWarning !== undefined) this.pushNotice('warn', presetWarning.key, presetWarning.params)
-      const permissionWarning = this.options.runtime.takePermissionWarning()
-      if (permissionWarning !== undefined) {
-        this.pushNotice('error', 'command.permission.failed', { reason: permissionWarning })
       }
       this.commands = this.buildCommands(prepared.agent)
       this.providerController.resolveEffectiveEffort()

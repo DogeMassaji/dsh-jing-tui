@@ -6,7 +6,7 @@ import test from 'node:test'
 import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import { DefaultsStore } from '../src/adapters/platform/preferences.js'
-import { type AgentRegistryLike, DshRuntime, type RuntimeServices } from '../src/dsh/runtime.js'
+import { type AgentRegistryLike, DshRuntime, type RuntimeServices } from '../src/adapters/dsh/session-host.js'
 import type {
   AgentPresetsLike,
   JobLike,
@@ -16,8 +16,8 @@ import type {
   SubagentsLike,
   WorkspaceEntityLike,
   WorkspaceRegistryLike,
-} from '../src/dsh/services.js'
-import { SessionStatusStore } from '../src/dsh/session-status.js'
+} from '../src/core/ports/services.js'
+import { SessionStatusStore } from '../src/adapters/dsh/session-status.js'
 import { FakeAgent, FakeSessionQuery } from './fake-dsh.js'
 import { userMessage } from './fixtures/events.js'
 import { FakeTerminal } from './fake-terminal.js'
@@ -289,11 +289,11 @@ test('shouldPark mirrors running turns, open turns and queued input', async () =
   assert.equal(await runtime.shouldPark(fakeAgent('queued', { inbox: { nextTurn: [{}] } })), true)
   assert.equal(await runtime.shouldPark(fakeAgent('steering', { inbox: { nextStep: [{}] } })), true)
 
-  // A broken turn-boundary projection must not keep a dead session alive.
+  // A broken turn-boundary projection is uncertain and conservatively parks.
   agents.turnBoundary = () => {
     throw new Error('broken')
   }
-  assert.equal(await runtime.shouldPark(idle), false)
+  assert.equal(await runtime.shouldPark(idle), true)
 })
 
 test('shouldPark keeps a session whose owned job is still live', async () => {
@@ -853,8 +853,7 @@ test('a failed permission pin leaves a one-shot warning instead of silence', asy
 
   const prepared = await runtime.prepare(undefined, { permission: 'danger-full-access' })
   assert.equal(prepared.agent.id.length > 0, true)
-  assert.equal(runtime.takePermissionWarning(), 'preset unavailable')
-  assert.equal(runtime.takePermissionWarning(), undefined)
+  assert.deepEqual(prepared.warnings, [{ kind: 'permission', reason: 'preset unavailable' }])
   await runtime.dispose()
 })
 
@@ -899,6 +898,7 @@ test('an attach failure keeps the created session usable and reports a warning',
   })
   const prepared = await runtime.prepare()
   assert.equal(prepared.attachWarning, 'workspace write failed')
+  assert.deepEqual(prepared.warnings, [{ kind: 'workspace-attach', reason: 'workspace write failed' }])
   assert.equal(agents.created.length, 1)
   await runtime.commit(prepared)
 })

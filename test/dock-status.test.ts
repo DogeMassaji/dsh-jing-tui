@@ -8,7 +8,7 @@ import {
   groupDockSessions,
   groupDockSubagents,
 } from '../src/core/session/dock.js'
-import type { JobLike } from '../src/dsh/services.js'
+import type { JobLike } from '../src/core/ports/services.js'
 import type { SessionRunState } from '../src/core/session/status.js'
 
 function child(id: string, activity?: 'running' | 'inactive'): SubagentSummary {

@@ -5,7 +5,7 @@
  */
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import { type JobHistoryRow, mergeJobRows } from '../core/session/jobs.js'
+import { type JobHistoryRow, mergeJobRows } from '../../core/session/jobs.js'
 import type {
   AgentTeamsLike,
   JobsLike,
@@ -15,12 +15,12 @@ import type {
   WorkspaceRegistryLike,
 } from './services.js'
 import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
-import { loadWorkspaceBoard } from './workspaces.js'
-import { type BackgroundData, type BackgroundTab, summarizeSubagents, summarizeTasks } from '../core/session/background.js'
+import { loadWorkspaceBoard } from './workspace.js'
+import { type BackgroundData, type BackgroundTab, summarizeSubagents, summarizeTasks } from '../../core/session/background.js'
 
-export type { JobSummary } from '../core/session/jobs.js'
-export type { BackgroundData, BackgroundTab, SubagentSummary, TaskSummary } from '../core/session/background.js'
-export { BACKGROUND_TABS, jobRunState, summarizeJobs, summarizeSubagents, summarizeTasks, taskRunState } from '../core/session/background.js'
+export type { JobSummary } from '../../core/session/jobs.js'
+export type { BackgroundData, BackgroundTab, SubagentSummary, TaskSummary } from '../../core/session/background.js'
+export { BACKGROUND_TABS, jobRunState, summarizeJobs, summarizeSubagents, summarizeTasks, taskRunState } from '../../core/session/background.js'
 
 /** Cap concurrent cold observations so a large subagent tree cannot burst disk reads. */
 const SUBAGENT_READ_CONCURRENCY = 4

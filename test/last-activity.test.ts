@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { LastActivityIndex } from '../src/dsh/last-activity.js'
-import type { SessionPersistenceLike, SessionPersistenceSnapshotLike } from '../src/dsh/services.js'
+import { LastActivityIndex } from '../src/adapters/dsh/last-activity.js'
+import type { SessionPersistenceLike, SessionPersistenceSnapshotLike } from '../src/core/ports/services.js'
 
 function snapshot(id: string, revision: string, path?: string): SessionPersistenceSnapshotLike {
   return {

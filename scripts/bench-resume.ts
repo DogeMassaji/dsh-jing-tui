@@ -7,13 +7,13 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { SessionEvent, SessionHeader } from '@deepseek-ai/dsh-session'
 import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import { stripTerminalSequences, TuiAltScreen } from '@earendil-works/pi-tui'
-import { type AgentRegistryLike, DshRuntime } from '../src/dsh/runtime.js'
+import { type AgentRegistryLike, DshRuntime } from '../src/adapters/dsh/session-host.js'
 import type {
   AgentPresetSummary,
   AgentPresetsLike,
   SessionPersistenceLike,
   SessionProjectionCacheLike,
-} from '../src/dsh/services.js'
+} from '../src/core/ports/services.js'
 import { applySessionEvents, emptyTranscriptState } from '../src/adapters/dsh/transcript-fold.js'
 import type { TranscriptState } from '../src/core/transcript/types.js'
 import { en } from '../src/i18n/en.js'

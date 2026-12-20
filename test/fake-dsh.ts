@@ -2,7 +2,7 @@ import type { Agent, AssistantStreamFrame } from '@deepseek-ai/dsh-agent'
 import type { MessageId, UserMessage } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
-import type { AgentPresetDiagnostic, AgentPresetSummary, AgentPresetsLike } from '../src/dsh/services.js'
+import type { AgentPresetDiagnostic, AgentPresetSummary, AgentPresetsLike } from '../src/core/ports/services.js'
 
 type Listener = (...args: never[]) => void
 

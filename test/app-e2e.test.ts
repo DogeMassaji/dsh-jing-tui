@@ -20,15 +20,15 @@ import {
 import { DialogHost } from '../src/app/dialog-host.js'
 import { PromptService } from '../src/ui/prompt-service.js'
 import { DefaultsStore } from '../src/adapters/platform/preferences.js'
-import { type AgentRegistryLike, DshRuntime } from '../src/dsh/runtime.js'
+import { type AgentRegistryLike, DshRuntime } from '../src/adapters/dsh/session-host.js'
 import type {
   AgentPresetsLike,
   SubagentDescendantLike,
   WorkspaceEntityLike,
   WorkspaceFilesLike,
   WorkspaceRegistryLike,
-} from '../src/dsh/services.js'
-import { SessionStatusStore } from '../src/dsh/session-status.js'
+} from '../src/core/ports/services.js'
+import { SessionStatusStore } from '../src/adapters/dsh/session-status.js'
 import { en } from '../src/i18n/en.js'
 import { I18n } from '../src/i18n/index.js'
 import { App } from '../src/ui/app.js'

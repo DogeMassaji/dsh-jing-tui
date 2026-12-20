@@ -4,11 +4,11 @@
  * @module dsh/job-history
  */
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
-import type { JobHistoryRow, JobHistoryStatus } from '../core/session/jobs.js'
+import type { JobHistoryRow, JobHistoryStatus } from '../../core/session/jobs.js'
 
-export type { JobHistoryRow, JobHistoryStatus, JobSummary } from '../core/session/jobs.js'
-export { isLiveJobStatus, mergeJobRows } from '../core/session/jobs.js'
-export { summarizeJobs, jobRunState } from '../core/session/background.js'
+export type { JobHistoryRow, JobHistoryStatus, JobSummary } from '../../core/session/jobs.js'
+export { isLiveJobStatus, mergeJobRows } from '../../core/session/jobs.js'
+export { summarizeJobs, jobRunState } from '../../core/session/background.js'
 
 interface RegisteredData {
   readonly jobId: string

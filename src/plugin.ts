@@ -7,19 +7,19 @@ import { DefaultsStore } from './adapters/platform/preferences.js'
 import { createDshProviderAdminHost } from './adapters/dsh/provider/admin.js'
 import { defaultOpenUrl } from './adapters/platform/open-url.js'
 import { redactSecretText } from './core/security/redact.js'
-import type { RuntimeServices } from './dsh/runtime.js'
-import { DshRuntime } from './dsh/runtime.js'
-import { gateStartup, SERVICE_WAIT_MS, type ServiceSource } from './dsh/service-health.js'
+import type { RuntimeServices } from './adapters/dsh/session-host.js'
+import { DshSessionHost } from './adapters/dsh/session-host.js'
+import { gateStartup, SERVICE_WAIT_MS, type ServiceSource } from './plugin/capabilities.js'
 import type {
   PermissionPresetsLike,
   SessionPersistenceLike,
   SessionProjectionCacheLike,
   SessionProjectionsLike,
   SessionTitleLike,
-} from './dsh/services.js'
-import type { ContextPressureService } from './dsh/session-adapter.js'
+} from './core/ports/services.js'
+import type { ContextPressureService } from './adapters/dsh/session-adapter.js'
 import { reclaimUnusedSession } from './adapters/platform/session-reclaim.js'
-import { SessionStatusStore } from './dsh/session-status.js'
+import { SessionStatusStore } from './adapters/dsh/session-status.js'
 import type { ContextPressure } from './core/transcript/status.js'
 import { en } from './i18n/en.js'
 import { I18n } from './i18n/index.js'
@@ -30,7 +30,7 @@ import type { StartupBannerData } from './ui/startup-banner.js'
 import { createTheme } from './ui/theme.js'
 import { hostDshVersion, ownPackageVersion } from './version.js'
 
-export { SERVICE_WAIT_MS } from './dsh/service-health.js'
+export { SERVICE_WAIT_MS } from './plugin/capabilities.js'
 
 const MAX_LOG_BYTES = 5 * 1024 * 1024
 
@@ -547,7 +547,7 @@ export class Lifecycle {
     this.cleanup.push(installSessionStatusEvents(this.ctx, status))
     const services = runtimeServices(this.ctx, this.config?.cwd ?? process.cwd(), status)
     const sessionsRoot = join(defaultDshHome(env), 'sessions')
-    const runtime = new DshRuntime(services, {
+    const runtime = new DshSessionHost(services, {
       reclaim: (sessionId) => reclaimUnusedSession(sessionId, { root: sessionsRoot }),
     })
     const app = new App({

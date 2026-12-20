@@ -5,7 +5,7 @@ import {
   SessionStatusStore,
   statusFromTranscript,
   statusFromTurnEnd,
-} from '../src/dsh/session-status.js'
+} from '../src/adapters/dsh/session-status.js'
 import { applySessionEvents, emptyTranscriptState } from '../src/adapters/dsh/transcript-fold.js'
 import { event, resetFixtureSeq, turnEnd, turnStart } from './fixtures/events.js'
 

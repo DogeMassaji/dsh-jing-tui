@@ -9,8 +9,8 @@ import type {
   ProviderRouteView,
   ProviderSnapshot,
 } from '../src/core/provider/admin.js'
-import { type AgentRegistryLike, DshRuntime } from '../src/dsh/runtime.js'
-import type { LlmLike } from '../src/dsh/services.js'
+import { type AgentRegistryLike, DshRuntime } from '../src/adapters/dsh/session-host.js'
+import type { LlmLike } from '../src/core/ports/services.js'
 import { en } from '../src/i18n/en.js'
 import { I18n } from '../src/i18n/index.js'
 import { App } from '../src/ui/app.js'

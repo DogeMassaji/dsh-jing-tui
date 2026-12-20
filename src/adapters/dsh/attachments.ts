@@ -3,8 +3,8 @@ import type {
   ImageAttachmentRef as DshImageAttachmentRef,
 } from '@deepseek-ai/dsh-attachment'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
-import type { AdmittedPromptContentPartLike } from '../core/ports/services.js'
-import type { OutgoingImage } from '../core/attachment/types.js'
+import type { AdmittedPromptContentPartLike } from '../../core/ports/services.js'
+import type { OutgoingImage } from '../../core/attachment/types.js'
 
 export {
   ImageAttachmentsUnavailableError,
@@ -14,7 +14,7 @@ export {
   type ImageMediaType,
   type OutgoingImage,
   type PendingImage,
-} from '../core/attachment/types.js'
+} from '../../core/attachment/types.js'
 
 /**
  * Build the prompt parts for one user turn. Text comes first, then images in

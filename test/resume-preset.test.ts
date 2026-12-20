@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
 import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
-import { type AgentRegistryLike, DshRuntime } from '../src/dsh/runtime.js'
+import { type AgentRegistryLike, DshRuntime } from '../src/adapters/dsh/session-host.js'
 import type {
   AgentPresetSummary,
   AgentPresetsLike,
@@ -10,7 +10,7 @@ import type {
   SessionPersistenceLike,
   SessionPersistenceSnapshotLike,
   SessionProjectionCacheLike,
-} from '../src/dsh/services.js'
+} from '../src/core/ports/services.js'
 
 function fakeAgent(id: string): Agent {
   return {
@@ -277,13 +277,12 @@ test('stat failures and unusable cached presets keep the default fallback warnin
     },
     { broken: new Set(['broken']) },
   )
-  await broken.runtime.open('s1')
+  const opened = await broken.runtime.open('s1')
   await mountResumed(broken.registry)
   assert.deepEqual(broken.fakes.mounted, ['standard'])
-  assert.deepEqual(broken.runtime.takePresetWarning(), {
-    key: 'notice.preset.fallback',
-    params: { id: 'broken', fallback: 'standard' },
-  })
+  assert.deepEqual(opened.warnings, [
+    { kind: 'preset', key: 'notice.preset.fallback', params: { id: 'broken', fallback: 'standard' } },
+  ])
 })
 
 test('a live or parked session remains a zero-observation shortcut', async () => {

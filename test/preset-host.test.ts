@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
-import type { AgentPresetSummary, AgentPresetsLike } from '../src/dsh/services.js'
+import type { AgentPresetSummary, AgentPresetsLike } from '../src/core/ports/services.js'
 import {
   apply,
   DEFAULT_PRESET_ID,

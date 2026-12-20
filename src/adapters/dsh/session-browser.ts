@@ -1,10 +1,10 @@
 import type { SessionHeader } from '@deepseek-ai/dsh-session'
 import type { SessionProjectionCacheLike } from './services.js'
 import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
-import { compareSessionRows, type SessionRow } from '../core/session/catalog.js'
+import { compareSessionRows, type SessionRow } from '../../core/session/catalog.js'
 
-export type { SessionFilter, SessionRow } from '../core/session/catalog.js'
-export { filterSessionRows, orderByVisit, sessionLabel, workspaceLabel } from '../core/session/catalog.js'
+export type { SessionFilter, SessionRow } from '../../core/session/catalog.js'
+export { filterSessionRows, orderByVisit, sessionLabel, workspaceLabel } from '../../core/session/catalog.js'
 
 export interface SessionBrowserOptions {
   query: SessionQueryEngine

@@ -2,8 +2,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { SessionHeader } from '@deepseek-ai/dsh-session'
 import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
-import type { ProjectionSnapshotLike, SessionProjectionCacheLike } from '../src/dsh/services.js'
-import { filterSessionRows, orderByVisit, SessionBrowser, workspaceLabel } from '../src/dsh/session-browser.js'
+import type { ProjectionSnapshotLike, SessionProjectionCacheLike } from '../src/core/ports/services.js'
+import { filterSessionRows, orderByVisit, SessionBrowser, workspaceLabel } from '../src/adapters/dsh/session-browser.js'
 
 interface RecordShape {
   header: SessionHeader

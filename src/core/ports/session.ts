@@ -19,6 +19,12 @@ export interface SessionEventLike {
   readonly [key: string]: unknown
 }
 
+/** Structured, one-shot degradation reported when preparing a session. */
+export type SessionWarning =
+  | { readonly kind: 'workspace-attach'; readonly reason: string }
+  | { readonly kind: 'preset'; readonly key: string; readonly params?: Readonly<Record<string, string | number>> }
+  | { readonly kind: 'permission'; readonly reason: string }
+
 /** One prepared session binding before commit/rollback. */
 export interface PreparedSession {
   readonly agent: AgentLike
@@ -27,10 +33,19 @@ export interface PreparedSession {
   readonly contextCwd?: string
   /** Workspace membership failed; the session is still usable. */
   readonly attachWarning?: string
+  /** Structured warnings gathered while preparing this binding. */
+  readonly warnings?: readonly SessionWarning[]
   /** True when the handle was claimed from the parked map. */
   readonly parked?: boolean
   /** Opaque handle owned by the host implementation. */
   readonly handle?: unknown
+}
+
+/** Choices applied when the host creates a session. */
+export interface NewSessionOverrides {
+  readonly presetId?: string
+  readonly permission?: string
+  readonly cwd?: string
 }
 
 /** One submitted message the host still holds in the live inbox. */

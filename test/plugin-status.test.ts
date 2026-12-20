@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { Context } from '@deepseek-ai/cordis'
-import { SessionStatusStore } from '../src/dsh/session-status.js'
+import { SessionStatusStore } from '../src/adapters/dsh/session-status.js'
 import { installSessionStatusEvents, runtimeServices } from '../src/plugin.js'
 import { resetFixtureSeq, turnEnd, turnStart } from './fixtures/events.js'
 

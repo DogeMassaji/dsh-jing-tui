@@ -1,6 +1,6 @@
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { CommandDescriptor, CommandRuntime } from '@deepseek-ai/dsh-commands'
-import { parseSlashCommand } from '../core/command/commands.js'
+import { parseSlashCommand } from '../../core/command/commands.js'
 import type { SkillCatalogLike } from './services.js'
 
 /** One user-invocable skill offered by the live agent's skill catalog. */

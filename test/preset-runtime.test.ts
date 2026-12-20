@@ -3,9 +3,9 @@ import test from 'node:test'
 import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
-import { type AgentRegistryLike, DshRuntime } from '../src/dsh/runtime.js'
-import type { AgentPresetSummary, AgentPresetsLike } from '../src/dsh/services.js'
-import { selectedAgentPreset } from '../src/dsh/session-adapter.js'
+import { type AgentRegistryLike, DshRuntime } from '../src/adapters/dsh/session-host.js'
+import type { AgentPresetSummary, AgentPresetsLike } from '../src/core/ports/services.js'
+import { selectedAgentPreset } from '../src/adapters/dsh/session-adapter.js'
 
 function fakeAgent(id: string): Agent {
   return {
@@ -274,13 +274,11 @@ test('a failing default resolution leaves the agent options untouched and warns 
   presets.resolveFails = true
   const runtime = new DshRuntime({ agents, agentPresets: presets })
 
-  await runtime.open()
+  const opened = await runtime.open()
   assert.equal(agents.created[0]?.setup, undefined)
-  assert.deepEqual(runtime.takePresetWarning(), {
-    key: 'notice.preset.unavailable',
-    params: { reason: 'no default preset' },
-  })
-  assert.equal(runtime.takePresetWarning(), undefined)
+  assert.deepEqual(opened.warnings, [
+    { kind: 'preset', key: 'notice.preset.unavailable', params: { reason: 'no default preset' } },
+  ])
 
   const resumed = new DshRuntime({
     agents: new FakeAgents(),
@@ -298,17 +296,16 @@ test('resume falls back to the default when the recorded preset is gone', async 
   const query = fakeQuery([event(0, 'agent-preset/selected', { agentPreset: 'deleted-mode' })])
   const runtime = new DshRuntime({ agents, sessionQuery: query, agentPresets: presets })
 
-  await runtime.open('saved-session')
+  const opened = await runtime.open('saved-session')
   const options = agents.resumed[0]
   await options?.setup?.({} as never, fakeAgent('saved-session'))
   assert.deepEqual(
     presets.mounts.map((mount) => mount.id),
     ['standard'],
   )
-  assert.deepEqual(runtime.takePresetWarning(), {
-    key: 'notice.preset.fallback',
-    params: { id: 'deleted-mode', fallback: 'standard' },
-  })
+  assert.deepEqual(opened.warnings, [
+    { kind: 'preset', key: 'notice.preset.fallback', params: { id: 'deleted-mode', fallback: 'standard' } },
+  ])
 })
 
 test('resume falls back when the recorded preset definition is broken', async () => {
@@ -317,13 +314,13 @@ test('resume falls back when the recorded preset definition is broken', async ()
   const query = fakeQuery([event(0, 'agent-preset/selected', { agentPreset: 'broken' })])
   const runtime = new DshRuntime({ agents, sessionQuery: query, agentPresets: presets })
 
-  await runtime.open('saved-session')
+  const opened = await runtime.open('saved-session')
   await agents.resumed[0]?.setup?.({} as never, fakeAgent('saved-session'))
   assert.deepEqual(
     presets.mounts.map((mount) => mount.id),
     ['standard'],
   )
-  assert.equal(runtime.takePresetWarning()?.key, 'notice.preset.fallback')
+  assert.equal(opened.warnings?.[0]?.kind === 'preset' ? opened.warnings[0].key : undefined, 'notice.preset.fallback')
 })
 
 test('isBlankSession checks the registry turn boundary and degrades safely', async () => {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { decidePark, type ParkFacts } from '../src/core/session/park-decision.js'
-import type { JobLike, SubagentDescendantLike } from '../src/dsh/services.js'
+import type { JobLike, SubagentDescendantLike } from '../src/core/ports/services.js'
 
 function facts(overrides: Partial<ParkFacts> = {}): ParkFacts {
   return {
@@ -33,6 +33,9 @@ test('park decision keeps running turns, open turns and queued input resident', 
   assert.equal(decidePark(facts({ agentStatus: 'running' })).park, true)
   assert.equal(decidePark(facts({ openTurn: 'open' })).park, true)
   assert.equal(decidePark(facts({ openTurn: 'unknown' })).park, false)
+  const broken = decidePark(facts({ openTurn: 'error' }))
+  assert.equal(broken.park, true)
+  assert.equal(broken.diagnostics.length, 1)
   assert.equal(decidePark(facts({ queuedNextTurn: 1 })).park, true)
   assert.equal(decidePark(facts({ queuedNextStep: 1 })).park, true)
 })

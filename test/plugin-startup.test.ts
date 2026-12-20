@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { Context } from '@deepseek-ai/cordis'
 import { apply } from '../src/index.js'
-import { HARD_SERVICES, SERVICE_WAIT_MS } from '../src/dsh/service-health.js'
+import { HARD_SERVICES, SERVICE_WAIT_MS } from '../src/plugin/capabilities.js'
 import { type StartupApp, startAppWithGate, startupMissingMessage } from '../src/plugin.js'
 
 /** Context slice that records the injection and fires it on demand. */

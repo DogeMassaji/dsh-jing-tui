@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import type { Agent, AssistantStreamFrame } from '@deepseek-ai/dsh-agent'
-import type { ImageAttachmentRef } from '../core/attachment/types.js'
+import type { ImageAttachmentRef } from '../../core/attachment/types.js'
 import type { ContentBlock, MessageId, UserMessage } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type { SessionObservation, SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import { isAttachmentError } from './attachment-error.js'
-import type { SendWhileRunning } from '../core/preferences/settings.js'
+import type { SendWhileRunning } from '../../core/preferences/settings.js'
 import {
   admittedContent,
   buildPromptParts,
@@ -13,17 +13,17 @@ import {
   ImageRejectedError,
   ImageUnsupportedError,
   type OutgoingImage,
-} from './image-attachments.js'
-import { JobHistory, type JobHistoryRow } from './job-history.js'
-import { contentImages, contentText } from '../core/transcript/messages.js'
+} from './attachments.js'
+import { JobHistory, type JobHistoryRow } from './jobs.js'
+import { contentImages, contentText } from '../../core/transcript/messages.js'
 import type { AdmittedPromptContentPartLike, AttachmentsLike, LlmLike } from './services.js'
-import { applyStatusEvent } from '../adapters/dsh/status-projector.js'
-import { type ContextPressure, clearModelPending, createStatusState, markCancelling, markIdle, markModelPending, markRunning, type StatusSnapshot, type StatusState, setContext, setModel, snapshotStatus } from '../core/transcript/status.js'
-import { applyStreamFrame, createStreamDraft, draftSettled, hasVisibleDraft, type StreamDraft } from '../core/transcript/stream-draft.js'
-import { noteTokenRate, startTokenRate, stopTokenRate, streamChunkTokens } from '../core/transcript/token-rate.js'
+import { applyStatusEvent } from '../dsh/status-projector.js'
+import { type ContextPressure, clearModelPending, createStatusState, markCancelling, markIdle, markModelPending, markRunning, type StatusSnapshot, type StatusState, setContext, setModel, snapshotStatus } from '../../core/transcript/status.js'
+import { applyStreamFrame, createStreamDraft, draftSettled, hasVisibleDraft, type StreamDraft } from '../../core/transcript/stream-draft.js'
+import { noteTokenRate, startTokenRate, stopTokenRate, streamChunkTokens } from '../../core/transcript/token-rate.js'
 import { createToolResolvers, type ToolRegistryLike } from './tool-presenters.js'
-import { applySessionEvent, applySessionEvents, emptyTranscriptState } from '../adapters/dsh/transcript-fold.js'
-import type { TranscriptState } from '../core/transcript/types.js'
+import { applySessionEvent, applySessionEvents, emptyTranscriptState } from '../dsh/transcript-fold.js'
+import type { TranscriptState } from '../../core/transcript/types.js'
 
 export interface ContextPressureService {
   contextPressure(session: Agent['session']): ContextPressure

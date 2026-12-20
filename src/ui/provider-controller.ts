@@ -4,7 +4,7 @@ import type { ScheduledTimer, Scheduler } from '../core/ports/scheduler.js'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { CommandChoice, CommandChoiceItem } from '../core/command/commands.js'
 import { type ModelChoice, ModelCatalog, type ModelSelectionChoice, currentSelection } from '../core/provider/model-catalog.js'
-import type { AgentDefaultModelService } from '../dsh/runtime.js'
+import type { AgentDefaultModelService } from '../adapters/dsh/session-host.js'
 import {
   cancelAuthorizationSafely,
   type ProviderAdminHost,
@@ -34,7 +34,7 @@ import {
   type WizardPrompt,
   type WizardSubmitResult,
 } from '../core/provider/wizard.js'
-import type { LlmLike, LlmReasoningEffortLike } from '../dsh/services.js'
+import type { LlmLike, LlmReasoningEffortLike } from '../core/ports/services.js'
 import type { I18n } from '../i18n/index.js'
 import { ChoiceModal } from './choice-modal.js'
 import { AuthorizationModal, PROVIDER_ADD_ID, ProviderModal } from './provider-modal.js'

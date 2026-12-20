@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { FileCompletionProvider } from '../src/dsh/file-completion.js'
+import { FileCompletionProvider } from '../src/ui/file-completion.js'
 import { findFileToken } from '../src/core/completion/completion.js'
 import type {
   WorkspaceDirectoryListing,
   WorkspaceFileSearchRequest,
   WorkspaceFileSearchResult,
   WorkspaceFilesLike,
-} from '../src/dsh/services.js'
+} from '../src/core/ports/services.js'
 import { en } from '../src/i18n/en.js'
 import { I18n } from '../src/i18n/index.js'
 import { SlashCommandProvider, TuiAutocompleteProvider } from '../src/ui/autocomplete.js'

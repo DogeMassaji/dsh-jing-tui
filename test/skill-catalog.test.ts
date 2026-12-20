@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { skillCatalogForAgent } from '../src/dsh/skill-catalog.js'
+import { skillCatalogForAgent } from '../src/adapters/dsh/skill-catalog.js'
 
 interface FakeSkills {
   rows: readonly {

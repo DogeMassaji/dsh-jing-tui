@@ -5,8 +5,8 @@ import type { AdmittedPromptContentPartLike } from '../src/core/ports/services.j
 import type { LlmAttemptId, UserMessage } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type { SendWhileRunning } from '../src/core/preferences/settings.js'
-import type { AttachmentsLike } from '../src/dsh/services.js'
-import { type PendingSubmission, SessionAdapter, type SessionAdapterOptions } from '../src/dsh/session-adapter.js'
+import type { AttachmentsLike } from '../src/core/ports/services.js'
+import { type PendingSubmission, SessionAdapter, type SessionAdapterOptions } from '../src/adapters/dsh/session-adapter.js'
 import { FakeAgent, FakeSessionQuery } from './fake-dsh.js'
 import {
   compactionEnd,

@@ -1,5 +1,5 @@
 import type { NoticeService } from '../app/notice-service.js'
-import { CommandGateway, type CommandGatewayOptions } from '../dsh/command-gateway.js'
+import { CommandGateway, type CommandGatewayOptions } from '../adapters/dsh/command-gateway.js'
 import { type CommandChoice, type CommandItem, parseSlashCommand } from '../core/command/commands.js'
 import type { I18n } from '../i18n/index.js'
 

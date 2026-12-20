@@ -1,4 +1,5 @@
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import type {} from '@deepseek-ai/dsh-user-questions'
 import type {
   AskUserQuestionAnswer,
   AskUserQuestionRequest,

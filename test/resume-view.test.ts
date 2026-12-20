@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import type { SessionRow } from '../src/dsh/session-browser.js'
+import type { SessionRow } from '../src/adapters/dsh/session-browser.js'
 import { flattenResumeGroups, groupResumeRows, resumeActivityAt, resumeSessionRows } from '../src/ui/resume-view.js'
 
 function row(id: string, cwd: string): SessionRow {

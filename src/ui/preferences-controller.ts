@@ -8,7 +8,7 @@ import type {
   AgentPresetsLike,
   PermissionCatalogLike,
   PermissionPresetsLike,
-} from '../dsh/services.js'
+} from '../core/ports/services.js'
 import type { I18n } from '../i18n/index.js'
 import { SettingsModal } from './settings-modal.js'
 import type { Theme } from './theme.js'

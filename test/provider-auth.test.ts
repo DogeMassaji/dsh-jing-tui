@@ -20,7 +20,7 @@ import {
   type SanitizedNotice,
   sanitizeAuthorizationNotice,
 } from '../src/core/provider/auth.js'
-import type { AuthorizationRequestLike, CredentialInfoLike, DeepSeekClientMetadataLike } from '../src/dsh/services.js'
+import type { AuthorizationRequestLike, CredentialInfoLike, DeepSeekClientMetadataLike } from '../src/core/ports/services.js'
 
 function flow(overrides: Partial<ProviderFlowView> = {}): ProviderFlowView {
   return {

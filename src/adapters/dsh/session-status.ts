@@ -1,15 +1,15 @@
 import type { AgentStatus } from '@deepseek-ai/dsh-agent'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
-import type { SessionRunState, SessionStatusSource, ObservedSession } from '../core/session/status.js'
-import { statusFromTurnEnd } from '../core/session/status.js'
+import type { SessionRunState, SessionStatusSource, ObservedSession } from '../../core/session/status.js'
+import { statusFromTurnEnd } from '../../core/session/status.js'
 
-export type { SessionRunState, SessionStatusSource, ObservedSession } from '../core/session/status.js'
+export type { SessionRunState, SessionStatusSource, ObservedSession } from '../../core/session/status.js'
 export {
   aggregateStatus,
   statusFromReasonKind,
   statusFromTranscript,
   statusFromTurnEnd,
-} from '../core/session/status.js'
+} from '../../core/session/status.js'
 
 /**
  * In-memory status of the sessions this process has observed.

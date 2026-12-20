@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { isLiveJobStatus, JobHistory, type JobHistoryRow, mergeJobRows } from '../src/dsh/job-history.js'
+import { isLiveJobStatus, JobHistory, type JobHistoryRow, mergeJobRows } from '../src/adapters/dsh/jobs.js'
 import { event, toolResult } from './fixtures/events.js'
 
 function registered(

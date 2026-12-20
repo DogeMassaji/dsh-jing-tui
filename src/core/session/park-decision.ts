@@ -11,7 +11,7 @@ import type { JobLike, SubagentDescendantLike } from '../ports/services.js'
 import type { SessionStatusSource } from './status.js'
 import { subagentIsLive } from './subagent.js'
 
-export type OpenTurnFact = 'open' | 'closed' | 'unknown'
+export type OpenTurnFact = 'open' | 'closed' | 'unknown' | 'error'
 
 export type JobsFact =
   | { readonly kind: 'ok'; readonly sessionId: string; readonly jobs: readonly JobLike[] }
@@ -46,6 +46,9 @@ export interface ParkDecision {
 export function decidePark(facts: ParkFacts): ParkDecision {
   if (facts.agentStatus === 'running') return { park: true, diagnostics: [] }
   if (facts.openTurn === 'open') return { park: true, diagnostics: [] }
+  if (facts.openTurn === 'error') {
+    return { park: true, diagnostics: ['could not read the turn boundary; keeping the session parked'] }
+  }
   if (facts.queuedNextTurn > 0 || facts.queuedNextStep > 0) return { park: true, diagnostics: [] }
 
   const diagnostics: string[] = []
