@@ -487,6 +487,48 @@ test('a removal failure restores the quarantined directory to its original path'
   }
 })
 
+test('a symlinked quarantine root outside the session root refuses removal', async () => {
+  const root = tempRoot()
+  const outside = tempRoot()
+  try {
+    const dir = writeSession(root, 'ws', 'escape-quarantine', { events: ['permission/preset'] })
+    symlinkSync(outside, join(root, '.prune-quarantine'))
+    const result = await removeEmptySessions([{ id: 'escape-quarantine', dir, workspace: 'ws', bytes: 1 }], {
+      root,
+      probeLock: async () => false,
+    })
+    assert.deepEqual(result.removed, [])
+    assert.equal(result.skipped[0]?.reason, 'remove-failed')
+    assert.match(result.skipped[0]?.detail ?? '', /quarantine root/u)
+    assert.equal(existsSync(dir), true)
+    assert.deepEqual(readdirSync(outside), [])
+  } finally {
+    rmSync(outside, { recursive: true, force: true })
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('a removal failure whose restore fails reports the quarantine path', async () => {
+  const root = tempRoot()
+  try {
+    const dir = writeSession(root, 'ws', 'lost-quarantine', { events: ['permission/preset'] })
+    const result = await removeEmptySessions([{ id: 'lost-quarantine', dir, workspace: 'ws', bytes: 1 }], {
+      root,
+      probeLock: async () => false,
+      removeDir: async (target) => {
+        await rmSync(target, { recursive: true, force: true })
+        throw new Error('remove refused')
+      },
+    })
+    assert.deepEqual(result.removed, [])
+    const detail = result.skipped[0]?.detail ?? ''
+    assert.match(detail, /remove refused/u)
+    assert.match(detail, /left at .*\.prune-quarantine/u)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test('session prune uses asynchronous lock and decompression primitives only', () => {
   const source = readFileSync(new URL('../src/adapters/platform/session-prune.ts', import.meta.url), 'utf8')
   assert.equal(source.includes('spawnSync'), false)

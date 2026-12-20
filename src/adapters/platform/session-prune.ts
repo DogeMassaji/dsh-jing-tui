@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import type { Dirent } from 'node:fs'
-import { mkdir, readdir, readFile, realpath, rename, rm, stat } from 'node:fs/promises'
+import { lstat, mkdir, readdir, readFile, realpath, rename, rm, stat } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import { zstdDecompress } from 'node:zlib'
 
@@ -282,8 +282,33 @@ export async function removeEmptySessions(
 
     try {
       if (quarantineRootReal === undefined) {
+        let existing: Awaited<ReturnType<typeof lstat>> | undefined
+        try {
+          existing = await lstat(quarantineRoot)
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+        }
+        if (existing !== undefined && (existing.isSymbolicLink() || !existing.isDirectory())) {
+          skipped.push({
+            dir,
+            id: candidate.id,
+            reason: 'remove-failed',
+            detail: 'quarantine root is not a safe directory',
+          })
+          continue
+        }
         await mkdir(quarantineRoot, { recursive: true })
-        quarantineRootReal = await realpath(quarantineRoot)
+        const resolvedQuarantine = await realpath(quarantineRoot)
+        if (dirname(resolvedQuarantine) !== rootReal || basename(resolvedQuarantine) !== '.prune-quarantine') {
+          skipped.push({
+            dir,
+            id: candidate.id,
+            reason: 'remove-failed',
+            detail: 'quarantine root is outside the session root',
+          })
+          continue
+        }
+        quarantineRootReal = resolvedQuarantine
       }
     } catch (error) {
       skipped.push({ dir, id: candidate.id, reason: 'remove-failed', detail: errorMessage(error) })
@@ -314,7 +339,7 @@ export async function removeEmptySessions(
           dir,
           id: candidate.id,
           reason: 'remove-failed',
-          detail: 'quarantine check failed and restore failed',
+          detail: `quarantine check failed and restore failed; left at ${quarantineDir}`,
         })
       } else {
         skipped.push(quarantinedSkip)
@@ -331,7 +356,7 @@ export async function removeEmptySessions(
         dir,
         id: candidate.id,
         reason: 'remove-failed',
-        detail: restored ? errorMessage(error) : `${errorMessage(error)} (left in quarantine)`,
+        detail: restored ? errorMessage(error) : `${errorMessage(error)} (left at ${quarantineDir})`,
       })
     }
   }
