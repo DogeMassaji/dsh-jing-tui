@@ -6,12 +6,8 @@ import {
   type TuiAltScreen,
   type TuiInputListenerResult,
 } from '@earendil-works/pi-tui'
-import type { ApprovalHost, QuestionHost } from '../core/interaction/types.js'
 import type {
-  InteractionBrokerLike,
   LastActivityIndexLike,
-  PendingSubmission,
-  PreparedSession,
   SessionBrowserLike,
   SessionFeed,
   TuiSessionHost,
@@ -38,20 +34,20 @@ import {
 import { applyModelSelection, currentSelection } from '../core/provider/model-catalog.js'
 import type { JobLike } from '../core/ports/services.js'
 import { orderByVisit, type SessionRow } from '../core/session/catalog.js'
-import { statusFromTranscript } from '../core/session/status.js'
 import { validateSessionTitle } from '../core/session/title.js'
 import { dockWorkspaceName } from '../core/session/workspaces.js'
 import type { I18n } from '../i18n/index.js'
-import { resolveNewSessionContext } from '../core/session/new-session-context.js'
 import type { ScheduledTimer, Scheduler } from '../core/ports/scheduler.js'
 import { createFallbackScheduler, fallbackImageLineCodec } from './runtime-defaults.js'
 import { DialogHost } from '../app/dialog-host.js'
-import { type SessionPhase, SessionStateMachine, type SessionTransition } from '../app/session-state-machine.js'
+import type { SessionPhase } from '../app/session-state-machine.js'
 import { NoticeService } from '../app/notice-service.js'
+import { InteractionRouter } from '../app/interaction-router.js'
+import { SessionCoordinator } from '../app/session-coordinator.js'
 import { SessionPresentationStore } from '../app/session-presentation-store.js'
 import { AttachmentStrip } from './attachment-strip.js'
 import { BackgroundController } from '../app/background-controller.js'
-import { BranchController, type BranchForkInput, type BranchForkOutcome } from '../app/branch-controller.js'
+import { BranchController } from '../app/branch-controller.js'
 import { SlashCommandProvider, TuiAutocompleteProvider } from './autocomplete.js'
 import { type ClipboardTextWriter, createSystemClipboardTextWriter } from './clipboard-text.js'
 import { EditorPane } from './editor-pane.js'
@@ -117,11 +113,6 @@ export interface AppOptions {
   releaseTerminal?: () => void
 }
 
-/** A session opening hydrates out of view until it commits or rolls back. */
-interface StagedOpen {
-  adapter: SessionFeed
-}
-
 const NO_CLIPBOARD: ClipboardPasteSource = { read: async () => null }
 
 /**
@@ -162,13 +153,9 @@ export class App {
   private readonly fileCompletion: FileCompletionProvider
   private readonly scheduler: Scheduler
   private readonly clock: () => number
-  private currentCwd: string
   private gitBranch: string | undefined
 
-  private adapter: SessionFeed | undefined
-  private staging: StagedOpen | undefined
-  private approvalBroker: InteractionBrokerLike | undefined
-  private questionBroker: InteractionBrokerLike | undefined
+  private readonly coordinator: SessionCoordinator
   private commands: CommandRouter | undefined
   private readonly presentation: SessionPresentationStore
   private statusTimer: ScheduledTimer | undefined
@@ -192,30 +179,27 @@ export class App {
   private quitting = false
   private shutdownPromise: Promise<void> | undefined
   private exitReported = false
-  /** Timestamp of the previous lone Escape; lets the next one form a double press. */
-  private readonly sessionFsm = new SessionStateMachine()
   private readonly branchController: BranchController
   private mounted = false
   private started = false
   private beginPromise: Promise<void> | undefined
   private startupHintTimer: ScheduledTimer | undefined
-  private lastTitle: string | undefined
   private stepsView: StepsViewSetting = DEFAULT_SETTINGS.stepsView
   private sendWhileRunning: SendWhileRunning = DEFAULT_SETTINGS.sendWhileRunning
 
   /** Current session transition phase (stable when no transition is active). */
   get sessionPhase(): SessionPhase {
-    return this.sessionFsm.phase
+    return this.coordinator.phase
   }
 
   /** Whether a session transition is in flight. */
   get sessionBusy(): boolean {
-    return this.sessionFsm.busy
+    return this.coordinator.busy
   }
 
   /** Current committed session id, if any. */
   get currentSessionId(): string | undefined {
-    return this.adapter?.sessionId
+    return this.coordinator.currentSessionId
   }
 
   /** Current editor draft text (view seam for behavior tests). */
@@ -288,6 +272,55 @@ export class App {
       dockWindowSize: () => this.dockWindowSize(),
       requestRender: (force) => this.tui.requestRender(force),
     })
+    const interactions = new InteractionRouter({
+      dialogs: this.dialogs,
+      prompts: this.prompts,
+    })
+    this.coordinator = new SessionCoordinator({
+      runtime: this.options.runtime,
+      presentation: this.presentation,
+      interactions,
+      clock: this.clock,
+      submissionMode: () => this.sendWhileRunning,
+      isClosing: () => this.quitting,
+      ...(options.loadChunkSize === undefined ? {} : { loadChunkSize: options.loadChunkSize }),
+      ...(options.yieldToLoop === undefined ? {} : { yieldToLoop: options.yieldToLoop }),
+      closeDialogs: (reason) => {
+        this.dialogs.closeAll(reason)
+      },
+      notice: (level, messageKey, params) => this.pushNotice(level, messageKey, params),
+      onBeforePublish: () => this.stopStatusTimer(),
+      recordVisit: (sessionId) => this.recordVisit(sessionId),
+      restartDockGroups: () => this.restartDockGroups(),
+      onTitleChanged: (sessionId, title) => this.sessionBrowser?.applyTitle(sessionId, title),
+      resetTranscriptView: () => {
+        this.viewResetCount += 1
+        this.transcriptView.reset()
+      },
+      bindSessionLocation: (sessionId, cwd) => this.bindSessionLocation(sessionId, cwd),
+      scrollTranscriptToEnd: () => this.root.scrollTranscriptToEnd(),
+      onSessionReady: (agent) => {
+        this.commands = this.buildCommands(agent)
+        this.providerController.resolveEffectiveEffort()
+      },
+      onStatusChanged: () => this.refreshStatus(),
+      onTranscriptChanged: () => this.refreshTranscript(),
+      onJobHistoryChange: () => this.recomputeDockGroups(),
+      onServiceGuard: () => this.guardServiceAvailability(),
+      onTransitionChange: () => this.syncEditor(),
+      onSwitchStart: () => {
+        this.setPendingImages([])
+        this.syncEditor()
+      },
+      onSwitchError: (error) => {
+        this.pushNotice('error', 'error.resume', { reason: errorMessage(error) })
+      },
+      onSwitchSettled: () => {
+        this.syncEditor()
+        if (!this.quitting) this.focusChat()
+        this.tui.requestRender()
+      },
+    })
     this.providerController = new ProviderController({
       dialogs: this.dialogs,
       prompts: this.prompts,
@@ -301,12 +334,12 @@ export class App {
       providerAdmin: () => this.options.runtime.providerAdmin,
       llm: () => this.options.runtime.llm,
       agentDefaultModel: () => this.options.runtime.agentDefaultModel,
-      currentAgent: () => this.adapter?.agent,
+      currentAgent: () => this.coordinator.currentAgent,
       isRunning: () => this.isRunning(),
       isQuitting: () => this.quitting,
-      canRunFlow: () => !this.quitting && !this.sessionFsm.busy,
+      canRunFlow: () => !this.quitting && !this.coordinator.busy,
       applySessionModel: (selection, model) => {
-        const adapter = this.adapter
+        const adapter = this.coordinator.current
         if (adapter === undefined) throw new Error('No live session')
         applyModelSelection(adapter.agent, selection)
         adapter.modelChanged(model, this.isRunning())
@@ -323,7 +356,6 @@ export class App {
         ? {}
         : { discoveryTimeoutMs: options.providerDiscoveryTimeoutMs }),
     })
-    this.currentCwd = options.runtime.cwd
     this.clipboard = options.clipboard ?? NO_CLIPBOARD
     this.clipboardText = options.clipboardText ?? createSystemClipboardTextWriter(options.terminal)
     this.pasteDirectory = options.pasteDirectory ?? ''
@@ -350,11 +382,11 @@ export class App {
       workspaceRegistry: () => this.options.runtime.workspaceRegistry,
       flushPendingAttachments: () => this.options.runtime.flushPendingAttachments(),
       loader: (options) => this.options.runtime.loadBackgroundData(options),
-      currentAgent: () => this.adapter?.agent,
-      currentSessionId: () => this.adapter?.sessionId,
-      currentCwd: () => this.currentCwd,
+      currentAgent: () => this.coordinator.currentAgent,
+      currentSessionId: () => this.coordinator.currentSessionId,
+      currentCwd: () => this.coordinator.currentCwd,
       jobHistory: () => {
-        const adapter = this.adapter
+        const adapter = this.coordinator.current
         return adapter === undefined
           ? undefined
           : {
@@ -414,7 +446,7 @@ export class App {
       theme: this.theme,
       modalMaxRows: () => this.modalMaxRows(),
       requestRender: (force) => this.tui.requestRender(force),
-      currentAgent: () => this.adapter?.agent,
+      currentAgent: () => this.coordinator.currentAgent,
       presets: () => this.options.runtime.agentPresets,
       permissions: () => this.options.runtime.permissionPresets,
       defaults: () => this.options.runtime.defaults,
@@ -479,7 +511,7 @@ export class App {
       // async init after construction, and a snapshot would disable `@` for
       // the rest of the session.
       files: () => options.runtime.workspaceFiles,
-      scope: { sessionId: '', workspaceRoot: this.currentCwd },
+      scope: { sessionId: '', workspaceRoot: this.coordinator.currentCwd },
       i18n: this.i18n,
       now: this.clock,
       onDiagnostic: (level, key, params) => this.pushNotice(level, key, params),
@@ -531,8 +563,8 @@ export class App {
         viewState: () => this.presentation.state,
       },
       session: {
-        busy: () => this.sessionFsm.busy,
-        fork: (input) => this.runForkTransaction(input),
+        busy: () => this.coordinator.busy,
+        fork: (input) => this.coordinator.fork(input),
       },
       editorSetText: (text) => this.editor.setText(text),
       refocus: () => this.renderDialogs(),
@@ -602,13 +634,10 @@ export class App {
     // Create the picker before the session opens so live title events and
     // `/rename` during the first turn still reach its in-memory title map.
     this.ensureSessionBrowser()
-    const token = this.sessionFsm.begin('startup')
-    if (token === undefined) return
     try {
-      await this.openSession(sessionId, {}, token)
-      this.finishTransition(token, true)
+      const started = await this.coordinator.startSession(sessionId)
+      if (!started) return
     } catch (error) {
-      this.finishTransition(token, false)
       // `started` stays false so a caller can retry; a lingering "starting"
       // hint would otherwise contradict the enabled editor.
       this.clearStartupHint()
@@ -652,7 +681,7 @@ export class App {
 
   /** Drop one cleared id from the durable order and its observed status. */
   private removeResumeHistory(id: string): void {
-    if (id === this.adapter?.sessionId) return
+    if (id === this.coordinator.currentSessionId) return
     const index = this.visitedSessionIds.indexOf(id)
     if (index >= 0) {
       this.visitedSessionIds.splice(index, 1)
@@ -663,7 +692,7 @@ export class App {
 
   /** Clear all but the live session; a missing current id clears everything. */
   private clearResumeHistory(): void {
-    const current = this.adapter?.sessionId
+    const current = this.coordinator.currentSessionId
     const removed = this.visitedSessionIds.filter((id) => id !== current)
     const keepCurrent = current !== undefined && this.visitedSessionIds.includes(current)
     this.visitedSessionIds.length = 0
@@ -679,9 +708,9 @@ export class App {
   private ensureSessionBrowser(): SessionBrowserLike | undefined {
     this.sessionBrowser ??= this.options.runtime.createSessionBrowser({
       lastActivity: (ids) => this.lastActivity.resolve(ids),
-      cwd: this.currentCwd,
+      cwd: this.coordinator.currentCwd,
     })
-    this.sessionBrowser?.setCwd(this.currentCwd)
+    this.sessionBrowser?.setCwd(this.coordinator.currentCwd)
     return this.sessionBrowser
   }
 
@@ -705,7 +734,7 @@ export class App {
 
   /** Dock workspace field: registry title, else the path tail, else `--`. */
   private dockWorkspace(): string {
-    return dockWorkspaceName(this.currentCwd, this.workspaceNameOf(this.currentCwd))
+    return dockWorkspaceName(this.coordinator.currentCwd, this.workspaceNameOf(this.coordinator.currentCwd))
   }
 
   /** Swap the starting hint for the two-second started notice. */
@@ -748,7 +777,7 @@ export class App {
 
   private async runShutdown(options: { exit: boolean; code: number }): Promise<void> {
     this.quitting = true
-    this.sessionFsm.cancelActive()
+    this.coordinator.beginShutdown()
     this.stopSpinnerTimer()
     // Flush before any teardown that could throw, so the last visit order
     // survives even if a service shutdown fails below.
@@ -783,20 +812,14 @@ export class App {
       // The editor is torn down with the terminal.
     }
     try {
-      await this.adapter?.shutdown()
+      await this.coordinator.shutdown()
     } catch {
       // Session teardown is isolated; runtime.dispose still releases handles.
     }
-    for (const close of [
-      () => this.approvalBroker?.close(),
-      () => this.questionBroker?.close(),
-      () => this.sessionBrowser?.dispose(),
-    ]) {
-      try {
-        close()
-      } catch {
-        // Each broker/view cleanup is independent.
-      }
+    try {
+      this.sessionBrowser?.dispose()
+    } catch {
+      // View cleanup is independent from session/runtime teardown.
     }
     try {
       await this.options.runtime.dispose()
@@ -824,249 +847,11 @@ export class App {
     }
   }
 
-  private transitionCancelled(token: SessionTransition): boolean {
-    return token.cancelled || this.quitting
-  }
-
-  private finishTransition(token: SessionTransition, succeeded: boolean): void {
-    if (!succeeded && (token.phase === 'preparing' || token.phase === 'committing')) {
-      this.sessionFsm.toRollingBack(token)
-    }
-    if (token.phase === 'preparing') {
-      this.sessionFsm.toRollingBack(token)
-    }
-    if (token.phase === 'committing' || token.phase === 'rollingBack') {
-      this.sessionFsm.settle(token)
-    }
-    this.syncEditor()
-  }
-
-  private async openSession(
-    sessionId: string | undefined,
-    options: { cwd?: string },
-    token: SessionTransition,
-  ): Promise<void> {
-    const cwd =
-      options.cwd ??
-      (sessionId === undefined
-        ? resolveNewSessionContext({
-            entry: 'startup',
-            configCwd: this.options.runtime.cwd,
-            startupCwd: this.options.runtime.cwd,
-          })
-        : undefined)
-    const prepared = await this.options.runtime.prepare(sessionId, {
-      ...(cwd === undefined ? {} : { cwd }),
-    })
-    if (this.transitionCancelled(token)) {
-      await this.options.runtime.rollback(prepared)
-      throw new Error('TUI is quitting')
-    }
-    await this.openPreparedSession(prepared, token)
-  }
-
-  /** Cwd the prepared session's UI should present while it opens. */
-  private sessionCwdForResume(prepared: PreparedSession): string {
-    return (
-      prepared.contextCwd ??
-      resolveNewSessionContext({
-        entry: 'resume',
-        ...(prepared.agent.session?.header?.cwd === undefined ? {} : { sessionCwd: prepared.agent.session.header.cwd }),
-        fallbackCwd: this.options.runtime.cwd,
-      })
-    )
-  }
-
-  /** Whether callbacks may update the visible view (never the staged candidate). */
-  private acceptsAdapterUpdate(adapter: SessionFeed): boolean {
-    if (this.staging?.adapter === adapter) return false
-    return this.adapter === undefined || this.adapter === adapter
-  }
-
-  /** Remember a candidate adapter while its history hydrates out of view. */
-  private beginStaging(adapter: SessionFeed): void {
-    this.staging = { adapter }
-  }
-
   /** Bind the visible workspace/session identity to the committed session. */
   private bindSessionLocation(sessionId: string, cwd: string): void {
-    this.currentCwd = cwd
     this.gitBranch = this.options.readGitBranch?.(cwd)
     this.fileCompletion.setScope({ sessionId, workspaceRoot: cwd })
     this.sessionBrowser?.setCwd(cwd)
-  }
-
-  /**
-   * Bind an already-prepared session: build the adapter and brokers, commit,
-   * then publish it to the UI. Plain switches and forks share this path so
-   * rollback, access history and status refresh cannot drift apart.
-   */
-  private async openPreparedSession(prepared: PreparedSession, token: SessionTransition): Promise<void> {
-    if (this.transitionCancelled(token)) {
-      // A quit during creation must not leave an owned handle behind.
-      await this.options.runtime.rollback(prepared)
-      throw new Error('TUI is quitting')
-    }
-    let adapter: SessionFeed | undefined
-    let approvalBroker: InteractionBrokerLike | undefined
-    let questionBroker: InteractionBrokerLike | undefined
-    let committed = false
-    try {
-      let created!: SessionFeed
-      created = this.options.runtime.createSessionAdapter(prepared, {
-        clock: this.clock,
-        ...(this.options.loadChunkSize === undefined ? {} : { loadChunkSize: this.options.loadChunkSize }),
-        ...(this.options.yieldToLoop === undefined ? {} : { yieldToLoop: this.options.yieldToLoop }),
-        // Long histories hydrate out of view; the TUI paints only the final
-        // page on commit instead of scrolling through intermediate pages.
-        emitHydrationFrames: false,
-        submissionMode: () => this.sendWhileRunning,
-        onState: (state) => {
-          if (!this.acceptsAdapterUpdate(created)) return
-          const previousTitle = this.lastTitle
-          this.presentation.setBaseState(state, {
-            sessionId: created.sessionId,
-            hasContent: created.hasContent,
-          })
-          this.lastTitle = state.title
-          if (state.title !== undefined && state.title !== previousTitle) {
-            this.sessionBrowser?.applyTitle(created.sessionId, state.title)
-          }
-          this.refreshTranscript()
-        },
-        onDraft: (draft) => {
-          if (!this.acceptsAdapterUpdate(created)) return
-          this.presentation.setDraft(draft)
-          this.refreshTranscript()
-        },
-        onStatus: (status) => {
-          if (!this.acceptsAdapterUpdate(created)) return
-          this.presentation.setStatus(status)
-          this.refreshStatus()
-        },
-        onPending: (pending) => {
-          if (!this.acceptsAdapterUpdate(created)) return
-          this.syncPending(pending)
-        },
-        onJobHistoryChange: () => {
-          // A tool result can confirm or reject a bash job's visibility; the
-          // job events alone cannot tell foreground calls from background ones.
-          if (!this.acceptsAdapterUpdate(created)) return
-          this.recomputeDockGroups()
-        },
-      })
-      adapter = created
-      this.beginStaging(created)
-      const approvalOwner = {}
-      const questionOwner = {}
-      approvalBroker = this.options.runtime.createApprovalBroker(prepared.agent, this.approvalHost(approvalOwner))
-      questionBroker = this.options.runtime.createQuestionBroker(prepared.agent, this.questionHost(questionOwner))
-      created.setInteractions({
-        close: () => {
-          approvalBroker?.close()
-          questionBroker?.close()
-        },
-      })
-      await created.load()
-      if (this.transitionCancelled(token)) throw new Error('TUI is quitting')
-
-      const previousAdapter = this.adapter
-      // A session that still has work keeps running after the switch; one that
-      // is idle is disposed exactly as before.
-      // Identity, not id: tests and a same-session no-op hand back the very
-      // same Agent object, while a freshly created session is always new.
-      const parkPrevious =
-        previousAdapter !== undefined &&
-        previousAdapter.agent !== prepared.agent &&
-        (await this.options.runtime.shouldParkCurrent())
-      if (this.transitionCancelled(token)) throw new Error('TUI is quitting')
-      if (!this.sessionFsm.toCommitting(token)) throw new Error('TUI is quitting')
-      await this.options.runtime.commit(prepared, { park: parkPrevious })
-      committed = true
-      if (this.transitionCancelled(token)) {
-        // The commit won the race: release the freshly bound handle, then let
-        // the quit path stop the UI without ever sending the first message.
-        this.staging = undefined
-        try {
-          await created.shutdown()
-        } catch {
-          // Teardown is best effort; the handle release below still runs.
-        }
-        await this.options.runtime.closeCurrent().catch(() => {})
-        throw new Error('TUI is quitting')
-      }
-      const previousApproval = this.approvalBroker
-      const previousQuestion = this.questionBroker
-      this.stopStatusTimer()
-      this.staging = undefined
-      this.adapter = created
-      this.recordVisit(created.sessionId)
-      const status = this.options.runtime.sessionStatus
-      if (status !== undefined) {
-        status.observe(created.sessionId, prepared.agent.session?.header)
-        if (status.get(created.sessionId) === undefined) {
-          status.seed(created.sessionId, statusFromTranscript(created.state))
-        }
-      }
-      this.restartDockGroups()
-      this.approvalBroker = approvalBroker
-      this.questionBroker = questionBroker
-      // The new session is committed and live. Old-session teardown is best
-      // effort: a failure here must not roll back the session the user sees.
-      try {
-        if (parkPrevious) previousAdapter?.detach()
-        else await previousAdapter?.shutdown()
-      } catch {
-        // The old agent may already be disposed by runtime.commit.
-      }
-      previousApproval?.close()
-      previousQuestion?.close()
-      this.presentation.clearOverlay()
-      this.viewResetCount += 1
-      this.transcriptView.reset()
-      this.presentation.setBaseState(created.state, {
-        sessionId: created.sessionId,
-        hasContent: created.hasContent,
-      })
-      this.presentation.setDraft(created.currentDraft)
-      this.presentation.setStatus(created.currentStatus)
-      this.lastTitle = created.state.title ?? this.lastTitle
-      this.bindSessionLocation(created.sessionId, this.sessionCwdForResume(prepared))
-      this.root.scrollTranscriptToEnd()
-      for (const warning of prepared.warnings ?? []) {
-        if (warning.kind === 'workspace-attach') {
-          this.pushNotice('warn', 'notice.workspace.attachFailed', { reason: warning.reason })
-        } else if (warning.kind === 'preset') {
-          this.pushNotice('warn', warning.key, warning.params)
-        } else {
-          this.pushNotice('error', 'command.permission.failed', { reason: warning.reason })
-        }
-      }
-      const pendingAttachWarning = await this.options.runtime.flushPendingAttachments()
-      if (pendingAttachWarning !== undefined) {
-        this.pushNotice('warn', 'notice.workspace.attachFailed', { reason: pendingAttachWarning })
-      }
-      this.commands = this.buildCommands(prepared.agent)
-      this.providerController.resolveEffectiveEffort()
-      this.refreshStatus()
-      this.syncPending(created.pendingSubmissions)
-      this.guardServiceAvailability()
-    } catch (error) {
-      if (!committed) {
-        // A failed return to a parked session must not cancel its background
-        // turn: detach only. A brand-new session still goes through shutdown.
-        if (prepared.parked === true) adapter?.detach()
-        else await adapter?.shutdown()
-        approvalBroker?.close()
-        questionBroker?.close()
-        await this.options.runtime.rollback(prepared)
-        if (this.staging?.adapter === adapter) this.staging = undefined
-        this.refreshStatus()
-      } else if (this.staging?.adapter === adapter) {
-        this.staging = undefined
-      }
-      throw error
-    }
   }
 
   /** Build the command surface for the live session. */
@@ -1076,7 +861,7 @@ export class App {
       notice: this.notices,
       gateway: this.options.runtime.createCommandGateway(agent),
       handlers: {
-        new: () => this.requestNewSession(),
+        new: () => this.coordinator.requestNewSession(),
         resume: () => this.showResume(),
         model: () => this.providerController.showModel(),
         effort: () => this.providerController.showEffort(),
@@ -1110,45 +895,15 @@ export class App {
   }
 
   async switchSession(sessionId?: string, cwd?: string): Promise<void> {
-    const token = this.sessionFsm.begin(sessionId === undefined ? 'new' : 'switch')
-    if (token === undefined) return
-    // A picker holds a command's awaited promise; switching sessions must
-    // settle it instead of leaving an orphan modal over the new session.
-    this.dialogs.closeAll('session-switch')
-    this.setPendingImages([])
-    this.syncEditor()
-    try {
-      await this.openSession(sessionId, { ...(cwd === undefined ? {} : { cwd }) }, token)
-      this.finishTransition(token, true)
-    } catch (error) {
-      this.finishTransition(token, false)
-      this.pushNotice('error', 'error.resume', { reason: errorMessage(error) })
-    } finally {
-      this.syncEditor()
-      if (!this.quitting) this.focusChat()
-      // The committed session already requested a normal frame; a forced
-      // repaint here would flash the whole screen on every switch.
-      this.tui.requestRender()
-    }
+    await this.coordinator.switchSession(sessionId, cwd)
   }
 
   private requestSessionSwitch(row: SessionRow): Promise<void> {
-    return this.switchSession(row.id)
-  }
-
-  private async requestNewSession(): Promise<void> {
-    // /new inherits the live session's workspace, not the process cwd, so a
-    // session resumed from another workspace stays in that workspace.
-    const cwd = resolveNewSessionContext({
-      entry: 'new',
-      currentSessionCwd: this.currentCwd,
-      fallbackCwd: this.options.runtime.cwd,
-    })
-    void this.switchSession(undefined, cwd)
+    return this.coordinator.resumeSession(row.id)
   }
 
   private async submit(text: string): Promise<void> {
-    if (this.quitting || this.sessionFsm.busy || !this.started) throw new Error('TUI is busy')
+    if (this.quitting || this.coordinator.busy || !this.started) throw new Error('TUI is busy')
     const images = [...this.pendingImages]
     if (text.startsWith('/')) {
       const handled = await this.commands?.execute(text, new AbortController().signal)
@@ -1161,7 +916,7 @@ export class App {
       }
     }
     if (this.quitting) return
-    const adapter = this.adapter
+    const adapter = this.coordinator.current
     if (adapter === undefined) throw new Error('No live session')
     await adapter.send(text, images)
     if (images.length > 0) {
@@ -1194,7 +949,7 @@ export class App {
     this.attachmentStrip.setImages(images)
     // Removing the last image hides the focused strip; keep the keyboard on a
     // visible component instead of leaving focus on a zero-row attachment bar.
-    if (images.length === 0 && this.attachmentStrip.focused && !this.sessionFsm.busy && !this.quitting) {
+    if (images.length === 0 && this.attachmentStrip.focused && !this.coordinator.busy && !this.quitting) {
       this.focusChat()
     }
     this.tui.requestRender()
@@ -1214,14 +969,14 @@ export class App {
    * model can still read the image with `read_image`.
    */
   private async pasteFromClipboard(): Promise<void> {
-    if (!this.started || this.quitting || this.sessionFsm.busy) return
+    if (!this.started || this.quitting || this.coordinator.busy) return
     const generation = ++this.pasteGeneration
     this.pasteAbort?.abort()
     const controller = new AbortController()
     this.pasteAbort = controller
     try {
       const paste = await this.clipboard.read(controller.signal)
-      if (generation !== this.pasteGeneration || this.quitting || this.sessionFsm.busy) return
+      if (generation !== this.pasteGeneration || this.quitting || this.coordinator.busy) return
       if (paste === null) return
       if (this.dialogs.hasOpen || !this.editor.editor.focused) return
       if (paste.kind === 'image' && this.options.runtime.attachments !== undefined) {
@@ -1256,7 +1011,7 @@ export class App {
       if (
         generation !== this.pasteGeneration ||
         this.quitting ||
-        this.sessionFsm.busy ||
+        this.coordinator.busy ||
         this.dialogs.hasOpen ||
         !this.editor.editor.focused
       )
@@ -1295,7 +1050,7 @@ export class App {
       !this.dialogs.hasOpen &&
       this.started &&
       !this.quitting &&
-      !this.sessionFsm.busy &&
+      !this.coordinator.busy &&
       this.editor.editor.focused &&
       this.pendingImages.length > 0 &&
       matchesKey(data, 'shift+tab')
@@ -1334,7 +1089,7 @@ export class App {
     }
 
     if (matchesKey(data, 'ctrl+z')) {
-      if (this.quitting || this.sessionFsm.busy || this.presentation.pendingSubmissions.length === 0) return undefined
+      if (this.quitting || this.coordinator.busy || this.presentation.pendingSubmissions.length === 0) return undefined
       this.undoPending()
       return { consume: true }
     }
@@ -1367,10 +1122,10 @@ export class App {
     }
     if (matchesKey(data, 'ctrl+c')) {
       // A switch/quit in flight owns the session; do not race it with another quit.
-      if (this.quitting || this.sessionFsm.busy) return { consume: true }
+      if (this.quitting || this.coordinator.busy) return { consume: true }
       if (this.isRunning()) {
         try {
-          this.adapter?.cancel()
+          this.coordinator.current?.cancel()
           this.refreshStatus()
         } catch (error) {
           this.pushNotice('error', 'error.interrupt', { reason: errorMessage(error) })
@@ -1395,7 +1150,7 @@ export class App {
       // turn is running; only an idle, empty prompt turns it into an exit.
       if (
         this.isRunning() ||
-        this.sessionFsm.busy ||
+        this.coordinator.busy ||
         this.quitting ||
         this.editor.text !== '' ||
         this.pendingImages.length > 0
@@ -1407,20 +1162,6 @@ export class App {
     return undefined
   }
 
-  private approvalHost(owner: object): ApprovalHost {
-    return {
-      approval: (prompt) => this.prompts.approval(prompt, owner),
-      close: () => this.dialogs.closeOwner(owner, 'scope'),
-    }
-  }
-
-  private questionHost(owner: object): QuestionHost {
-    return {
-      question: (prompt) => this.prompts.question(prompt, owner),
-      close: () => this.dialogs.closeOwner(owner, 'scope'),
-    }
-  }
-
   private renderDialogs(): void {
     this.branchController.clearEscape()
     const top = this.dialogs.top
@@ -1429,7 +1170,7 @@ export class App {
       this.syncEditor()
       // While switching or quitting the editor must stay unfocused; the
       // switch/quit path restores focus once the session is settled.
-      if (!this.quitting && !this.sessionFsm.busy) this.focusChat()
+      if (!this.quitting && !this.coordinator.busy) this.focusChat()
     } else {
       this.root.setModal(top.view as Component)
       this.syncEditor()
@@ -1439,22 +1180,12 @@ export class App {
   }
 
   private syncEditor(): void {
-    this.editor.setDisabled(this.quitting || this.sessionFsm.busy || this.dialogs.hasOpen)
-  }
-
-  /**
-   * Replace the view-only pending rows from the adapter projection. The store
-   * pins new rows to the current fold point so later streamed output cannot
-   * push them above the events that existed when they were submitted.
-   */
-  private syncPending(next: readonly PendingSubmission[]): void {
-    this.presentation.syncPending(next)
-    this.refreshTranscript()
+    this.editor.setDisabled(this.quitting || this.coordinator.busy || this.dialogs.hasOpen)
   }
 
   /** Ctrl+Z: remove the newest message DSH still holds in the inbox. */
   private undoPending(): void {
-    const adapter = this.adapter
+    const adapter = this.coordinator.current
     const latest = this.presentation.pendingSubmissions.at(-1)
     if (adapter === undefined || latest === undefined) return
     try {
@@ -1511,7 +1242,7 @@ export class App {
   private recomputeDockGroups(): void {
     if (this.quitting) return
     const status = this.options.runtime.sessionStatus
-    const adapter = this.adapter
+    const adapter = this.coordinator.current
     const subagents =
       adapter !== undefined && this.dockSubagentsSessionId === adapter.sessionId ? this.dockSubagents : undefined
     const jobService = this.options.runtime.jobs
@@ -1561,7 +1292,7 @@ export class App {
 
   private async refreshDockSubagents(generation: number): Promise<void> {
     if (this.quitting || this.dockGroupsStopped) return
-    const adapter = this.adapter
+    const adapter = this.coordinator.current
     const service = this.options.runtime.subagents
     if (adapter === undefined || service === undefined) {
       this.dockSubagents = undefined
@@ -1581,7 +1312,7 @@ export class App {
       rows = undefined
     }
     if (this.quitting || this.dockGroupsStopped || generation !== this.dockGroupsGeneration) return
-    if (this.adapter?.sessionId !== sessionId) return
+    if (this.coordinator.currentSessionId !== sessionId) return
     this.dockGroupsAbort = undefined
     this.dockSubagents = rows
     this.dockSubagentsSessionId = sessionId
@@ -1616,7 +1347,7 @@ export class App {
    */
   private subscribeDockJobs(): void {
     this.unsubscribeDockJobs()
-    const adapter = this.adapter
+    const adapter = this.coordinator.current
     if (adapter === undefined) return
     try {
       const events = this.options.runtime.jobs?.events
@@ -1672,7 +1403,7 @@ export class App {
    * omitted so it can show its own placeholder instead of inventing one.
    */
   private statusData(): StatusBarData {
-    const agent = this.adapter?.agent
+    const agent = this.coordinator.currentAgent
     const selection = agent === undefined ? undefined : currentSelection(agent)
     // A session records an effort only when one was pinned. Otherwise the
     // adapter applies its own default, resolved for display but never saved.
@@ -1729,8 +1460,9 @@ export class App {
   private startStatusTimer(): void {
     if (this.statusTimer !== undefined) return
     this.statusTimer = this.scheduler.setInterval(() => {
-      if (this.adapter === undefined) return
-      this.presentation.setStatus(this.adapter.currentStatus)
+      const adapter = this.coordinator.current
+      if (adapter === undefined) return
+      this.presentation.setStatus(adapter.currentStatus)
       this.statusBar.setData(this.statusData())
       this.tui.requestRender()
     }, 1_000)
@@ -1747,8 +1479,8 @@ export class App {
     return (
       this.presentation.status?.phase === 'running' ||
       this.presentation.status?.phase === 'cancelling' ||
-      this.adapter?.currentStatus.phase === 'running' ||
-      this.adapter?.currentStatus.phase === 'cancelling' ||
+      this.coordinator.current?.currentStatus.phase === 'running' ||
+      this.coordinator.current?.currentStatus.phase === 'cancelling' ||
       this.options.runtime.agent?.status === 'running'
     )
   }
@@ -1756,39 +1488,6 @@ export class App {
   private focusChat(): void {
     this.tui.setFocus(this.editor.editor)
     this.tui.requestRender()
-  }
-
-  /** Run a fork transaction under the session FSM and apply its title. */
-  private async runForkTransaction(input: BranchForkInput): Promise<BranchForkOutcome> {
-    const token = this.sessionFsm.begin('fork')
-    if (token === undefined) return 'busy'
-    this.syncEditor()
-    let succeeded = false
-    try {
-      const prepared = await this.options.runtime.prepareFork(input.boundary)
-      if (this.transitionCancelled(token)) {
-        await this.options.runtime.rollback(prepared)
-        return 'cancelled'
-      }
-      this.applyForkTitle(prepared.agent.session, input.title)
-      await this.openPreparedSession(prepared, token)
-      succeeded = true
-      return 'committed'
-    } finally {
-      this.finishTransition(token, succeeded)
-      this.syncEditor()
-    }
-  }
-
-  private applyForkTitle(session: unknown, title: string | undefined): void {
-    if (title === undefined) return
-    const service = this.options.runtime.sessionTitle
-    if (service === undefined || service.available?.() === false) return
-    try {
-      service.rename(session, title)
-    } catch {
-      // Naming is a convenience; the child is still usable without it.
-    }
   }
 
   private async renameSession(rawTitle: string): Promise<void> {
@@ -1803,7 +1502,7 @@ export class App {
       this.pushNotice('warn', 'error.sessionTitle')
       return
     }
-    const adapter = this.adapter
+    const adapter = this.coordinator.current
     if (adapter === undefined) {
       this.pushNotice('warn', 'error.sessionTitle')
       return
@@ -1825,12 +1524,12 @@ export class App {
       this.pushNotice('warn', 'error.noSessionQuery')
       return
     }
-    browser.setCwd(this.currentCwd)
+    browser.setCwd(this.coordinator.currentCwd)
     let finished = false
     let unsubscribe = (): void => {}
     let modal: ResumeModal | undefined
     const resumeRows = (rows: readonly SessionRow[]): readonly SessionRow[] =>
-      orderByVisit(rows, this.visitedSessionIds, this.adapter?.sessionId)
+      orderByVisit(rows, this.visitedSessionIds, this.coordinator.currentSessionId)
     const opened = this.dialogs.open<SessionRow | undefined>({
       id: 'resume',
       priority: 'picker',
@@ -1838,7 +1537,7 @@ export class App {
         modal = new ResumeModal({
           rows: resumeRows(browser.currentRows),
           now: this.clock(),
-          ...(this.adapter === undefined ? {} : { currentSessionId: this.adapter.sessionId }),
+          ...(this.coordinator.currentSessionId === undefined ? {} : { currentSessionId: this.coordinator.currentSessionId }),
           i18n: this.i18n,
           theme: this.theme,
           home: process.env.HOME,
@@ -1872,7 +1571,10 @@ export class App {
       this.tui.requestRender()
     })
     const wanted = [
-      ...new Set([...(this.adapter === undefined ? [] : [this.adapter.sessionId]), ...this.visitedSessionIds]),
+      ...new Set([
+        ...(this.coordinator.currentSessionId === undefined ? [] : [this.coordinator.currentSessionId]),
+        ...this.visitedSessionIds,
+      ]),
     ].slice(0, RESUME_HISTORY_LIMIT)
     await browser.load(wanted)
     // A successful corpus read is the existence check: drop ids the session
@@ -1880,7 +1582,7 @@ export class App {
     // A failed read keeps the history untouched.
     if (!finished && !this.quitting && !browser.hasError) {
       const listed = new Set(browser.currentRows.map((row) => row.id))
-      const current = this.adapter?.sessionId
+      const current = this.coordinator.currentSessionId
       const kept = this.visitedSessionIds.filter((id) => id === current || listed.has(id))
       if (kept.length !== this.visitedSessionIds.length) {
         this.visitedSessionIds.length = 0
