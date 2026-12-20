@@ -741,7 +741,7 @@ test('custom discovery sends draft endpoint, protocol and transient key without 
   assert.deepEqual(request, {
     baseURL: 'https://gateway.example/v1',
     api: 'anthropic-messages',
-    apiKey: secret,
+    credentialRef: 'MY_GATEWAY_API_KEY',
   })
   assert.equal(JSON.stringify(wizard).includes(secret), false)
 })

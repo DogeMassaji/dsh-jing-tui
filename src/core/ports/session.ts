@@ -16,7 +16,7 @@ import type {
 import type { DefaultsStorePort } from './preferences.js'
 import type { BackgroundLoadOptions } from './background.js'
 import type { BackgroundData } from '../session/background.js'
-import type { ProviderAdminHost } from '../provider/admin.js'
+import type { ProviderGateway } from '../provider/plan.js'
 import type { ApprovalHost, QuestionHost } from '../interaction/types.js'
 import type { CommandGateway } from './command.js'
 import type { SendWhileRunning } from '../preferences/settings.js'
@@ -235,7 +235,7 @@ export interface TuiSessionHost extends SessionHost {
   readonly sessionTitle?: SessionTitleServiceLike
   readonly sessionStatus?: SessionStatusStoreLike
   readonly defaults?: DefaultsStorePort
-  readonly providerAdmin?: ProviderAdminHost
+  readonly providerAdmin?: ProviderGateway
   readonly workspaceRegistry?: WorkspaceRegistryLike
   readonly workspaceFiles?: WorkspaceFilesLike
   readonly commands?: unknown

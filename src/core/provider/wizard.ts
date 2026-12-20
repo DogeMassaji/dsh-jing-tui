@@ -9,21 +9,27 @@ import {
   deriveKeyRef,
   isEnvironmentCredentialSource,
   PROVIDER_PROTOCOLS,
-  type ProviderAdminHost,
   type ProviderDiscoveryOutcome,
   type ProviderFlowView,
   type ProviderProtocol,
   type ProviderRouteView,
   type ProviderSettingsOp,
   type ProviderSnapshot,
-  type ProviderWriteOutcome,
   redactSecretText,
   sharedKeyRefRoutes,
 } from './admin.js'
+import type { ProviderMessageKey } from './keys.js'
+import {
+  type ProviderApplyOutcome,
+  type ProviderCredentialOp,
+  type ProviderGateway,
+  type ProviderPlan,
+  type ProviderPlanWarning,
+} from './plan.js'
 import type { CredentialInfoLike, LlmDiscoveredModelLike } from '../ports/services.js'
 
 export interface WizardError {
-  readonly key: string
+  readonly key: ProviderMessageKey
   readonly params?: Readonly<Record<string, string | number>>
 }
 
@@ -31,18 +37,18 @@ export type WizardSubmitResult = { readonly ok: true } | { readonly ok: false; r
 
 export interface WizardChoiceItem {
   readonly id: string
-  readonly labelKey: string
+  readonly labelKey: ProviderMessageKey
   readonly labelParams?: Readonly<Record<string, string | number>>
-  readonly descriptionKey?: string
+  readonly descriptionKey?: ProviderMessageKey
   readonly descriptionParams?: Readonly<Record<string, string | number>>
   readonly disabled?: boolean
   readonly active?: boolean
 }
 
 export interface WizardLine {
-  readonly labelKey: string
+  readonly labelKey: ProviderMessageKey
   /** Localized enum value key; preferred over {@link value} when present. */
-  readonly valueKey?: string
+  readonly valueKey?: ProviderMessageKey
   readonly valueParams?: Readonly<Record<string, string | number>>
   /** Raw external value (route, endpoint, display name); rendered sanitized. */
   readonly value?: string
@@ -51,9 +57,9 @@ export interface WizardLine {
 
 export interface WizardModelItem {
   readonly id: string
-  readonly labelKey: string
+  readonly labelKey: ProviderMessageKey
   readonly labelParams?: Readonly<Record<string, string | number>>
-  readonly descriptionKey?: string
+  readonly descriptionKey?: ProviderMessageKey
   readonly descriptionParams?: Readonly<Record<string, string | number>>
 }
 
@@ -61,8 +67,8 @@ export type WizardPrompt =
   | {
       readonly kind: 'choice'
       readonly id: string
-      readonly titleKey: string
-      readonly hintKey?: string
+      readonly titleKey: ProviderMessageKey
+      readonly hintKey?: ProviderMessageKey
       readonly items: readonly WizardChoiceItem[]
       readonly initialId?: string
       readonly searchable?: boolean
@@ -70,46 +76,46 @@ export type WizardPrompt =
   | {
       readonly kind: 'text'
       readonly id: string
-      readonly titleKey: string
-      readonly hintKey?: string
+      readonly titleKey: ProviderMessageKey
+      readonly hintKey?: ProviderMessageKey
       readonly initialValue?: string
-      readonly placeholderKey?: string
+      readonly placeholderKey?: ProviderMessageKey
       readonly allowEmpty?: boolean
       readonly notice?: WizardError
     }
   | {
       readonly kind: 'secret'
       readonly id: 'apiKey'
-      readonly titleKey: string
-      readonly hintKey?: string
-      readonly placeholderKey?: string
+      readonly titleKey: ProviderMessageKey
+      readonly hintKey?: ProviderMessageKey
+      readonly placeholderKey?: ProviderMessageKey
     }
   | {
       readonly kind: 'multiSelect'
       readonly id: 'models'
-      readonly titleKey: string
-      readonly hintKey?: string
+      readonly titleKey: ProviderMessageKey
+      readonly hintKey?: ProviderMessageKey
       readonly items: readonly WizardModelItem[]
       readonly selected: readonly string[]
     }
   | {
       readonly kind: 'review'
       readonly id: 'review'
-      readonly titleKey: string
+      readonly titleKey: ProviderMessageKey
       readonly lines: readonly WizardLine[]
       readonly warnings: readonly WizardError[]
     }
   | {
       readonly kind: 'discover'
       readonly id: 'discover'
-      readonly titleKey: string
-      readonly hintKey?: string
+      readonly titleKey: ProviderMessageKey
+      readonly hintKey?: ProviderMessageKey
     }
   | {
       readonly kind: 'start-auth'
       readonly id: 'start-auth'
-      readonly titleKey: string
-      readonly hintKey?: string
+      readonly titleKey: ProviderMessageKey
+      readonly hintKey?: ProviderMessageKey
     }
 
 export type ProviderApplyResult =
@@ -137,7 +143,7 @@ const MAX_MODEL_ID_LENGTH = 256
 const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f-\u009f]/u
 
 function fail(
-  key: string,
+  key: ProviderMessageKey,
   params?: Readonly<Record<string, string | number>>,
 ): { readonly ok: false; readonly error: WizardError } {
   return { ok: false, error: { key, ...(params === undefined ? {} : { params }) } }
@@ -194,7 +200,7 @@ export function validateBaseURL(raw: string, required: boolean): BaseUrlValidati
   if (url.username !== '' || url.password !== '' || url.hash !== '') {
     return fail('provider.error.baseUrlInvalid')
   }
-  const warning =
+  const warning: WizardError | undefined =
     url.protocol === 'http:' && !isLoopbackHost(url.hostname)
       ? { key: 'provider.warning.insecureHttp', params: { url: displayEndpoint(value) } }
       : undefined
@@ -308,7 +314,7 @@ function customSettingsNs(snapshot: ProviderSnapshot): string | undefined {
   return profileRoute?.settingsNs
 }
 
-export function protocolLabelKey(protocol: string): string {
+export function protocolLabelKey(protocol: string): ProviderMessageKey {
   return protocol === 'openai-completions'
     ? 'provider.protocol.openaiCompletions'
     : protocol === 'openai-responses'
@@ -339,38 +345,56 @@ function normalizeDiscoveredModels(raw: readonly LlmDiscoveredModelLike[]): {
   return { models, rejected }
 }
 
-type ResolvedExistingCredential =
-  | { readonly kind: 'found'; readonly value: string; readonly source?: string }
-  | { readonly kind: 'missing' }
-  | { readonly kind: 'unknown'; readonly reason: string }
-
-/**
- * Read an existing credential without mistaking a broken service for a missing
- * one. A missing reference is safe to treat as new; an unavailable or throwing
- * service must stay "unknown" so rollback never deletes a key it could not read.
- */
-async function resolveExistingCredential(host: ProviderAdminHost, ref: string): Promise<ResolvedExistingCredential> {
-  try {
-    const hit = await host.resolveCredential(ref)
-    if (hit === undefined) return { kind: 'missing' }
-    return { kind: 'found', value: hit.value, ...(hit.source === undefined ? {} : { source: hit.source }) }
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
-    return { kind: 'unknown', reason: redactSecretText(message) }
-  }
+function mapPlanWarnings(warnings: readonly ProviderPlanWarning[]): WizardError[] {
+  return warnings.map((warning) => {
+    switch (warning.code) {
+      case 'credentialMaybeChanged':
+        return { key: 'provider.warning.keyMayHaveChanged' }
+      case 'rollbackFailed':
+        return { key: 'provider.warning.rollbackFailed' }
+      case 'credentialCleanupFailed':
+        return {
+          key: 'provider.warning.credentialCleanupFailed',
+          ...(warning.detail === undefined ? {} : { params: { reason: redactSecretText(warning.detail) } }),
+        }
+    }
+  })
 }
 
-function unknownOrNewKeyWrite(
-  knownConfigured: boolean,
-  knownUnconfigured: boolean,
-  shared: boolean,
-): { readonly kind: 'new'; readonly shared: boolean } | { readonly kind: 'unknown-existing' } {
-  if (knownUnconfigured && !knownConfigured) return { kind: 'new', shared }
-  return { kind: 'unknown-existing' }
+function outcomeDetail(outcome: ProviderApplyOutcome): string {
+  return redactSecretText(outcome.detail ?? outcome.error?.detail ?? '')
+}
+
+function outcomeFailureKey(outcome: ProviderApplyOutcome, fallback: WizardError): WizardError {
+  const code = outcome.error?.code
+  if (code === 'PROVIDER_SETTINGS_READ_ONLY') return { key: 'provider.error.readOnly' }
+  if (code === 'PROVIDER_SETTINGS_UNAVAILABLE') return { key: 'provider.error.settingsUnavailable' }
+  if (code === 'PROVIDER_CREDENTIALS_UNAVAILABLE') return { key: 'provider.error.credentialsUnavailable' }
+  if (code === 'PROVIDER_CONFLICT') return { key: 'provider.error.conflict' }
+  if (code === 'PROVIDER_CREDENTIAL_FAILED') {
+    return { key: 'provider.error.credentialFailed', params: { reason: outcomeDetail(outcome) } }
+  }
+  if (code === 'PROVIDER_WRITE_FAILED') {
+    return { key: 'provider.error.writeFailed', params: { reason: outcomeDetail(outcome) } }
+  }
+  return fallback
+}
+
+function isUnavailableOutcome(outcome: ProviderApplyOutcome): boolean {
+  const code = outcome.error?.code
+  return (
+    outcome.kind === 'unavailable' ||
+    code === 'PROVIDER_SETTINGS_UNAVAILABLE' ||
+    code === 'PROVIDER_CREDENTIALS_UNAVAILABLE'
+  )
 }
 
 function discoveryError(outcome: ProviderDiscoveryOutcome, signal: AbortSignal | undefined, rejected = 0): WizardError {
-  if (signal?.aborted === true || (outcome.kind === 'refused' && outcome.message === 'aborted')) {
+  if (
+    signal?.aborted === true ||
+    outcome.error?.code === 'PROVIDER_DISCOVERY_ABORTED' ||
+    (outcome.kind === 'refused' && outcome.message === 'aborted')
+  ) {
     return { key: 'provider.error.discoveryAborted' }
   }
   if (outcome.kind === 'unavailable') return { key: 'provider.error.discoveryUnavailable' }
@@ -378,7 +402,10 @@ function discoveryError(outcome: ProviderDiscoveryOutcome, signal: AbortSignal |
     if (rejected > 0) return { key: 'provider.error.discoveryInvalid' }
     return { key: 'provider.error.discoveryEmpty' }
   }
-  return { key: 'provider.error.discoveryFailed', params: { reason: redactSecretText(outcome.message) } }
+  return {
+    key: 'provider.error.discoveryFailed',
+    params: { reason: redactSecretText(outcome.detail ?? outcome.error?.detail ?? outcome.message) },
+  }
 }
 
 type AddStep =
@@ -464,7 +491,7 @@ export class ProviderWizard {
     return this.draft.route === undefined ? undefined : deriveKeyRef(this.draft.route)
   }
 
-  async prompt(host: ProviderAdminHost): Promise<WizardPrompt | undefined> {
+  async prompt(host: ProviderGateway): Promise<WizardPrompt | undefined> {
     switch (this.step) {
       case 'mode': {
         const custom = customSettingsNs(this.snapshot) !== undefined
@@ -930,24 +957,22 @@ export class ProviderWizard {
   }
 
   /** Run discovery against the draft endpoint; failure falls back to manual models. */
-  async discover(host: ProviderAdminHost, signal?: AbortSignal): Promise<WizardSubmitResult> {
+  async discover(host: ProviderGateway, signal?: AbortSignal): Promise<WizardSubmitResult> {
     if (this.step !== 'discovering') return fail('provider.error.invalidStep')
     const ref = this.keyRef()
-    let apiKey: string | undefined
-    if (this.draft.keyMode === 'store') apiKey = this.draft.keyValue
-    else if ((this.draft.keyMode === 'env' || this.draft.keyMode === 'existing') && ref !== undefined) {
-      const resolved = await resolveExistingCredential(host, ref)
-      apiKey = resolved.kind === 'found' ? resolved.value : undefined
-    }
+    const apiKey = this.draft.keyMode === 'store' ? this.draft.keyValue : undefined
+    const credentialRef =
+      (this.draft.keyMode === 'env' || this.draft.keyMode === 'existing') && ref !== undefined ? ref : undefined
     const request = {
       ...(this.draft.mode === 'catalog' && this.draft.route !== undefined ? { provider: this.draft.route } : {}),
       ...(this.draft.baseURL === undefined ? {} : { baseURL: this.draft.baseURL }),
       ...(this.draft.mode === 'custom' && this.draft.api !== undefined ? { api: this.draft.api } : {}),
       ...(apiKey === undefined || apiKey === '' ? {} : { apiKey }),
+      ...(credentialRef === undefined ? {} : { credentialRef }),
     }
     let outcome: ProviderDiscoveryOutcome
     if (this.draft.settingsNs === undefined) {
-      outcome = { kind: 'unavailable', message: 'settings namespace unavailable' }
+      outcome = { kind: 'unavailable', message: '', error: { code: 'PROVIDER_SETTINGS_UNAVAILABLE' } }
     } else {
       outcome = await host.discoverModels(this.draft.settingsNs, request, signal)
     }
@@ -978,8 +1003,8 @@ export class ProviderWizard {
     this.clearSecret()
   }
 
-  /** Apply the reviewed draft in the documented key → profile → rollback order. */
-  async apply(host: ProviderAdminHost): Promise<ProviderApplyResult> {
+  /** Build and apply the reviewed draft through the gateway transaction. */
+  async apply(host: ProviderGateway): Promise<ProviderApplyResult> {
     if (this.step !== 'ready') {
       return {
         kind: 'refused',
@@ -1050,97 +1075,53 @@ export class ProviderWizard {
       ...(models === undefined ? {} : { models }),
     })
 
-    let keyRef: string | undefined
-    let keyWrite:
-      | { readonly kind: 'new'; readonly shared: boolean }
-      | { readonly kind: 'replaced'; readonly oldValue: string }
-      | { readonly kind: 'env-replaced' }
-      | { readonly kind: 'unknown-existing' }
-      | undefined
+    const beforeSettings: ProviderCredentialOp[] = []
     if (draft.keyMode === 'store') {
       const ref = draft.keyRef ?? deriveKeyRef(route)
       const value = draft.keyValue
       if (value === undefined || value === '') {
         return { kind: 'refused', error: { key: 'provider.error.keyBlank' }, warnings }
       }
-      keyRef = ref
       const shared = sharedKeyRefRoutes(this.snapshot, ref, route).length > 0
-      const described = await host.describeCredential?.(ref)
-      const knownConfigured = draft.keyInfo?.configured === true || described?.configured === true
-      const knownUnconfigured =
-        described?.configured === false || (described === undefined && draft.keyInfo?.configured === false)
-      const before = await resolveExistingCredential(host, ref)
-      const stored = await host.setCredential(ref, value)
-      if (stored.kind !== 'ok') {
-        this.clearSecret()
-        const reason = redactSecretText(stored.message)
-        const error: WizardError =
-          stored.kind === 'unavailable'
-            ? { key: 'provider.error.credentialsUnavailable' }
-            : { key: 'provider.error.credentialFailed', params: { reason } }
-        return {
-          kind: stored.kind === 'unavailable' ? 'unavailable' : 'refused',
-          error,
-          message: reason,
-          warnings,
-        }
-      }
-      if (before.kind === 'missing') {
-        keyWrite = unknownOrNewKeyWrite(knownConfigured, knownUnconfigured, shared)
-      } else if (before.kind === 'unknown') {
-        keyWrite = { kind: 'unknown-existing' }
-      } else if (isEnvironmentCredentialSource(before.source)) {
-        keyWrite = { kind: 'env-replaced' }
-      } else {
-        keyWrite = { kind: 'replaced', oldValue: before.value }
-      }
+      const knownExisting = draft.keyInfo?.configured === true
+      beforeSettings.push({ op: knownExisting ? 'replace' : 'ensure', ref, value, shared })
     }
 
-    const written: ProviderWriteOutcome = await host.mutate(
-      settingsNs,
-      [{ op: 'set', path: [...settingsPath], value: profile }],
-      namespace.revision,
-    )
-    if (written.kind !== 'written') {
-      const rollbackWarnings: WizardError[] = []
-      if (keyWrite !== undefined && keyRef !== undefined) {
-        if (keyWrite.kind === 'new' && !keyWrite.shared) {
-          const rollback = await host.removeCredential(keyRef)
-          if (rollback.kind !== 'ok') rollbackWarnings.push({ key: 'provider.warning.rollbackFailed' })
-        } else if (keyWrite.kind === 'replaced') {
-          const restore = await host.setCredential(keyRef, keyWrite.oldValue)
-          if (restore.kind !== 'ok') rollbackWarnings.push({ key: 'provider.warning.keyMayHaveChanged' })
-        } else if (keyWrite.kind === 'env-replaced' || keyWrite.kind === 'unknown-existing') {
-          rollbackWarnings.push({ key: 'provider.warning.keyMayHaveChanged' })
-        } else if (keyWrite.kind === 'new' && keyWrite.shared) {
-          rollbackWarnings.push({ key: 'provider.warning.keyMayHaveChanged' })
-        }
-      }
-      this.clearSecret()
-      const allWarnings = [...warnings, ...rollbackWarnings]
-      const reason = redactSecretText(written.message)
-      if (written.kind === 'conflict') {
-        return { kind: 'conflict', message: reason, warnings: allWarnings }
-      }
-      if (written.kind === 'unavailable') {
-        return {
-          kind: 'unavailable',
-          error: { key: 'provider.error.settingsUnavailable' },
-          message: reason,
-          warnings: allWarnings,
-        }
-      }
+    const plan: ProviderPlan = {
+      kind: 'add',
+      route,
+      settings: {
+        ns: settingsNs,
+        expectedRevision: namespace.revision,
+        ops: [{ op: 'set', path: [...settingsPath], value: profile }],
+      },
+      beforeSettings,
+    }
+    const outcome = await host.applyPlan(plan)
+    this.clearSecret()
+    const allWarnings = [...warnings, ...mapPlanWarnings(outcome.warnings)]
+    const detail = outcomeDetail(outcome)
+    if (outcome.kind === 'applied' || outcome.kind === 'noop') {
+      this.step = 'done'
+      return { kind: 'applied', route, warnings: allWarnings }
+    }
+    if (outcome.kind === 'conflict') {
+      return { kind: 'conflict', message: detail, warnings: allWarnings }
+    }
+    if (isUnavailableOutcome(outcome)) {
       return {
-        kind: 'refused',
-        error: { key: 'provider.error.writeFailed', params: { reason } },
-        message: reason,
+        kind: 'unavailable',
+        error: outcomeFailureKey(outcome, { key: 'provider.error.settingsUnavailable' }),
+        message: detail,
         warnings: allWarnings,
       }
     }
-
-    this.clearSecret()
-    this.step = 'done'
-    return { kind: 'applied', route, warnings }
+    return {
+      kind: 'refused',
+      error: outcomeFailureKey(outcome, { key: 'provider.error.writeFailed', params: { reason: detail } }),
+      message: detail,
+      warnings: allWarnings,
+    }
   }
 
   private profileFor(route: ProviderRouteView | undefined, section: unknown): unknown {
@@ -1159,8 +1140,8 @@ export type ProviderEditAction = 'apiKey' | 'baseURL' | 'protocol' | 'models' | 
 
 export interface ProviderEditMenuItem {
   readonly id: ProviderEditAction
-  readonly labelKey: string
-  readonly descriptionKey?: string
+  readonly labelKey: ProviderMessageKey
+  readonly descriptionKey?: ProviderMessageKey
   readonly disabled?: boolean
 }
 
@@ -1369,7 +1350,7 @@ export class ProviderEditWizard {
     return items
   }
 
-  async prompt(_host: ProviderAdminHost): Promise<WizardPrompt | undefined> {
+  async prompt(_host: ProviderGateway): Promise<WizardPrompt | undefined> {
     switch (this.step) {
       case 'keyAction': {
         const env = this.route.auth.source === 'env'
@@ -1717,19 +1698,17 @@ export class ProviderEditWizard {
     return { ok: true }
   }
 
-  async discover(host: ProviderAdminHost, signal?: AbortSignal): Promise<WizardSubmitResult> {
+  async discover(host: ProviderGateway, signal?: AbortSignal): Promise<WizardSubmitResult> {
     if (this.step !== 'discovering') return fail('provider.error.invalidStep')
-    const resolved = await resolveExistingCredential(host, this.keyRef)
-    const apiKey = resolved.kind === 'found' ? resolved.value : undefined
     const request = {
       provider: this.route.route,
       ...(this.route.baseURL === undefined ? {} : { baseURL: this.route.baseURL }),
       ...(this.route.api === undefined ? {} : { api: this.route.api }),
-      ...(apiKey === undefined || apiKey === '' ? {} : { apiKey }),
+      credentialRef: this.keyRef,
     }
     const outcome: ProviderDiscoveryOutcome =
       this.route.settingsNs === ''
-        ? { kind: 'unavailable', message: 'settings namespace unavailable' }
+        ? { kind: 'unavailable', message: '', error: { code: 'PROVIDER_SETTINGS_UNAVAILABLE' } }
         : await host.discoverModels(this.route.settingsNs, request, signal)
     if (outcome.kind === 'found') {
       const normalized = normalizeDiscoveredModels(outcome.models)
@@ -1763,54 +1742,39 @@ export class ProviderEditWizard {
     return { kind: 'ok', ns: ns.ns, revision: ns.revision, writable: true }
   }
 
-  private mapWriteOutcome(
-    written: ProviderWriteOutcome,
+  private async applyEditPlan(
+    host: ProviderGateway,
+    plan: ProviderPlan,
     warnings: readonly WizardError[],
-  ): ProviderEditApplyResult | undefined {
-    if (written.kind === 'written') return undefined
-    if (written.kind === 'conflict') {
-      return { kind: 'conflict', message: redactSecretText(written.message), warnings }
+  ): Promise<ProviderEditApplyResult> {
+    const outcome = await host.applyPlan(plan)
+    const allWarnings = [...warnings, ...mapPlanWarnings(outcome.warnings)]
+    const detail = outcomeDetail(outcome)
+    if (outcome.kind === 'noop') return { kind: 'noop', warnings: allWarnings }
+    if (outcome.kind === 'applied') {
+      this.step = 'done'
+      return { kind: 'applied', warnings: allWarnings }
     }
-    if (written.kind === 'unavailable') {
+    if (outcome.kind === 'conflict') {
+      return { kind: 'conflict', message: detail, warnings: allWarnings }
+    }
+    if (isUnavailableOutcome(outcome)) {
       return {
         kind: 'unavailable',
-        error: { key: 'provider.error.settingsUnavailable' },
-        message: redactSecretText(written.message),
-        warnings,
+        error: outcomeFailureKey(outcome, { key: 'provider.error.settingsUnavailable' }),
+        message: detail,
+        warnings: allWarnings,
       }
     }
-    const reason = redactSecretText(written.message)
     return {
       kind: 'refused',
-      error: { key: 'provider.error.writeFailed', params: { reason } },
-      message: reason,
-      warnings,
+      error: outcomeFailureKey(outcome, { key: 'provider.error.writeFailed', params: { reason: detail } }),
+      message: detail,
+      warnings: allWarnings,
     }
   }
 
-  private mapCredentialOutcome(
-    outcome: Awaited<ReturnType<ProviderAdminHost['removeCredential']>>,
-    warnings: readonly WizardError[],
-  ): ProviderEditApplyResult | undefined {
-    if (outcome.kind === 'ok') return undefined
-    if (outcome.kind === 'unavailable') {
-      return {
-        kind: 'unavailable',
-        error: { key: 'provider.error.credentialsUnavailable' },
-        message: redactSecretText(outcome.message),
-        warnings,
-      }
-    }
-    const reason = redactSecretText(outcome.message)
-    return {
-      kind: 'refused',
-      error: { key: 'provider.error.credentialFailed', params: { reason } },
-      message: reason,
-      warnings,
-    }
-  }
-
-  async apply(host: ProviderAdminHost): Promise<ProviderEditApplyResult> {
+  async apply(host: ProviderGateway): Promise<ProviderEditApplyResult> {
     if (this.step === 'cancelled') return { kind: 'noop', warnings: [] }
     if (this.step !== 'ready') {
       return { kind: 'refused', error: { key: 'provider.error.invalidStep' }, warnings: [] }
@@ -1852,7 +1816,7 @@ export class ProviderEditWizard {
   }
 
   private async applyProfileField(
-    host: ProviderAdminHost,
+    host: ProviderGateway,
     op: { op: 'set'; path: string[]; value: unknown } | { op: 'unset'; path: string[] },
     warnings: readonly WizardError[] = this.warnings,
   ): Promise<ProviderEditApplyResult> {
@@ -1861,18 +1825,22 @@ export class ProviderEditWizard {
     }
     const guard = this.settingsGuard()
     if (guard.kind !== 'ok') return guard
-    const written = await host.mutate(
-      guard.ns,
-      [{ ...op, path: [...this.route.settingsPath, ...op.path] }],
-      guard.revision,
+    return this.applyEditPlan(
+      host,
+      {
+        kind: 'edit',
+        route: this.route.route,
+        settings: {
+          ns: guard.ns,
+          expectedRevision: guard.revision,
+          ops: [{ ...op, path: [...this.route.settingsPath, ...op.path] }],
+        },
+      },
+      warnings,
     )
-    const mapped = this.mapWriteOutcome(written, warnings)
-    if (mapped !== undefined) return mapped
-    this.step = 'done'
-    return { kind: 'applied', warnings }
   }
 
-  private async applyModels(host: ProviderAdminHost): Promise<ProviderEditApplyResult> {
+  private async applyModels(host: ProviderGateway): Promise<ProviderEditApplyResult> {
     if (this.route.settingsPath.length === 0) {
       return { kind: 'refused', error: { key: 'provider.error.invalidStep' }, warnings: [...this.warnings] }
     }
@@ -1897,14 +1865,18 @@ export class ProviderEditWizard {
           ? { op: 'unset', path: [...this.route.settingsPath, 'models'] }
           : { op: 'set', path: [...this.route.settingsPath, 'models'], value: models }
     }
-    const written = await host.mutate(guard.ns, [op], guard.revision)
-    const mapped = this.mapWriteOutcome(written, [...this.warnings])
-    if (mapped !== undefined) return mapped
-    this.step = 'done'
-    return { kind: 'applied', warnings: [...this.warnings] }
+    return this.applyEditPlan(
+      host,
+      {
+        kind: 'edit',
+        route: this.route.route,
+        settings: { ns: guard.ns, expectedRevision: guard.revision, ops: [op] },
+      },
+      [...this.warnings],
+    )
   }
 
-  private async applyApiKey(host: ProviderAdminHost): Promise<ProviderEditApplyResult> {
+  private async applyApiKey(host: ProviderGateway): Promise<ProviderEditApplyResult> {
     const warnings = [...this.warnings]
     if (this.keyAction === 'keep' || this.keyAction === 'keepEnvironment') {
       return { kind: 'noop', warnings }
@@ -1919,11 +1891,17 @@ export class ProviderEditWizard {
           warnings,
         }
       }
-      const outcome = await host.removeCredential(this.keyRef)
-      const mapped = this.mapCredentialOutcome(outcome, warnings)
-      if (mapped !== undefined) return mapped
-      this.step = 'done'
-      return { kind: 'applied', warnings }
+      const result = await this.applyEditPlan(
+        host,
+        {
+          kind: 'edit',
+          route: this.route.route,
+          beforeSettings: [{ op: 'remove', ref: this.keyRef, shared: false }],
+        },
+        warnings,
+      )
+      this.keyValue = undefined
+      return result
     }
     if (this.keyAction === 'replace') {
       if (this.keyValue === undefined) {
@@ -1932,68 +1910,57 @@ export class ProviderEditWizard {
       const ref = this.keyRef
       const shared = this.sharedRoutes(ref)
       if (shared.length > 0 && !this.sharedConfirmed) {
+        this.keyValue = undefined
         return { kind: 'refused', error: { key: 'provider.error.confirmRequired' }, warnings }
       }
       const needsProfileWrite = this.route.apiKeyEnv === undefined
       let guard: { kind: 'ok'; ns: string; revision: number; writable: boolean } | undefined
       if (needsProfileWrite) {
         if (this.route.settingsPath.length === 0) {
+          this.keyValue = undefined
           return { kind: 'refused', error: { key: 'provider.error.invalidStep' }, warnings }
         }
         const checked = this.settingsGuard()
-        if (checked.kind !== 'ok') return checked
+        if (checked.kind !== 'ok') {
+          this.keyValue = undefined
+          return checked
+        }
         guard = checked
       }
-      const described = await host.describeCredential?.(ref)
-      const knownConfigured = this.route.auth.configured || described?.configured === true
-      const knownUnconfigured = described?.configured === false
-      const before = await resolveExistingCredential(host, ref)
-      const stored = await host.setCredential(ref, this.keyValue)
-      if (stored.kind !== 'ok') {
-        this.keyValue = undefined
-        const mapped = this.mapCredentialOutcome(stored, warnings)
-        if (mapped !== undefined) return mapped
-      }
-      const keyWrite =
-        before.kind === 'missing'
-          ? unknownOrNewKeyWrite(knownConfigured, knownUnconfigured, shared.length > 0)
-          : before.kind === 'unknown'
-            ? { kind: 'unknown-existing' as const }
-            : isEnvironmentCredentialSource(before.source)
-              ? { kind: 'env-replaced' as const }
-              : { kind: 'replaced' as const, oldValue: before.value }
-      if (needsProfileWrite && guard !== undefined) {
-        const written = await host.mutate(
-          guard.ns,
-          [{ op: 'set', path: [...this.route.settingsPath, 'apiKeyEnv'], value: ref }],
-          guard.revision,
-        )
-        if (written.kind !== 'written') {
-          const rollbackWarnings: WizardError[] = []
-          if (keyWrite.kind === 'new' && !keyWrite.shared) {
-            const rollback = await host.removeCredential(ref)
-            if (rollback.kind !== 'ok') rollbackWarnings.push({ key: 'provider.warning.rollbackFailed' })
-          } else if (keyWrite.kind === 'replaced') {
-            const restore = await host.setCredential(ref, keyWrite.oldValue)
-            if (restore.kind !== 'ok') rollbackWarnings.push({ key: 'provider.warning.keyMayHaveChanged' })
-          } else {
-            rollbackWarnings.push({ key: 'provider.warning.keyMayHaveChanged' })
-          }
-          const allWarnings = [...warnings, ...rollbackWarnings]
-          const mapped = this.mapWriteOutcome(written, allWarnings)
-          this.keyValue = undefined
-          if (mapped !== undefined) return mapped
-        }
-      }
+      const knownExisting = this.route.auth.configured || this.route.apiKeyEnv !== undefined
+      const value = this.keyValue
       this.keyValue = undefined
-      this.step = 'done'
-      return { kind: 'applied', warnings }
+      return this.applyEditPlan(
+        host,
+        {
+          kind: 'edit',
+          route: this.route.route,
+          ...(needsProfileWrite && guard !== undefined
+            ? {
+                settings: {
+                  ns: guard.ns,
+                  expectedRevision: guard.revision,
+                  ops: [{ op: 'set', path: [...this.route.settingsPath, 'apiKeyEnv'], value: ref }],
+                },
+              }
+            : {}),
+          beforeSettings: [
+            {
+              op: knownExisting ? 'replace' : 'ensure',
+              ref,
+              value,
+              shared: shared.length > 0,
+            },
+          ],
+        },
+        warnings,
+      )
     }
     this.keyValue = undefined
     return { kind: 'refused', error: { key: 'provider.error.invalidStep' }, warnings }
   }
 
-  private async applyDelete(host: ProviderAdminHost): Promise<ProviderEditApplyResult> {
+  private async applyDelete(host: ProviderGateway): Promise<ProviderEditApplyResult> {
     if (this.route.settingsPath.length === 0) {
       return { kind: 'refused', error: { key: 'provider.error.invalidStep' }, warnings: [...this.warnings] }
     }
@@ -2015,31 +1982,26 @@ export class ProviderEditWizard {
     }
     const guard = this.settingsGuard()
     if (guard.kind !== 'ok') return guard
-    const written = await host.mutate(guard.ns, [{ op: 'unset', path: [...this.route.settingsPath] }], guard.revision)
-    const mapped = this.mapWriteOutcome(written, [...this.warnings])
-    if (mapped !== undefined) return mapped
-    const warnings = [...this.warnings]
+    const afterSettings: ProviderCredentialOp[] = []
     if (removeKey && this.route.apiKeyEnv !== undefined) {
-      const cleanup = await host.removeCredential(this.route.apiKeyEnv)
-      if (cleanup.kind !== 'ok') {
-        warnings.push({
-          key: 'provider.warning.credentialCleanupFailed',
-          params: { reason: redactSecretText(cleanup.message) },
-        })
-      }
+      afterSettings.push({ op: 'remove', ref: this.route.apiKeyEnv, shared: false })
     }
     if (removeRecord) {
-      for (const flow of this.flows) {
-        const cleanup = await host.deleteRecord(flow.key)
-        if (cleanup.kind !== 'ok') {
-          warnings.push({
-            key: 'provider.warning.credentialCleanupFailed',
-            params: { reason: redactSecretText(cleanup.message) },
-          })
-        }
-      }
+      for (const flow of this.flows) afterSettings.push({ op: 'deleteRecord', key: flow.key })
     }
-    this.step = 'done'
-    return { kind: 'applied', warnings }
+    return this.applyEditPlan(
+      host,
+      {
+        kind: this.resetOnly ? 'reset' : 'delete',
+        route: this.route.route,
+        settings: {
+          ns: guard.ns,
+          expectedRevision: guard.revision,
+          ops: [{ op: 'unset', path: [...this.route.settingsPath] }],
+        },
+        afterSettings,
+      },
+      [...this.warnings],
+    )
   }
 }

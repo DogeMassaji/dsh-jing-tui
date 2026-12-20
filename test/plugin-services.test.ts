@@ -309,7 +309,7 @@ test('runtimeServices exposes a lazy provider admin host', async () => {
   assert.ok(services.providerAdmin)
   assert.equal(new DshRuntime(services).providerAdmin, services.providerAdmin)
 
-  const before = await services.providerAdmin.describe()
+  const before = await services.providerAdmin.snapshot()
   assert.equal(before.capabilities.llm, false)
   assert.deepEqual(before.routes, [])
 
@@ -329,7 +329,7 @@ test('runtimeServices exposes a lazy provider admin host', async () => {
     ],
     mutate: async () => {},
   }
-  const after = await services.providerAdmin.describe()
+  const after = await services.providerAdmin.snapshot()
   assert.equal(after.capabilities.llm, true)
   assert.equal(after.capabilities.settings, true)
   assert.equal(after.writable, true)

@@ -9,12 +9,13 @@
 import {
   cancelAuthorizationSafely,
   flowRouteId,
-  type ProviderAdminHost,
   type ProviderCredentialOutcome,
   type ProviderFlowView,
   type ProviderSnapshot,
   redactSecretText,
 } from './admin.js'
+import type { ProviderMessageKey } from './keys.js'
+import type { ProviderGateway } from './plan.js'
 import type {
   AuthorizationInteractionLike,
   AuthorizationNoticeLike,
@@ -23,7 +24,7 @@ import type {
 } from '../ports/services.js'
 
 export interface AuthMessageError {
-  readonly key: string
+  readonly key: ProviderMessageKey
   readonly params?: Readonly<Record<string, string | number>>
 }
 
@@ -66,7 +67,7 @@ export type ProviderAuthorizationResult =
       readonly route?: string
       readonly error: AuthMessageError
       readonly message: string
-      readonly reasonKey?: string
+      readonly reasonKey?: ProviderMessageKey
       readonly reasonParams?: Readonly<Record<string, string | number>>
     }
   | { readonly kind: 'cancelled' }
@@ -143,7 +144,7 @@ export class ProviderAuthorizationAttempt {
   private lastSecret: string | undefined
 
   constructor(
-    private readonly host: ProviderAdminHost,
+    private readonly host: ProviderGateway,
     private readonly flow: ProviderFlowView,
     private readonly method: string | undefined,
     private readonly surface: AuthorizationSurface,
@@ -259,7 +260,7 @@ export class ProviderAuthorizationAttempt {
   private async runAttempt(): Promise<ProviderAuthorizationResult> {
     if (this.cancelled) return { kind: 'cancelled' }
     const interaction = this.interaction()
-    let outcome: Awaited<ReturnType<ProviderAdminHost['beginAuthorization']>>
+    let outcome: Awaited<ReturnType<ProviderGateway['beginAuthorization']>>
     try {
       outcome = await this.host.beginAuthorization({
         key: this.flow.key,
@@ -309,7 +310,7 @@ export class ProviderAuthorizationAttempt {
     const routeId = flowRouteId(this.flow.key)
     let snapshot: ProviderSnapshot
     try {
-      snapshot = await this.host.describe()
+      snapshot = await this.host.snapshot()
     } catch (error) {
       return {
         kind: 'authorized-needs-enable',
@@ -348,14 +349,18 @@ export class ProviderAuthorizationAttempt {
         reasonKey: 'provider.error.readOnly',
       }
     }
-    const written = await this.host.mutate(
-      namespace.ns,
-      [{ op: 'set', path: [...route.settingsPath], value: {} }],
-      namespace.revision,
-    )
-    if (written.kind !== 'written') {
-      const reason = cleanAuthText(written.message)
-      if (written.kind === 'conflict') {
+    const enabled = await this.host.applyPlan({
+      kind: 'edit',
+      route: routeId,
+      settings: {
+        ns: namespace.ns,
+        expectedRevision: namespace.revision,
+        ops: [{ op: 'set', path: [...route.settingsPath], value: {} }],
+      },
+    })
+    if (enabled.kind !== 'applied' && enabled.kind !== 'noop') {
+      const reason = cleanAuthText(enabled.detail ?? enabled.error?.detail ?? '')
+      if (enabled.kind === 'conflict' || enabled.error?.code === 'PROVIDER_CONFLICT') {
         return {
           kind: 'authorized-needs-enable',
           route: routeId,
@@ -364,7 +369,16 @@ export class ProviderAuthorizationAttempt {
           reasonKey: 'provider.error.conflict',
         }
       }
-      if (written.kind === 'unavailable') {
+      if (enabled.error?.code === 'PROVIDER_SETTINGS_READ_ONLY') {
+        return {
+          kind: 'authorized-needs-enable',
+          route: routeId,
+          error: { key: 'provider.error.profileNotEnabled' },
+          message: '',
+          reasonKey: 'provider.error.readOnly',
+        }
+      }
+      if (enabled.kind === 'unavailable' || enabled.error?.code === 'PROVIDER_SETTINGS_UNAVAILABLE') {
         return {
           kind: 'authorized-needs-enable',
           route: routeId,
@@ -386,36 +400,9 @@ export class ProviderAuthorizationAttempt {
   }
 }
 
-function mapLogoutOutcome(
-  outcome: ProviderCredentialOutcome,
-  route: string | undefined,
-  currentModelAffected: boolean,
-): ProviderLogoutResult {
-  if (outcome.kind === 'ok') {
-    return {
-      kind: 'ok',
-      ...(route === undefined ? {} : { route }),
-      currentModelAffected,
-    }
-  }
-  const message = cleanAuthText(outcome.message)
-  if (outcome.kind === 'unavailable') {
-    return {
-      kind: 'unavailable',
-      error: { key: 'provider.error.credentialsUnavailable' },
-      message,
-    }
-  }
-  return {
-    kind: 'refused',
-    error: { key: 'provider.error.logoutFailed', params: { reason: message } },
-    message,
-  }
-}
-
 /** Cancel an in-flight attempt, remove the stored record and keep the profile. */
 export async function logoutProviderFlow(
-  host: ProviderAdminHost,
+  host: ProviderGateway,
   flow: ProviderFlowView,
   options: { readonly currentRoute?: string; readonly cancelTimeoutMs?: number } = {},
 ): Promise<ProviderLogoutResult> {
@@ -446,14 +433,22 @@ export async function logoutProviderFlow(
         return {
           kind: 'refused',
           error: { key: 'provider.error.logoutCancelPending' },
-          message: 'the in-flight sign-in did not stop; the saved record was not deleted',
+          message: '',
         }
       }
     }
   }
-  let outcome: ProviderCredentialOutcome
+  let outcome: {
+    readonly kind: 'applied' | 'noop' | 'conflict' | 'refused' | 'unavailable'
+    readonly detail?: string
+    readonly error?: { readonly detail?: string }
+  }
   try {
-    outcome = await host.deleteRecord(flow.key)
+    outcome = await host.applyPlan({
+      kind: 'delete',
+      route: flow.route,
+      beforeSettings: [{ op: 'deleteRecord', key: flow.key }],
+    })
   } catch (error) {
     const message = cleanAuthText(errorMessage(error))
     return {
@@ -463,7 +458,26 @@ export async function logoutProviderFlow(
     }
   }
   const affected = flow.route !== undefined && flow.route === options.currentRoute
-  return mapLogoutOutcome(outcome, flow.route, affected)
+  if (outcome.kind === 'applied' || outcome.kind === 'noop') {
+    return {
+      kind: 'ok',
+      ...(flow.route === undefined ? {} : { route: flow.route }),
+      currentModelAffected: affected,
+    }
+  }
+  const message = cleanAuthText(outcome.detail ?? outcome.error?.detail ?? '')
+  if (outcome.kind === 'unavailable') {
+    return {
+      kind: 'unavailable',
+      error: { key: 'provider.error.credentialsUnavailable' },
+      message,
+    }
+  }
+  return {
+    kind: 'refused',
+    error: { key: 'provider.error.logoutFailed', params: { reason: message } },
+    message,
+  }
 }
 
 /** Build the client metadata sent with DeepSeek account operations. */
@@ -483,14 +497,14 @@ export function deepSeekClientMetadata(options: {
 
 /** Sign out of the optional DeepSeek account service. */
 export async function logoutDeepSeekAccount(
-  host: ProviderAdminHost,
+  host: ProviderGateway,
   metadata: DeepSeekClientMetadataLike,
 ): Promise<ProviderLogoutResult> {
   if (typeof host.deepSeekSignOut !== 'function') {
     return {
       kind: 'unavailable',
       error: { key: 'provider.error.deepseekUnavailable' },
-      message: 'DeepSeek account service is unavailable',
+      message: '',
     }
   }
   let outcome: ProviderCredentialOutcome

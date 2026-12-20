@@ -7,7 +7,11 @@
  * fault-injection seams the tests assert on.
  */
 import { appError } from '../../src/core/errors.js'
-import type { ProviderCredentialOutcome, ProviderWriteOutcome } from '../../src/core/provider/admin.js'
+import {
+  isEnvironmentCredentialSource,
+  type ProviderCredentialOutcome,
+  type ProviderWriteOutcome,
+} from '../../src/core/provider/admin.js'
 import type {
   ProviderApplyOutcome,
   ProviderCredentialOp,
@@ -32,6 +36,7 @@ interface AppliedFakeCredential {
   readonly previous?: string
   readonly hadPrevious: boolean
   readonly unknown: boolean
+  readonly environment?: boolean
 }
 
 function faultKind(outcome: ProviderWriteOutcome | ProviderCredentialOutcome): {
@@ -103,7 +108,7 @@ export async function applyPlanWithFake(host: FakePlanHost, plan: ProviderPlan):
   const rollback = async (): Promise<void> => {
     for (const entry of [...applied].reverse()) {
       if (entry.kind === 'write' && entry.ref !== undefined) {
-        if (entry.unknown) {
+        if (entry.unknown || entry.environment === true) {
           pushWarning({ code: 'credentialMaybeChanged', ref: entry.ref })
         } else if (!entry.hadPrevious) {
           if (entry.shared) {
@@ -136,11 +141,15 @@ export async function applyPlanWithFake(host: FakePlanHost, plan: ProviderPlan):
     let hadPrevious = false
     let previous: string | undefined
     let unknown = false
+    let environment = false
     try {
       const hit = await host.resolveCredential(op.ref)
       if (hit !== undefined) {
         hadPrevious = true
         previous = hit.value
+        environment = isEnvironmentCredentialSource(hit.source)
+      } else if (op.op === 'replace') {
+        unknown = true
       }
     } catch {
       unknown = true
@@ -158,6 +167,7 @@ export async function applyPlanWithFake(host: FakePlanHost, plan: ProviderPlan):
       ...(previous === undefined ? {} : { previous }),
       hadPrevious,
       unknown,
+      environment,
     })
     return undefined
   }

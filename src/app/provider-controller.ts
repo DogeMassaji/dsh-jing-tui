@@ -12,13 +12,13 @@ import {
 import type { AgentDefaultModelPort } from '../core/ports/session.js'
 import {
   cancelAuthorizationSafely,
-  type ProviderAdminHost,
   type ProviderFlowView,
   type ProviderHostEvent,
   type ProviderRouteView,
   type ProviderSnapshot,
   redactSecretText,
 } from '../core/provider/admin.js'
+import type { ProviderGateway } from '../core/provider/plan.js'
 import {
   type AuthorizationPromptInput,
   type AuthorizationSelectPromptInput,
@@ -60,7 +60,7 @@ export interface ProviderControllerDeps {
   readonly modalMaxRows: () => number
   readonly dockWindowSize: () => number
   readonly requestRender: (force?: boolean) => void
-  readonly providerAdmin: () => ProviderAdminHost | undefined
+  readonly providerAdmin: () => ProviderGateway | undefined
   readonly llm: () => LlmLike | undefined
   readonly agentDefaultModel: () => AgentDefaultModelPort | undefined
   readonly currentAgent: () => ModelAgentLike | undefined
@@ -132,7 +132,7 @@ export class ProviderController {
     this.providerListReload = undefined
   }
 
-  private providerAdmin(): ProviderAdminHost | undefined {
+  private providerAdmin(): ProviderGateway | undefined {
     return this.deps.providerAdmin()
   }
 
@@ -368,9 +368,9 @@ export class ProviderController {
     }
   }
 
-  private async describeProviderHost(host: ProviderAdminHost): Promise<ProviderSnapshot | undefined> {
+  private async describeProviderHost(host: ProviderGateway): Promise<ProviderSnapshot | undefined> {
     try {
-      return await host.describe(this.providerDescribeContext())
+      return await host.snapshot(this.providerDescribeContext())
     } catch (error) {
       this.pushNotice('warn', 'error.providerSnapshot', {
         reason: redactSecretText(errorMessage(error)),
@@ -379,7 +379,7 @@ export class ProviderController {
     }
   }
 
-  private pickProviderRoute(host: ProviderAdminHost, snapshot: ProviderSnapshot): Promise<string | undefined> {
+  private pickProviderRoute(host: ProviderGateway, snapshot: ProviderSnapshot): Promise<string | undefined> {
     let active = true
     let modal: ProviderModal | undefined
     let generation = 0
@@ -396,7 +396,7 @@ export class ProviderController {
         if (!active) return
         const current = ++generation
         void host
-          .describe(this.providerDescribeContext())
+          .snapshot(this.providerDescribeContext())
           .then((next) => {
             if (!active || this.deps.isQuitting() || current !== generation) return
             modal?.setSnapshot(next)
@@ -434,7 +434,7 @@ export class ProviderController {
   }
 
   private async chooseProviderAction(
-    _host: ProviderAdminHost,
+    _host: ProviderGateway,
     snapshot: ProviderSnapshot,
     route: ProviderRouteView,
   ): Promise<string | undefined> {
@@ -517,7 +517,7 @@ export class ProviderController {
   }
 
   private async runProviderAction(
-    host: ProviderAdminHost,
+    host: ProviderGateway,
     snapshot: ProviderSnapshot,
     route: ProviderRouteView,
     action: string,
@@ -551,7 +551,7 @@ export class ProviderController {
     }
   }
 
-  private async runAddProvider(host: ProviderAdminHost): Promise<void> {
+  private async runAddProvider(host: ProviderGateway): Promise<void> {
     const snapshot = await this.describeProviderHost(host)
     if (snapshot === undefined) return
     const wizard = new ProviderWizard(snapshot)
@@ -599,13 +599,13 @@ export class ProviderController {
 
   private async promptWizardSteps(
     wizard: {
-      prompt(host: ProviderAdminHost): Promise<WizardPrompt | undefined>
+      prompt(host: ProviderGateway): Promise<WizardPrompt | undefined>
       submit(answer: string | readonly string[]): WizardSubmitResult
-      discover(host: ProviderAdminHost, signal?: AbortSignal): Promise<WizardSubmitResult>
+      discover(host: ProviderGateway, signal?: AbortSignal): Promise<WizardSubmitResult>
       cancel?(): void
       readonly canApply: boolean
     },
-    host: ProviderAdminHost,
+    host: ProviderGateway,
   ): Promise<'ready' | 'cancelled' | 'start-auth'> {
     const cancelled = (): 'cancelled' => {
       wizard.cancel?.()
@@ -814,7 +814,7 @@ export class ProviderController {
     await this.logoutFlow(host, flow)
   }
 
-  private async showLoginPicker(host: ProviderAdminHost, snapshot: ProviderSnapshot): Promise<void> {
+  private async showLoginPicker(host: ProviderGateway, snapshot: ProviderSnapshot): Promise<void> {
     const accountFlow = snapshot.flows.find((flow) => flow.account === true)
     const items: CommandChoiceItem[] = snapshot.flows
       .filter((flow) => flow.account !== true)
@@ -866,7 +866,7 @@ export class ProviderController {
   }
 
   private async loginFlow(
-    host: ProviderAdminHost,
+    host: ProviderGateway,
     snapshot: ProviderSnapshot,
     flow: ProviderSnapshot['flows'][number],
   ): Promise<void> {
@@ -900,7 +900,7 @@ export class ProviderController {
     await this.runAuthorizationAttempt(host, flow, method)
   }
 
-  private async logoutFlow(host: ProviderAdminHost, flow: ProviderSnapshot['flows'][number]): Promise<void> {
+  private async logoutFlow(host: ProviderGateway, flow: ProviderSnapshot['flows'][number]): Promise<void> {
     const currentRoute = this.currentProviderRoute()
     const result = await logoutProviderFlow(host, flow, {
       ...(currentRoute === undefined ? {} : { currentRoute }),
@@ -922,7 +922,7 @@ export class ProviderController {
   }
 
   private async runAuthorizationAttempt(
-    host: ProviderAdminHost,
+    host: ProviderGateway,
     flow: ProviderSnapshot['flows'][number],
     method: string,
   ): Promise<void> {
@@ -1059,7 +1059,7 @@ export class ProviderController {
     }
   }
 
-  private async runEditProvider(host: ProviderAdminHost, route: ProviderRouteView): Promise<void> {
+  private async runEditProvider(host: ProviderGateway, route: ProviderRouteView): Promise<void> {
     const snapshot = await this.describeProviderHost(host)
     if (snapshot === undefined) return
     const current = snapshot.routes.find((candidate) => candidate.route === route.route)
@@ -1102,7 +1102,7 @@ export class ProviderController {
     this.reportWizardApply(result, successKey, current.route)
   }
 
-  private async runProviderLogin(host: ProviderAdminHost, route: ProviderRouteView): Promise<void> {
+  private async runProviderLogin(host: ProviderGateway, route: ProviderRouteView): Promise<void> {
     const snapshot = await this.describeProviderHost(host)
     if (snapshot === undefined) return
     const flows = snapshot.flows.filter((flow) => flow.route === route.route)
@@ -1131,11 +1131,11 @@ export class ProviderController {
     await this.loginFlow(host, snapshot, flow)
   }
 
-  private async runProviderLogout(host: ProviderAdminHost, flow: ProviderSnapshot['flows'][number]): Promise<void> {
+  private async runProviderLogout(host: ProviderGateway, flow: ProviderSnapshot['flows'][number]): Promise<void> {
     await this.logoutFlow(host, flow)
   }
 
-  private async runDeepSeekLogout(host: ProviderAdminHost): Promise<void> {
+  private async runDeepSeekLogout(host: ProviderGateway): Promise<void> {
     const affected = this.currentProviderRoute() === 'deepseek-account'
     const metadata = deepSeekClientMetadata({
       version: ownPackageVersion() ?? '0.0.0',

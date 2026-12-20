@@ -5,6 +5,7 @@ import {
   deriveKeyRef,
   errorCode,
   errorMessage,
+  isEnvironmentCredentialSource,
   joinProviderRoutes,
   mergeProviderSnapshot,
   profileOf,
@@ -226,6 +227,7 @@ export function createDshProviderAdminHost(ctx: Context): ProviderGateway & Prov
     readonly previous?: string
     readonly hadPrevious: boolean
     readonly unknown: boolean
+    readonly environment?: boolean
   }
 
   const applyPlan = async (plan: ProviderPlan, options: ProviderApplyOptions = {}): Promise<ProviderApplyOutcome> => {
@@ -274,7 +276,7 @@ export function createDshProviderAdminHost(ctx: Context): ProviderGateway & Prov
       if (credentialsService === undefined) return
       for (const entry of [...applied].reverse()) {
         if (entry.kind === 'write' && entry.ref !== undefined) {
-          if (entry.unknown) {
+          if (entry.unknown || entry.environment === true) {
             pushWarning({ code: 'credentialMaybeChanged', ref: entry.ref })
           } else if (!entry.hadPrevious) {
             if (entry.shared) {
@@ -373,11 +375,15 @@ export function createDshProviderAdminHost(ctx: Context): ProviderGateway & Prov
       let hadPrevious = false
       let previous: string | undefined
       let unknown = false
+      let environment = false
       try {
         const hit = await credentialsService.resolve(op.ref)
         if (hit !== undefined) {
           hadPrevious = true
           previous = hit.value
+          environment = isEnvironmentCredentialSource(hit.source)
+        } else if (op.op === 'replace') {
+          unknown = true
         }
       } catch {
         unknown = true
@@ -391,6 +397,7 @@ export function createDshProviderAdminHost(ctx: Context): ProviderGateway & Prov
           ...(previous === undefined ? {} : { previous }),
           hadPrevious,
           unknown,
+          environment,
         })
       } catch (error) {
         const detail = clean(errorMessage(error), [op.value])

@@ -27,7 +27,7 @@ import type { BackgroundLoadOptions } from '../../core/ports/background.js'
 import type { BackgroundData } from '../../core/session/background.js'
 import { buildForkSeed, SessionLogOffset, SessionSeq } from './fork-seed.js'
 import { decidePark, type JobsFact, type OpenTurnFact, type SubagentsFact } from '../../core/session/park-decision.js'
-import type { ProviderAdminHost } from '../../core/provider/admin.js'
+import type { ProviderGateway } from '../../core/provider/plan.js'
 import type {
   AgentPresetsLike,
   AgentTeamsLike,
@@ -129,7 +129,7 @@ export interface BackgroundCapabilitySlice {
 /** Provider/model/attachment capability slice. */
 export interface ProviderCapabilitySlice {
   llm?: LlmLike
-  providerAdmin?: ProviderAdminHost
+  providerAdmin?: ProviderGateway
   attachments?: AttachmentsLike
 }
 
@@ -304,7 +304,7 @@ export class DshSessionHost implements TuiSessionHost {
     return this.services.workspaceRegistry
   }
 
-  get providerAdmin(): ProviderAdminHost | undefined {
+  get providerAdmin(): ProviderGateway | undefined {
     return this.services.providerAdmin
   }
 
