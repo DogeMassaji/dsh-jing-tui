@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { isBuiltin } from 'node:module'
-import { join, relative, sep } from 'node:path'
+import { posix, join, relative, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import * as ts from 'typescript'
 
@@ -9,152 +9,181 @@ export interface SourceFile {
   readonly text: string
 }
 
-export type Layer = 'ui' | 'dsh' | 'presets' | 'core' | 'app' | 'plugin' | 'other'
+export type Layer = 'core' | 'dsh' | 'platform' | 'app' | 'ui' | 'i18n' | 'plugin' | 'version' | 'entry' | 'other'
 
-export function layerOf(path: string): Layer {
-  const normalized = path
-    .split(sep)
-    .join('/')
-    .replace(/^src\//u, '')
-  if (normalized.startsWith('ui/')) return 'ui'
-  if (normalized.startsWith('dsh/')) return 'dsh'
-  if (normalized.startsWith('presets/')) return 'presets'
-  if (normalized.startsWith('core/')) return 'core'
-  if (normalized.startsWith('app/')) return 'app'
-  if (normalized.startsWith('plugin/')) return 'plugin'
-  return 'other'
+function normalizedPath(path: string): string {
+  const slashed = path.split(sep).join('/').replace(/\\/gu, '/').replace(/^\.\//u, '')
+  return slashed.startsWith('src/') ? slashed : `src/${slashed}`
 }
 
-function isDsh(specifier: string): boolean {
-  return specifier.startsWith('@deepseek-ai/') || /^(?:\.\.\/)+dsh\//u.test(specifier)
+export function layerOf(path: string): Layer {
+  const normalized = normalizedPath(path).slice('src/'.length)
+  if (normalized.startsWith('core/')) return 'core'
+  if (normalized.startsWith('adapters/dsh/')) return 'dsh'
+  if (normalized.startsWith('adapters/platform/')) return 'platform'
+  if (normalized.startsWith('app/')) return 'app'
+  if (normalized.startsWith('ui/')) return 'ui'
+  if (normalized.startsWith('i18n/')) return 'i18n'
+  if (normalized.startsWith('plugin/')) return 'plugin'
+  if (normalized === 'version.ts' || normalized === 'version.js') return 'version'
+  if (normalized === 'index.ts' || normalized === 'index.js') return 'entry'
+  return 'other'
 }
 
 function isNodeIo(specifier: string): boolean {
   return specifier.startsWith('node:') || isBuiltin(specifier)
 }
 
+function isPiTui(specifier: string): boolean {
+  return specifier === '@earendil-works/pi-tui'
+}
+
+function isCordis(specifier: string): boolean {
+  return specifier === '@deepseek-ai/cordis' || specifier.startsWith('@deepseek-ai/cordis/')
+}
+
+function isDshPackage(specifier: string): boolean {
+  return specifier.startsWith('@deepseek-ai/')
+}
+
+function isRelative(specifier: string): boolean {
+  return specifier === '.' || specifier === '..' || specifier.startsWith('./') || specifier.startsWith('../')
+}
+
+function resolvedLayer(sourcePath: string, specifier: string): Layer {
+  const target = posix.normalize(posix.join(posix.dirname(normalizedPath(sourcePath)), specifier))
+  return layerOf(target)
+}
+
+/** Minimal, documented exceptions for platform files that bridge pi-tui or Photon. */
+const PLATFORM_FILE_ALLOWANCES: Readonly<Record<string, readonly string[]>> = {
+  'src/adapters/platform/clipboard.ts': ['@earendil-works/pi-tui'],
+  'src/adapters/platform/image-codec.ts': ['@earendil-works/pi-tui', '@silvia-odwyer/photon-node'],
+}
+
+/** Minimal, documented DSH package exceptions inside the plugin composition root. */
+const PLUGIN_DSH_ALLOWANCES: Readonly<Record<string, true>> = {
+  'src/plugin/index.ts': true,
+  'src/plugin/compose.ts': true,
+}
+
+function platformAllows(path: string, specifier: string): boolean {
+  return PLATFORM_FILE_ALLOWANCES[normalizedPath(path)]?.includes(specifier) === true
+}
+
+function pluginAllowsDsh(path: string, specifier: string): boolean {
+  if (isCordis(specifier)) return true
+  const normalized = normalizedPath(path)
+  if (PLUGIN_DSH_ALLOWANCES[normalized] === true) return true
+  // `preset-host` resolves host DSH packages dynamically from the installation.
+  return normalized.startsWith('src/plugin/preset-host/') && isDshPackage(specifier)
+}
+
 /** Return the boundary rule id when one import crosses the target layering. */
 export function violationKind(path: string, specifier: string): string | undefined {
   const layer = layerOf(path)
-  if (layer === 'ui') {
-    if (isDsh(specifier)) return 'ui-dsh'
-    if (isNodeIo(specifier)) return 'ui-node-io'
-    if (specifier.startsWith('@earendil-works/') && !specifier.startsWith('@earendil-works/pi-tui')) return 'ui-foreign'
-    if (/^(?:\.\.\/)+(?:plugin|presets)(?:\/|\.js$|$)|^\.\.\/index\.js$/u.test(specifier)) return 'ui-app-layer'
-  }
-  if (layer === 'dsh') {
-    if (specifier.startsWith('@earendil-works/pi-tui')) return 'dsh-ui-toolkit'
-    if (/^(?:\.\.\/)+ui(?:\/|$)/u.test(specifier)) return 'dsh-ui'
-    if (/^(?:\.\.\/)+i18n(?:\/|$)/u.test(specifier)) return 'dsh-i18n'
-    if (/^(?:\.\.\/)+plugin(?:\/|$)/u.test(specifier)) return 'dsh-plugin'
-  }
-  if (layer === 'presets') {
-    if (/^(?:\.\.\/)+ui(?:\/|$)/u.test(specifier)) return 'presets-ui'
-    if (specifier.startsWith('@earendil-works/pi-tui')) return 'presets-ui-toolkit'
-    if (isDsh(specifier)) return 'presets-dsh'
-  }
+  const relativeSpecifier = isRelative(specifier)
+  const target = relativeSpecifier ? resolvedLayer(path, specifier) : 'other'
+
   if (layer === 'core') {
-    if (
-      isDsh(specifier) ||
-      isNodeIo(specifier) ||
-      /^(?:\.\.\/)+(ui|app|dsh|plugin|adapters|i18n)(?:\/|$)/u.test(specifier) ||
-      specifier.startsWith('@earendil-works/')
-    ) {
-      return 'core-impure'
-    }
+    if (!relativeSpecifier) return 'core-impure'
+    return target === 'core' ? undefined : 'core-impure'
   }
+
+  if (layer === 'dsh') {
+    if (relativeSpecifier) {
+      if (target === 'dsh' || target === 'core') return undefined
+      if (target === 'ui') return 'dsh-ui'
+      if (target === 'i18n') return 'dsh-i18n'
+      if (target === 'app') return 'dsh-app'
+      if (target === 'plugin') return 'dsh-plugin'
+      if (target === 'platform') return 'dsh-platform'
+      return 'dsh-layer'
+    }
+    if (isNodeIo(specifier)) return undefined
+    if (isDshPackage(specifier)) return undefined
+    if (isPiTui(specifier)) return 'dsh-ui-toolkit'
+    return 'dsh-foreign'
+  }
+
+  if (layer === 'platform') {
+    if (relativeSpecifier) {
+      if (target === 'platform' || target === 'core') return undefined
+      if (target === 'dsh') return 'platform-dsh'
+      if (target === 'ui') return 'platform-ui'
+      if (target === 'app') return 'platform-app'
+      if (target === 'plugin') return 'platform-plugin'
+      if (target === 'i18n') return 'platform-i18n'
+      return 'platform-layer'
+    }
+    if (isNodeIo(specifier)) return undefined
+    if (platformAllows(path, specifier)) return undefined
+    if (isDshPackage(specifier)) return 'platform-dsh'
+    return 'platform-foreign'
+  }
+
   if (layer === 'app') {
-    if (isDsh(specifier) || isNodeIo(specifier) || /^(?:\.\.\/)+(adapters|plugin)(?:\/|$)/u.test(specifier)) {
+    if (relativeSpecifier) {
+      if (target === 'app' || target === 'core' || target === 'ui' || target === 'i18n' || target === 'version') {
+        return undefined
+      }
       return 'app-layer'
     }
+    if (isPiTui(specifier)) return undefined
+    if (isNodeIo(specifier)) return 'app-node-io'
+    if (isDshPackage(specifier)) return 'app-dsh'
+    return 'app-foreign'
   }
+
+  if (layer === 'ui') {
+    if (relativeSpecifier) {
+      if (target === 'ui' || target === 'core' || target === 'i18n') return undefined
+      return 'ui-layer'
+    }
+    if (isPiTui(specifier)) return undefined
+    if (isNodeIo(specifier)) return 'ui-node-io'
+    if (isDshPackage(specifier)) return 'ui-dsh'
+    return 'ui-foreign'
+  }
+
+  if (layer === 'i18n') {
+    if (relativeSpecifier) return target === 'i18n' ? undefined : 'i18n-layer'
+    return 'i18n-foreign'
+  }
+
+  if (layer === 'plugin') {
+    if (relativeSpecifier) {
+      if (target === 'other') return 'plugin-layer'
+      return undefined
+    }
+    if (isNodeIo(specifier)) return undefined
+    if (isPiTui(specifier)) return undefined
+    if (pluginAllowsDsh(path, specifier)) return undefined
+    if (isDshPackage(specifier)) return 'plugin-dsh'
+    return 'plugin-foreign'
+  }
+
+  if (layer === 'version') {
+    if (relativeSpecifier) return target === 'version' ? undefined : 'version-layer'
+    if (isNodeIo(specifier)) return undefined
+    return 'version-foreign'
+  }
+
+  if (layer === 'entry') {
+    if (relativeSpecifier) return target === 'plugin' ? undefined : 'entry-layer'
+    if (isCordis(specifier)) return undefined
+    return 'entry-foreign'
+  }
+
   return undefined
 }
 
 function importedSpecifiers(file: SourceFile): string[] {
   const info = ts.preProcessFile(file.text, true, true)
-  return [...new Set(info.importedFiles.map((entry) => entry.fileName))]
+  return [...new Set(info.importedFiles.map((entry) => entry.fileName))].sort()
 }
 
-/** Existing violations tolerated during P0; P3 and later remove them. */
-export const BASELINE: Readonly<Record<string, readonly string[]>> = {
-  'src/dsh/commands.ts': ['../i18n/index.js'],
-  'src/dsh/file-completion.ts': ['../i18n/index.js', '@earendil-works/pi-tui'],
-  'src/ui/attachment-strip.ts': ['../dsh/image-attachments.js'],
-  'src/ui/autocomplete.ts': ['../dsh/commands.js', '../dsh/file-completion.js'],
-  'src/ui/background-modal.ts': [
-    '../dsh/background.js',
-    '../dsh/job-history.js',
-    '../dsh/session-browser.js',
-    '../dsh/session-status.js',
-    '../dsh/workspaces.js',
-  ],
-  'src/ui/clipboard-image.ts': ['node:child_process', 'node:crypto', 'node:fs/promises', 'node:os', 'node:path'],
-  'src/ui/editor-pane.ts': ['../dsh/commands.js'],
-  'src/ui/image-render.ts': ['@deepseek-ai/dsh-attachment'],
-  'src/ui/message-view.ts': ['../dsh/messages.js', '../dsh/provider-admin.js', '../dsh/types.js'],
-  'src/ui/modal.ts': ['../dsh/approval-broker.js', '../dsh/types.js'],
-  // P2 transition: shared modal sanitization delegates secret redaction; P3 moves it behind a core port.
-  'src/ui/modal-primitives.ts': ['../dsh/provider-admin.js'],
-  // P2 transition: prompt service coordinates existing ui modals and dsh prompt DTOs; P3 moves it to app/core ports.
-  'src/ui/prompt-service.ts': [
-    '../dsh/approval-broker.js',
-    '../dsh/commands.js',
-    '../dsh/question-broker.js',
-    '../dsh/types.js',
-  ],
-  // P2 transition: router will move to app/core command ports in P3.
-  'src/ui/command-router.ts': ['../dsh/command-gateway.js', '../dsh/commands.js'],
-  // P2 transition: branch controller owns tree/fork flows; P3 moves it behind app/core ports.
-  'src/ui/branch-controller.ts': ['../dsh/session-title.js', '../dsh/types.js'],
-  // P2 transition: preferences controller owns existing DSH preference flows; P3 moves it behind app/core ports.
-  'src/ui/preferences-controller.ts': [
-    '@deepseek-ai/dsh-agent',
-    '../dsh/commands.js',
-    '../dsh/defaults.js',
-    '../dsh/services.js',
-  ],
-  // P2 transition: background controller will move to app/adapters in P3.
-  'src/ui/background-controller.ts': [
-    '@deepseek-ai/dsh-agent',
-    '@deepseek-ai/dsh-session-query',
-    '../dsh/background.js',
-    '../dsh/session-status.js',
-    '../dsh/services.js',
-    '../dsh/session-title.js',
-    '../dsh/workspaces.js',
-    '../dsh/job-history.js',
-  ],
-  // P2 transition: provider controller owns existing DSH provider/model flows; P3 moves it to app/adapters.
-  'src/ui/provider-controller.ts': [
-    '@deepseek-ai/dsh-agent',
-    '../dsh/commands.js',
-    '../dsh/model-catalog.js',
-    '../dsh/provider-admin.js',
-    '../dsh/provider-auth.js',
-    '../dsh/provider-wizard.js',
-    '../dsh/runtime.js',
-    '../dsh/services.js',
-  ],
-  'src/ui/model-modal.ts': ['../dsh/model-catalog.js'],
-  'src/ui/pending-image-preview.ts': ['../dsh/image-attachments.js'],
-  'src/ui/provider-modal.ts': ['../dsh/provider-admin.js', '../dsh/provider-auth.js'],
-  'src/ui/resume-modal.ts': ['../dsh/session-browser.js', '../dsh/session-status.js', '../dsh/workspaces.js'],
-  'src/ui/resume-view.ts': ['../dsh/session-browser.js'],
-  'src/ui/sanitize.ts': ['node:crypto'],
-  'src/ui/session-tree-modal.ts': ['../dsh/types.js'],
-  'src/ui/session-tree.ts': ['../dsh/types.js'],
-  'src/ui/settings-modal.ts': ['../dsh/defaults.js'],
-  'src/ui/status-bar.ts': ['../dsh/dock-status.js', '../dsh/status-projector.js'],
-  'src/ui/status-dot.ts': ['../dsh/session-status.js'],
-  'src/ui/status-groups.ts': ['../dsh/dock-status.js'],
-  'src/ui/step-view.ts': ['../dsh/defaults.js', '../dsh/types.js'],
-  'src/ui/tool-card-view.ts': ['../dsh/messages.js', '../dsh/types.js', '@deepseek-ai/dsh-attachment'],
-  'src/ui/transcript-interaction.ts': ['../dsh/stream-draft.js', '../dsh/types.js'],
-  'src/ui/transcript-view.ts': ['../dsh/defaults.js', '../dsh/stream-draft.js', '../dsh/types.js'],
-  'src/ui/workspace-tree.ts': ['../dsh/workspaces.js'],
-}
-
+/** Zero-baseline scan: every layer violation is reported directly. */
 export function scanViolations(files: readonly SourceFile[]): Record<string, string[]> {
   const result: Record<string, string[]> = {}
   for (const file of files) {
@@ -164,25 +193,79 @@ export function scanViolations(files: readonly SourceFile[]): Record<string, str
   return result
 }
 
-export function newViolations(actual: Readonly<Record<string, readonly string[]>>, baseline = BASELINE): string[] {
+/** Flatten violations into errors; there is no tolerated baseline. */
+export function newViolations(actual: Readonly<Record<string, readonly string[]>>): string[] {
   const errors: string[] = []
   for (const [file, specifiers] of Object.entries(actual)) {
-    const allowed = new Set(baseline[file] ?? [])
     for (const specifier of specifiers) {
-      if (!allowed.has(specifier)) errors.push(`${file}: new dependency boundary violation on ${specifier}`)
+      errors.push(`${file}: forbidden dependency on ${specifier} (${violationKind(file, specifier) ?? 'violation'})`)
     }
   }
   return errors
 }
 
+function parseSource(file: SourceFile): ts.SourceFile {
+  return ts.createSourceFile(file.path, file.text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
+}
+
 export function findExplicitAny(files: readonly SourceFile[]): string[] {
   const found: string[] = []
   for (const file of files) {
-    const source = ts.createSourceFile(file.path, file.text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
+    const source = parseSource(file)
     const visit = (node: ts.Node): void => {
       if (node.kind === ts.SyntaxKind.AnyKeyword) {
         const position = source.getLineAndCharacterOfPosition(node.getStart(source))
         found.push(`${file.path}:${position.line + 1}`)
+      }
+      ts.forEachChild(node, visit)
+    }
+    visit(source)
+  }
+  return found
+}
+
+const TIMER_GLOBALS = new Set(['setTimeout', 'setInterval', 'setImmediate', 'queueMicrotask'])
+
+/**
+ * Core must stay deterministic: no ambient clock, randomness or timers.
+ * Pure conversions such as `new Date(timestamp)` (explicit argument) remain
+ * allowed, and comments/strings are naturally ignored by the AST scan.
+ */
+export function findCoreImpurities(files: readonly SourceFile[]): string[] {
+  const found: string[] = []
+  for (const file of files) {
+    if (layerOf(file.path) !== 'core') continue
+    const source = parseSource(file)
+    const report = (node: ts.Node, reason: string): void => {
+      const position = source.getLineAndCharacterOfPosition(node.getStart(source))
+      found.push(`${file.path}:${position.line + 1}: ${reason}`)
+    }
+    const visit = (node: ts.Node): void => {
+      if (ts.isPropertyAccessExpression(node)) {
+        const text = node.getText(source)
+        if (
+          text === 'Date.now' ||
+          text === 'globalThis.Date.now' ||
+          text === 'Math.random' ||
+          text === 'globalThis.Math.random' ||
+          text === 'performance.now' ||
+          text === 'globalThis.performance.now'
+        ) {
+          report(node, `${text} is forbidden in core`)
+        }
+      } else if (ts.isCallExpression(node)) {
+        const text = node.expression.getText(source)
+        if (text === 'Date' || text === 'globalThis.Date') {
+          report(node, `${text}() is forbidden in core`)
+        } else if (TIMER_GLOBALS.has(text) || [...TIMER_GLOBALS].some((name) => text === `globalThis.${name}`)) {
+          report(node, `${text} is forbidden in core`)
+        }
+      } else if (ts.isNewExpression(node)) {
+        const text = node.expression.getText(source)
+        const argumentCount = node.arguments?.length ?? 0
+        if ((text === 'Date' || text === 'globalThis.Date') && argumentCount === 0) {
+          report(node, 'new Date() without an injected timestamp is forbidden in core')
+        }
       }
       ts.forEachChild(node, visit)
     }
@@ -205,6 +288,7 @@ function main(): void {
   const source = sourceFiles('src')
   const allFiles = [...source, ...sourceFiles('test'), ...sourceFiles('scripts')]
   const errors = newViolations(scanViolations(source))
+  errors.push(...findCoreImpurities(source).map((where) => `${where}: core impurity`))
   errors.push(...findExplicitAny(allFiles).map((where) => `${where}: explicit any is forbidden in src/test/scripts`))
   if (errors.length > 0) {
     for (const error of errors) process.stderr.write(`arch check: ${error}\n`)
@@ -212,7 +296,7 @@ function main(): void {
     return
   }
   process.stdout.write(
-    `arch check passed (${source.length} source files, ${allFiles.length} total files, baseline ${Object.keys(BASELINE).length} files)\n`,
+    `arch check passed (${source.length} source files, ${allFiles.length} total files, zero baseline)\n`,
   )
 }
 

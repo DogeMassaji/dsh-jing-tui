@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import * as arch from '../scripts/check-arch.js'
 import {
+  findCoreImpurities,
   findExplicitAny,
   layerOf,
   newViolations,
@@ -16,46 +18,211 @@ function file(path: string, imports: readonly string[]): SourceFile {
   }
 }
 
-test('layer detection maps source paths', () => {
-  assert.equal(layerOf('src/ui/app.ts'), 'ui')
-  assert.equal(layerOf('src/dsh/runtime.ts'), 'dsh')
+test('layer detection maps the target source directories', () => {
   assert.equal(layerOf('src/core/pure.ts'), 'core')
-  assert.equal(layerOf('src/plugin.ts'), 'other')
+  assert.equal(layerOf('src/adapters/dsh/runtime.ts'), 'dsh')
+  assert.equal(layerOf('src/adapters/platform/git.ts'), 'platform')
+  assert.equal(layerOf('src/app/tui-app.ts'), 'app')
+  assert.equal(layerOf('src/ui/theme.ts'), 'ui')
+  assert.equal(layerOf('src/i18n/index.ts'), 'i18n')
+  assert.equal(layerOf('src/plugin/compose.ts'), 'plugin')
+  assert.equal(layerOf('src/version.ts'), 'version')
+  assert.equal(layerOf('src/index.ts'), 'entry')
+  assert.equal(layerOf('test/foo.test.ts'), 'other')
 })
 
-test('forbidden imports are classified per layer', () => {
-  assert.equal(violationKind('src/ui/a.ts', 'node:fs'), 'ui-node-io')
-  assert.equal(violationKind('src/ui/a.ts', 'fs'), 'ui-node-io')
-  assert.equal(violationKind('src/ui/a.ts', '../dsh/types.js'), 'ui-dsh')
-  assert.equal(violationKind('src/ui/a.ts', '@deepseek-ai/dsh-agent'), 'ui-dsh')
-  assert.equal(violationKind('src/ui/a.ts', '../plugin.js'), 'ui-app-layer')
-  assert.equal(violationKind('src/dsh/a.ts', '@earendil-works/pi-tui'), 'dsh-ui-toolkit')
-  assert.equal(violationKind('src/dsh/a.ts', '../i18n/index.js'), 'dsh-i18n')
-  assert.equal(violationKind('src/dsh/a.ts', '../ui/app.js'), 'dsh-ui')
+test('core allows only core relative imports and reuses pure helpers', () => {
+  assert.equal(violationKind('src/core/a.ts', '../core/b.js'), undefined)
+  assert.equal(violationKind('src/core/a.ts', './b.js'), undefined)
   assert.equal(violationKind('src/core/a.ts', 'node:crypto'), 'core-impure')
   assert.equal(violationKind('src/core/a.ts', 'fs'), 'core-impure')
-  assert.equal(violationKind('src/presets/host.ts', '../dsh/services.js'), 'presets-dsh')
-  assert.equal(violationKind('src/presets/host.ts', '@deepseek-ai/cordis'), 'presets-dsh')
   assert.equal(violationKind('src/core/a.ts', '@deepseek-ai/dsh-llm'), 'core-impure')
-  assert.equal(violationKind('src/ui/a.ts', '@earendil-works/pi-tui'), undefined)
-  assert.equal(violationKind('src/dsh/a.ts', 'node:fs'), undefined)
+  assert.equal(violationKind('src/core/a.ts', '@earendil-works/pi-tui'), 'core-impure')
+  assert.equal(violationKind('src/core/a.ts', 'lodash'), 'core-impure')
+  assert.equal(violationKind('src/core/a.ts', '../../ui/theme.js'), 'core-impure')
 })
 
-test('baseline admits known violations and rejects new files or specifiers', () => {
-  const files = [file('src/ui/app.ts', ['../dsh/runtime.js']), file('src/ui/new.ts', ['../dsh/runtime.js'])]
+test('core rejects ambient time, randomness and timers but allows explicit timestamps', () => {
+  const good: SourceFile = {
+    path: 'src/core/good.ts',
+    text: [
+      '// Date.now() Math.random() setTimeout() new Date() in a comment is fine',
+      "const label = 'Date.now Math.random new Date()'",
+      'export function format(timestamp: number, now: number): string {',
+      '  return new Date(timestamp).toISOString() + new Date(now).toISOString()',
+      '}',
+    ].join('\n'),
+  }
+  assert.deepEqual(findCoreImpurities([good]), [])
+
+  const bad: SourceFile = {
+    path: 'src/core/bad.ts',
+    text: [
+      'export const a = Date.now()',
+      'export const b = new Date()',
+      'export const c = new Date',
+      'export const d = Math.random()',
+      'export function e(): number { setTimeout(() => {}, 1); setInterval(() => {}, 1); return 0 }',
+    ].join('\n'),
+  }
+  assert.equal(findCoreImpurities([bad]).length, 6)
+  assert.deepEqual(findCoreImpurities([{ path: 'src/ui/not-core.ts', text: 'export const a = Date.now()' }]), [])
+})
+
+test('adapters/dsh allows core, DSH, Cordis and Node but rejects other layers and pi-tui', () => {
+  assert.equal(violationKind('src/adapters/dsh/a.ts', '../../core/x.js'), undefined)
+  assert.equal(violationKind('src/adapters/dsh/a.ts', './b.js'), undefined)
+  assert.equal(violationKind('src/adapters/dsh/a.ts', '@deepseek-ai/dsh-agent'), undefined)
+  assert.equal(violationKind('src/adapters/dsh/a.ts', '@deepseek-ai/cordis'), undefined)
+  assert.equal(violationKind('src/adapters/dsh/a.ts', 'node:crypto'), undefined)
+  assert.equal(violationKind('src/adapters/dsh/a.ts', '@earendil-works/pi-tui'), 'dsh-ui-toolkit')
+  assert.equal(violationKind('src/adapters/dsh/a.ts', '../../ui/x.js'), 'dsh-ui')
+  assert.equal(violationKind('src/adapters/dsh/a.ts', '../../i18n/index.js'), 'dsh-i18n')
+  assert.equal(violationKind('src/adapters/dsh/a.ts', '../../app/tui-app.js'), 'dsh-app')
+  assert.equal(violationKind('src/adapters/dsh/a.ts', '../../plugin/compose.js'), 'dsh-plugin')
+  assert.equal(violationKind('src/adapters/dsh/a.ts', '../platform/git.js'), 'dsh-platform')
+  assert.equal(violationKind('src/adapters/dsh/a.ts', 'lodash'), 'dsh-foreign')
+})
+
+test('adapters/platform allows core, Node and the minimal pi-tui/Photon file allowances', () => {
+  assert.equal(violationKind('src/adapters/platform/a.ts', '../../core/x.js'), undefined)
+  assert.equal(violationKind('src/adapters/platform/a.ts', './b.js'), undefined)
+  assert.equal(violationKind('src/adapters/platform/a.ts', 'node:fs'), undefined)
+  assert.equal(violationKind('src/adapters/platform/a.ts', 'fs'), undefined)
+  assert.equal(violationKind('src/adapters/platform/image-codec.ts', '@silvia-odwyer/photon-node'), undefined)
+  assert.equal(violationKind('src/adapters/platform/image-codec.ts', '@earendil-works/pi-tui'), undefined)
+  assert.equal(violationKind('src/adapters/platform/clipboard.ts', '@earendil-works/pi-tui'), undefined)
+  assert.equal(violationKind('src/adapters/platform/a.ts', '@earendil-works/pi-tui'), 'platform-foreign')
+  assert.equal(violationKind('src/adapters/platform/a.ts', '@silvia-odwyer/photon-node'), 'platform-foreign')
+  assert.equal(violationKind('src/adapters/platform/a.ts', '@deepseek-ai/dsh-agent'), 'platform-dsh')
+  assert.equal(violationKind('src/adapters/platform/a.ts', '../dsh/session-host.js'), 'platform-dsh')
+  assert.equal(violationKind('src/adapters/platform/a.ts', '../../ui/theme.js'), 'platform-ui')
+  assert.equal(violationKind('src/adapters/platform/a.ts', '../../app/tui-app.js'), 'platform-app')
+  assert.equal(violationKind('src/adapters/platform/a.ts', '../../plugin/compose.js'), 'platform-plugin')
+  assert.equal(violationKind('src/adapters/platform/a.ts', '../../i18n/index.js'), 'platform-i18n')
+})
+
+test('app allows core/ui/i18n/version and public pi-tui but no DSH, Cordis or Node I/O', () => {
+  assert.equal(violationKind('src/app/a.ts', '../../core/x.js'), undefined)
+  assert.equal(violationKind('src/app/a.ts', '../ui/theme.js'), undefined)
+  assert.equal(violationKind('src/app/a.ts', '../i18n/index.js'), undefined)
+  assert.equal(violationKind('src/app/a.ts', '../version.js'), undefined)
+  assert.equal(violationKind('src/app/a.ts', './dialog-host.js'), undefined)
+  assert.equal(violationKind('src/app/a.ts', '@earendil-works/pi-tui'), undefined)
+  assert.equal(violationKind('src/app/a.ts', '@deepseek-ai/dsh-agent'), 'app-dsh')
+  assert.equal(violationKind('src/app/a.ts', '@deepseek-ai/cordis'), 'app-dsh')
+  assert.equal(violationKind('src/app/a.ts', 'node:fs'), 'app-node-io')
+  assert.equal(violationKind('src/app/a.ts', 'node:path'), 'app-node-io')
+  assert.equal(violationKind('src/app/a.ts', 'fs'), 'app-node-io')
+  assert.equal(violationKind('src/app/a.ts', '../plugin/compose.js'), 'app-layer')
+  assert.equal(violationKind('src/app/a.ts', '../adapters/dsh/services.js'), 'app-layer')
+  assert.equal(violationKind('src/app/a.ts', '../adapters/platform/git.js'), 'app-layer')
+  assert.equal(violationKind('src/app/a.ts', '@earendil-works/pi-tui/private'), 'app-foreign')
+  assert.equal(violationKind('src/app/a.ts', 'lodash'), 'app-foreign')
+})
+
+test('ui allows core, i18n, ui and pi-tui but rejects adapters, app, Node and other packages', () => {
+  assert.equal(violationKind('src/ui/a.ts', '../../core/x.js'), undefined)
+  assert.equal(violationKind('src/ui/a.ts', './b.js'), undefined)
+  assert.equal(violationKind('src/ui/a.ts', '../i18n/index.js'), undefined)
+  assert.equal(violationKind('src/ui/a.ts', '@earendil-works/pi-tui'), undefined)
+  assert.equal(violationKind('src/ui/a.ts', 'node:fs'), 'ui-node-io')
+  assert.equal(violationKind('src/ui/a.ts', 'fs'), 'ui-node-io')
+  assert.equal(violationKind('src/ui/a.ts', '../dsh/types.js'), 'ui-layer')
+  assert.equal(violationKind('src/ui/a.ts', '@deepseek-ai/dsh-agent'), 'ui-dsh')
+  assert.equal(violationKind('src/ui/a.ts', '../../adapters/dsh/session-host.js'), 'ui-layer')
+  assert.equal(violationKind('src/ui/a.ts', '../app/tui-app.js'), 'ui-layer')
+  assert.equal(violationKind('src/ui/a.ts', '../plugin/compose.js'), 'ui-layer')
+  assert.equal(violationKind('src/ui/a.ts', '../version.js'), 'ui-layer')
+  assert.equal(violationKind('src/ui/a.ts', '@earendil-works/pi-tui/private'), 'ui-foreign')
+  assert.equal(violationKind('src/ui/a.ts', 'lodash'), 'ui-foreign')
+})
+
+test('i18n allows only its own directory', () => {
+  assert.equal(violationKind('src/i18n/en.ts', './index.js'), undefined)
+  assert.equal(violationKind('src/i18n/en.ts', '../../core/x.js'), 'i18n-layer')
+  assert.equal(violationKind('src/i18n/en.ts', '../../ui/theme.js'), 'i18n-layer')
+  assert.equal(violationKind('src/i18n/en.ts', 'node:fs'), 'i18n-foreign')
+  assert.equal(violationKind('src/i18n/en.ts', '@deepseek-ai/cordis'), 'i18n-foreign')
+})
+
+test('plugin is the composition root with strict DSH import allowance', () => {
+  assert.equal(violationKind('src/plugin/a.ts', '../../core/x.js'), undefined)
+  assert.equal(violationKind('src/plugin/a.ts', '../adapters/dsh/session-host.js'), undefined)
+  assert.equal(violationKind('src/plugin/a.ts', '../adapters/platform/git.js'), undefined)
+  assert.equal(violationKind('src/plugin/a.ts', '../app/tui-app.js'), undefined)
+  assert.equal(violationKind('src/plugin/a.ts', '../ui/theme.js'), undefined)
+  assert.equal(violationKind('src/plugin/a.ts', '../i18n/index.js'), undefined)
+  assert.equal(violationKind('src/plugin/a.ts', 'node:fs'), undefined)
+  assert.equal(violationKind('src/plugin/a.ts', '@deepseek-ai/cordis'), undefined)
+  assert.equal(violationKind('src/plugin/a.ts', '@earendil-works/pi-tui'), undefined)
+  assert.equal(violationKind('src/plugin/a.ts', '@deepseek-ai/dsh-agent'), 'plugin-dsh')
+  assert.equal(violationKind('src/plugin/index.ts', '@deepseek-ai/dsh-agent'), undefined)
+  assert.equal(violationKind('src/plugin/compose.ts', '@deepseek-ai/dsh-agent'), undefined)
+  assert.equal(violationKind('src/plugin/preset-host/host.ts', '@deepseek-ai/dsh-agent'), undefined)
+  assert.equal(violationKind('src/plugin/a.ts', 'lodash'), 'plugin-foreign')
+})
+
+test('entry and version files have narrow import rules', () => {
+  assert.equal(violationKind('src/index.ts', '@deepseek-ai/cordis'), undefined)
+  assert.equal(violationKind('src/index.ts', './plugin/index.js'), undefined)
+  assert.equal(violationKind('src/index.ts', 'node:fs'), 'entry-foreign')
+  assert.equal(violationKind('src/index.ts', '@deepseek-ai/dsh-agent'), 'entry-foreign')
+  assert.equal(violationKind('src/index.ts', './app/tui-app.js'), 'entry-layer')
+
+  assert.equal(violationKind('src/version.ts', 'node:fs'), undefined)
+  assert.equal(violationKind('src/version.ts', '@deepseek-ai/cordis'), 'version-foreign')
+  assert.equal(violationKind('src/version.ts', './app/tui-app.js'), 'version-layer')
+})
+
+test('zero-baseline scan reports violations and has no tolerated baseline', () => {
+  assert.equal(Object.keys(arch).includes('BASELINE'), false)
+  const files = [
+    file('src/ui/ok.ts', ['@earendil-works/pi-tui']),
+    file('src/ui/bad.ts', ['../dsh/transcript-fold.js']),
+    file('src/app/bad.ts', ['node:fs']),
+  ]
   const actual = scanViolations(files)
-  const baseline = { 'src/ui/app.ts': ['../dsh/runtime.js'] }
-  const errors = newViolations(actual, baseline)
-  assert.deepEqual(errors, ['src/ui/new.ts: new dependency boundary violation on ../dsh/runtime.js'])
+  assert.deepEqual(actual, {
+    'src/ui/bad.ts': ['../dsh/transcript-fold.js'],
+    'src/app/bad.ts': ['node:fs'],
+  })
+  const errors = newViolations(actual)
+  assert.equal(errors.length, 2)
+  assert.match(errors.join('\n'), /src\/ui\/bad\.ts/u)
+  assert.match(errors.join('\n'), /src\/app\/bad\.ts/u)
   assert.deepEqual(scanViolations([file('src/ui/ok.ts', ['@earendil-works/pi-tui'])]), {})
 })
 
-test('explicit any is rejected by AST scan', () => {
-  const bad: SourceFile = { path: 'src/ui/bad.ts', text: 'export function f(value: any): void { void value as any }\n' }
+test('dynamic preset-host imports are scanned and allowed only there', () => {
+  const presetHost: SourceFile = {
+    path: 'src/plugin/preset-host/host.ts',
+    text: "export const load = () => import('@deepseek-ai/dsh-agent-preset-registry')\n",
+  }
+  const lifecycle: SourceFile = {
+    path: 'src/plugin/lifecycle.ts',
+    text: "export const load = () => import('@deepseek-ai/dsh-agent')\n",
+  }
+  assert.deepEqual(scanViolations([presetHost]), {})
+  assert.deepEqual(scanViolations([lifecycle]), {
+    'src/plugin/lifecycle.ts': ['@deepseek-ai/dsh-agent'],
+  })
+})
+
+test('explicit any is rejected by AST scan while comments and strings are ignored', () => {
+  const bad: SourceFile = {
+    path: 'src/ui/bad.ts',
+    text: 'export function f(value: any): void { void value as any }\nexport type Box = Array<any>\n',
+  }
   const good: SourceFile = {
     path: 'src/ui/good.ts',
-    text: 'export function f(value: unknown): unknown { return value }\n',
+    text: [
+      '// any keyword in a comment is fine',
+      "export const label = 'any'",
+      'export function f(value: unknown): unknown { return value }',
+    ].join('\n'),
   }
-  assert.equal(findExplicitAny([bad]).length, 2)
+  const anyLocations = findExplicitAny([bad])
+  assert.equal(anyLocations.length, 3)
   assert.deepEqual(findExplicitAny([good]), [])
 })
