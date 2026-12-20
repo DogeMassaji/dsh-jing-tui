@@ -118,6 +118,7 @@ export type ProviderMessageKey =
   | 'provider.review.value.stored'
   | 'provider.review.value.unset'
   | 'provider.warning.credentialCleanupFailed'
+  | 'provider.warning.credentialReadFailed'
   | 'provider.warning.envOverridden'
   | 'provider.warning.insecureHttp'
   | 'provider.warning.keyMayHaveChanged'

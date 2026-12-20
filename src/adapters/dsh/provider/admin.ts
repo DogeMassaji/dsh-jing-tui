@@ -302,14 +302,14 @@ export function createDshProviderAdminHost(ctx: Context): ProviderGateway {
             }
           }
         } else if (entry.kind === 'remove' && entry.ref !== undefined) {
-          if (entry.hadPrevious) {
+          if (entry.environment === true || entry.unknown) {
+            pushWarning({ code: 'credentialMaybeChanged', ref: entry.ref })
+          } else if (entry.hadPrevious) {
             try {
               await credentialsService.set(entry.ref, entry.previous ?? '')
             } catch {
               pushWarning({ code: 'credentialMaybeChanged', ref: entry.ref })
             }
-          } else if (entry.unknown) {
-            pushWarning({ code: 'credentialMaybeChanged', ref: entry.ref })
           }
         } else if (entry.kind === 'deleteRecord') {
           pushWarning({
@@ -343,15 +343,17 @@ export function createDshProviderAdminHost(ctx: Context): ProviderGateway {
         let hadPrevious = false
         let previous: string | undefined
         let unknown = false
+        let environment = false
         try {
           const hit = await credentialsService.resolve(op.ref)
           if (hit !== undefined) {
             hadPrevious = true
             previous = hit.value
+            environment = isEnvironmentCredentialSource(hit.source)
           }
         } catch (error) {
           unknown = true
-          void error
+          pushWarning({ code: 'credentialReadFailed', ref: op.ref, detail: clean(errorMessage(error)) })
         }
         try {
           await credentialsService.unset(op.ref)
@@ -362,6 +364,7 @@ export function createDshProviderAdminHost(ctx: Context): ProviderGateway {
             ...(previous === undefined ? {} : { previous }),
             hadPrevious,
             unknown,
+            environment,
           })
         } catch (error) {
           const detail = clean(errorMessage(error))
@@ -383,8 +386,9 @@ export function createDshProviderAdminHost(ctx: Context): ProviderGateway {
         } else if (op.op === 'replace') {
           unknown = true
         }
-      } catch {
+      } catch (error) {
         unknown = true
+        pushWarning({ code: 'credentialReadFailed', ref: op.ref, detail: clean(errorMessage(error)) })
       }
       try {
         await credentialsService.set(op.ref, op.value)
@@ -455,11 +459,11 @@ export function createDshProviderAdminHost(ctx: Context): ProviderGateway {
     applyPlan,
     async describeCredential(ref) {
       const live = credentials()
-      if (live === undefined) return undefined
+      if (live === undefined) throw appError('PROVIDER_CREDENTIALS_UNAVAILABLE')
       try {
         return await live.describe(ref)
-      } catch {
-        return undefined
+      } catch (error) {
+        throw appError('PROVIDER_CREDENTIAL_READ_FAILED', clean(errorMessage(error)))
       }
     },
     async discoverModels(ns, request: ProviderDiscoveryRequest, signal) {
@@ -475,7 +479,14 @@ export function createDshProviderAdminHost(ctx: Context): ProviderGateway {
         }
         try {
           const hit = await liveCredentials.resolve(request.credentialRef)
-          apiKey = hit?.value
+          if (hit === undefined) {
+            return {
+              kind: 'refused',
+              message: '',
+              error: appError('PROVIDER_CREDENTIALS_MISSING'),
+            }
+          }
+          apiKey = hit.value
         } catch (error) {
           const message = clean(errorMessage(error))
           return {

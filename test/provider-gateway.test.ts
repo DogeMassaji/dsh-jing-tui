@@ -42,6 +42,7 @@ function namespace(overrides: Partial<SettingsNamespaceLike> = {}): SettingsName
 interface HarnessOptions {
   values?: Record<string, string>
   resolveThrows?: boolean
+  resolveSource?: string
   mutateThrows?: Error
   unsetThrows?: Error
   setThrows?: Error
@@ -87,7 +88,7 @@ function harness(options: HarnessOptions = {}) {
         events.push(`resolve:${ref}`)
         if (options.resolveThrows === true) throw new Error('vault failed sk-leak-1234')
         const value = values.get(ref)
-        return value === undefined ? undefined : { value, source: 'stored' }
+        return value === undefined ? undefined : { value, source: options.resolveSource ?? 'stored' }
       },
       describeRecord: async () => ({ configured: false }),
       deleteRecord: async (key) => {
@@ -279,6 +280,70 @@ test('discoverModels resolves credentialRef inside the adapter and never returns
   })
   assert.equal(found.kind, 'found')
   assert.deepEqual(ok.discoveryRequests[0], { baseURL: 'https://gateway.example/v1', apiKey: 'sk-draft' })
+})
+
+test('applyPlan never restores an environment-sourced secret into managed storage', async () => {
+  const h = harness({
+    values: { OPENAI_API_KEY: 'env-secret' },
+    resolveSource: 'env',
+    mutateThrows: Object.assign(new Error('conflict'), { code: 'SETTINGS_CONFLICT' }),
+  })
+  const outcome = await h.host.applyPlan({
+    kind: 'edit',
+    settings: { ns: 'llm-pi-ai', expectedRevision: 1, ops: [{ op: 'set', path: ['providers', 'a'], value: {} }] },
+    beforeSettings: [{ op: 'remove', ref: 'OPENAI_API_KEY', shared: false }],
+  })
+  assert.equal(outcome.kind, 'conflict')
+  assert.equal(
+    h.events.some((event) => event === 'set:OPENAI_API_KEY'),
+    false,
+  )
+  assert.ok(outcome.warnings.some((warning) => warning.code === 'credentialMaybeChanged'))
+})
+
+test('applyPlan reports credential read failures even when the transaction succeeds', async () => {
+  const h = harness({ resolveThrows: true })
+  const outcome = await h.host.applyPlan({
+    kind: 'edit',
+    settings: { ns: 'llm-pi-ai', expectedRevision: 1, ops: [{ op: 'set', path: ['providers', 'a'], value: {} }] },
+    beforeSettings: [{ op: 'replace', ref: 'OPENAI_API_KEY', value: 'sk-new', shared: false }],
+  })
+  assert.equal(outcome.kind, 'applied')
+  assert.ok(outcome.warnings.some((warning) => warning.code === 'credentialReadFailed'))
+  assert.equal(h.values.get('OPENAI_API_KEY'), 'sk-new')
+})
+
+test('discoverModels rejects a missing credential reference with a structured error', async () => {
+  const h = harness()
+  const outcome = await h.host.discoverModels('llm-pi-ai', { credentialRef: 'MISSING_API_KEY' })
+  assert.equal(outcome.kind, 'refused')
+  assert.equal(outcome.error?.code, 'PROVIDER_CREDENTIALS_MISSING')
+  assert.deepEqual(h.discoveryRequests, [])
+})
+
+test('describeCredential exposes unavailable and read failures instead of swallowing them', async () => {
+  const noServices = harness({ withCredentials: false })
+  await assert.rejects(
+    async () => {
+      await noServices.host.describeCredential?.('OPENAI_API_KEY')
+    },
+    (error: unknown) => (error as { code?: string }).code === 'PROVIDER_CREDENTIALS_UNAVAILABLE',
+  )
+  const h = harness({ values: { OPENAI_API_KEY: 'sk-old' } })
+  h.services.credentials = {
+    ...(h.services.credentials as NonNullable<typeof h.services.credentials>),
+    describe: async () => {
+      throw new Error('vault offline api_key=sk-leak-1234')
+    },
+  }
+  await assert.rejects(
+    async () => {
+      await h.host.describeCredential?.('OPENAI_API_KEY')
+    },
+    (error: unknown) =>
+      (error as { code?: string; detail?: string }).code === 'PROVIDER_CREDENTIAL_READ_FAILED' &&
+      String((error as { detail?: string }).detail).includes('sk-leak') === false,
+  )
 })
 
 test('SecretRedactor accepts known secrets in addition to common credential shapes', () => {

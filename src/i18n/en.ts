@@ -357,6 +357,7 @@ export const en = {
   'provider.warning.envOverridden': 'A stored key now overrides the environment variable {ref}.',
   'provider.warning.noAuth': 'No credential is configured for this custom route.',
   'provider.warning.keyMayHaveChanged': 'The provider was not saved, but the credential may have changed.',
+  'provider.warning.credentialReadFailed': 'Could not read the existing credential; it may have changed.',
   'provider.warning.rollbackFailed': 'The provider was not saved and credential rollback failed.',
   'provider.warning.credentialCleanupFailed': 'The provider was removed but credential cleanup failed: {reason}',
   'provider.wizard.choice.empty': 'No choices are available.',

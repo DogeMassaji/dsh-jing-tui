@@ -122,11 +122,11 @@ export async function applyPlanWithFake(host: FakePlanHost, plan: ProviderPlan):
           if (outcome.kind !== 'ok') pushWarning({ code: 'credentialMaybeChanged', ref: entry.ref })
         }
       } else if (entry.kind === 'remove' && entry.ref !== undefined) {
-        if (entry.hadPrevious) {
+        if (entry.environment === true || entry.unknown) {
+          pushWarning({ code: 'credentialMaybeChanged', ref: entry.ref })
+        } else if (entry.hadPrevious) {
           const outcome = await host.setCredential(entry.ref, entry.previous ?? '')
           if (outcome.kind !== 'ok') pushWarning({ code: 'credentialMaybeChanged', ref: entry.ref })
-        } else if (entry.unknown) {
-          pushWarning({ code: 'credentialMaybeChanged', ref: entry.ref })
         }
       } else if (entry.kind === 'deleteRecord') {
         pushWarning({ code: 'credentialMaybeChanged', ...(entry.key === undefined ? {} : { key: entry.key }) })
@@ -153,6 +153,7 @@ export async function applyPlanWithFake(host: FakePlanHost, plan: ProviderPlan):
       }
     } catch {
       unknown = true
+      pushWarning({ code: 'credentialReadFailed', ref: op.ref })
     }
     const outcome = await host.setCredential(op.ref, op.value)
     if (outcome.kind !== 'ok') {
@@ -178,14 +179,17 @@ export async function applyPlanWithFake(host: FakePlanHost, plan: ProviderPlan):
       let hadPrevious = false
       let previous: string | undefined
       let unknown = false
+      let environment = false
       try {
         const hit = await host.resolveCredential(op.ref)
         if (hit !== undefined) {
           hadPrevious = true
           previous = hit.value
+          environment = isEnvironmentCredentialSource(hit.source)
         }
       } catch {
         unknown = true
+        pushWarning({ code: 'credentialReadFailed', ref: op.ref })
       }
       const outcome = await host.removeCredential(op.ref)
       if (outcome.kind !== 'ok') {
@@ -200,6 +204,7 @@ export async function applyPlanWithFake(host: FakePlanHost, plan: ProviderPlan):
         ...(previous === undefined ? {} : { previous }),
         hadPrevious,
         unknown,
+        environment,
       })
       continue
     }

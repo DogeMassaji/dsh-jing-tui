@@ -353,6 +353,9 @@ function mapPlanWarnings(warnings: readonly ProviderPlanWarning[]): WizardError[
     if (warning.code === 'rollbackFailed') {
       return { key: 'provider.warning.rollbackFailed' }
     }
+    if (warning.code === 'credentialReadFailed') {
+      return { key: 'provider.warning.credentialReadFailed' }
+    }
     return {
       key: 'provider.warning.credentialCleanupFailed',
       ...(warning.detail === undefined ? {} : { params: { reason: redactSecretText(warning.detail) } }),

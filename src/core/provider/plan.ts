@@ -49,7 +49,8 @@ export type ProviderCredentialOp =
   | { readonly op: 'remove'; readonly ref: string; readonly shared: boolean }
   | { readonly op: 'deleteRecord'; readonly key: string }
 
-export type ProviderPlanWarningCode = 'credentialMaybeChanged' | 'credentialCleanupFailed' | 'rollbackFailed'
+export type ProviderPlanWarningCode =
+  'credentialMaybeChanged' | 'credentialCleanupFailed' | 'credentialReadFailed' | 'rollbackFailed'
 
 export interface ProviderPlanWarning {
   readonly code: ProviderPlanWarningCode
