@@ -18,7 +18,7 @@ import {
   visibleWidth,
 } from '@earendil-works/pi-tui'
 import { DialogHost } from '../src/app/dialog-host.js'
-import { PromptService } from '../src/ui/prompt-service.js'
+import { PromptService } from '../src/app/prompt-service.js'
 import { writeClipboardImage } from '../src/adapters/platform/clipboard.js'
 import { readGitBranch } from '../src/adapters/platform/git.js'
 import { DefaultsStore } from '../src/adapters/platform/preferences.js'

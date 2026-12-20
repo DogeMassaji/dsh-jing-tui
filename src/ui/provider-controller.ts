@@ -46,7 +46,7 @@ import { AuthorizationModal, PROVIDER_ADD_ID, ProviderModal } from './provider-m
 import { ModelModal } from './model-modal.js'
 import { sanitizeExternalText } from './modal-primitives.js'
 import { sanitizeLine } from '../core/text/sanitize.js'
-import type { PromptService } from './prompt-service.js'
+import type { PromptService } from '../app/prompt-service.js'
 import type { Theme } from './theme.js'
 import { ownPackageVersion } from '../version.js'
 

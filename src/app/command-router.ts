@@ -1,4 +1,4 @@
-import type { NoticeService } from '../app/notice-service.js'
+import type { NoticeService } from './notice-service.js'
 import type { CommandGateway } from '../core/ports/command.js'
 import { type CommandChoice, type CommandItem, parseSlashCommand } from '../core/command/commands.js'
 import type { I18n } from '../i18n/index.js'

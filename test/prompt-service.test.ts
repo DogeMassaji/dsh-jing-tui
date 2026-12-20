@@ -4,7 +4,7 @@ import { DialogHost } from '../src/app/dialog-host.js'
 import type { CommandChoice } from '../src/core/command/commands.js'
 import { en } from '../src/i18n/en.js'
 import { I18n } from '../src/i18n/index.js'
-import { PromptService } from '../src/ui/prompt-service.js'
+import { PromptService } from '../src/app/prompt-service.js'
 import { createTheme } from '../src/ui/theme.js'
 
 const i18n = new I18n(en)

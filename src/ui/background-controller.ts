@@ -28,7 +28,7 @@ import { validateSessionTitle } from '../core/session/title.js'
 import { type WorkspaceRow, type WorkspaceSessionRow, workspaceKey } from '../core/session/workspaces.js'
 import type { BackgroundJobActions, BackgroundSubagentActions, BackgroundWorkspaceActions } from './background-modal.js'
 import { BackgroundModal } from './background-modal.js'
-import type { PromptService } from './prompt-service.js'
+import type { PromptService } from '../app/prompt-service.js'
 import type { Theme } from './theme.js'
 
 export interface BackgroundTabState {

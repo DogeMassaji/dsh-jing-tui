@@ -1,4 +1,4 @@
-import type { DialogHandlers, DialogHost, DialogRequest } from '../app/dialog-host.js'
+import type { DialogHandlers, DialogHost, DialogRequest } from './dialog-host.js'
 import type { CommandChoice } from '../core/command/commands.js'
 import type {
   ApprovalOutcome,
@@ -7,13 +7,13 @@ import type {
   QuestionPrompt,
 } from '../core/interaction/types.js'
 import type { I18n } from '../i18n/index.js'
-import { ChoiceModal } from './choice-modal.js'
-import { ApprovalModal, QuestionModal } from './modal.js'
-import { MultiSelectModal, type MultiSelectItem } from './multi-select-modal.js'
-import { type ProviderReviewLine, ProviderReviewModal } from './provider-modal.js'
-import { SecretPromptModal } from './secret-prompt-modal.js'
-import { TextPromptModal } from './text-prompt-modal.js'
-import type { Theme } from './theme.js'
+import { ChoiceModal } from '../ui/choice-modal.js'
+import { ApprovalModal, QuestionModal } from '../ui/modal.js'
+import { MultiSelectModal, type MultiSelectItem } from '../ui/multi-select-modal.js'
+import { type ProviderReviewLine, ProviderReviewModal } from '../ui/provider-modal.js'
+import { SecretPromptModal } from '../ui/secret-prompt-modal.js'
+import { TextPromptModal } from '../ui/text-prompt-modal.js'
+import type { Theme } from '../ui/theme.js'
 
 export interface PromptServiceOptions {
   dialogs: DialogHost

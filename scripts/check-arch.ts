@@ -64,11 +64,7 @@ export function violationKind(path: string, specifier: string): string | undefin
     }
   }
   if (layer === 'app') {
-    if (
-      isDsh(specifier) ||
-      /^(?:\.\.\/)+(ui|adapters|plugin)(?:\/|$)/u.test(specifier) ||
-      specifier.startsWith('@earendil-works/pi-tui')
-    ) {
+    if (isDsh(specifier) || isNodeIo(specifier) || /^(?:\.\.\/)+(adapters|plugin)(?:\/|$)/u.test(specifier)) {
       return 'app-layer'
     }
   }

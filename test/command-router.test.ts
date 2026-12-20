@@ -5,7 +5,7 @@ import { NoticeService } from '../src/app/notice-service.js'
 import { CommandGateway } from '../src/adapters/dsh/command-gateway.js'
 import { en } from '../src/i18n/en.js'
 import { I18n } from '../src/i18n/index.js'
-import { CommandRouter, type LocalCommandInvocation } from '../src/ui/command-router.js'
+import { CommandRouter, type LocalCommandInvocation } from '../src/app/command-router.js'
 import { FakeAgent } from './fake-dsh.js'
 
 const i18n = new I18n(en)
