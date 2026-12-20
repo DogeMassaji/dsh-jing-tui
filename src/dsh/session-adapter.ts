@@ -562,7 +562,8 @@ export class SessionAdapter {
   private trackStreamRate(frame: AssistantStreamFrame): void {
     const now = this.clock()
     if (frame.type === 'start') {
-      this.status = { ...this.status, streamRate: startTokenRate(now) }
+      const lastRate = this.status.streamRate?.lastRate
+      this.status = { ...this.status, streamRate: startTokenRate(now, lastRate) }
       return
     }
     if (frame.type === 'chunk') {

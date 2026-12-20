@@ -18,9 +18,10 @@ test('token rate is undefined until an active stream emits tokens', () => {
   assert.equal(tokenRateAt(started, 1_500), undefined)
   const noted = noteTokenRate(started, 1_500, 100)
   assert.equal(tokenRateAt(noted, 2_000), 100, '100 tokens over 1s from stream start')
+  assert.equal(tokenRateAt(noted, 5_000), 100, 'a pause keeps the last positive rate instead of zeroing')
 })
 
-test('token rate uses a sliding window and decays when output stalls', () => {
+test('token rate uses a sliding window and keeps the last positive value when output stalls', () => {
   let state = startTokenRate(0)
   state = noteTokenRate(state, 1_000, 50)
   state = noteTokenRate(state, 2_000, 50)
@@ -29,8 +30,8 @@ test('token rate uses a sliding window and decays when output stalls', () => {
   // At 3.5s the first sample has left the window: 50 tokens over 2s.
   assert.equal(tokenRateAt(state, 3_500), 25)
 
-  // Past both samples the stream is still active but emits nothing.
-  assert.equal(tokenRateAt(state, 5_000), 0)
+  // Past both samples the stream is still active; keep the last positive rate.
+  assert.equal(tokenRateAt(state, 5_000), 25)
 })
 
 test('early samples divide by time since stream start and respect the window cap', () => {
@@ -45,13 +46,19 @@ test('early samples divide by time since stream start and respect the window cap
   assert.equal(tokenRateAt(capped, 3_500), 25, '50 tokens over the full 2 second window')
 })
 
-test('ending a stream removes the live rate and ignores later notes', () => {
+test('ending a stream keeps the last rate and a new stream carries it until new output', () => {
   const started = noteTokenRate(startTokenRate(0), 1_000, 80)
   const ended = stopTokenRate(started, 1_000)
-  assert.equal(tokenRateAt(ended, 1_000), undefined)
+  assert.equal(tokenRateAt(ended, 1_000), 80)
+  assert.equal(tokenRateAt(ended, 9_999), 80, 'a settled rate stays visible')
   assert.equal(noteTokenRate(ended, 2_000, 40), ended, 'a closed window ignores late deltas')
   assert.equal(noteTokenRate(undefined, 2_000, 40), undefined)
   assert.equal(noteTokenRate(started, 2_000, 0), started, 'zero-token deltas add no sample')
+
+  const next = startTokenRate(2_000, ended.lastRate)
+  assert.equal(tokenRateAt(next, 2_500), 80, 'the previous rate is visible before new output')
+  const updated = noteTokenRate(next, 2_500, 50)
+  assert.equal(tokenRateAt(updated, 3_000), 50, 'new output replaces the carried rate')
 })
 
 test('stream chunks estimate output tokens from text, reasoning and tool arguments', () => {

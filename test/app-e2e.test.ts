@@ -654,7 +654,10 @@ test('status bar shows the live token rate while streaming and clears at turn en
 
   agent.emitSession(turnEnd('completed', 12_000))
   tui.renderNow(true)
-  assert.match(screen(), /fake-model · -- · ctx -- · -- tok\/s/mu)
+  assert.match(screen(), /fake-model · -- · ctx -- · 50 tok\/s$/mu, 'the final rate stays visible after the turn')
+  scheduler.advance(5_000)
+  tui.renderNow(true)
+  assert.match(screen(), /fake-model · -- · ctx -- · 50 tok\/s$/mu, 'idle time does not zero the session rate')
   await app.quit(0)
 })
 

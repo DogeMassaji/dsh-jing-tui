@@ -330,22 +330,24 @@ test('replaying a session history restores the interrupted marker', () => {
   assert.equal(snapshotStatus(state, 4_000).interrupted, undefined)
 })
 
-test('snapshot exposes the live token rate and turn boundaries clear it', () => {
+test('snapshot exposes the live token rate and keeps it across same-session boundaries', () => {
   let state = createStatusState()
   state = { ...state, streamRate: noteTokenRate(startTokenRate(1_000), 1_500, 100) }
   assert.equal(snapshotStatus(state, 2_000).tokenRate, 100)
   const stopped = state.streamRate === undefined ? undefined : stopTokenRate(state.streamRate, 2_000)
-  assert.equal(tokenRateAt(stopped, 2_000), undefined)
+  assert.equal(tokenRateAt(stopped, 9_999), 100)
 
-  let started = { ...state, streamRate: startTokenRate(2_000) }
-  assert.equal(snapshotStatus(started, 2_500).tokenRate, undefined, 'before the first delta')
+  let started = { ...state, streamRate: startTokenRate(2_000, state.streamRate?.lastRate) }
+  assert.equal(snapshotStatus(started, 2_500).tokenRate, 100, 'carries the last positive rate before new output')
   started = { ...started, streamRate: noteTokenRate(started.streamRate, 2_500, 100) }
   assert.equal(snapshotStatus(started, 4_000).tokenRate, 50)
 
-  const nextTurn = applyStatusEvent(started, turnStart(3_500))
-  assert.equal(snapshotStatus(nextTurn, 3_500).tokenRate, undefined, 'turn/start drops the previous rate')
-  const ended = applyStatusEvent(started, turnEnd('completed', 3_500))
-  assert.equal(snapshotStatus(ended, 3_500).tokenRate, undefined, 'turn/end drops the rate')
-  const idle = markIdle(started, 3_500)
-  assert.equal(snapshotStatus(idle, 3_500).tokenRate, undefined, 'agent idle drops the rate')
+  const nextTurn = applyStatusEvent(started, turnStart(4_000))
+  assert.equal(snapshotStatus(nextTurn, 5_000).tokenRate, 50, 'turn/start keeps the rate')
+  const ended = applyStatusEvent(started, turnEnd('completed', 4_000))
+  assert.equal(snapshotStatus(ended, 5_000).tokenRate, 50, 'turn/end keeps the rate')
+  const idle = markIdle(started, 4_000)
+  assert.equal(snapshotStatus(idle, 5_000).tokenRate, 50, 'agent idle keeps the rate')
+  const reset = applyStatusEvent(started, event('session/end-seed', {}))
+  assert.equal(snapshotStatus(reset, 5_000).tokenRate, undefined, 're-entering clears the session rate')
 })

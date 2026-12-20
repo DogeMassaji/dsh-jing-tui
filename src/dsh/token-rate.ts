@@ -35,11 +35,17 @@ export interface TokenRateState {
   readonly startedAt: number
   /** Mutable bounded buckets owned by this stream; always sorted by time. */
   readonly samples: TokenRateSample[]
+  /**
+   * Last positive rate observed in this session. It survives stream ends,
+   * pauses and new turns in the same session so the dock never blanks out
+   * after the first reading; a new session adapter starts without it.
+   */
+  lastRate?: number
 }
 
-/** Begin a fresh stream window. */
-export function startTokenRate(now: number): TokenRateState {
-  return { active: true, startedAt: now, samples: [] }
+/** Begin a fresh stream window, optionally carrying the session's last rate. */
+export function startTokenRate(now: number, lastRate?: number): TokenRateState {
+  return { active: true, startedAt: now, samples: [], ...(lastRate === undefined ? {} : { lastRate }) }
 }
 
 /**
@@ -75,23 +81,37 @@ export function noteTokenRate(
   return state
 }
 
-/** Close the stream window; the snapshot stops publishing a live rate. */
+/** Close the stream window while keeping the session's last positive rate. */
 export function stopTokenRate(state: undefined, now: number): undefined
 export function stopTokenRate(state: TokenRateState, now: number): TokenRateState
 export function stopTokenRate(state: TokenRateState | undefined, now: number): TokenRateState | undefined
 export function stopTokenRate(state: TokenRateState | undefined, now: number): TokenRateState | undefined {
   if (state === undefined || !state.active) return state
+  const live = liveTokenRate(state, now)
+  const lastRate = live !== undefined && live > 0 ? live : state.lastRate
   pruneSamples(state.samples, now)
-  return { ...state, active: false }
+  return { ...state, active: false, ...(lastRate === undefined ? {} : { lastRate }) }
 }
 
 /**
  * Estimate tokens emitted per second over the active stream's recent window.
- * Returns `undefined` while no stream is active or before the first delta;
- * once output has been observed, a stalled stream decays to `0`.
+ * Returns `undefined` until this session has observed a positive rate; after
+ * that it keeps returning the last positive value through pauses, stream
+ * ends and later turns until the session adapter is replaced.
  */
 export function tokenRateAt(state: TokenRateState | undefined, now: number): number | undefined {
-  if (state === undefined || !state.active || state.samples.length === 0) return undefined
+  if (state === undefined) return undefined
+  if (!state.active) return state.lastRate
+  const live = liveTokenRate(state, now)
+  if (live !== undefined && live > 0) {
+    state.lastRate = live
+    return live
+  }
+  return state.lastRate
+}
+
+function liveTokenRate(state: TokenRateState, now: number): number | undefined {
+  if (state.samples.length === 0) return undefined
   const cutoff = now - TOKEN_RATE_WINDOW_MS
   let tokens = 0
   for (const sample of state.samples) {

@@ -1,5 +1,5 @@
 import type { TokenUsage } from '@deepseek-ai/dsh-llm'
-import { tokenRateAt, type TokenRateState } from './token-rate.js'
+import { stopTokenRate, tokenRateAt, type TokenRateState } from './token-rate.js'
 import type { SessionEvent } from './types.js'
 
 export type StatusPhase = 'idle' | 'running' | 'cancelling'
@@ -36,7 +36,7 @@ export interface StatusSnapshot {
   modelPending?: boolean
   compacting?: boolean
   interrupted?: boolean
-  /** Estimated output tokens per second of the active assistant stream. */
+  /** Estimated output tokens per second; sticks to the session's last positive value. */
   tokenRate?: number
 }
 
@@ -54,9 +54,11 @@ export function createStatusState(): StatusState {
 export function applyStatusEvent(state: StatusState, event: SessionEvent): StatusState {
   switch (event.type) {
     case 'turn/start': {
-      const { streamRate: _streamRate, ...base } = state
+      const { streamRate, ...base } = state
+      const settledRate = streamRate === undefined ? undefined : stopTokenRate(streamRate, event.time)
       return {
         ...base,
+        ...(settledRate === undefined ? {} : { streamRate: settledRate }),
         phase: 'running',
         turnStartedAt: event.time,
         modelPending: undefined,
@@ -66,9 +68,11 @@ export function applyStatusEvent(state: StatusState, event: SessionEvent): Statu
     }
 
     case 'turn/end': {
-      const { streamRate: _streamRate, ...base } = state
+      const { streamRate, ...base } = state
+      const settledRate = streamRate === undefined ? undefined : stopTokenRate(streamRate, event.time)
       return {
         ...base,
+        ...(settledRate === undefined ? {} : { streamRate: settledRate }),
         phase: 'idle',
         turnStartedAt: undefined,
         interrupted: event.data.reason.kind === 'completed' || event.data.reason.kind === 'forked' ? undefined : true,
@@ -164,9 +168,11 @@ export function markRunning(state: StatusState): StatusState {
 }
 
 export function markIdle(state: StatusState, now: number): StatusState {
-  const { streamRate: _streamRate, ...base } = state
+  const { streamRate, ...base } = state
+  const settledRate = streamRate === undefined ? undefined : stopTokenRate(streamRate, now)
   return {
     ...base,
+    ...(settledRate === undefined ? {} : { streamRate: settledRate }),
     phase: 'idle',
     ...(state.turnStartedAt === undefined ? {} : { lastDurationMs: Math.max(0, now - state.turnStartedAt) }),
     turnStartedAt: undefined,
