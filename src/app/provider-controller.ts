@@ -26,7 +26,7 @@ import {
   type AuthorizationSurface,
   deepSeekClientMetadata,
   logoutDeepSeekAccount,
-  logoutProviderFlow,
+  logoutProviderFlows,
   ProviderAuthorizationAttempt,
   type SanitizedNotice,
 } from '../core/provider/auth.js'
@@ -485,9 +485,9 @@ export class ProviderController {
         await this.runProviderLogin(host, route)
         return
       case 'logout': {
-        const flow = snapshot.flows.find((candidate) => candidate.route === route.route)
-        if (flow === undefined) return
-        await this.runProviderLogout(host, flow)
+        const flows = snapshot.flows.filter((candidate) => candidate.route === route.route)
+        if (flows.length === 0) return
+        await this.runProviderLogout(host, flows)
         return
       }
       case 'deepseekLogin':
@@ -721,14 +721,23 @@ export class ProviderController {
     const snapshot = await this.describeProviderHost(host)
     if (snapshot === undefined) return
     const items: CommandChoiceItem[] = []
+    const groups = new Map<string, ProviderFlowView[]>()
     for (const flow of snapshot.flows) {
       if (flow.account === true) continue
       if (!flow.configured && !flow.inFlight) continue
+      const key = flow.route ?? flow.key
+      const group = groups.get(key)
+      if (group === undefined) groups.set(key, [flow])
+      else group.push(flow)
+    }
+    for (const [key, flows] of groups) {
+      const first = flows[0]
+      if (first === undefined) continue
       items.push({
-        id: `flow:${flow.key}`,
-        label: this.safeExternalText(flow.label),
+        id: `route:${key}`,
+        label: this.safeExternalText(first.label),
         description: [
-          ...(flow.route === undefined ? [] : [this.safeExternalText(flow.route)]),
+          ...(first.route === undefined ? [] : [this.safeExternalText(first.route)]),
           this.i18n.t('provider.logout.description'),
         ].join(' · '),
       })
@@ -756,10 +765,10 @@ export class ProviderController {
       await this.runDeepSeekLogout(host)
       return
     }
-    const key = selected.slice('flow:'.length)
-    const flow = snapshot.flows.find((candidate) => candidate.key === key)
-    if (flow === undefined) return
-    await this.logoutFlow(host, flow)
+    const key = selected.slice('route:'.length)
+    const flows = groups.get(key)
+    if (flows === undefined) return
+    await this.logoutFlows(host, flows)
   }
 
   private async showLoginPicker(host: ProviderGateway, snapshot: ProviderSnapshot): Promise<void> {
@@ -848,15 +857,17 @@ export class ProviderController {
     await this.runAuthorizationAttempt(host, flow, method)
   }
 
-  private async logoutFlow(host: ProviderGateway, flow: ProviderSnapshot['flows'][number]): Promise<void> {
+  private async logoutFlows(host: ProviderGateway, flows: readonly ProviderSnapshot['flows'][number][]): Promise<void> {
+    const first = flows[0]
+    if (first === undefined) return
     const currentRoute = this.currentProviderRoute()
-    const result = await logoutProviderFlow(host, flow, {
+    const result = await logoutProviderFlows(host, flows, {
       ...(currentRoute === undefined ? {} : { currentRoute }),
     })
     if (result.kind === 'ok') {
       this.models.invalidate()
       this.refreshStatus()
-      this.pushNotice('info', 'notice.provider.loggedOut', { label: this.safeExternalText(flow.label) })
+      this.pushNotice('info', 'notice.provider.loggedOut', { label: this.safeExternalText(first.label) })
       if (result.currentModelAffected) this.pushNotice('warn', 'notice.provider.loggedOutCurrent')
     } else {
       this.pushNotice(result.kind === 'unavailable' ? 'warn' : 'error', result.error.key, result.error.params)
@@ -1079,8 +1090,11 @@ export class ProviderController {
     await this.loginFlow(host, snapshot, flow)
   }
 
-  private async runProviderLogout(host: ProviderGateway, flow: ProviderSnapshot['flows'][number]): Promise<void> {
-    await this.logoutFlow(host, flow)
+  private async runProviderLogout(
+    host: ProviderGateway,
+    flows: readonly ProviderSnapshot['flows'][number][],
+  ): Promise<void> {
+    await this.logoutFlows(host, flows)
   }
 
   private async runDeepSeekLogout(host: ProviderGateway): Promise<void> {

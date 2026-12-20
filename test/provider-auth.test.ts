@@ -17,6 +17,7 @@ import {
   deepSeekClientMetadata,
   logoutDeepSeekAccount,
   logoutProviderFlow,
+  logoutProviderFlows,
   ProviderAuthorizationAttempt,
   type SanitizedNotice,
   sanitizeAuthorizationNotice,
@@ -579,6 +580,36 @@ test('logout waits for in-flight cancellation to settle before deleting the reco
   const result = await pending
   assert.equal(result.kind, 'ok')
   assert.deepEqual(host.deletedRecords, ['llm-pi-ai/codex'])
+})
+
+test('logoutProviderFlows cancels every in-flight flow and deletes all records for a route', async () => {
+  const host = new FakeHost()
+  const flows = [
+    flow({ key: 'llm-pi-ai/codex/oauth', label: 'ChatGPT OAuth', inFlight: true, configured: true }),
+    flow({ key: 'llm-pi-ai/codex/api', label: 'ChatGPT API', inFlight: false, configured: true }),
+  ]
+  const result = await logoutProviderFlows(host, flows, { currentRoute: 'codex' })
+  assert.deepEqual(result, { kind: 'ok', route: 'codex', currentModelAffected: true })
+  assert.deepEqual(host.cancelCalls, ['llm-pi-ai/codex/oauth'])
+  assert.deepEqual(host.waitCalls, ['llm-pi-ai/codex/oauth'])
+  assert.deepEqual(host.deletedRecords, ['llm-pi-ai/codex/oauth', 'llm-pi-ai/codex/api'])
+  assert.equal(
+    host.calls.indexOf('wait:llm-pi-ai/codex/oauth') < host.calls.indexOf('deleteRecord:llm-pi-ai/codex/oauth'),
+    true,
+  )
+})
+
+test('logoutProviderFlows refuses to delete when an in-flight flow cannot be waited on', async () => {
+  const host = new FakeHost()
+  ;(host as unknown as { waitForAuthorizationSettled?: unknown }).waitForAuthorizationSettled = undefined
+  const result = await logoutProviderFlows(host, [
+    flow({ key: 'llm-pi-ai/codex/oauth', inFlight: true, configured: true }),
+    flow({ key: 'llm-pi-ai/codex/api', inFlight: false, configured: true }),
+  ])
+  assert.equal(result.kind, 'refused')
+  if (result.kind === 'refused') assert.equal(result.error.key, 'provider.error.logoutCancelPending')
+  assert.deepEqual(host.deletedRecords, [])
+  assert.deepEqual(host.cancelCalls, ['llm-pi-ai/codex/oauth'])
 })
 
 test('logout refuses to delete the record when cancellation does not settle or throws', async () => {

@@ -189,6 +189,11 @@ class FakeProviderHost implements ProviderGateway {
     this.cancelled.push(key)
   }
 
+  async waitForAuthorizationSettled(key: string): Promise<boolean> {
+    this.calls.push(`wait:${key}`)
+    return true
+  }
+
   async deepSeekSignOut(metadata: DeepSeekClientMetadataLike): Promise<ProviderCredentialOutcome> {
     this.calls.push('deepSeekSignOut')
     this.deepSeekCalls.push(metadata)
@@ -426,6 +431,28 @@ test('login cancellation, in-flight cancel-only and failure paths report sanitiz
   assert.match(notEnabled, /Signed in, but the provider is not enabled yet/u)
   assert.doesNotMatch(notEnabled, /sk-secret/u)
   await needsEnable.app.quit(0)
+})
+
+test('/logout lists one entry per route and removes every flow record for that route', async () => {
+  const view = snapshot(
+    [route({ configured: true, auth: { source: 'account', configured: true, recordKey: 'llm-pi-ai/codex/oauth' } })],
+    {
+      flows: [
+        flow({ key: 'llm-pi-ai/codex/oauth', label: 'ChatGPT (Codex)', inFlight: true, configured: true }),
+        flow({ key: 'llm-pi-ai/codex/api', label: 'ChatGPT API', inFlight: false, configured: true }),
+      ],
+      account: { status: 'signed-out' },
+    },
+  )
+  const harness = await createHarness(view)
+  await harness.command('/logout')
+  const picker = harness.render()
+  assert.equal((picker.match(/ChatGPT \(Codex\)/gu) ?? []).length, 1)
+  assert.doesNotMatch(picker, /ChatGPT API/u)
+  await harness.key('\r')
+  assert.deepEqual(harness.host.cancelled, ['llm-pi-ai/codex/oauth'])
+  assert.deepEqual(harness.host.deletedRecords, ['llm-pi-ai/codex/oauth', 'llm-pi-ai/codex/api'])
+  await harness.app.quit(0)
 })
 
 test('/logout cancels in-flight attempts, removes records without deleting profiles and flags current model', async () => {

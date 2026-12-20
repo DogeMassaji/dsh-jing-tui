@@ -400,13 +400,23 @@ export class ProviderAuthorizationAttempt {
   }
 }
 
-/** Cancel an in-flight attempt, remove the stored record and keep the profile. */
-export async function logoutProviderFlow(
+/** Cancel in-flight attempts, remove every flow record for a route and keep profiles. */
+export async function logoutProviderFlows(
   host: ProviderGateway,
-  flow: ProviderFlowView,
+  flows: readonly ProviderFlowView[],
   options: { readonly currentRoute?: string; readonly cancelTimeoutMs?: number } = {},
 ): Promise<ProviderLogoutResult> {
-  if (flow.inFlight) {
+  const unique = [...new Map(flows.map((flow) => [flow.key, flow])).values()]
+  const first = unique[0]
+  if (first === undefined) {
+    return {
+      kind: 'refused',
+      error: { key: 'provider.error.logoutFailed', params: { reason: '' } },
+      message: '',
+    }
+  }
+  for (const flow of unique) {
+    if (!flow.inFlight) continue
     try {
       await host.cancelAuthorization?.(flow.key)
     } catch (error) {
@@ -417,37 +427,38 @@ export async function logoutProviderFlow(
         message: reason,
       }
     }
-    if (typeof host.waitForAuthorizationSettled === 'function') {
-      let settled: boolean
-      try {
-        settled = await host.waitForAuthorizationSettled(flow.key, options.cancelTimeoutMs ?? 2_000)
-      } catch (error) {
-        const reason = cleanAuthText(errorMessage(error))
-        return {
-          kind: 'refused',
-          error: { key: 'provider.error.logoutCancelFailed', params: { reason } },
-          message: reason,
-        }
+    if (typeof host.waitForAuthorizationSettled !== 'function') {
+      return {
+        kind: 'refused',
+        error: { key: 'provider.error.logoutCancelPending' },
+        message: '',
       }
-      if (!settled) {
-        return {
-          kind: 'refused',
-          error: { key: 'provider.error.logoutCancelPending' },
-          message: '',
-        }
+    }
+    let settled: boolean
+    try {
+      settled = await host.waitForAuthorizationSettled(flow.key, options.cancelTimeoutMs ?? 2_000)
+    } catch (error) {
+      const reason = cleanAuthText(errorMessage(error))
+      return {
+        kind: 'refused',
+        error: { key: 'provider.error.logoutCancelFailed', params: { reason } },
+        message: reason,
+      }
+    }
+    if (!settled) {
+      return {
+        kind: 'refused',
+        error: { key: 'provider.error.logoutCancelPending' },
+        message: '',
       }
     }
   }
-  let outcome: {
-    readonly kind: 'applied' | 'noop' | 'conflict' | 'refused' | 'unavailable'
-    readonly detail?: string
-    readonly error?: { readonly detail?: string }
-  }
+  let outcome: Awaited<ReturnType<ProviderGateway['applyPlan']>>
   try {
     outcome = await host.applyPlan({
       kind: 'delete',
-      route: flow.route,
-      beforeSettings: [{ op: 'deleteRecord', key: flow.key }],
+      ...(first.route === undefined ? {} : { route: first.route }),
+      beforeSettings: unique.map((flow) => ({ op: 'deleteRecord', key: flow.key })),
     })
   } catch (error) {
     const message = cleanAuthText(errorMessage(error))
@@ -457,11 +468,11 @@ export async function logoutProviderFlow(
       message,
     }
   }
-  const affected = flow.route !== undefined && flow.route === options.currentRoute
+  const affected = unique.some((flow) => flow.route !== undefined && flow.route === options.currentRoute)
   if (outcome.kind === 'applied' || outcome.kind === 'noop') {
     return {
       kind: 'ok',
-      ...(flow.route === undefined ? {} : { route: flow.route }),
+      ...(first.route === undefined ? {} : { route: first.route }),
       currentModelAffected: affected,
     }
   }
@@ -478,6 +489,15 @@ export async function logoutProviderFlow(
     error: { key: 'provider.error.logoutFailed', params: { reason: message } },
     message,
   }
+}
+
+/** Single-flow compatibility wrapper around {@link logoutProviderFlows}. */
+export async function logoutProviderFlow(
+  host: ProviderGateway,
+  flow: ProviderFlowView,
+  options: { readonly currentRoute?: string; readonly cancelTimeoutMs?: number } = {},
+): Promise<ProviderLogoutResult> {
+  return logoutProviderFlows(host, [flow], options)
 }
 
 /** Build the client metadata sent with DeepSeek account operations. */
