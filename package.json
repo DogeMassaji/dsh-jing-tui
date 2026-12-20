@@ -37,7 +37,8 @@
     "test:live": "tsx --test test/live/provider-live.test.ts",
     "lint": "biome lint .",
     "format": "biome format --write .",
-    "format:check": "biome format ."
+    "format:check": "biome format .",
+    "test:bench": "tsx --test test/l6/bench-resume.test.ts"
   },
   "dependencies": {
     "@deepseek-ai/dsh-api-workspace-files": "0.2.2-rc.5",

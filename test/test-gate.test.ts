@@ -23,6 +23,12 @@ test('default suite discovers top-level test files only', () => {
   const files = defaultTestFiles()
   assert.ok(files.includes('test/bundle.test.ts'))
   assert.ok(files.every((path) => !path.includes('/live/')))
+  assert.ok(files.every((path) => !path.includes('/l6/')))
+  assert.equal(
+    files.some((path) => path.includes('bench-resume')),
+    false,
+    'L6 bench tests stay out of the default suite',
+  )
   assert.ok(files.every((path) => path.startsWith('test/') && path.endsWith('.test.ts')))
   assert.equal(
     files.some((path) => path.includes('scripts/') || path.endsWith('bench-resume.ts')),

@@ -8,17 +8,18 @@ import type { SessionEvent, SessionHeader } from '@deepseek-ai/dsh-session'
 import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import { stripTerminalSequences, TuiAltScreen } from '@earendil-works/pi-tui'
 import { type AgentRegistryLike, DshRuntime } from '../src/adapters/dsh/session-host.js'
+import { applySessionEvents, emptyTranscriptState } from '../src/adapters/dsh/transcript-fold.js'
+import { App } from '../src/app/tui-app.js'
 import type {
   AgentPresetSummary,
   AgentPresetsLike,
   SessionPersistenceLike,
   SessionProjectionCacheLike,
 } from '../src/core/ports/services.js'
-import { applySessionEvents, emptyTranscriptState } from '../src/adapters/dsh/transcript-fold.js'
 import type { TranscriptState } from '../src/core/transcript/types.js'
 import { en } from '../src/i18n/en.js'
 import { I18n } from '../src/i18n/index.js'
-import { App } from '../src/app/tui-app.js'
+import { tapRender } from '../src/ui/runtime/pi-tui-compat.js'
 import { createTheme } from '../src/ui/theme.js'
 import { TranscriptView } from '../src/ui/transcript-view.js'
 import { FakeAgent } from '../test/fake-dsh.js'
@@ -30,6 +31,58 @@ const theme = createTheme('256color')
 export interface ParsedSessionLog {
   header: Record<string, unknown>
   events: SessionEvent[]
+}
+
+export interface MemoryDelta {
+  heapUsedBefore: number
+  heapUsedAfter: number
+  heapUsedDelta: number
+  rssBefore: number
+  rssAfter: number
+  rssDelta: number
+}
+
+function memoryDelta(before: NodeJS.MemoryUsage, after: NodeJS.MemoryUsage = process.memoryUsage()): MemoryDelta {
+  return {
+    heapUsedBefore: before.heapUsed,
+    heapUsedAfter: after.heapUsed,
+    heapUsedDelta: after.heapUsed - before.heapUsed,
+    rssBefore: before.rss,
+    rssAfter: after.rss,
+    rssDelta: after.rss - before.rss,
+  }
+}
+
+/** Deterministic synthetic event stream for repeatable L6 trend runs. */
+export function syntheticEvents(count: number): SessionEvent[] {
+  const events: SessionEvent[] = []
+  for (let index = 0; index < count; index += 1) {
+    const isUser = index % 2 === 0
+    events.push({
+      type: isUser ? 'user/message' : 'assistant/message',
+      seq: index,
+      time: 1_000 + index,
+      data: isUser
+        ? {
+            id: `user-${index}`,
+            role: 'user',
+            content: [{ type: 'text', text: `target message ${index}` }],
+            source: { kind: 'user' },
+          }
+        : {
+            turn: Math.floor(index / 20) + 1,
+            step: 1,
+            message: {
+              id: `assistant-${index}`,
+              role: 'assistant',
+              content: [{ type: 'text', text: `answer ${index}` }],
+              source: { kind: 'model' },
+            },
+            stream: [],
+          },
+    } as unknown as SessionEvent)
+  }
+  return events
 }
 
 export interface ComponentBenchmark {
@@ -46,6 +99,7 @@ export interface ComponentBenchmark {
   progressiveMaxRenderMs: number
   progressiveRenderedBlocks: number
   progressiveReusedBlocks: number
+  memory: MemoryDelta
 }
 
 export interface SwitchTimeline {
@@ -59,6 +113,7 @@ export interface SwitchTimeline {
   fullLogObservations: number
   firstMarker: string
   lastMarker: string
+  memory: MemoryDelta
 }
 
 /** Parse the JSONL text of a v4 session log: one header line followed by events. */
@@ -83,6 +138,7 @@ export function measureComponents(
 ): ComponentBenchmark {
   const chunkSize = Math.max(1, Math.floor(options.chunkSize ?? 200))
   const width = options.width ?? 120
+  const memoryBefore = process.memoryUsage()
 
   let started = performance.now()
   const fullState = applySessionEvents(emptyTranscriptState(), events)
@@ -130,6 +186,7 @@ export function measureComponents(
     progressiveMaxRenderMs: maxRenderMs,
     progressiveRenderedBlocks: view.renderStats.renderedBlocks,
     progressiveReusedBlocks: view.renderStats.reusedBlocks,
+    memory: memoryDelta(memoryBefore),
   }
 }
 
@@ -288,16 +345,12 @@ export async function measureSwitchTimeline(
   })
 
   const frames: Array<{ at: number; screen: string }> = []
-  const tuiInternal = tui as unknown as { doRender?: () => void }
-  if (typeof tuiInternal.doRender !== 'function') throw new Error('pi-tui renderer has no doRender hook')
-  const originalDoRender = tuiInternal.doRender.bind(tui)
-  tuiInternal.doRender = () => {
-    originalDoRender()
+  const stopRenderTap = tapRender(tui, (target) => {
     frames.push({
       at: performance.now(),
-      screen: stripTerminalSequences(tui.getScreenLines().join('\n')),
+      screen: stripTerminalSequences(target.getScreenLines().join('\n')),
     })
-  }
+  })
 
   await app.start(oldId)
   await sleep(5)
@@ -309,16 +362,17 @@ export async function measureSwitchTimeline(
   const lastMarker = markers.at(-1)
   if (firstMarker === undefined || lastMarker === undefined) {
     await app.quit(0)
+    stopRenderTap()
     throw new Error('could not find a target marker that is absent from the old session screen')
   }
 
   frames.length = 0
   observations = 0
   fullLogObservations = 0
+  const memoryBefore = process.memoryUsage()
   const startedAt = performance.now()
   let inputMs: number | null = null
-  const switchSession = (app as unknown as { switchSession(sessionId?: string): Promise<void> }).switchSession.bind(app)
-  const switching = switchSession(targetId)
+  const switching = app.switchSession(targetId)
   switching.then(
     () => {
       inputMs = performance.now() - startedAt
@@ -329,6 +383,7 @@ export async function measureSwitchTimeline(
     await switching
   } catch (error) {
     await app.quit(0)
+    stopRenderTap()
     throw error
   }
   const deadline = Date.now() + 3_000
@@ -350,26 +405,47 @@ export async function measureSwitchTimeline(
     fullLogObservations,
     firstMarker,
     lastMarker,
+    memory: memoryDelta(memoryBefore),
   }
   await app.quit(0)
+  stopRenderTap()
   return timeline
 }
 
 async function main(): Promise<void> {
-  const path = process.argv[2] ?? process.env.BENCH_SESSION_LOG
-  if (path === undefined || path === '') {
-    process.stderr.write('usage: tsx scripts/bench-resume.ts <session.v4.jsonl[.zstd]>\n')
-    process.exitCode = 2
-    return
+  const args = process.argv.slice(2)
+  let file: string
+  let sessionId: unknown
+  let events: SessionEvent[]
+  if (args[0] === '--synthetic') {
+    const count = Number.parseInt(args[1] ?? '', 10)
+    if (!Number.isFinite(count) || count <= 0) {
+      process.stderr.write('usage: tsx scripts/bench-resume.ts --synthetic <event-count>\n')
+      process.exitCode = 2
+      return
+    }
+    events = syntheticEvents(count)
+    file = 'synthetic'
+    sessionId = 'synthetic'
+  } else {
+    const path = args[0] ?? process.env.BENCH_SESSION_LOG
+    if (path === undefined || path === '') {
+      process.stderr.write('usage: tsx scripts/bench-resume.ts <session.v4.jsonl[.zstd]> | --synthetic <event-count>\n')
+      process.exitCode = 2
+      return
+    }
+    const parsed = readSessionEvents(path)
+    events = parsed.events
+    file = basename(path)
+    sessionId = parsed.header.id
   }
-  const { header, events } = readSessionEvents(path)
   const components = measureComponents(events)
   const switchTimeline = await measureSwitchTimeline(events)
   process.stdout.write(
     `${JSON.stringify(
       {
-        file: basename(path),
-        sessionId: header.id,
+        file,
+        sessionId,
         events: events.length,
         components,
         switch: switchTimeline,

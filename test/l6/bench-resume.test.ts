@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { measureComponents, measureSwitchTimeline, parseSessionLog } from '../scripts/bench-resume.js'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
+import { measureComponents, measureSwitchTimeline, parseSessionLog } from '../../scripts/bench-resume.js'
 
 function syntheticEvents(count: number): SessionEvent[] {
   const events: SessionEvent[] = []
@@ -80,4 +80,27 @@ test('measureSwitchTimeline switches sessions through the real App and reports t
   assert.ok(timeline.fullHistoryMs !== null && timeline.fullHistoryMs >= 0)
   assert.ok(timeline.frames > 0)
   assert.ok(timeline.observations >= 1)
+})
+
+test('syntheticEvents builds a repeatable stream for L6 trend runs', () => {
+  const first = syntheticEvents(4)
+  const second = syntheticEvents(4)
+  assert.equal(first.length, 4)
+  assert.deepEqual(first, second)
+  assert.deepEqual(
+    first.map((event) => event.seq),
+    [0, 1, 2, 3],
+  )
+})
+
+test('component and switch benchmarks include memory trend samples', async () => {
+  const events = syntheticEvents(20)
+  const components = measureComponents(events, { chunkSize: 10, width: 80 })
+  assert.ok(components.memory.heapUsedBefore > 0)
+  assert.ok(components.memory.heapUsedAfter > 0)
+  assert.equal(Number.isFinite(components.memory.heapUsedDelta), true)
+  assert.ok(components.memory.rssBefore > 0)
+  const timeline = await measureSwitchTimeline(events, { chunkSize: 10 })
+  assert.ok(timeline.memory.rssAfter > 0)
+  assert.equal(Number.isFinite(timeline.memory.rssDelta), true)
 })
