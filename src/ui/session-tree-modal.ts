@@ -1,6 +1,6 @@
 import { type Component, type Focusable, matchesKey, truncateToWidth } from '@earendil-works/pi-tui'
 import type { TranscriptState } from '../core/transcript/types.js'
-import type { I18n } from '../i18n/index.js'
+import type { I18n, MessageKey } from '../i18n/index.js'
 import { MODAL_CHROME_ROWS, modalRows } from './modal.js'
 import { listWindow, resolveRowBudget, wrapHintLines } from './modal-primitives.js'
 import { buildBranchRows, buildSessionTree, type TreeRow, type TreeTarget } from './session-tree.js'
@@ -115,8 +115,8 @@ export class SessionTreeModal implements Component, Focusable {
     const i18n = this.options.i18n
     const theme = this.options.theme
     const branch = this.mode === 'branch'
-    const titleKey = branch ? 'modal.branch.title' : 'modal.tree.title'
-    const hintKey = branch ? 'modal.branch.hint' : 'modal.tree.hint'
+    const titleKey: MessageKey = branch ? 'modal.branch.title' : 'modal.tree.title'
+    const hintKey: MessageKey = branch ? 'modal.branch.hint' : 'modal.tree.hint'
     const hint = wrapHintLines(i18n.t(hintKey), inner).slice(0, 2)
     if (this.rows.length === 0) {
       return modalRows(

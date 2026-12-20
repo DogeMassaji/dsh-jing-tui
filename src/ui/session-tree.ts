@@ -37,7 +37,8 @@ function firstLine(value: string): string {
 }
 
 function noticeText(entry: Extract<TranscriptEntry, { kind: 'notice' }>, i18n: I18n): string {
-  return entry.text ?? i18n.t(entry.messageKey ?? '', entry.params)
+  if (entry.text !== undefined) return entry.text
+  return entry.messageKey === undefined ? '' : i18n.t(entry.messageKey, entry.params)
 }
 
 function rowId(turn: number, kind: TreeRowKind, key: string, suffix = ''): string {

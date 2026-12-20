@@ -1,7 +1,7 @@
 import { type Component, type Focusable, matchesKey, truncateToWidth, wrapTextWithAnsi } from '@earendil-works/pi-tui'
 import type { ProviderRouteView, ProviderSnapshot } from '../core/provider/admin.js'
 import type { SanitizedNotice } from '../core/provider/auth.js'
-import type { I18n } from '../i18n/index.js'
+import type { I18n, MessageKey } from '../i18n/index.js'
 import { modalRows } from './modal.js'
 import {
   BracketedPasteParser,
@@ -20,6 +20,25 @@ export const PROVIDER_ADD_ID = '__add_provider__'
 
 export function safeExternalText(value: string): string {
   return sanitizeExternalText(value)
+}
+
+const PROVIDER_STATUS_KEYS: Readonly<Record<string, MessageKey>> = {
+  current: 'modal.provider.status.current',
+  default: 'modal.provider.status.default',
+  error: 'modal.provider.status.error',
+  custom: 'modal.provider.status.custom',
+  catalog: 'modal.provider.status.catalog',
+  active: 'modal.provider.status.active',
+  signedIn: 'modal.provider.status.signedIn',
+  notConfigured: 'modal.provider.status.notConfigured',
+  keyEnv: 'modal.provider.status.keyEnv',
+  env: 'modal.provider.status.env',
+  configured: 'modal.provider.status.configured',
+  needsKey: 'modal.provider.status.needsKey',
+}
+
+function statusTagKey(tag: string): MessageKey {
+  return PROVIDER_STATUS_KEYS[tag] ?? 'modal.provider.status.notConfigured'
 }
 
 function statusTags(view: ProviderRouteView): string[] {
@@ -53,7 +72,7 @@ export function providerRowLabel(view: ProviderRouteView, i18n: I18n): string {
   const displayName = safeExternalText(view.displayName)
   const name = displayName === route ? route : `${route} — ${displayName}`
   const tags = statusTags(view)
-    .map((tag) => i18n.t(`modal.provider.status.${tag}`))
+    .map((tag) => i18n.t(statusTagKey(tag)))
     .join(' · ')
   const envNames =
     view.auth.source === 'env' && (view.auth.envNames?.length ?? 0) > 0
