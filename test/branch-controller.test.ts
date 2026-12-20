@@ -7,7 +7,7 @@ import { applySessionEvent, emptyTranscriptState } from '../src/adapters/dsh/tra
 import type { TranscriptState } from '../src/core/transcript/types.js'
 import { en } from '../src/i18n/en.js'
 import { I18n } from '../src/i18n/index.js'
-import { BranchController, type BranchForkInput, type BranchForkOutcome } from '../src/ui/branch-controller.js'
+import { BranchController, type BranchForkInput, type BranchForkOutcome } from '../src/app/branch-controller.js'
 import type { TreeRow, TreeTarget } from '../src/ui/session-tree.js'
 import { createTheme } from '../src/ui/theme.js'
 import { assistantMessage, resetFixtureSeq, userMessage } from './fixtures/events.js'

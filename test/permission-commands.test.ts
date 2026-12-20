@@ -8,7 +8,7 @@ import { DEFAULT_SETTINGS } from '../src/core/preferences/settings.js'
 import type { PermissionCatalogLike, PermissionOption, PermissionPresetsLike } from '../src/core/ports/services.js'
 import { en } from '../src/i18n/en.js'
 import { I18n } from '../src/i18n/index.js'
-import { PreferencesController } from '../src/ui/preferences-controller.js'
+import { PreferencesController } from '../src/app/preferences-controller.js'
 import { createTheme } from '../src/ui/theme.js'
 import { FakeAgent } from './fake-dsh.js'
 

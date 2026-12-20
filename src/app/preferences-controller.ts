@@ -1,5 +1,5 @@
-import type { DialogHost } from '../app/dialog-host.js'
-import type { NoticeService } from '../app/notice-service.js'
+import type { DialogHost } from './dialog-host.js'
+import type { NoticeService } from './notice-service.js'
 import type { CommandChoice, CommandChoiceItem } from '../core/command/commands.js'
 import { DEFAULT_AGENT_PRESET, DEFAULT_PERMISSION_PRESET, type GlobalSettings } from '../core/preferences/settings.js'
 import type {
@@ -10,8 +10,8 @@ import type {
   PermissionPresetsLike,
 } from '../core/ports/services.js'
 import type { I18n } from '../i18n/index.js'
-import { SettingsModal } from './settings-modal.js'
-import type { Theme } from './theme.js'
+import { SettingsModal } from '../ui/settings-modal.js'
+import type { Theme } from '../ui/theme.js'
 
 /** The defaults methods preferences flows read/write. */
 export interface PreferencesDefaults {

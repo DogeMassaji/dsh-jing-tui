@@ -7,7 +7,7 @@ import type { GlobalSettings } from '../src/core/preferences/settings.js'
 import { DEFAULT_SETTINGS } from '../src/core/preferences/settings.js'
 import { en } from '../src/i18n/en.js'
 import { I18n } from '../src/i18n/index.js'
-import { type PreferencesDefaults, PreferencesController } from '../src/ui/preferences-controller.js'
+import { type PreferencesDefaults, PreferencesController } from '../src/app/preferences-controller.js'
 import { createTheme } from '../src/ui/theme.js'
 
 const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))

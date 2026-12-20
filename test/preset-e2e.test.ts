@@ -10,7 +10,7 @@ import { DEFAULT_SETTINGS } from '../src/core/preferences/settings.js'
 import { type AgentRegistryLike, DshRuntime } from '../src/adapters/dsh/session-host.js'
 import { en } from '../src/i18n/en.js'
 import { I18n } from '../src/i18n/index.js'
-import { PreferencesController } from '../src/ui/preferences-controller.js'
+import { PreferencesController } from '../src/app/preferences-controller.js'
 import { createTheme } from '../src/ui/theme.js'
 import { FakeAgent, FakePresetRegistry } from './fake-dsh.js'
 

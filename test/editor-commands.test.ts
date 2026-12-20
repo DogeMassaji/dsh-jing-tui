@@ -13,7 +13,7 @@ import { I18n } from '../src/i18n/index.js'
 import { SlashCommandProvider } from '../src/ui/autocomplete.js'
 import { type LocalCommandHandler, CommandRouter } from '../src/app/command-router.js'
 import { EditorPane } from '../src/ui/editor-pane.js'
-import { type PreferencesDefaults, PreferencesController } from '../src/ui/preferences-controller.js'
+import { type PreferencesDefaults, PreferencesController } from '../src/app/preferences-controller.js'
 import { createTheme } from '../src/ui/theme.js'
 import { FakeAgent } from './fake-dsh.js'
 

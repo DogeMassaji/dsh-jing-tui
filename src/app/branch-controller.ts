@@ -1,12 +1,12 @@
-import type { DialogHost } from '../app/dialog-host.js'
-import type { NoticeService } from '../app/notice-service.js'
+import type { DialogHost } from './dialog-host.js'
+import type { NoticeService } from './notice-service.js'
 import { forkSessionTitle } from '../core/session/title.js'
 import type { TranscriptState } from '../core/transcript/types.js'
 import type { I18n } from '../i18n/index.js'
 import { sanitizeLine } from '../core/text/sanitize.js'
-import type { TreeRow, TreeTarget } from './session-tree.js'
-import { SessionTreeModal } from './session-tree-modal.js'
-import type { Theme } from './theme.js'
+import type { TreeRow, TreeTarget } from '../ui/session-tree.js'
+import { SessionTreeModal } from '../ui/session-tree-modal.js'
+import type { Theme } from '../ui/theme.js'
 
 export const DOUBLE_ESCAPE_MS = 400
 
