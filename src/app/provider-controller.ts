@@ -1,5 +1,5 @@
-import type { DialogHost } from '../app/dialog-host.js'
-import type { NoticeService } from '../app/notice-service.js'
+import type { DialogHost } from './dialog-host.js'
+import type { NoticeService } from './notice-service.js'
 import type { ScheduledTimer, Scheduler } from '../core/ports/scheduler.js'
 import type { CommandChoice, CommandChoiceItem } from '../core/command/commands.js'
 import {
@@ -41,13 +41,13 @@ import {
 } from '../core/provider/wizard.js'
 import type { LlmLike, LlmReasoningEffortLike } from '../core/ports/services.js'
 import type { I18n } from '../i18n/index.js'
-import { ChoiceModal } from './choice-modal.js'
-import { AuthorizationModal, PROVIDER_ADD_ID, ProviderModal } from './provider-modal.js'
-import { ModelModal } from './model-modal.js'
-import { sanitizeExternalText } from './modal-primitives.js'
+import { ChoiceModal } from '../ui/choice-modal.js'
+import { AuthorizationModal, PROVIDER_ADD_ID, ProviderModal } from '../ui/provider-modal.js'
+import { ModelModal } from '../ui/model-modal.js'
+import { sanitizeExternalText } from '../ui/modal-primitives.js'
 import { sanitizeLine } from '../core/text/sanitize.js'
 import type { PromptService } from '../app/prompt-service.js'
-import type { Theme } from './theme.js'
+import type { Theme } from '../ui/theme.js'
 import { ownPackageVersion } from '../version.js'
 
 export interface ProviderControllerDeps {

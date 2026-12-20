@@ -14,7 +14,7 @@ import type { AgentDefaultModelService } from '../src/adapters/dsh/session-host.
 import type { LlmLike } from '../src/core/ports/services.js'
 import { en } from '../src/i18n/en.js'
 import { I18n } from '../src/i18n/index.js'
-import { ProviderController, type ProviderControllerDeps } from '../src/ui/provider-controller.js'
+import { ProviderController, type ProviderControllerDeps } from '../src/app/provider-controller.js'
 import { PromptService } from '../src/app/prompt-service.js'
 import { createTheme } from '../src/ui/theme.js'
 import { FakeAgent } from './fake-dsh.js'
