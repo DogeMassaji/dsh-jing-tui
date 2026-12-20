@@ -5,11 +5,11 @@ import type { CommandChoice, CommandChoiceItem } from '../core/command/commands.
 import {
   type ModelAgentLike,
   type ModelChoice,
-  ModelCatalog,
   type ModelSelectionChoice,
   currentSelection,
 } from '../core/provider/model-catalog.js'
 import type { AgentDefaultModelPort } from '../core/ports/session.js'
+import { ModelCatalogController } from './model-catalog-controller.js'
 import {
   cancelAuthorizationSafely,
   type ProviderFlowView,
@@ -98,9 +98,7 @@ export class ProviderController {
   private readonly dockWindowSize: () => number
   private readonly deps: ProviderControllerDeps
   private readonly discoveryTimeoutMs: number
-  private modelCatalog: ModelCatalog | undefined
-  private effectiveEffortValue: string | undefined
-  private effectiveEffortKey: string | undefined
+  private readonly models: ModelCatalogController
   private providerListReload: (() => void) | undefined
 
   constructor(deps: ProviderControllerDeps) {
@@ -114,16 +112,27 @@ export class ProviderController {
     this.modalMaxRows = deps.modalMaxRows
     this.dockWindowSize = deps.dockWindowSize
     this.discoveryTimeoutMs = deps.discoveryTimeoutMs ?? 15_000
+    this.models = new ModelCatalogController({
+      llm: () => this.deps.llm(),
+      agentDefaultModel: () => this.deps.agentDefaultModel(),
+      currentAgent: () => this.deps.currentAgent(),
+      now: () => this.scheduler.now(),
+      onEffectiveEffortChanged: () => this.refreshStatus(),
+    })
   }
 
   /** Effective effort displayed in the status bar when the session pins none. */
   get effectiveEffort(): string | undefined {
-    return this.effectiveEffortValue
+    return this.models.effectiveEffort
+  }
+
+  resolveEffectiveEffort(): void {
+    this.models.resolveEffectiveEffort()
   }
 
   /** Invalidate cached model rows and refresh an open provider list. */
   onHostEvent(_event: ProviderHostEvent): void {
-    this.modelCatalog?.invalidate()
+    this.models.invalidate()
     this.providerListReload?.()
     this.deps.onHostChanged?.()
   }
@@ -138,10 +147,6 @@ export class ProviderController {
 
   private llm(): LlmLike | undefined {
     return this.deps.llm()
-  }
-
-  private agentDefaultModel(): AgentDefaultModelPort | undefined {
-    return this.deps.agentDefaultModel()
   }
 
   private choose(request: CommandChoice, signal?: AbortSignal): Promise<string | undefined> {
@@ -182,62 +187,6 @@ export class ProviderController {
     this.deps.requestRender(force)
   }
 
-  private safeCurrentSelection(): ReturnType<NonNullable<AgentDefaultModelPort['currentSelection']>> | undefined {
-    try {
-      return this.agentDefaultModel()?.currentSelection()
-    } catch {
-      return undefined
-    }
-  }
-
-  /**
-   * Resolve the adapter default effort for the live model and keep it for the
-   * status bar. This is display state only: the global default stays unset
-   * until the user picks a model+effort in `/model`.
-   */
-  resolveEffectiveEffort(): void {
-    const agent = this.deps.currentAgent()
-    const selection = agent === undefined ? undefined : currentSelection(agent)
-    if (selection?.reasoningEffort !== undefined) {
-      this.effectiveEffortValue = undefined
-      this.effectiveEffortKey = undefined
-      return
-    }
-    const provider = selection?.provider
-    const model = selection?.model
-    const llm = this.llm()
-    if (provider === undefined || model === undefined || llm === undefined) {
-      this.effectiveEffortValue = undefined
-      this.effectiveEffortKey = undefined
-      return
-    }
-    const key = `${provider}\u0000${model}`
-    if (this.effectiveEffortKey === key) return
-    this.effectiveEffortKey = key
-    this.effectiveEffortValue = undefined
-    void llm
-      .resolveModelInfo(provider, model)
-      .then((info) => {
-        if (this.effectiveEffortKey !== key) return
-        this.effectiveEffortValue = info.reasoning?.defaultEffort
-        this.refreshStatus()
-      })
-      .catch(() => {
-        if (this.effectiveEffortKey === key) this.effectiveEffortValue = undefined
-      })
-  }
-
-  /** Complete default route, or undefined when the deployment names none. */
-  private defaultModelSelection(): ModelSelectionChoice | undefined {
-    const global = this.safeCurrentSelection()
-    if (global?.provider === undefined || global.model === undefined) return undefined
-    return {
-      provider: global.provider,
-      model: global.model,
-      ...(global.reasoningEffort === undefined ? {} : { reasoningEffort: global.reasoningEffort }),
-    }
-  }
-
   async showModel(): Promise<void> {
     await this.openModelPicker()
   }
@@ -255,14 +204,11 @@ export class ProviderController {
       this.pushNotice('warn', 'error.modelCatalog')
       return Promise.resolve('cancelled')
     }
-    // Built on first use for the same late-init reason as the session browser.
-    this.modelCatalog ??= new ModelCatalog({ llm, now: () => this.scheduler.now() })
-    const catalog = this.modelCatalog
     const agent = this.deps.currentAgent()
     if (agent === undefined) return Promise.resolve('cancelled')
     const current = currentSelection(agent)
     // No default until the user has picked model+effort at least once.
-    const global = this.defaultModelSelection()
+    const global = this.models.defaultSelection()
     const defaultSelection = global?.reasoningEffort === undefined ? undefined : global
     let active = true
     let modal: ModelModal | undefined
@@ -277,7 +223,7 @@ export class ProviderController {
           settle('applied')
           try {
             this.deps.applySessionModel(selection, choice.model)
-            this.resolveEffectiveEffort()
+            this.models.resolveEffectiveEffort()
             this.refreshStatus()
             // Choosing model+effort is the explicit default-setting action; the
             // store stays empty until the user does this once.
@@ -306,7 +252,7 @@ export class ProviderController {
         active = false
       },
     })
-    void catalog
+    void this.models
       .list()
       .then((rows) => {
         if (!active || this.deps.isQuitting()) return
@@ -361,7 +307,7 @@ export class ProviderController {
   } {
     const agent = this.deps.currentAgent()
     const current = agent === undefined ? undefined : currentSelection(agent)
-    const fallback = this.defaultModelSelection()
+    const fallback = this.models.defaultSelection()
     return {
       ...(current?.provider === undefined ? {} : { currentRoute: current.provider }),
       ...(fallback?.provider === undefined ? {} : { defaultRoute: fallback.provider }),
@@ -530,7 +476,7 @@ export class ProviderController {
         const flow = snapshot.flows.find((candidate) => candidate.route === route.route)
         if (flow === undefined) return
         void cancelAuthorizationSafely(host, flow.key)
-        this.modelCatalog?.invalidate()
+        this.models.invalidate()
         return
       }
       case 'login':
@@ -580,7 +526,7 @@ export class ProviderController {
     routeFallback?: string,
   ): void {
     if (result.kind === 'applied') {
-      this.modelCatalog?.invalidate()
+      this.models.invalidate()
       this.refreshStatus()
       const route = ('route' in result ? result.route : undefined) ?? routeFallback
       this.pushNotice('info', successKey, { route: route ?? '--' })
@@ -906,7 +852,7 @@ export class ProviderController {
       ...(currentRoute === undefined ? {} : { currentRoute }),
     })
     if (result.kind === 'ok') {
-      this.modelCatalog?.invalidate()
+      this.models.invalidate()
       this.refreshStatus()
       this.pushNotice('info', 'notice.provider.loggedOut', { label: this.safeExternalText(flow.label) })
       if (result.currentModelAffected) this.pushNotice('warn', 'notice.provider.loggedOutCurrent')
@@ -974,11 +920,11 @@ export class ProviderController {
   ): void {
     const label = this.safeExternalText(flow.label)
     if (result.kind === 'authorized') {
-      this.modelCatalog?.invalidate()
+      this.models.invalidate()
       this.refreshStatus()
       this.pushNotice('info', 'notice.provider.authSuccess', { label })
     } else if (result.kind === 'authorized-needs-enable') {
-      this.modelCatalog?.invalidate()
+      this.models.invalidate()
       this.refreshStatus()
       const reason =
         result.reasonKey !== undefined
@@ -1144,7 +1090,7 @@ export class ProviderController {
     })
     const result = await logoutDeepSeekAccount(host, metadata)
     if (result.kind === 'ok') {
-      this.modelCatalog?.invalidate()
+      this.models.invalidate()
       this.refreshStatus()
       this.pushNotice('info', 'notice.provider.deepseekLoggedOut')
       if (affected) this.pushNotice('warn', 'notice.provider.loggedOutCurrent')
@@ -1176,7 +1122,7 @@ export class ProviderController {
     // `(default)`, so the two markers never describe the same fallback.
     const agent = this.deps.currentAgent()
     const current = agent === undefined ? undefined : currentSelection(agent)
-    const global = this.defaultModelSelection()
+    const global = this.models.defaultSelection()
     const items = providers.map((provider) => ({
       id: provider.id,
       label: provider.name === provider.id ? provider.id : `${provider.id} — ${provider.name}`,
@@ -1205,7 +1151,7 @@ export class ProviderController {
       this.pushNotice('warn', 'error.modelCatalog')
       return
     }
-    const selection = this.currentModelSelection()
+    const selection = this.models.currentSelection()
     if (selection === undefined) {
       this.pushNotice('warn', 'command.effort.noModel')
       return
@@ -1253,7 +1199,7 @@ export class ProviderController {
         return
       }
       this.deps.applySessionModel(next, selection.model)
-      this.resolveEffectiveEffort()
+      this.models.resolveEffectiveEffort()
       this.refreshStatus()
       this.requestRender()
     } catch (error) {
@@ -1265,23 +1211,8 @@ export class ProviderController {
 
   /** Persist a model route as the global default; failures surface as a notice. */
   private persistDefaultSelection(selection: ModelSelectionChoice): void {
-    const defaults = this.agentDefaultModel()
-    if (defaults === undefined) return
-    void defaults
-      .saveSelection({
-        provider: selection.provider,
-        model: selection.model,
-        ...(selection.reasoningEffort === undefined ? {} : { reasoningEffort: selection.reasoningEffort as never }),
-      })
-      .catch((error: unknown) => {
-        this.pushNotice('warn', 'modal.model.saveFailed', { reason: errorMessage(error) })
-      })
-  }
-
-  /** Route the effort picker: the live session's route, else the default. */
-  private currentModelSelection(): ModelSelectionChoice | undefined {
-    const agent = this.deps.currentAgent()
-    if (agent !== undefined) return currentSelection(agent) ?? this.defaultModelSelection()
-    return this.defaultModelSelection()
+    void this.models.persistDefaultSelection(selection).catch((error: unknown) => {
+      this.pushNotice('warn', 'modal.model.saveFailed', { reason: errorMessage(error) })
+    })
   }
 }
