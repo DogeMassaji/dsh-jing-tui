@@ -1,6 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
 import {
-  CredentialResolveError,
   cleanViewText,
   deriveKeyRef,
   errorCode,
@@ -23,7 +22,6 @@ import type {
   ProviderPlanWarning,
 } from '../../../core/provider/plan.js'
 import { SecretRedactor } from '../../../core/security/redact.js'
-import type { ProviderAdminHost } from '../../../core/provider/admin.js'
 import type {
   ProviderAuthorizationOutcome,
   ProviderDeepSeekAccountView,
@@ -76,7 +74,7 @@ function isSettingsConflict(error: unknown): boolean {
 }
 
 /** Real host implementation over the live Cordis context; every call probes lazily. */
-export function createDshProviderAdminHost(ctx: Context): ProviderGateway & ProviderAdminHost {
+export function createDshProviderAdminHost(ctx: Context): ProviderGateway {
   const seam = contextSeam(ctx)
   const redactor = new SecretRedactor()
   const settings = (): SettingsLike | undefined => service<SettingsLike>(seam, 'settings')
@@ -453,63 +451,8 @@ export function createDshProviderAdminHost(ctx: Context): ProviderGateway & Prov
   }
 
   return {
-    describe,
     snapshot: describe,
     applyPlan,
-    async mutate(ns, ops, expectedRevision) {
-      const live = settings()
-      if (live === undefined) {
-        return { kind: 'unavailable', message: '', error: appError('PROVIDER_SETTINGS_UNAVAILABLE') }
-      }
-      if (live.writable !== true) {
-        return { kind: 'refused', message: '', error: appError('PROVIDER_SETTINGS_READ_ONLY') }
-      }
-      try {
-        await live.mutate(ns, ops, expectedRevision)
-        return { kind: 'written' }
-      } catch (error) {
-        const message = clean(errorMessage(error))
-        return isSettingsConflict(error)
-          ? { kind: 'conflict', message, error: appError('PROVIDER_CONFLICT', message), detail: message }
-          : { kind: 'refused', message, error: appError('PROVIDER_WRITE_FAILED', message), detail: message }
-      }
-    },
-    async setCredential(ref, value) {
-      const live = credentials()
-      if (live === undefined) {
-        return { kind: 'unavailable', message: '', error: appError('PROVIDER_CREDENTIALS_UNAVAILABLE') }
-      }
-      try {
-        await live.set(ref, value)
-        return { kind: 'ok' }
-      } catch (error) {
-        const message = clean(errorMessage(error), [value])
-        return {
-          kind: 'refused',
-          message,
-          error: appError('PROVIDER_CREDENTIAL_FAILED', message),
-          detail: message,
-        }
-      }
-    },
-    async removeCredential(ref) {
-      const live = credentials()
-      if (live === undefined) {
-        return { kind: 'unavailable', message: '', error: appError('PROVIDER_CREDENTIALS_UNAVAILABLE') }
-      }
-      try {
-        await live.unset(ref)
-        return { kind: 'ok' }
-      } catch (error) {
-        const message = clean(errorMessage(error))
-        return {
-          kind: 'refused',
-          message,
-          error: appError('PROVIDER_CREDENTIAL_FAILED', message),
-          detail: message,
-        }
-      }
-    },
     async describeCredential(ref) {
       const live = credentials()
       if (live === undefined) return undefined
@@ -517,38 +460,6 @@ export function createDshProviderAdminHost(ctx: Context): ProviderGateway & Prov
         return await live.describe(ref)
       } catch {
         return undefined
-      }
-    },
-    async resolveCredential(ref) {
-      const live = credentials()
-      if (live === undefined) {
-        throw new CredentialResolveError('unavailable', 'credential service is unavailable')
-      }
-      try {
-        const hit = await live.resolve(ref)
-        return hit === undefined
-          ? undefined
-          : { value: hit.value, ...(hit.source === undefined ? {} : { source: hit.source }) }
-      } catch (error) {
-        throw new CredentialResolveError('error', cleanViewText(redactSecretText(errorMessage(error))))
-      }
-    },
-    async deleteRecord(key) {
-      const live = credentials()
-      if (live === undefined) {
-        return { kind: 'unavailable', message: '', error: appError('PROVIDER_CREDENTIALS_UNAVAILABLE') }
-      }
-      try {
-        await live.deleteRecord(key)
-        return { kind: 'ok' }
-      } catch (error) {
-        const message = clean(errorMessage(error))
-        return {
-          kind: 'refused',
-          message,
-          error: appError('PROVIDER_CREDENTIAL_FAILED', message),
-          detail: message,
-        }
       }
     },
     async discoverModels(ns, request: ProviderDiscoveryRequest, signal) {

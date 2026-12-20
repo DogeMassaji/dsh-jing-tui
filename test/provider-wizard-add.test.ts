@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type {
-  ProviderAdminHost,
+  ProviderAuthorizationOutcome,
+  ProviderCredentialOutcome,
   ProviderDiscoveryOutcome,
   ProviderRouteView,
   ProviderSnapshot,
@@ -19,7 +20,7 @@ import {
   validateRouteId,
   type WizardPrompt,
 } from '../src/core/provider/wizard.js'
-import type { ProviderApplyOutcome, ProviderPlan } from '../src/core/provider/plan.js'
+import type { ProviderApplyOutcome, ProviderGateway, ProviderPlan } from '../src/core/provider/plan.js'
 import { applyPlanWithFake } from './fakes/provider-gateway.js'
 import type {
   CredentialInfoLike,
@@ -65,7 +66,7 @@ function snapshot(overrides: Partial<ProviderSnapshot> = {}): ProviderSnapshot {
   }
 }
 
-class FakeHost implements ProviderAdminHost {
+class FakeHost implements ProviderGateway {
   readonly calls: string[] = []
   readonly mutations: Array<{ ns: string; ops: readonly unknown[]; revision: number | undefined }> = []
   readonly sets: Array<{ ref: string; value: string }> = []
@@ -75,9 +76,9 @@ class FakeHost implements ProviderAdminHost {
   readonly resolved: Record<string, ResolvedCredentialLike | undefined>
   mutateOutcome: ProviderWriteOutcome = { kind: 'written' }
   discoverOutcome: ProviderDiscoveryOutcome = { kind: 'found', models: [{ id: 'm1', name: 'Model one' }] }
-  setOutcome: Awaited<ReturnType<ProviderAdminHost['setCredential']>> = { kind: 'ok' }
-  removeOutcome: Awaited<ReturnType<ProviderAdminHost['removeCredential']>> = { kind: 'ok' }
-  removeOutcomes: Array<Awaited<ReturnType<ProviderAdminHost['removeCredential']>>> = []
+  setOutcome: ProviderCredentialOutcome = { kind: 'ok' }
+  removeOutcome: ProviderCredentialOutcome = { kind: 'ok' }
+  removeOutcomes: ProviderCredentialOutcome[] = []
 
   constructor(
     readonly view: ProviderSnapshot = snapshot(),
@@ -108,13 +109,13 @@ class FakeHost implements ProviderAdminHost {
     return this.mutateOutcome
   }
 
-  async setCredential(ref: string, value: string): Promise<Awaited<ReturnType<ProviderAdminHost['setCredential']>>> {
+  async setCredential(ref: string, value: string): Promise<ProviderCredentialOutcome> {
     this.calls.push(`set:${ref}`)
     this.sets.push({ ref, value })
     return this.setOutcome
   }
 
-  async removeCredential(ref: string): Promise<Awaited<ReturnType<ProviderAdminHost['removeCredential']>>> {
+  async removeCredential(ref: string): Promise<ProviderCredentialOutcome> {
     this.calls.push(`remove:${ref}`)
     this.removes.push(ref)
     return this.removeOutcomes.shift() ?? this.removeOutcome
@@ -130,7 +131,7 @@ class FakeHost implements ProviderAdminHost {
     return this.resolved[ref]
   }
 
-  async deleteRecord(key: string): Promise<Awaited<ReturnType<ProviderAdminHost['deleteRecord']>>> {
+  async deleteRecord(key: string): Promise<ProviderCredentialOutcome> {
     this.calls.push(`deleteRecord:${key}`)
     return { kind: 'ok' }
   }
@@ -141,7 +142,7 @@ class FakeHost implements ProviderAdminHost {
     return this.discoverOutcome
   }
 
-  async beginAuthorization(): Promise<Awaited<ReturnType<ProviderAdminHost['beginAuthorization']>>> {
+  async beginAuthorization(): Promise<ProviderAuthorizationOutcome> {
     return { kind: 'unavailable', message: 'unused' }
   }
 }

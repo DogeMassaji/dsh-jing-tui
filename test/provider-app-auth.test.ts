@@ -4,7 +4,6 @@ import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
 import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import { stripTerminalSequences, TuiAltScreen, visibleWidth } from '@earendil-works/pi-tui'
 import type {
-  ProviderAdminHost,
   ProviderAuthorizationOutcome,
   ProviderCredentialOutcome,
   ProviderFlowView,
@@ -13,7 +12,7 @@ import type {
   ProviderSnapshot,
   ProviderWriteOutcome,
 } from '../src/core/provider/admin.js'
-import type { ProviderApplyOutcome, ProviderPlan } from '../src/core/provider/plan.js'
+import type { ProviderApplyOutcome, ProviderGateway, ProviderPlan } from '../src/core/provider/plan.js'
 import { type AgentRegistryLike, DshRuntime } from '../src/adapters/dsh/session-host.js'
 import type {
   AuthorizationInteractionLike,
@@ -121,7 +120,7 @@ function snapshot(routes: readonly ProviderRouteView[], overrides: Partial<Provi
   }
 }
 
-class FakeProviderHost implements ProviderAdminHost {
+class FakeProviderHost implements ProviderGateway {
   readonly calls: string[] = []
   readonly requests: AuthorizationRequestLike[] = []
   readonly cancelled: string[] = []

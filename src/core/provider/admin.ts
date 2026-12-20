@@ -2,19 +2,17 @@
  * Provider administration projection and host boundary.
  *
  * The TUI never touches DSH settings / credential / authorization services
- * directly: it reads a redacted snapshot and issues path-addressed commands
- * through {@link ProviderAdminHost}. The real host lazily probes the context on
- * every call so late-initialised services stay visible; tests inject a fake.
+ * directly: it reads a redacted snapshot and applies plans through
+ * {@link ProviderGateway}. The real host lazily probes the context on every
+ * call so late-initialised services stay visible; tests inject a fake.
  */
 import type { AppError } from '../errors.js'
 import type {
-  AuthorizationInteractionLike,
   AuthorizationLike,
   CredentialInfoLike,
   CredentialRecordInfoLike,
   CredentialsLike,
   DeepSeekAccountLike,
-  DeepSeekClientMetadataLike,
   LlmConfigurableProviderLike,
   LlmDiscoveredModelLike,
   LlmLike,
@@ -129,20 +127,6 @@ export type ProviderCredentialOutcome =
   | { readonly kind: 'refused'; readonly message: string; readonly error?: AppError; readonly detail?: string }
   | { readonly kind: 'unavailable'; readonly message: string; readonly error?: AppError; readonly detail?: string }
 
-/** Why a credential lookup could not produce a value. Missing is `undefined` from `resolveCredential`. */
-export type CredentialResolveFailureKind = 'unavailable' | 'error'
-
-/** Typed failure from `resolveCredential`; callers must not mistake it for a missing reference. */
-export class CredentialResolveError extends Error {
-  constructor(
-    readonly kind: CredentialResolveFailureKind,
-    message: string,
-  ) {
-    super(message)
-    this.name = 'CredentialResolveError'
-  }
-}
-
 export type ProviderDiscoveryOutcome =
   | {
       readonly kind: 'found'
@@ -182,34 +166,7 @@ export interface ProviderDescribeContext {
   readonly defaultRoute?: string
 }
 
-/** The only provider data and action boundary the UI and wizards know. */
-export interface ProviderAdminHost {
-  describe(context?: ProviderDescribeContext): Promise<ProviderSnapshot>
-  mutate(
-    ns: string,
-    ops: readonly ProviderSettingsOp[],
-    expectedRevision: number | undefined,
-  ): Promise<ProviderWriteOutcome>
-  setCredential(ref: string, value: string): Promise<ProviderCredentialOutcome>
-  removeCredential(ref: string): Promise<ProviderCredentialOutcome>
-  /** Describe one reference without exposing its value; absent fakes treat it as unknown. */
-  describeCredential?(ref: string): Promise<CredentialInfoLike | undefined>
-  resolveCredential(ref: string): Promise<{ readonly value: string; readonly source?: string } | undefined>
-  deleteRecord(key: string): Promise<ProviderCredentialOutcome>
-  discoverModels(ns: string, request: ProviderDiscoveryRequest, signal?: AbortSignal): Promise<ProviderDiscoveryOutcome>
-  beginAuthorization(request: {
-    readonly key: string
-    readonly method?: string
-    readonly interaction: AuthorizationInteractionLike
-    readonly signal?: AbortSignal
-  }): Promise<ProviderAuthorizationOutcome>
-  cancelAuthorization?(key: string): void | Promise<void>
-  /** Wait until an in-flight authorization for this key has settled; false on timeout. */
-  waitForAuthorizationSettled?(key: string, timeoutMs?: number): Promise<boolean>
-  deepSeekSignOut?(metadata: DeepSeekClientMetadataLike): Promise<ProviderCredentialOutcome>
-  subscribe?(listener: (event: ProviderHostEvent) => void): () => void
-}
-
+/** The only provider data and action boundary the UI and wizards know is `ProviderGateway` in plan.ts. */
 export interface ProviderFlowInput {
   readonly key: string
   readonly label: string
@@ -257,7 +214,7 @@ export function deriveKeyRef(route: string): string {
 
 /** Request cancellation without letting an async rejection escape as unhandled. */
 export function cancelAuthorizationSafely(
-  host: Pick<ProviderAdminHost, 'cancelAuthorization'>,
+  host: { cancelAuthorization?(key: string): void | Promise<void> },
   key: string,
 ): Promise<void> {
   try {

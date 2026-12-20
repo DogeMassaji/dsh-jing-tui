@@ -3,12 +3,7 @@ import test from 'node:test'
 import { stripTerminalSequences } from '@earendil-works/pi-tui'
 import { DialogHost } from '../src/app/dialog-host.js'
 import { NoticeService } from '../src/app/notice-service.js'
-import type {
-  ProviderAdminHost,
-  ProviderFlowView,
-  ProviderRouteView,
-  ProviderSnapshot,
-} from '../src/core/provider/admin.js'
+import type { ProviderFlowView, ProviderRouteView, ProviderSnapshot } from '../src/core/provider/admin.js'
 import type { ProviderApplyOutcome, ProviderPlan, ProviderGateway } from '../src/core/provider/plan.js'
 import { applyModelSelection } from '../src/core/provider/model-catalog.js'
 import type { AgentDefaultModelService } from '../src/adapters/dsh/session-host.js'
@@ -20,7 +15,7 @@ import { PromptService } from '../src/app/prompt-service.js'
 import { createTheme } from '../src/ui/theme.js'
 import { FakeAgent } from './fake-dsh.js'
 import { FakeScheduler } from './fake-scheduler.js'
-import { applyPlanWithFake } from './fakes/provider-gateway.js'
+import { applyPlanWithFake, type FakePlanHost } from './fakes/provider-gateway.js'
 
 const i18n = new I18n(en)
 const theme = createTheme('256color')
@@ -92,7 +87,7 @@ interface Harness {
   saved: Array<Record<string, unknown>>
   applied: Array<{ selection: Record<string, unknown>; model: string }>
   providerHost: ProviderGateway &
-    ProviderAdminHost & {
+    FakePlanHost & {
       snapshots: ProviderSnapshot[]
       describes: number
       deleted: string[]
@@ -118,7 +113,7 @@ function harness(
     cancelled: [] as string[],
   }
   const providerHost: ProviderGateway &
-    ProviderAdminHost & {
+    FakePlanHost & {
       snapshots: ProviderSnapshot[]
       describes: number
       deleted: string[]
@@ -129,12 +124,9 @@ function harness(
     describes: 0,
     deleted: providerHostState.deleted,
     cancelled: providerHostState.cancelled,
-    async describe() {
+    async snapshot() {
       this.describes += 1
       return this.snapshots.at(-1) ?? snapshot()
-    },
-    async snapshot() {
-      return this.describe()
     },
     async applyPlan(plan: ProviderPlan): Promise<ProviderApplyOutcome> {
       return applyPlanWithFake(this, plan)
@@ -316,7 +308,7 @@ test('provider list shows routes, refreshes on host events and cancels cleanly',
 
 test('describe failures degrade to a notice and provider host absence falls back to legacy picker', async () => {
   const failing = harness()
-  failing.providerHost.describe = async () => {
+  failing.providerHost.snapshot = async () => {
     throw new Error('host offline')
   }
   await failing.controller.showProvider()

@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type {
-  ProviderAdminHost,
   ProviderAuthorizationOutcome,
   ProviderCredentialOutcome,
   ProviderFlowView,
@@ -9,7 +8,7 @@ import type {
   ProviderSnapshot,
   ProviderWriteOutcome,
 } from '../src/core/provider/admin.js'
-import type { ProviderApplyOutcome, ProviderPlan } from '../src/core/provider/plan.js'
+import type { ProviderApplyOutcome, ProviderGateway, ProviderPlan } from '../src/core/provider/plan.js'
 import { applyPlanWithFake } from './fakes/provider-gateway.js'
 import {
   type AuthorizationPromptInput,
@@ -77,7 +76,7 @@ function snapshot(overrides: Partial<ProviderSnapshot> = {}): ProviderSnapshot {
   }
 }
 
-class FakeHost implements ProviderAdminHost {
+class FakeHost implements ProviderGateway {
   readonly calls: string[] = []
   readonly mutations: Array<{ ns: string; ops: readonly unknown[]; revision: number | undefined }> = []
   readonly deletedRecords: string[] = []

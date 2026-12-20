@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
 import { stripTerminalSequences, TuiAltScreen } from '@earendil-works/pi-tui'
-import type { ProviderAdminHost } from '../src/core/provider/admin.js'
+import type { ProviderGateway } from '../src/core/provider/plan.js'
 import { type AgentRegistryLike, DshRuntime, type RuntimeServices } from '../src/adapters/dsh/session-host.js'
 import { SessionStatusStore } from '../src/adapters/dsh/session-status.js'
 import { en } from '../src/i18n/en.js'
@@ -117,7 +117,7 @@ function optionalServices(): Omit<RuntimeServices, 'agents' | 'cwd'> {
       defaultId: async () => 'standard',
       diagnostics: async () => [],
     },
-    providerAdmin: {} as ProviderAdminHost,
+    providerAdmin: {} as ProviderGateway,
     sessionStatus: new SessionStatusStore(),
   } as unknown as Omit<RuntimeServices, 'agents' | 'cwd'>
 }

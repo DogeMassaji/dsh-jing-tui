@@ -2,16 +2,15 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { Context } from '@deepseek-ai/cordis'
 import {
-  CredentialResolveError,
   deriveKeyRef,
   flowRouteId,
   mergeProviderSnapshot,
-  type ProviderAdminHost,
   type ProviderSnapshot,
   providerCapabilities,
   redactSecretText,
   sharedKeyRefRoutes,
 } from '../src/core/provider/admin.js'
+import type { ProviderGateway } from '../src/core/provider/plan.js'
 import { createDshProviderAdminHost } from '../src/adapters/dsh/provider/admin.js'
 import type {
   AuthorizationFlowLike,
@@ -425,7 +424,7 @@ test('real host reports capabilities, absent services and late-initialized data'
   listeners.clear()
   const host: Record<string, unknown> = {}
   const admin = createDshProviderAdminHost(fakeContext(host))
-  const absent = await admin.describe()
+  const absent = await admin.snapshot()
   assert.equal(absent.writable, false)
   assert.deepEqual(absent.capabilities, {
     llm: false,
@@ -436,8 +435,24 @@ test('real host reports capabilities, absent services and late-initialized data'
     discovery: false,
   })
   assert.deepEqual(absent.routes, [])
-  assert.equal((await admin.mutate('llm-pi-ai', [], 1)).kind, 'unavailable')
-  assert.equal((await admin.setCredential('X_API_KEY', 'x')).kind, 'unavailable')
+  assert.equal(
+    (
+      await admin.applyPlan({
+        kind: 'edit',
+        settings: { ns: 'llm-pi-ai', expectedRevision: 1, ops: [{ op: 'set', path: ['x'], value: 1 }] },
+      })
+    ).kind,
+    'unavailable',
+  )
+  assert.equal(
+    (
+      await admin.applyPlan({
+        kind: 'edit',
+        beforeSettings: [{ op: 'ensure', ref: 'X_API_KEY', value: 'x', shared: false }],
+      })
+    ).kind,
+    'unavailable',
+  )
   assert.equal((await admin.discoverModels('llm-pi-ai', { baseURL: 'https://x' })).kind, 'unavailable')
   assert.equal(
     (
@@ -472,17 +487,15 @@ test('real host reports capabilities, absent services and late-initialized data'
     deleteRecord: async () => {},
   } satisfies CredentialsLike
 
-  const live = await admin.describe({ currentRoute: 'p1' })
+  const live = await admin.snapshot({ currentRoute: 'p1' })
   assert.equal(live.writable, true)
   assert.equal(live.capabilities.discovery, true)
   assert.equal(live.routes.length, 1)
   assert.equal(live.routes[0]?.auth.source, 'api-key')
   assert.equal(live.routes[0]?.auth.configured, true)
   assert.equal(live.routes[0]?.current, true)
-  const discovery = await admin.discoverModels('llm-pi-ai', { baseURL: 'https://x' })
+  const discovery = await admin.discoverModels('llm-pi-ai', { baseURL: 'https://x', credentialRef: 'P1_API_KEY' })
   assert.equal(discovery.kind, 'found')
-  const resolved = await admin.resolveCredential('P1_API_KEY')
-  assert.deepEqual(resolved, { value: 'old', source: 'stored' })
 })
 
 test('real host classifies writes, redacts errors and forwards authorization/account seams', async () => {
@@ -491,13 +504,15 @@ test('real host classifies writes, redacts errors and forwards authorization/acc
   const guard = new Error('api_key=sk-secret-9999')
   let writable = true
   let mutateError: unknown
+  const mutations: Array<readonly unknown[]> = []
   host.settings = {
     get writable() {
       return writable
     },
     describe: () => [namespace({ ns: 'llm-pi-ai', value: { providers: {} }, revision: 1 })],
-    mutate: async () => {
+    mutate: async (_ns: string, ops: readonly unknown[]) => {
       if (mutateError !== undefined) throw mutateError
+      mutations.push(ops)
     },
   } satisfies SettingsLike
   const values: Array<{ ref: string; value: string }> = []
@@ -540,39 +555,87 @@ test('real host classifies writes, redacts errors and forwards authorization/acc
     signOut: async () => {},
   } satisfies DeepSeekAccountLike
 
-  const admin: ProviderAdminHost = createDshProviderAdminHost(fakeContext(host))
-  const before = await admin.describe()
+  const admin: ProviderGateway = createDshProviderAdminHost(fakeContext(host))
+  const before = await admin.snapshot()
   assert.equal(before.flows[0]?.configured, true)
   assert.deepEqual(before.account, { status: 'credential-stored' })
 
-  assert.deepEqual(await admin.mutate('llm-pi-ai', [{ op: 'set', path: ['providers', 'p'], value: {} }], 1), {
-    kind: 'written',
-  })
+  const settingsOp = [{ op: 'set' as const, path: ['providers', 'p'], value: {} }]
+  assert.equal(
+    (await admin.applyPlan({ kind: 'edit', settings: { ns: 'llm-pi-ai', expectedRevision: 1, ops: settingsOp } })).kind,
+    'applied',
+  )
+  assert.deepEqual(mutations[0], settingsOp)
+
   mutateError = Object.assign(new Error('conflict api_key=sk-secret-9999'), { code: 'SETTINGS_CONFLICT' })
-  const conflict = await admin.mutate('llm-pi-ai', [], 1)
+  const conflict = await admin.applyPlan({
+    kind: 'edit',
+    settings: { ns: 'llm-pi-ai', expectedRevision: 1, ops: settingsOp },
+  })
   assert.equal(conflict.kind, 'conflict')
-  if (conflict.kind === 'conflict') {
-    assert.equal(conflict.message.includes('sk-secret'), false)
-    assert.match(conflict.message, /\[redacted\]/u)
-  }
+  assert.equal(conflict.detail?.includes('sk-secret'), false)
+  assert.match(conflict.detail ?? '', /\[redacted\]/u)
   mutateError = guard
-  assert.equal((await admin.mutate('llm-pi-ai', [], 1)).kind, 'refused')
+  assert.equal(
+    (
+      await admin.applyPlan({
+        kind: 'edit',
+        settings: { ns: 'llm-pi-ai', expectedRevision: 1, ops: settingsOp },
+      })
+    ).kind,
+    'refused',
+  )
   writable = false
-  assert.equal((await admin.mutate('llm-pi-ai', [], 1)).kind, 'refused')
+  assert.equal(
+    (
+      await admin.applyPlan({
+        kind: 'edit',
+        settings: { ns: 'llm-pi-ai', expectedRevision: 1, ops: settingsOp },
+      })
+    ).kind,
+    'refused',
+  )
+  writable = true
+  mutateError = undefined
 
   credentialError = new Error('rejected sk-secret-9999 and secret-value')
-  const setFailed = await admin.setCredential('P_API_KEY', 'secret-value')
+  const setFailed = await admin.applyPlan({
+    kind: 'edit',
+    beforeSettings: [{ op: 'ensure', ref: 'P_API_KEY', value: 'secret-value', shared: false }],
+  })
   assert.equal(setFailed.kind, 'refused')
-  if (setFailed.kind === 'refused') {
-    assert.equal(setFailed.message.includes('secret-value'), false)
-    assert.equal(setFailed.message.includes('sk-secret'), false)
-  }
+  assert.equal(setFailed.detail?.includes('secret-value'), false)
+  assert.equal(setFailed.detail?.includes('sk-secret'), false)
   credentialError = undefined
-  assert.deepEqual(await admin.setCredential('P_API_KEY', 'secret-value'), { kind: 'ok' })
+  assert.equal(
+    (
+      await admin.applyPlan({
+        kind: 'edit',
+        beforeSettings: [{ op: 'ensure', ref: 'P_API_KEY', value: 'secret-value', shared: false }],
+      })
+    ).kind,
+    'applied',
+  )
   assert.deepEqual(values, [{ ref: 'P_API_KEY', value: 'secret-value' }])
-  assert.deepEqual(await admin.removeCredential('P_API_KEY'), { kind: 'ok' })
+  assert.equal(
+    (
+      await admin.applyPlan({
+        kind: 'edit',
+        beforeSettings: [{ op: 'remove', ref: 'P_API_KEY', shared: false }],
+      })
+    ).kind,
+    'applied',
+  )
   assert.deepEqual(removed, ['P_API_KEY'])
-  assert.deepEqual(await admin.deleteRecord('llm-pi-ai/codex'), { kind: 'ok' })
+  assert.equal(
+    (
+      await admin.applyPlan({
+        kind: 'delete',
+        beforeSettings: [{ op: 'deleteRecord', key: 'llm-pi-ai/codex' }],
+      })
+    ).kind,
+    'applied',
+  )
   assert.deepEqual(recordsDeleted, ['llm-pi-ai/codex'])
 
   const interaction = { notify: () => {}, prompt: async () => '' }
@@ -629,23 +692,33 @@ test('provider capabilities reflect present seams and discovery support', () => 
   })
 })
 
-test('resolveCredential distinguishes missing, unavailable and error outcomes', async () => {
+test('credential resolution failures stay internal and distinguish missing from unavailable', async () => {
   const host: Record<string, unknown> = {}
   const admin = createDshProviderAdminHost(fakeContext(host))
-  await assert.rejects(
-    () => admin.resolveCredential('X_API_KEY'),
-    (error: unknown) => error instanceof CredentialResolveError && error.kind === 'unavailable',
-  )
+  const unavailable = await admin.applyPlan({
+    kind: 'add',
+    beforeSettings: [{ op: 'ensure', ref: 'X_API_KEY', value: 'secret', shared: false }],
+  })
+  assert.equal(unavailable.kind, 'unavailable')
+  assert.equal(unavailable.error?.code, 'PROVIDER_CREDENTIALS_UNAVAILABLE')
 
+  const values: string[] = []
   host.credentials = {
     describe: async () => ({ configured: false }),
-    set: async () => {},
+    set: async (ref: string, value: string) => {
+      values.push(`${ref}=${value}`)
+    },
     unset: async () => {},
     resolve: async () => undefined,
     describeRecord: async () => ({ configured: false }),
     deleteRecord: async () => {},
   } satisfies CredentialsLike
-  assert.equal(await admin.resolveCredential('X_API_KEY'), undefined)
+  const written = await admin.applyPlan({
+    kind: 'add',
+    beforeSettings: [{ op: 'ensure', ref: 'X_API_KEY', value: 'secret', shared: false }],
+  })
+  assert.equal(written.kind, 'applied')
+  assert.deepEqual(values, ['X_API_KEY=secret'])
 
   host.credentials = {
     ...(host.credentials as CredentialsLike),
@@ -653,14 +726,17 @@ test('resolveCredential distinguishes missing, unavailable and error outcomes', 
       throw new Error('vault offline api_key=sk-leak-1234')
     },
   }
-  await assert.rejects(
-    () => admin.resolveCredential('X_API_KEY'),
-    (error: unknown) =>
-      error instanceof CredentialResolveError &&
-      error.kind === 'error' &&
-      error.message.includes('sk-leak') === false &&
-      error.message.includes('[redacted]'),
-  )
+  host.llm = {
+    listProviders: () => [],
+    listModels: async () => [],
+    resolveModelInfo: async (provider: string, model: string) => ({ provider, id: model, name: model }),
+    discoverModels: async () => [],
+  } satisfies LlmLike
+  const discovery = await admin.discoverModels('llm-pi-ai', { credentialRef: 'X_API_KEY' })
+  assert.equal(discovery.kind, 'refused')
+  assert.equal(discovery.error?.code, 'PROVIDER_CREDENTIAL_READ_FAILED')
+  assert.equal(JSON.stringify(discovery).includes('sk-leak'), false)
+  assert.match(String(discovery.detail), /\[redacted\]/u)
 })
 
 test('real host waits for an in-flight authorization to settle and bounds the wait', async () => {

@@ -3,13 +3,8 @@ import test from 'node:test'
 import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
 import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import { stripTerminalSequences, TuiAltScreen, visibleWidth } from '@earendil-works/pi-tui'
-import type {
-  ProviderAdminHost,
-  ProviderHostEvent,
-  ProviderRouteView,
-  ProviderSnapshot,
-} from '../src/core/provider/admin.js'
-import type { ProviderApplyOutcome, ProviderPlan } from '../src/core/provider/plan.js'
+import type { ProviderHostEvent, ProviderRouteView, ProviderSnapshot } from '../src/core/provider/admin.js'
+import type { ProviderApplyOutcome, ProviderGateway, ProviderPlan } from '../src/core/provider/plan.js'
 import { type AgentRegistryLike, DshRuntime } from '../src/adapters/dsh/session-host.js'
 import type { LlmLike } from '../src/core/ports/services.js'
 import { en } from '../src/i18n/en.js'
@@ -101,7 +96,7 @@ function snapshot(routes: readonly ProviderRouteView[], overrides: Partial<Provi
   }
 }
 
-class FakeProviderHost implements ProviderAdminHost {
+class FakeProviderHost implements ProviderGateway {
   readonly describedContexts: Array<Record<string, unknown> | undefined> = []
   readonly cancelled: string[] = []
   readonly listeners = new Set<(event: ProviderHostEvent) => void>()

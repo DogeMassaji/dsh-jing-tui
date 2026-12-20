@@ -1,8 +1,8 @@
 /** Narrow provider/preset ports consumed by controllers and app. */
 import type { AgentPresetsLike, PermissionPresetsLike } from './services.js'
+import type { ProviderGateway } from '../provider/plan.js'
 
 export type {
-  ProviderAdminHost,
   ProviderAuthorizationOutcome,
   ProviderCapabilities,
   ProviderCredentialOutcome,
@@ -29,6 +29,7 @@ export type {
   ProviderPlanWarning,
   ProviderPlanWarningCode,
 } from '../provider/plan.js'
+export type ProviderAdminHost = ProviderGateway
 export type {
   AgentPresetDiagnostic,
   AgentPresetSummary,

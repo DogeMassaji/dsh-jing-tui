@@ -1,15 +1,13 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {
-  CredentialResolveError,
-  type ProviderAdminHost,
-  type ProviderDiscoveryOutcome,
-  type ProviderRouteView,
-  type ProviderSnapshot,
-  type ProviderWriteOutcome,
+import type {
+  ProviderDiscoveryOutcome,
+  ProviderRouteView,
+  ProviderSnapshot,
+  ProviderWriteOutcome,
 } from '../src/core/provider/admin.js'
 import { ProviderWizard } from '../src/core/provider/wizard.js'
-import type { ProviderApplyOutcome, ProviderPlan } from '../src/core/provider/plan.js'
+import type { ProviderApplyOutcome, ProviderGateway, ProviderPlan } from '../src/core/provider/plan.js'
 import type { CredentialInfoLike } from '../src/core/ports/services.js'
 import { applyPlanWithFake } from './fakes/provider-gateway.js'
 
@@ -45,7 +43,7 @@ function snapshot(): ProviderSnapshot {
   }
 }
 
-class FailingHost implements ProviderAdminHost {
+class FailingHost implements ProviderGateway {
   readonly removes: string[] = []
   constructor(private readonly failure: unknown) {}
 
@@ -153,8 +151,8 @@ test('applyPlanWithFake mirrors rollback and shared-reference semantics', async 
 
 test('unavailable or throwing credential resolution never treats a key as missing during rollback', async () => {
   for (const failure of [
-    new CredentialResolveError('unavailable', 'credential service is unavailable'),
-    new CredentialResolveError('error', 'vault failed'),
+    new Error('credential service is unavailable'),
+    new Error('vault failed'),
     new Error('unexpected failure'),
   ]) {
     const host = new FailingHost(failure)
