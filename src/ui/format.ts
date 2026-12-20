@@ -35,6 +35,17 @@ export function formatTokenCount(count: number): string {
   return `${Math.round(count / 1_000_000)}M`
 }
 
+/**
+ * Live token-rate text inside the status bar: values under ten keep one
+ * decimal (dropping `.0`) so slow streams still move; larger values round.
+ */
+export function formatTokenRate(rate: number): string {
+  if (!Number.isFinite(rate) || rate < 0) return '0'
+  if (rate >= 10) return String(Math.round(rate))
+  const rounded = Math.round(rate * 10) / 10
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1)
+}
+
 /** `1.0` → `1`, `1.5` unchanged: keeps the status bar three characters wide for round values. */
 function stripZero(value: number): string {
   return value.toFixed(1).replace(/\.0$/u, '')

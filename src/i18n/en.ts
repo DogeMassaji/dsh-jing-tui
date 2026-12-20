@@ -10,6 +10,8 @@ export const en = {
   'status.unknown': '--',
   'status.contextDetail': 'ctx {percent}% ({tokens}/{window})',
   'status.contextUnknown': 'ctx --',
+  'status.tokenRate': '{rate} tok/s',
+  'status.tokenRateUnknown': '-- tok/s',
   'status.modelPending': 'next request',
   'status.dshStarting': 'DSH starting…',
   'status.dshStarted': 'DSH started.',

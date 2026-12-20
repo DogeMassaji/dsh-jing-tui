@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import type { Agent } from '@deepseek-ai/dsh-agent'
+import type { Agent, AssistantStreamFrame } from '@deepseek-ai/dsh-agent'
 import type { AdmittedPromptContentPart, ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type { ContentBlock, MessageId, UserMessage } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
@@ -33,6 +33,7 @@ import {
   snapshotStatus,
 } from './status-projector.js'
 import { applyStreamFrame, createStreamDraft, draftSettled, hasVisibleDraft, type StreamDraft } from './stream-draft.js'
+import { endTokenRate, noteTokenRate, startTokenRate, streamChunkTokens } from './token-rate.js'
 import { createToolResolvers, type ToolRegistryLike } from './tool-presenters.js'
 import { applySessionEvent, applySessionEvents, emptyTranscriptState } from './transcript-fold.js'
 import type { TranscriptState } from './types.js'
@@ -498,7 +499,9 @@ export class SessionAdapter {
     this.unsubscribers.push(
       this.agent.ctx.on('agent/assistant-stream', (payload) => {
         if (this.stopped || payload.agent !== this.agent) return
+        const previous = this.draft
         this.draft = applyStreamFrame(this.draft, payload.frame)
+        if (this.draft !== previous) this.trackStreamRate(payload.frame)
         this.options.onDraft(hasVisibleDraft(this.draft) ? this.draft : undefined)
       }),
     )
@@ -553,6 +556,26 @@ export class SessionAdapter {
         this.dropPending(payload.message.id)
       }),
     )
+  }
+
+  /** Feed accepted stream frames into the live token-rate window. */
+  private trackStreamRate(frame: AssistantStreamFrame): void {
+    const now = this.clock()
+    if (frame.type === 'start') {
+      this.status = { ...this.status, streamRate: startTokenRate(now) }
+      return
+    }
+    if (frame.type === 'chunk') {
+      const tokens = streamChunkTokens(frame.chunk)
+      if (tokens <= 0) return
+      const streamRate = noteTokenRate(this.status.streamRate, now, tokens)
+      if (streamRate !== undefined) this.status = { ...this.status, streamRate }
+      return
+    }
+    if (frame.type === 'end') {
+      const streamRate = endTokenRate(this.status.streamRate)
+      if (streamRate !== undefined) this.status = { ...this.status, streamRate }
+    }
   }
 
   private applyBuffered(): void {

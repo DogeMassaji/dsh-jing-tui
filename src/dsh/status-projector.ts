@@ -1,4 +1,5 @@
 import type { TokenUsage } from '@deepseek-ai/dsh-llm'
+import { tokenRateAt, type TokenRateState } from './token-rate.js'
 import type { SessionEvent } from './types.js'
 
 export type StatusPhase = 'idle' | 'running' | 'cancelling'
@@ -21,6 +22,8 @@ export interface StatusState {
    * max-tokens, … Cleared by a new turn or by a finished compaction.
    */
   interrupted?: boolean
+  /** Sliding-window state for the live output token rate of the active stream. */
+  streamRate?: TokenRateState
 }
 
 export interface StatusSnapshot {
@@ -33,6 +36,8 @@ export interface StatusSnapshot {
   modelPending?: boolean
   compacting?: boolean
   interrupted?: boolean
+  /** Estimated output tokens per second of the active assistant stream. */
+  tokenRate?: number
 }
 
 /** Context occupancy reading supplied by the token-meter projection. */
@@ -48,25 +53,29 @@ export function createStatusState(): StatusState {
 
 export function applyStatusEvent(state: StatusState, event: SessionEvent): StatusState {
   switch (event.type) {
-    case 'turn/start':
+    case 'turn/start': {
+      const { streamRate: _streamRate, ...base } = state
       return {
-        ...state,
+        ...base,
         phase: 'running',
         turnStartedAt: event.time,
         modelPending: undefined,
         pendingModel: undefined,
         interrupted: undefined,
       }
+    }
 
-    case 'turn/end':
+    case 'turn/end': {
+      const { streamRate: _streamRate, ...base } = state
       return {
-        ...state,
+        ...base,
         phase: 'idle',
         turnStartedAt: undefined,
         interrupted: event.data.reason.kind === 'completed' || event.data.reason.kind === 'forked' ? undefined : true,
         lastDurationMs:
           state.turnStartedAt === undefined ? state.lastDurationMs : Math.max(0, event.time - state.turnStartedAt),
       }
+    }
 
     case 'assistant/message': {
       if (event.data.usage === undefined) return state
@@ -108,7 +117,10 @@ export function applyStatusEvent(state: StatusState, event: SessionEvent): Statu
       // `session/end-seed` is DSH's lifecycle boundary: an unmatched start
       // before it belongs to a previous process and is stale evidence, not a
       // live lock. Keep `interrupted`, which is about the last turn outcome.
-      if (type === 'session/end-seed') return { ...state, compacting: undefined }
+      if (type === 'session/end-seed') {
+        const { streamRate: _streamRate, ...base } = state
+        return { ...base, compacting: undefined }
+      }
       return state
     }
   }
@@ -152,8 +164,9 @@ export function markRunning(state: StatusState): StatusState {
 }
 
 export function markIdle(state: StatusState, now: number): StatusState {
+  const { streamRate: _streamRate, ...base } = state
   return {
-    ...state,
+    ...base,
     phase: 'idle',
     ...(state.turnStartedAt === undefined ? {} : { lastDurationMs: Math.max(0, now - state.turnStartedAt) }),
     turnStartedAt: undefined,
@@ -165,9 +178,11 @@ export function snapshotStatus(state: StatusState, now: number): StatusSnapshot 
     state.contextTokens !== undefined && state.contextWindow !== undefined && state.contextWindow > 0
       ? Math.min(100, Math.max(0, Math.round((state.contextTokens / state.contextWindow) * 100)))
       : undefined
+  const tokenRate = tokenRateAt(state.streamRate, now)
   return {
     phase: state.phase,
     elapsedMs: state.turnStartedAt === undefined ? (state.lastDurationMs ?? 0) : Math.max(0, now - state.turnStartedAt),
+    ...(tokenRate === undefined ? {} : { tokenRate }),
     ...(contextPercent === undefined ? {} : { contextPercent }),
     ...(state.contextTokens === undefined ? {} : { contextTokens: state.contextTokens }),
     ...(state.contextWindow === undefined ? {} : { contextWindow: state.contextWindow }),

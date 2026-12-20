@@ -20,7 +20,7 @@ function text(value: string): Component {
   }
 }
 
-test('status bar renders environment and session on row one, model on row two', () => {
+test('status bar renders environment/session on row one and model/context/rate on row two', () => {
   const bar = new StatusBar(i18n, theme, {
     workspace: 'dsh-jing-tui',
     permission: 'danger-full-access',
@@ -35,6 +35,7 @@ test('status bar renders environment and session on row one, model on row two', 
       contextPercent: 12,
       contextTokens: 123_456,
       contextWindow: 1_000_000,
+      tokenRate: 42,
     },
   })
   const lines = bar.render(120)
@@ -44,13 +45,13 @@ test('status bar renders environment and session on row one, model on row two', 
   assert.equal(visibleWidth(lines[1]), 120)
   assert.equal(
     first,
-    'dsh-jing-tui · danger-full-access · main'.padEnd(120 - 'fix the login page · ctx 12% (123k/1M)'.length) +
-      'fix the login page · ctx 12% (123k/1M)',
+    'dsh-jing-tui · danger-full-access · main'.padEnd(120 - 'fix the login page · standard'.length) +
+      'fix the login page · standard',
   )
-  assert.equal(second, 'deepseek-v3 · high · standard'.padStart(120))
+  assert.equal(second, 'deepseek-v3 · high · ctx 12% (123k/1M) · 42 tok/s'.padStart(120))
 })
 
-test('a long session title at 80 columns keeps the context detail visible on row one', () => {
+test('a long session title at 80 columns keeps the preset on row one and context/rate on row two', () => {
   const bar = new StatusBar(i18n, theme, {
     workspace: 'dsh-jing-tui',
     permission: 'workspace-write',
@@ -65,6 +66,7 @@ test('a long session title at 80 columns keeps the context detail visible on row
       contextPercent: 12,
       contextTokens: 123_000,
       contextWindow: 1_000_000,
+      tokenRate: 42,
     },
   })
   const [firstRow, secondRow] = bar.render(80)
@@ -72,11 +74,11 @@ test('a long session title at 80 columns keeps the context detail visible on row
   const second = plain(secondRow ?? '')
   assert.equal(visibleWidth(firstRow ?? ''), 80)
   assert.equal(visibleWidth(secondRow ?? ''), 80)
-  assert.match(first, /ctx 12% \(123k\/1M\)$/)
+  assert.match(first, /… · standard$/)
   assert.match(first, /a very long session/)
   assert.match(first, /…/)
-  assert.doesNotMatch(first, /deepseek-flash/)
-  assert.match(second, /deepseek-flash · high · standard$/)
+  assert.doesNotMatch(first, /deepseek-flash|ctx 12%/)
+  assert.match(second, /deepseek-flash · high · ctx 12% \(123k\/1M\) · 42 tok\/s$/)
 })
 
 test('status bar stays bounded at 80 and 120 columns with long workspace and session names', () => {
@@ -108,8 +110,8 @@ test('status bar degrades every unknown field to a placeholder on its new row', 
   const lines = bar.render(60).map(plain)
   assert.equal(lines.length, 2)
   assert.ok(lines[0]?.startsWith('~/w/x · -- · --'))
-  assert.ok(lines[0]?.endsWith('-- · ctx --'))
-  assert.ok(lines[1]?.endsWith('-- · -- · --'))
+  assert.ok(lines[0]?.endsWith('-- · --'))
+  assert.ok(lines[1]?.endsWith('-- · -- · ctx -- · -- tok/s'))
 })
 
 test('status bar emits no ANSI when colors are off', () => {
@@ -121,7 +123,15 @@ test('status bar emits no ANSI when colors are off', () => {
     effort: 'low',
     preset: 'minimal',
     sessionName: 'session',
-    snapshot: { phase: 'idle', elapsedMs: 0, model: 'm', contextPercent: 1, contextTokens: 1, contextWindow: 2 },
+    snapshot: {
+      phase: 'running',
+      elapsedMs: 0,
+      model: 'm',
+      contextPercent: 1,
+      contextTokens: 1,
+      contextWindow: 2,
+      tokenRate: 12,
+    },
   })
   for (const line of bar.render(100)) assert.doesNotMatch(line, /\u001b|\x1b/)
 })
@@ -141,6 +151,7 @@ test('status bar sanitizes external fields before rendering', () => {
       contextPercent: 12,
       contextTokens: 1_000,
       contextWindow: 1_000,
+      tokenRate: 42,
     },
   })
   const lines = bar.render(120)
@@ -184,20 +195,22 @@ test('row one truncates the workspace name from the head before touching the ses
       contextPercent: 12,
       contextTokens: 123_000,
       contextWindow: 1_000_000,
+      tokenRate: 42,
     },
   })
   const first = plain(bar.render(80)[0] ?? '')
   assert.equal(visibleWidth(first), 80)
   assert.match(first, /^….*testing-tail · workspace-write · main /u)
-  assert.match(first, /fix the login page · ctx 12% \(123k\/1M\)$/)
-  assert.doesNotMatch(first, /deepseek-flash/)
+  assert.match(first, /fix the login page · standard$/)
+  assert.doesNotMatch(first, /deepseek-flash|ctx 12%/)
 })
 
-test('row one truncates the session name only after the workspace is gone and keeps ctx', () => {
+test('row one truncates the session name only after the workspace is gone and keeps preset', () => {
   const bar = new StatusBar(i18n, theme, {
     workspace: 'project',
     permission: 'workspace-write',
     gitBranch: 'main',
+    preset: 'standard',
     sessionName: 'a very long session title that describes the whole task in detail',
     snapshot: {
       phase: 'running',
@@ -212,8 +225,7 @@ test('row one truncates the session name only after the workspace is gone and ke
   assert.equal(visibleWidth(first), 80)
   assert.match(first, /^workspace-write · main /u)
   assert.doesNotMatch(first, /project/)
-  assert.match(first, /…/)
-  assert.match(first, /ctx 12% \(123k\/1M\)$/)
+  assert.match(first, /… · standard$/)
 })
 
 test('row two drops groups jobs then subagents then sessions before trimming model fields', () => {
@@ -236,6 +248,7 @@ test('row two drops groups jobs then subagents then sessions before trimming mod
       contextPercent: 12,
       contextTokens: 123_000,
       contextWindow: 1_000_000,
+      tokenRate: 42,
     },
     groups,
   })
@@ -246,31 +259,50 @@ test('row two drops groups jobs then subagents then sessions before trimming mod
   }
   const full = at(120)
   assert.match(full, /^sessions\(●:1\|●:1\|●:1\) · subagents\(●:1\|●:1\) · jobs\(●:1\)/)
-  assert.match(full, /deepseek-v3 · high · standard$/)
+  assert.match(full, /deepseek-v3 · high · ctx 12% \(123k\/1M\) · 42 tok\/s$/)
 
-  const withoutJobs = at(80)
-  assert.match(withoutJobs, /^sessions\(/)
-  assert.match(withoutJobs, / · subagents\(/)
-  assert.doesNotMatch(withoutJobs, /jobs\(/)
-  assert.match(withoutJobs, /deepseek-v3 · high · standard$/)
+  const sessionsAndSubagents = at(100)
+  assert.match(sessionsAndSubagents, /^sessions\(/)
+  assert.match(sessionsAndSubagents, / · subagents\(/)
+  assert.doesNotMatch(sessionsAndSubagents, /jobs\(/)
+  assert.match(sessionsAndSubagents, /deepseek-v3 · high · ctx 12% \(123k\/1M\) · 42 tok\/s$/)
 
-  const sessionsOnly = at(60)
+  const sessionsOnly = at(80)
   assert.match(sessionsOnly, /^sessions\(/)
   assert.doesNotMatch(sessionsOnly, /subagents\(|jobs\(/)
-  assert.match(sessionsOnly, /deepseek-v3 · high · standard$/)
+  assert.match(sessionsOnly, /deepseek-v3 · high · ctx 12% \(123k\/1M\) · 42 tok\/s$/)
 
-  const modelOnly = at(50)
-  assert.doesNotMatch(modelOnly, /sessions\(|subagents\(|jobs\(/)
-  assert.match(modelOnly, /deepseek-v3 · high · standard$/)
+  const fieldsOnly = at(60)
+  assert.doesNotMatch(fieldsOnly, /sessions\(|subagents\(|jobs\(/)
+  assert.match(fieldsOnly, /deepseek-v3 · high · ctx 12% \(123k\/1M\) · 42 tok\/s$/)
+})
 
-  const noPreset = at(25)
-  assert.match(noPreset, /deepseek-v3 · high$/)
-  assert.doesNotMatch(noPreset, /standard/)
-
-  const modelAlone = at(16)
-  assert.match(modelAlone, /deepseek-v3$/)
-  assert.doesNotMatch(modelAlone, /high|standard/)
-
+test('row two drops rate then effort then ctx before truncating the model field', () => {
+  const bar = new StatusBar(i18n, theme, {
+    workspace: 'dsh-jing-tui',
+    permission: 'workspace-write',
+    gitBranch: 'main',
+    effort: 'high',
+    preset: 'standard',
+    sessionName: 'fix the login page',
+    snapshot: {
+      phase: 'running',
+      elapsedMs: 0,
+      model: 'deepseek-v3',
+      contextPercent: 12,
+      contextTokens: 123_000,
+      contextWindow: 1_000_000,
+      tokenRate: 42,
+    },
+  })
+  const at = (width: number): string => {
+    const row = bar.render(width)[1] ?? ''
+    assert.ok(visibleWidth(row) <= width)
+    return plain(row)
+  }
+  assert.match(at(48), /deepseek-v3 · high · ctx 12% \(123k\/1M\)$/)
+  assert.match(at(37), /deepseek-v3 · ctx 12% \(123k\/1M\)$/)
+  assert.match(at(30), /deepseek-v3$/)
   const truncated = at(8)
   assert.match(truncated, /^deepsee…$/)
   assert.equal(visibleWidth(truncated), 8)
@@ -287,11 +319,35 @@ test('the modelPending warning stays with the model field on row two', () => {
     snapshot: { phase: 'running', elapsedMs: 0, model: 'deepseek-v3', modelPending: true },
   })
   const at = (width: number): string => plain(bar.render(width)[1] ?? '')
-  assert.match(at(35), /deepseek-v3 next request · high$/)
+  assert.match(at(60), /deepseek-v3 next request · high · ctx -- · -- tok\/s$/)
+  assert.match(at(35), /deepseek-v3 next request · ctx --$/)
   assert.match(at(24), /deepseek-v3 next request$/)
   const narrow = at(20)
   assert.match(narrow, /^deepseek-v3/)
   assert.match(narrow, /…$/)
+})
+
+test('row two formats the live token rate and falls back to the unknown placeholder', () => {
+  const base = {
+    workspace: 'w',
+    permission: 'read-only',
+    gitBranch: 'main',
+    effort: 'high',
+    preset: 'standard',
+    sessionName: 's',
+    snapshot: {
+      phase: 'running' as const,
+      elapsedMs: 0,
+      model: 'm',
+      contextPercent: 12,
+      contextTokens: 123_000,
+      contextWindow: 1_000_000,
+    },
+  }
+  const withRate = new StatusBar(i18n, theme, { ...base, snapshot: { ...base.snapshot, tokenRate: 4.5 } })
+  assert.match(plain(withRate.render(120)[1] ?? ''), / · 4\.5 tok\/s$/)
+  const withoutRate = new StatusBar(i18n, theme, base)
+  assert.match(plain(withoutRate.render(120)[1] ?? ''), / · -- tok\/s$/)
 })
 
 test('alignStatusRow caps the right at 55% then truncates the left', () => {

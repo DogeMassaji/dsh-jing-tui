@@ -34,6 +34,7 @@ import { I18n } from '../src/i18n/index.js'
 import { App } from '../src/ui/app.js'
 import { createTheme } from '../src/ui/theme.js'
 import { FakeAgent } from './fake-dsh.js'
+import { FakeScheduler } from './fake-scheduler.js'
 import { FakeTerminal } from './fake-terminal.js'
 
 const LOGO_URL = new URL('../docs/assets/Jing-logo.png', import.meta.url)
@@ -569,7 +570,7 @@ test('status bar reports permission, branch and composed preset, and follows /pe
     tui.renderNow(true)
     assert.match(screen(), /workspace-write/)
     assert.match(screen(), /· main/)
-    assert.match(screen(), /· -- · standard/)
+    assert.match(screen(), /-- · standard/)
 
     terminal.input('/permission danger-full-access')
     terminal.input('\r')
@@ -610,7 +611,50 @@ test('status bar reads the global default effort when the session has none', asy
 
   await app.start()
   tui.renderNow(true)
-  assert.match(screen(), /· high · standard/u)
+  assert.match(screen(), /fake-model · high · ctx -- · -- tok\/s/u)
+  await app.quit(0)
+})
+
+test('status bar shows the live token rate while streaming and clears at turn end', async () => {
+  resetFixtureSeq()
+  const scheduler = new FakeScheduler(10_000)
+  const terminal = new FakeTerminal()
+  terminal.columns = 120
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const registry = new Registry()
+  const runtime = new DshRuntime({ agents: registry, sessionQuery: fakeQuery(), cwd: '/tmp/project' })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+    scheduler,
+    startupHintMs: 0,
+  })
+  const screen = (): string => stripTerminalSequences(tui.getScreenLines().join('\n'))
+
+  await app.start()
+  const agent = await startLive(terminal, registry)
+  agent.emitSession(turnStart(10_000))
+  agent.emitStream({ type: 'start', attemptId: 'rate-1' as LlmAttemptId, revision: 1, turn: 1, step: 1 })
+  scheduler.advance(1_000)
+  agent.emitStream({
+    type: 'chunk',
+    attemptId: 'rate-1' as LlmAttemptId,
+    revision: 2,
+    index: 0,
+    time: 11_000,
+    chunk: { type: 'text-delta', index: 0, text: 'x'.repeat(400) },
+  })
+  scheduler.advance(1_000)
+  tui.renderNow(true)
+  assert.match(screen(), /fake-model · -- · ctx -- · 100 tok\/s$/mu)
+
+  agent.emitSession(turnEnd('completed', 12_000))
+  tui.renderNow(true)
+  assert.match(screen(), /fake-model · -- · ctx -- · -- tok\/s/mu)
   await app.quit(0)
 })
 
@@ -674,7 +718,7 @@ test('the model picker saves the chosen effort as the global default', async () 
   tui.renderNow(true)
   // No model default is seeded at startup; the adapter default is display-only.
   assert.deepEqual(saved, [])
-  assert.match(screen(), /· high · standard/u)
+  assert.match(screen(), /fake-model · high · ctx -- · -- tok\/s/u)
 
   terminal.input('/model')
   terminal.input('\r')
@@ -695,7 +739,7 @@ test('the model picker saves the chosen effort as the global default', async () 
   await settle()
   tui.renderNow(true)
   assert.deepEqual(saved.at(-1), { provider: 'p1', model: 'm1', reasoningEffort: 'low' })
-  assert.match(screen(), /· low · standard/u)
+  assert.match(screen(), /m1 · low · ctx -- · -- tok\/s/u)
 
   // Reopening marks the chosen pair as the global default.
   terminal.input('/model')

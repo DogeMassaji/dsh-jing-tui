@@ -15,6 +15,8 @@ test('swaps catalogs without changing call sites', () => {
   i18n.setCatalog({ ...en, 'status.working': '处理中…' })
   assert.equal(i18n.t('status.working'), '处理中…')
   assert.equal(i18n.t('status.contextDetail', { percent: 12, tokens: '1.2k', window: '1M' }), 'ctx 12% (1.2k/1M)')
+  assert.equal(i18n.t('status.tokenRate', { rate: '42' }), '42 tok/s')
+  assert.equal(i18n.t('status.tokenRateUnknown'), '-- tok/s')
 })
 
 test('unknown keys remain visible instead of throwing', () => {
@@ -32,6 +34,8 @@ test('english catalog contains the full v0.1.0-dev.1 UI surface', () => {
     'status.compacting',
     'status.interrupted',
     'status.contextDetail',
+    'status.tokenRate',
+    'status.tokenRateUnknown',
     'status.unknown',
     'status.modelPending',
     'transcript.thinkingCollapsed',

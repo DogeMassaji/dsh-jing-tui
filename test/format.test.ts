@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { formatJobClock, formatJobElapsed, formatMessageTime, formatTokenCount } from '../src/ui/format.js'
+import {
+  formatJobClock,
+  formatJobElapsed,
+  formatMessageTime,
+  formatTokenCount,
+  formatTokenRate,
+} from '../src/ui/format.js'
 
 test('formatTokenCount keeps three or four visible characters', () => {
   assert.equal(formatTokenCount(0), '0')
@@ -60,4 +66,16 @@ test('formatJobClock shorts the date for today and earlier years', () => {
   assert.equal(formatJobClock(lastYear, now), '2025-12-31 23:59')
   assert.equal(formatJobClock(Number.NaN, now), '')
   assert.equal(formatJobClock(today, Number.NaN), '')
+})
+
+test('formatTokenRate keeps slow rates precise and rounds fast rates', () => {
+  assert.equal(formatTokenRate(0), '0')
+  assert.equal(formatTokenRate(4.5), '4.5')
+  assert.equal(formatTokenRate(4.04), '4')
+  assert.equal(formatTokenRate(9.96), '10')
+  assert.equal(formatTokenRate(10), '10')
+  assert.equal(formatTokenRate(42.4), '42')
+  assert.equal(formatTokenRate(42.5), '43')
+  assert.equal(formatTokenRate(-1), '0')
+  assert.equal(formatTokenRate(Number.NaN), '0')
 })

@@ -146,7 +146,7 @@ transcript 区支持以下鼠标左键操作（不抢编辑器焦点，不写入
 
 `/tree` 打开当前会话树：默认只显示用户输入与模型输出，`→` 展开该轮的思考 / 工具 / notice，`←` 收起；`Enter` 跳到 transcript，目标被步骤组、工具正文或思考正文折叠时会先展开。树是打开时的快照，不做实时刷新，也不显示 fork/分支。
 
-`/model` 同时选择模型与推理强度（effort）；有推理等级的模型必须选一个具体 effort，不再提供 `default` 选项。model 的全局默认**没有初始值**：首次使用时仍按部署默认模型运行，选择一次 model+effort 后才写入全局默认并标记 `(default)`。状态栏右上是 `model · effort · preset`；effort 显示实际生效值（用户未固定时取模型 adapter 的默认值，仅用于显示，不写成默认）。
+`/model` 同时选择模型与推理强度（effort）；有推理等级的模型必须选一个具体 effort，不再提供 `default` 选项。model 的全局默认**没有初始值**：首次使用时仍按部署默认模型运行，选择一次 model+effort 后才写入全局默认并标记 `(default)`。状态栏右侧第一行是 `session · preset`，第二行是 `model · effort · ctx · tok/s`；`ctx` 显示上下文占用，`tok/s` 在流式输出时按最近 2 秒窗口实时估算，无活动流显示 `-- tok/s`。effort 显示实际生效值（用户未固定时取模型 adapter 的默认值，仅用于显示，不写成默认）。
 
 ### 全局默认
 

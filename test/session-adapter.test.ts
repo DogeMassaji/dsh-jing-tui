@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { AdmittedPromptContentPart, ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
-import type { UserMessage } from '@deepseek-ai/dsh-llm'
+import type { LlmAttemptId, UserMessage } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type { SendWhileRunning } from '../src/dsh/defaults.js'
 import type { AttachmentsLike } from '../src/dsh/services.js'
@@ -15,6 +15,8 @@ import {
   resetFixtureSeq,
   toolCall,
   toolResult,
+  turnEnd,
+  turnStart,
   userMessage,
 } from './fixtures/events.js'
 
@@ -1066,4 +1068,96 @@ test('content marker reports historical entries folded during hydration', async 
   await loading
   assert.equal(adapter.hasContent, true)
   assert.equal(contentCalls, 1)
+})
+
+test('tracks the live token rate from accepted stream frames and clears on end and turn boundaries', async () => {
+  const agent = new FakeAgent()
+  const query = new FakeSessionQuery()
+  let now = 10_000
+  const adapter = new SessionAdapter({
+    agent: agent.asAgent(),
+    sessionQuery: query.asQuery(),
+    clock: () => now,
+    onState: () => {},
+    onDraft: () => {},
+    onStatus: () => {},
+  })
+  const loading = adapter.load()
+  query.pending.get('session-test')?.([])
+  await loading
+
+  const attemptId = 'attempt-rate' as LlmAttemptId
+  agent.emitStream({ type: 'start', attemptId, revision: 1, turn: 1, step: 1 })
+  assert.equal(adapter.currentStatus.tokenRate, undefined, 'no output yet')
+
+  now = 10_500
+  agent.emitStream({
+    type: 'chunk',
+    attemptId,
+    revision: 2,
+    index: 0,
+    time: now,
+    chunk: { type: 'text-delta', index: 0, text: 'a'.repeat(400) },
+  })
+  // A stale duplicate must not add tokens to the window.
+  agent.emitStream({
+    type: 'chunk',
+    attemptId,
+    revision: 2,
+    index: 0,
+    time: now,
+    chunk: { type: 'text-delta', index: 0, text: 'b'.repeat(4_000) },
+  })
+  now = 11_500
+  assert.equal(adapter.currentStatus.tokenRate, 100, '100 estimated tokens over 1s')
+
+  agent.emitStream({
+    type: 'chunk',
+    attemptId,
+    revision: 3,
+    index: 1,
+    time: now,
+    chunk: { type: 'reasoning-delta', index: 1, text: 'r'.repeat(40) },
+  })
+  now = 12_500
+  assert.equal(adapter.currentStatus.tokenRate, 55, '110 tokens over the full 2s window')
+
+  agent.emitStream({
+    type: 'end',
+    attemptId,
+    revision: 4,
+    index: 2,
+    outcome: { kind: 'abandoned' },
+  })
+  assert.equal(adapter.currentStatus.tokenRate, undefined, 'stream end hides the live rate')
+
+  // A new stream resets the window; a turn boundary clears it even without an end frame.
+  now = 13_000
+  agent.emitStream({ type: 'start', attemptId, revision: 5, turn: 2, step: 1 })
+  now = 13_500
+  agent.emitStream({
+    type: 'chunk',
+    attemptId,
+    revision: 6,
+    index: 0,
+    time: now,
+    chunk: { type: 'text-delta', index: 0, text: 'c'.repeat(400) },
+  })
+  now = 14_000
+  assert.equal(adapter.currentStatus.tokenRate, 200, '100 tokens over 0.5s since the first delta')
+  agent.emitSession(turnStart(14_000))
+  assert.equal(adapter.currentStatus.tokenRate, undefined, 'turn/start clears the live rate')
+
+  now = 14_500
+  agent.emitStream({
+    type: 'chunk',
+    attemptId,
+    revision: 7,
+    index: 1,
+    time: now,
+    chunk: { type: 'text-delta', index: 0, text: 'd'.repeat(400) },
+  })
+  assert.equal(adapter.currentStatus.tokenRate, undefined, 'a chunk without a live window is ignored')
+  agent.emitSession(turnEnd('completed', 15_000))
+  assert.equal(adapter.currentStatus.tokenRate, undefined)
 })

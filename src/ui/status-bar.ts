@@ -2,7 +2,7 @@ import { type Component, truncateToWidth, visibleWidth } from '@earendil-works/p
 import type { DockGroups } from '../dsh/dock-status.js'
 import type { StatusSnapshot } from '../dsh/status-projector.js'
 import type { I18n } from '../i18n/index.js'
-import { formatTokenCount } from './format.js'
+import { formatTokenCount, formatTokenRate } from './format.js'
 import { sanitizeLine } from './sanitize.js'
 import { dockGroupSegments, fitDockGroups, joinDockGroups } from './status-groups.js'
 import type { Theme } from './theme.js'
@@ -30,9 +30,9 @@ const SEPARATOR = ' · '
  * Two-row dock status.
  *
  * Row 1 — environment left, session right:
- *   `dsh-jing-tui · workspace-write · main       修复登录页 · ctx 12% (123k/1m)`
+ *   `dsh-jing-tui · workspace-write · main       修复登录页 · standard`
  * Row 2 — observed status groups left, model right:
- *   `sessions(●:1) · subagents(●:1) · jobs(●:1)      deepseek-v3 · high · standard`
+ *   `sessions(●:1) · subagents(●:1) · jobs(●:1)      deepseek-v3 · high · ctx 12% (123k/1m) · 42 tok/s`
  *
  * Missing values degrade to `--` instead of disappearing or inventing a value.
  * Everything is a pure render: the App resolves services and passes a snapshot,
@@ -64,9 +64,9 @@ export class StatusBar implements Component {
   }
 
   /**
-   * Row 1: workspace/permission/branch on the left, session name + ctx on the
-   * right. A narrow row shrinks the workspace name first (keeping its tail),
-   * then the session name; the context detail is preserved.
+   * Row 1: workspace/permission/branch on the left, session name + preset on
+   * the right. A narrow row shrinks the workspace name first (keeping its
+   * tail), then the session name; the preset is preserved.
    */
   private environmentAndSessionLine(width: number, unknownText: string): string {
     const sep = this.theme.muted(SEPARATOR)
@@ -77,8 +77,8 @@ export class StatusBar implements Component {
     const rawName =
       this.data.sessionName !== undefined && this.data.sessionName.trim() !== '' ? this.data.sessionName : undefined
     const sessionStyled = rawName === undefined ? this.theme.muted(unknownText) : this.theme.text(rawName)
-    const ctx = this.contextText()
-    const rightFull = `${sessionStyled}${sep}${ctx}`
+    const preset = this.presetText(unknownText)
+    const rightFull = `${sessionStyled}${sep}${preset}`
     const leftFull = `${workspaceStyled}${sep}${permission}${sep}${branch}`
 
     if (visibleWidth(leftFull) + visibleWidth(rightFull) + 1 <= width) {
@@ -101,13 +101,13 @@ export class StatusBar implements Component {
     }
 
     // Even with the workspace removed the row is too wide: shorten the
-    // session name next while keeping ctx intact.
+    // session name next while keeping the preset intact.
     const leftWidth = visibleWidth(left)
     const availableRight = width - leftWidth - 1
-    const ctxWidth = visibleWidth(ctx)
+    const presetWidth = visibleWidth(preset)
     const sepWidth = visibleWidth(sep)
-    if (availableRight >= sepWidth + ctxWidth + 1) {
-      const nameBudget = availableRight - sepWidth - ctxWidth
+    if (availableRight >= sepWidth + presetWidth + 1) {
+      const nameBudget = availableRight - sepWidth - presetWidth
       const fittedName =
         rawName === undefined
           ? visibleWidth(unknownText) <= nameBudget
@@ -115,23 +115,23 @@ export class StatusBar implements Component {
             : ''
           : this.theme.text(truncateToWidth(rawName, Math.max(1, nameBudget), '…'))
       if (fittedName !== '') {
-        return alignStatusRow(left, `${fittedName}${sep}${ctx}`, width)
+        return alignStatusRow(left, `${fittedName}${sep}${preset}`, width)
       }
     }
-    // Extreme widths: keep ctx, dropping the left side before it if needed.
-    if (leftWidth + 1 + ctxWidth <= width) return alignStatusRow(left, ctx, width)
-    return alignStatusRow('', ctx, width)
+    // Extreme widths: keep the preset, dropping the left side before it if needed.
+    if (leftWidth + 1 + presetWidth <= width) return alignStatusRow(left, preset, width)
+    return alignStatusRow('', preset, width)
   }
 
   /**
-   * Row 2: status groups on the left, model/effort/preset on the right. A
+   * Row 2: status groups on the left, model/effort/ctx/rate on the right. A
    * narrow row first drops whole groups (jobs → subagents → sessions), then
-   * drops preset → effort before truncating the model field itself.
+   * drops rate → effort → ctx before truncating the model field itself.
    */
   private groupsAndModelLine(width: number, unknownText: string): string {
     const sep = this.theme.muted(SEPARATOR)
     const fields = this.modelFields(unknownText)
-    const fullRight = fields.join(sep)
+    const fullRight = fields.map((field) => field.text).join(sep)
     const segments = dockGroupSegments(this.data.groups, this.i18n, this.theme)
     const kept = fitDockGroups(segments, visibleWidth(fullRight), width)
     if (kept.length > 0) {
@@ -154,7 +154,13 @@ export class StatusBar implements Component {
     return branch === undefined ? this.theme.muted(unknownText) : this.theme.muted(branch)
   }
 
-  private modelFields(unknownText: string): string[] {
+  private presetText(unknownText: string): string {
+    const preset = this.data.preset
+    if (preset === undefined || preset.trim() === '') return this.theme.muted(unknownText)
+    return this.theme.muted(preset)
+  }
+
+  private modelFields(unknownText: string): RightField[] {
     const snapshot = this.data.snapshot
     const model = snapshot?.model
     const modelPart = model === undefined || model === '' ? this.theme.muted(unknownText) : this.theme.accent(model)
@@ -163,11 +169,18 @@ export class StatusBar implements Component {
       this.data.effort === undefined || this.data.effort.trim() === ''
         ? this.theme.muted(unknownText)
         : this.theme.muted(this.data.effort)
-    const preset =
-      this.data.preset === undefined || this.data.preset.trim() === ''
-        ? this.theme.muted(unknownText)
-        : this.theme.muted(this.data.preset)
-    return [`${modelPart}${pending}`, effort, preset]
+    return [
+      { key: 'model', text: `${modelPart}${pending}` },
+      { key: 'effort', text: effort },
+      { key: 'ctx', text: this.contextText() },
+      { key: 'rate', text: this.tokenRateText() },
+    ]
+  }
+
+  private tokenRateText(): string {
+    const rate = this.data.snapshot?.tokenRate
+    if (rate === undefined) return this.theme.muted(this.i18n.t('status.tokenRateUnknown'))
+    return this.theme.muted(this.i18n.t('status.tokenRate', { rate: formatTokenRate(rate) }))
   }
 
   private contextText(): string {
@@ -192,20 +205,34 @@ export class StatusBar implements Component {
 /** Preset that grants unrestricted file access; surfaced as a warning. */
 const FULL_ACCESS = 'danger-full-access'
 
+type RightFieldKey = 'model' | 'effort' | 'ctx' | 'rate'
+
+interface RightField {
+  readonly key: RightFieldKey
+  readonly text: string
+}
+
+/** Narrow-row priority on row two: rate first, then effort, then ctx; model last. */
+const RIGHT_FIELD_DROP_ORDER: readonly RightFieldKey[] = ['rate', 'effort', 'ctx']
+
 /**
- * Fit the model/effort/preset fields into `width`: remove preset first, then
- * effort, then truncate the model group (including its pending warning).
+ * Fit the model/effort/ctx/rate fields into `width`: remove rate first, then
+ * effort, then ctx, then truncate the model group (including its pending
+ * warning).
  */
-function fitModelFields(fields: readonly string[], separator: string, width: number): string {
+function fitModelFields(fields: readonly RightField[], separator: string, width: number): string {
   const kept = [...fields]
-  while (kept.length > 1) {
-    const candidate = kept.join(separator)
+  const join = (): string => kept.map((field) => field.text).join(separator)
+  let candidate = join()
+  if (visibleWidth(candidate) <= width) return candidate
+  for (const key of RIGHT_FIELD_DROP_ORDER) {
+    const index = kept.findIndex((field) => field.key === key)
+    if (index < 0) continue
+    kept.splice(index, 1)
+    candidate = join()
     if (visibleWidth(candidate) <= width) return candidate
-    kept.pop()
   }
-  const only = kept[0] ?? ''
-  if (visibleWidth(only) <= width) return only
-  return truncateToWidth(only, Math.max(1, width), '…')
+  return truncateToWidth(candidate, Math.max(1, width), '…')
 }
 
 /**
@@ -258,7 +285,7 @@ const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
 
 /**
  * One left/right-aligned row. The right side is truncated first (to at most 55%
- * of the width) so a long model/preset never pushes the environment off-screen
+ * of the width) so a long model/ctx never pushes the environment off-screen
  * entirely; a still-too-wide left side is truncated after it.
  */
 export function alignStatusRow(left: string, right: string, width: number): string {
