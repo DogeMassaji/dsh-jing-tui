@@ -9,7 +9,9 @@ import type {
   AgentLike,
   InteractionBrokerLike,
   LastActivityIndexLike,
+  LiveAgentLike,
   NewSessionOverrides,
+  SessionFeed,
   PreparedSessionSnapshot,
   SessionBrowserLike,
   SessionEventLike,
@@ -55,6 +57,7 @@ import type {
 import type { ContextPressureService } from './session-adapter.js'
 import type { ReclaimResult } from '../../core/session/reclaim.js'
 import { SessionAdapter, type SessionAdapterOptions } from './session-adapter.js'
+import { SubagentHistoryAdapter } from './subagent-history-adapter.js'
 import type { SessionStatusStore } from './session-status.js'
 import type { ToolRegistryLike } from './tool-presenters.js'
 
@@ -308,7 +311,7 @@ export class DshSessionHost implements TuiSessionHost {
   /** Created sessions that recorded content, so reclaim skips the disk scan. */
   private readonly used = new Set<string>()
   /** Adapters waiting for commit, keyed by their prepared handle for used-marking. */
-  private readonly pendingAdapters = new Map<AgentHandle, SessionAdapter>()
+  private readonly pendingAdapters = new Map<AgentHandle, SessionFeed>()
   /** Sessions this process attached to a workspace, for detach on reclaim. */
   private readonly attached = new Map<string, WorkspaceEntityLike>()
   /** Created sessions waiting for a late workspace registry. */
@@ -1032,9 +1035,43 @@ export class DshSessionHost implements TuiSessionHost {
       SessionAdapterOptions,
       'agent' | 'tools' | 'sessionQuery' | 'tokenMeter' | 'attachments' | 'llm' | 'defaultModel' | 'onContent'
     >,
-  ): SessionAdapter {
+  ): SessionFeed {
     const id = String(prepared.agent.id)
     const subagent = prepared.subagent
+    const snapshot = prepared.snapshot
+    if (snapshot !== undefined) {
+      const prompt =
+        subagent !== undefined && !subagent.readOnly
+          ? (text: string, delivery: 'queue' | 'steer') =>
+              this.continueSubagent(subagent.sessionId, text, delivery)
+          : undefined
+      const adapter = new SubagentHistoryAdapter({
+        agent: prepared.agent as unknown as LiveAgentLike,
+        sessionId: id,
+        header: snapshot.header,
+        events: snapshot.events,
+        readOnly: subagent?.readOnly ?? true,
+        ...(this.tools === undefined ? {} : { tools: this.tools }),
+        ...(options.clock === undefined ? {} : { clock: options.clock }),
+        ...(options.loadChunkSize === undefined ? {} : { loadChunkSize: options.loadChunkSize }),
+        ...(options.emitHydrationFrames === undefined
+          ? {}
+          : { emitHydrationFrames: options.emitHydrationFrames }),
+        ...(options.yieldToLoop === undefined ? {} : { yieldToLoop: options.yieldToLoop }),
+        ...(options.submissionMode === undefined ? {} : { submissionMode: options.submissionMode }),
+        ...(prompt === undefined ? {} : { prompt }),
+        ...(options.onSubagentContinued === undefined
+          ? {}
+          : { onPromptAccepted: options.onSubagentContinued }),
+        onState: options.onState,
+        onDraft: options.onDraft,
+        onStatus: options.onStatus,
+        ...(options.onPending === undefined ? {} : { onPending: options.onPending }),
+        ...(options.onJobHistoryChange === undefined ? {} : { onJobHistoryChange: options.onJobHistoryChange }),
+      })
+      this.pendingAdapters.set(prepared.handle, adapter)
+      return adapter
+    }
     const subagentHooks =
       subagent === undefined
         ? undefined
@@ -1067,7 +1104,7 @@ export class DshSessionHost implements TuiSessionHost {
     return adapter
   }
 
-  private markCommittedContent(prepared: PreparedSession, adapter: SessionAdapter | undefined): void {
+  private markCommittedContent(prepared: PreparedSession, adapter: SessionFeed | undefined): void {
     if (adapter === undefined || !adapter.hasContent) return
     const id = String(prepared.agent.id)
     if (this.created.has(id)) this.used.add(id)

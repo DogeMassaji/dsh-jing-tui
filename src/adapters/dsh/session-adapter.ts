@@ -119,6 +119,8 @@ export interface SessionAdapterOptions {
   onJobHistoryChange?: () => void
   /** Called once when a non-notice transcript entry first appears. */
   onContent?: () => void
+  /** Forwarded to history adapters after a cold subagent prompt is accepted. */
+  onSubagentContinued?: () => void
 }
 
 /**

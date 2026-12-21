@@ -1734,6 +1734,52 @@ test('ordinary prepare refuses subagent-origin live and persisted sessions', asy
   assert.equal(agents.resumed.length, 0)
 })
 
+test('cold subagent adapters fold snapshots and rebuild live after a prompt is accepted', async () => {
+  const agents = new FakeRegistry()
+  const { query } = subagentHistoryQuery({ id: 'child-cold', events: [userMessage('from cold history')] })
+  const promptCalls: unknown[] = []
+  const subagents: SubagentsLike = {
+    listDescendants: async () => [],
+    prompt: async (request) => {
+      promptCalls.push(request)
+      return {}
+    },
+  }
+  const runtime = new DshRuntime({ agents, sessionQuery: query, subagents })
+  const prepared = await runtime.prepareSubagent({
+    sessionId: 'child-cold',
+    parentId: 'root',
+    mode: 'continuable',
+  })
+  let continued = 0
+  const adapter = runtime.createSessionAdapter(prepared, {
+    ...adapterCallbacks(),
+    onSubagentContinued: () => {
+      continued += 1
+    },
+  })
+  await adapter.load()
+  assert.equal(adapter.isHydrated, true)
+  assert.equal(adapter.state.entries.length, 1)
+  assert.equal(adapter.currentStatus.phase, 'idle')
+
+  await adapter.send('resume with a follow-up')
+  assert.equal(promptCalls.length, 1)
+  assert.equal(continued, 1)
+  assert.equal(agents.resumed.length, 0)
+  assert.equal(agents.created.length, 0)
+
+  const readOnlyPrepared = await runtime.prepareSubagent({
+    sessionId: 'child-one-shot',
+    parentId: 'root',
+    mode: 'one-shot',
+  })
+  const readOnlyAdapter = runtime.createSessionAdapter(readOnlyPrepared, adapterCallbacks())
+  await readOnlyAdapter.load()
+  await assert.rejects(readOnlyAdapter.send('nope'), /read-only/u)
+  assert.equal(promptCalls.length, 1)
+})
+
 test('live subagent adapters route prompts and interrupts through the subagent service', async () => {
   const agents = new FakeRegistry()
   const live = fakeAgent('child-live')
