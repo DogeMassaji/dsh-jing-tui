@@ -311,6 +311,7 @@ test('Shift+Tab focuses the attachment strip, selects and deletes images', async
     terminal.input('\t')
     await settle()
     assert.doesNotMatch(screen(), /↑\/↓ select/u)
+    assert.equal(app.currentSessionId, 'session-test', 'pending images keep Tab out of quick switching')
 
     // Shift+Tab works with text in the editor and leaves the text intact.
     terminal.input('hello')

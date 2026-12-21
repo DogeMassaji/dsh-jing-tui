@@ -429,6 +429,185 @@ test('resume lists only visited sessions across workspaces in fixed order', asyn
   await app.quit(0)
 })
 
+test('empty prompt tab and shift+tab cycle sessions in fixed resume order', async () => {
+  const { app, terminal, tui, registry } = await harness(
+    120,
+    40,
+    0,
+    {},
+    {
+      sessions: [
+        { id: 'session-test', createdAt: 1, cwd: '/tmp/project' },
+        { id: 'older', createdAt: 2, cwd: '/tmp/project' },
+        { id: 'other-ws', createdAt: 3, cwd: '/tmp/other' },
+      ],
+    },
+  )
+  await switchTo(app, 'other-ws')
+  await switchTo(app, 'older')
+  await switchTo(app, 'session-test')
+  assert.equal(app.editorText, '')
+  registry.resumed.length = 0
+  const press = async (key: string): Promise<string> => {
+    terminal.input(key)
+    await tick(60)
+    tui.renderNow(true)
+    return app.currentSessionId ?? ''
+  }
+  // Fixed order: other-ws, then older, then session-test (current).
+  assert.equal(await press('\t'), 'other-ws', 'tab wraps past the current session')
+  assert.equal(await press('\t'), 'older')
+  assert.equal(await press('\u001b[Z'), 'other-ws', 'shift+tab moves backwards')
+  assert.equal(await press('\u001b[Z'), 'session-test', 'shift+tab wraps past the current session')
+  assert.equal(await press('\u001b[Z'), 'older')
+  assert.deepEqual(registry.resumed, ['other-ws', 'older', 'other-ws', 'session-test', 'older'])
+  await app.quit(0)
+})
+
+test('tab with prompt text keeps completion behaviour and does not switch sessions', async () => {
+  const { app, terminal, tui, registry } = await harness(
+    120,
+    40,
+    0,
+    {},
+    {
+      sessions: [
+        { id: 'session-test', createdAt: 1, cwd: '/tmp/project' },
+        { id: 'older', createdAt: 2, cwd: '/tmp/project' },
+      ],
+    },
+  )
+  await switchTo(app, 'older')
+  await switchTo(app, 'session-test')
+  registry.resumed.length = 0
+  terminal.input('draft')
+  terminal.input('\t')
+  await tick(60)
+  tui.renderNow(true)
+  assert.equal(app.currentSessionId, 'session-test')
+  assert.equal(app.editorText, 'draft')
+  assert.deepEqual(registry.resumed, [])
+  await app.quit(0)
+})
+
+test('tab inside an open modal never quick-switches sessions', async () => {
+  const { app, terminal, tui, registry, screen } = await harness(
+    120,
+    40,
+    0,
+    {},
+    {
+      sessions: [
+        { id: 'session-test', createdAt: 1, cwd: '/tmp/project' },
+        { id: 'older', createdAt: 2, cwd: '/tmp/project' },
+      ],
+    },
+  )
+  await switchTo(app, 'older')
+  await switchTo(app, 'session-test')
+  registry.resumed.length = 0
+  terminal.input('/resume')
+  terminal.input('\r')
+  await tick(50)
+  terminal.input('\t')
+  await tick(50)
+  tui.renderNow(true)
+  assert.match(screen(), /Resume session/)
+  assert.equal(app.currentSessionId, 'session-test')
+  assert.deepEqual(registry.resumed, [])
+  await app.quit(0)
+})
+
+test('quick switch failure keeps the current session and a typed draft aborts the cycle', async () => {
+  const { app, terminal, tui, registry, query, screen } = await harness(
+    120,
+    40,
+    0,
+    {},
+    {
+      sessions: [
+        { id: 'session-test', createdAt: 1, cwd: '/tmp/project' },
+        { id: 'older', createdAt: 2, cwd: '/tmp/project' },
+      ],
+    },
+  )
+  await switchTo(app, 'older')
+  await switchTo(app, 'session-test')
+  registry.resumed.length = 0
+  let release: (() => void) | undefined
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const listSessions = query.listSessions.bind(query)
+  query.listSessions = async () => {
+    await gate
+    return listSessions()
+  }
+  terminal.input('\t')
+  await tick(20)
+  terminal.input('typing')
+  release?.()
+  await tick(60)
+  tui.renderNow(true)
+  assert.equal(app.currentSessionId, 'session-test', 'typing during the corpus load aborts the switch')
+  assert.equal(app.editorText, 'typing')
+  assert.deepEqual(registry.resumed, [])
+
+  terminal.input('\u0003') // clear the draft
+  await tick(20)
+  query.listSessions = listSessions
+  registry.resume = async () => {
+    throw new Error('resume offline')
+  }
+  terminal.input('\t')
+  await tick(60)
+  tui.renderNow(true)
+  assert.equal(app.currentSessionId, 'session-test')
+  assert.equal(app.editorText, '')
+  assert.match(screen(), /Could not resume session: resume offline/)
+  await app.quit(0)
+})
+
+test('quick switch is a safe no-op with only the current session or a failing corpus', async () => {
+  const single = await harness(
+    120,
+    40,
+    0,
+    {},
+    {
+      sessions: [{ id: 'session-test', createdAt: 1, cwd: '/tmp/project' }],
+    },
+  )
+  single.terminal.input('\t')
+  await tick(60)
+  single.tui.renderNow(true)
+  assert.equal(single.app.currentSessionId, 'session-test')
+  assert.equal(single.app.editorText, '')
+  await single.app.quit(0)
+
+  const broken = await harness(
+    120,
+    40,
+    0,
+    {},
+    {
+      sessions: [
+        { id: 'session-test', createdAt: 1, cwd: '/tmp/project' },
+        { id: 'older', createdAt: 2, cwd: '/tmp/project' },
+      ],
+    },
+  )
+  broken.query.listSessions = async () => {
+    throw new Error('corpus offline')
+  }
+  broken.terminal.input('\t')
+  await tick(60)
+  broken.tui.renderNow(true)
+  assert.equal(broken.app.currentSessionId, 'session-test')
+  assert.equal(broken.app.editorText, '')
+  await broken.app.quit(0)
+})
+
 test('resume headings prefer the registry title, fall back to the path tail, and skip headings on navigation', async () => {
   const registry = workspaceRegistryOf([
     { path: '/tmp/project', title: 'Project Alpha' },

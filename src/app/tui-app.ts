@@ -28,7 +28,7 @@ import {
 } from '../core/attachment/types.js'
 import { applyModelSelection, currentSelection } from '../core/provider/model-catalog.js'
 import type { JobLike } from '../core/ports/services.js'
-import { orderResumeRows, type SessionRow } from '../core/session/catalog.js'
+import { nextResumeSession, orderResumeRows, type SessionRow } from '../core/session/catalog.js'
 import { validateSessionTitle } from '../core/session/title.js'
 import { dockWorkspaceName } from '../core/session/workspaces.js'
 import type { I18n } from '../i18n/index.js'
@@ -55,6 +55,7 @@ import { PreferencesController } from './preferences-controller.js'
 import { PromptService } from './prompt-service.js'
 import { ProviderController } from './provider-controller.js'
 import { ResumeModal } from '../ui/resume-modal.js'
+import { groupResumeRows, resumeSessionRows } from '../ui/resume-view.js'
 import type { StartupBannerData } from '../ui/startup-banner.js'
 import { StatusBar, type StatusBarData } from '../ui/status-bar.js'
 import type { Theme } from '../ui/theme.js'
@@ -186,6 +187,7 @@ export class TuiApp {
   private mounted = false
   private started = false
   private beginPromise: Promise<void> | undefined
+  private quickSwitchBusy = false
   private startupHintTimer: ScheduledTimer | undefined
   private stepsView: StepsViewSetting = DEFAULT_SETTINGS.stepsView
   private sendWhileRunning: SendWhileRunning = DEFAULT_SETTINGS.sendWhileRunning
@@ -1150,6 +1152,12 @@ export class TuiApp {
     // pre-input, but App-level commands/shortcuts must not run or clear it.
     if (!this.started) return undefined
 
+    if (this.canQuickSwitch() && (matchesKey(data, 'tab') || matchesKey(data, 'shift+tab'))) {
+      const direction = matchesKey(data, 'shift+tab') ? -1 : 1
+      void this.quickSwitchSession(direction)
+      return { consume: true }
+    }
+
     if (matchesKey(data, 'escape') && this.started && this.editor.editor.focused) {
       // The first esc keeps its editor meaning. A second one within the window
       // starts a branch, but only when nothing unsent would be overwritten.
@@ -1590,6 +1598,67 @@ export class TuiApp {
     }
   }
 
+  /** Fixed-order projection shared by `/resume` and empty-editor quick switching. */
+  private orderedResumeRows(rows: readonly SessionRow[]): readonly SessionRow[] {
+    return orderResumeRows(rows, this.visitedSessionIds, this.coordinator.currentSessionId, {
+      workspaceTitleOf: (cwd) => this.workspaceNameOf(cwd),
+    })
+  }
+
+  /** Drop visited ids missing from a successful corpus read; returns whether history changed. */
+  private pruneResumeHistory(rows: readonly SessionRow[]): boolean {
+    const listed = new Set(rows.map((row) => row.id))
+    const current = this.coordinator.currentSessionId
+    const kept = this.visitedSessionIds.filter((id) => id === current || listed.has(id))
+    if (kept.length === this.visitedSessionIds.length) return false
+    this.visitedSessionIds.length = 0
+    this.visitedSessionIds.push(...kept)
+    this.persistResumeHistory()
+    return true
+  }
+
+  /** Empty, idle, focused prompt with no dialog or pending attachment may quick-switch. */
+  private canQuickSwitch(): boolean {
+    return (
+      this.started &&
+      !this.quitting &&
+      !this.coordinator.busy &&
+      !this.dialogs.hasOpen &&
+      this.editor.editor.focused &&
+      this.editor.text === '' &&
+      this.pendingImages.length === 0
+    )
+  }
+
+  /** `tab` / `shift+tab` on an empty prompt: cycle the fixed `/resume` session order. */
+  private async quickSwitchSession(direction: 1 | -1): Promise<void> {
+    if (this.quickSwitchBusy || this.quitting) return
+    const browser = this.ensureSessionBrowser()
+    if (browser === undefined) return
+    const fromSessionId = this.coordinator.currentSessionId
+    if (fromSessionId === undefined) return
+    this.quickSwitchBusy = true
+    try {
+      await this.refreshWorkspaceTitles()
+      if (this.quitting) return
+      browser.setCwd(this.coordinator.currentCwd)
+      const wanted = [...new Set([fromSessionId, ...this.visitedSessionIds])].slice(0, RESUME_HISTORY_LIMIT)
+      await browser.load(wanted)
+      if (this.quitting || browser.hasError) return
+      this.pruneResumeHistory(browser.currentRows)
+      // Re-check after the await: typing, a new dialog or another switch cancels this cycle.
+      if (!this.canQuickSwitch() || this.coordinator.currentSessionId !== fromSessionId) return
+      const sessions = resumeSessionRows(groupResumeRows(this.orderedResumeRows(browser.currentRows)))
+      const target = nextResumeSession(sessions, fromSessionId, direction)
+      if (target === undefined) return
+      await this.coordinator.resumeSession(target.id)
+    } catch {
+      // Corpus or switch failures never block typing; switch errors already notify.
+    } finally {
+      this.quickSwitchBusy = false
+    }
+  }
+
   private async showResume(): Promise<void> {
     const browser = this.ensureSessionBrowser()
     if (browser === undefined) {
@@ -1601,10 +1670,7 @@ export class TuiApp {
     let finished = false
     let unsubscribe = (): void => {}
     let modal: ResumeModal | undefined
-    const resumeRows = (rows: readonly SessionRow[]): readonly SessionRow[] =>
-      orderResumeRows(rows, this.visitedSessionIds, this.coordinator.currentSessionId, {
-        workspaceTitleOf: (cwd) => this.workspaceNameOf(cwd),
-      })
+    const resumeRows = (rows: readonly SessionRow[]): readonly SessionRow[] => this.orderedResumeRows(rows)
     const opened = this.dialogs.open<SessionRow | undefined>({
       id: 'resume',
       priority: 'picker',
@@ -1658,15 +1724,7 @@ export class TuiApp {
     // service no longer lists so ghosts cannot occupy the 20-entry budget.
     // A failed read keeps the history untouched.
     if (!finished && !this.quitting && !browser.hasError) {
-      const listed = new Set(browser.currentRows.map((row) => row.id))
-      const current = this.coordinator.currentSessionId
-      const kept = this.visitedSessionIds.filter((id) => id === current || listed.has(id))
-      if (kept.length !== this.visitedSessionIds.length) {
-        this.visitedSessionIds.length = 0
-        this.visitedSessionIds.push(...kept)
-        this.persistResumeHistory()
-        modal?.setRows(resumeRows(browser.currentRows))
-      }
+      if (this.pruneResumeHistory(browser.currentRows)) modal?.setRows(resumeRows(browser.currentRows))
     }
   }
 
