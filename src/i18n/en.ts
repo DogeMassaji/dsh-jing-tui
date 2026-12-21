@@ -22,6 +22,9 @@ export const en = {
   'status.groups.jobs': 'jobs',
   'status.workingHints': 'ctrl+o tools · ctrl+t thinking · ctrl+c interrupt',
   'status.idleHints': 'ctrl+o tools · ctrl+t thinking · ctrl+c clear · ctrl+d quit',
+  'status.subagent.context': '↳ {path}',
+  'status.subagent.readOnlyContext': '↳ {path} · read-only',
+  'status.subagent.hint': 'ctrl+q parent · /parent',
 
   'transcript.thinkingCollapsed': 'Thinking…',
   'transcript.userLabel': 'You',
@@ -53,6 +56,9 @@ export const en = {
   'notice.command': 'Command: /{name}',
   'notice.orphanToolResult': 'Tool result arrived without a matching call.',
   'notice.turnError': 'Turn failed: {reason}',
+  'notice.subagent.readOnly': 'This subagent is read-only; only a continuable subagent accepts follow-ups.',
+  'notice.subagent.attachmentsUnsupported': 'Subagent follow-ups accept text only; images and files are not supported.',
+  'notice.subagent.openUnavailable': 'Subagent navigation is unavailable in this profile.',
   'notice.imageKept': 'Images stay attached for the next message.',
 
   'tool.running': 'running',
@@ -578,7 +584,7 @@ export const en = {
   'modal.bg.subagents.hintOpen':
     'enter open · tab/shift+tab switch · ↑/↓ scroll · k kill · ctrl+x kill all · esc close',
   'modal.bg.subagents.hintOpenDegraded':
-    'enter open · read-only · subagent stop unavailable · tab/shift+tab switch · esc close',
+    'enter open · Read-only · subagent stop unavailable · tab/shift+tab switch · esc close',
   'modal.bg.subagents.degradedHint': 'Read-only · subagent stop unavailable · tab/shift+tab switch · esc close',
   'modal.bg.jobStatus.running': 'running',
   'modal.bg.jobStatus.stopping': 'stopping',

@@ -59,6 +59,7 @@ const LOCAL = new Set([
   'jobs',
   'team',
   'subagents',
+  'parent',
 ])
 
 export function parseSlashCommand(line: string): ParsedSlashCommand | undefined {

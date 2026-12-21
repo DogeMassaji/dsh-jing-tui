@@ -248,10 +248,10 @@ export class SessionCoordinator {
       ...(basePath === undefined ? {} : { basePath }),
     })
     if (resolved === undefined || resolved.length === 0) {
-      throw new Error('could not resolve subagent ancestry')
+      throw new Error('SUBAGENT_ANCESTRY_UNRESOLVED')
     }
     const target = resolved[resolved.length - 1]
-    if (target === undefined) throw new Error('could not resolve subagent ancestry')
+    if (target === undefined) throw new Error('SUBAGENT_ANCESTRY_UNRESOLVED')
     const chain = [...this.subagentChainValue, ...resolved]
     const rootSessionId = this.subagentRootIdValue ?? currentId
     const prepared = await this.prepareSubagentFrame(target, token)
@@ -286,10 +286,10 @@ export class SessionCoordinator {
   private async exitSubagentPrepared(token: SessionTransition): Promise<void> {
     const chain = this.subagentChainValue
     const current = chain.at(-1)
-    if (current === undefined) throw new Error('not inside a subagent')
+    if (current === undefined) throw new Error('SUBAGENT_CHAIN_EMPTY')
     if (chain.length > 1) {
       const parent = chain[chain.length - 2]
-      if (parent === undefined) throw new Error('could not resolve subagent ancestry')
+      if (parent === undefined) throw new Error('SUBAGENT_ANCESTRY_UNRESOLVED')
       const prepared = await this.prepareSubagentFrame(parent, token)
       await this.openPreparedSession(prepared, token, {
         chain: chain.slice(0, -1),
@@ -315,7 +315,7 @@ export class SessionCoordinator {
   /** Prepare and bind the target subagent frame through the host's safe path. */
   private async prepareSubagentFrame(frame: SubagentFrame, token: SessionTransition): Promise<PreparedSession> {
     const prepareSubagent = this.deps.runtime.prepareSubagent
-    if (prepareSubagent === undefined) throw new Error('subagent sessions are unavailable')
+    if (prepareSubagent === undefined) throw new Error('SUBAGENT_OPEN_UNAVAILABLE')
     const target: SubagentOpenTarget = {
       sessionId: frame.sessionId,
       parentId: frame.parentId,
