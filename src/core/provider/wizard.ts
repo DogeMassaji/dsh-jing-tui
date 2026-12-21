@@ -732,7 +732,7 @@ export class ProviderWizard {
     const source = draft.sourceRoute
     const endpointRaw = draft.baseURL ?? source?.baseURL ?? source?.defaultBaseURL
     const endpoint = endpointRaw === undefined ? '' : displayEndpoint(endpointRaw)
-    const protocol = draft.api ?? (draft.mode === 'catalog' ? 'catalog' : '—')
+    const protocol = draft.api ?? (draft.mode === 'catalog' ? 'catalog' : '--')
     const modelCount = draft.modelIds?.length ?? 0
     const modelsKey = draft.mode === 'catalog' && draft.modelsMode === 'all' ? 'provider.review.value.all' : undefined
     const credentialKey =
@@ -755,7 +755,11 @@ export class ProviderWizard {
       endpoint === ''
         ? { labelKey: 'provider.review.endpoint', valueKey: 'provider.review.value.unset', muted: true }
         : { labelKey: 'provider.review.endpoint', value: endpoint, muted: true },
-      { labelKey: 'provider.review.protocol', valueKey: protocolKey, ...(protocol === '—' ? { value: protocol } : {}) },
+      {
+        labelKey: 'provider.review.protocol',
+        valueKey: protocolKey,
+        ...(protocol === '--' ? { value: protocol } : {}),
+      },
       modelsKey === undefined
         ? { labelKey: 'provider.review.models', value: String(modelCount) }
         : { labelKey: 'provider.review.models', valueKey: modelsKey },

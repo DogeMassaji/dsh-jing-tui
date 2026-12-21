@@ -1,4 +1,11 @@
-import { type Component, type Focusable, matchesKey, truncateToWidth, wrapTextWithAnsi } from '@earendil-works/pi-tui'
+import {
+  type Component,
+  type Focusable,
+  matchesKey,
+  truncateToWidth,
+  visibleWidth,
+  wrapTextWithAnsi,
+} from '@earendil-works/pi-tui'
 import type { ProviderRouteView, ProviderSnapshot } from '../core/provider/admin.js'
 import type { SanitizedNotice } from '../core/provider/auth.js'
 import type { I18n, MessageKey } from '../i18n/index.js'
@@ -6,9 +13,11 @@ import { modalRows } from './modal.js'
 import {
   BracketedPasteParser,
   type PasteSegment,
-  capLines,
+  fitHintBlock,
   isPrintableInput,
   listWindow,
+  pagerLine,
+  renderSearchRow,
   resolveRowBudget,
   resolveRowWindow,
   sanitizeExternalText,
@@ -22,63 +31,86 @@ export function safeExternalText(value: string): string {
   return sanitizeExternalText(value)
 }
 
-const PROVIDER_STATUS_KEYS: Readonly<Record<string, MessageKey>> = {
-  current: 'modal.provider.status.current',
-  default: 'modal.provider.status.default',
-  error: 'modal.provider.status.error',
-  custom: 'modal.provider.status.custom',
-  catalog: 'modal.provider.status.catalog',
-  active: 'modal.provider.status.active',
-  signedIn: 'modal.provider.status.signedIn',
-  notConfigured: 'modal.provider.status.notConfigured',
-  keyEnv: 'modal.provider.status.keyEnv',
-  env: 'modal.provider.status.env',
-  configured: 'modal.provider.status.configured',
-  needsKey: 'modal.provider.status.needsKey',
-}
-
-function statusTagKey(tag: string): MessageKey {
-  return PROVIDER_STATUS_KEYS[tag] ?? 'modal.provider.status.notConfigured'
-}
-
-function statusTags(view: ProviderRouteView): string[] {
-  const tags: string[] = []
-  if (view.current) tags.push('current')
-  if (view.default) tags.push('default')
-  if (view.error !== undefined) tags.push('error')
-  if (view.declared) tags.push('custom')
-  else if (!view.active) tags.push('catalog')
-  else tags.push('active')
+function statusValueKey(view: ProviderRouteView): MessageKey {
   const auth = view.auth
-  if (auth.source === 'account') {
-    tags.push(auth.configured ? 'signedIn' : 'notConfigured')
-  } else if (auth.source === 'env') {
-    if (auth.configured) tags.push('keyEnv')
-    else if ((auth.envNames?.length ?? 0) > 0) tags.push('env')
-    else tags.push('notConfigured')
-  } else if (auth.source === 'api-key') {
-    tags.push(auth.configured ? 'configured' : 'needsKey')
-  } else if (auth.source === 'none') {
-    tags.push(auth.configured ? 'configured' : 'notConfigured')
-  } else {
-    tags.push(view.configured ? 'needsKey' : 'notConfigured')
+  if (auth.source === 'account')
+    return auth.configured ? 'modal.provider.status.signedIn' : 'modal.provider.status.notConfigured'
+  if (auth.source === 'env') {
+    if (auth.configured) return 'modal.provider.status.keyEnv'
+    return (auth.envNames?.length ?? 0) > 0 ? 'modal.provider.status.env' : 'modal.provider.status.notConfigured'
   }
-  return tags
+  if (auth.source === 'api-key')
+    return auth.configured ? 'modal.provider.status.configured' : 'modal.provider.status.needsKey'
+  if (auth.source === 'none')
+    return auth.configured ? 'modal.provider.status.configured' : 'modal.provider.status.notConfigured'
+  return view.configured ? 'modal.provider.status.needsKey' : 'modal.provider.status.notConfigured'
 }
 
-/** Human-readable list row for one route; external text is sanitized and redacted. */
-export function providerRowLabel(view: ProviderRouteView, i18n: I18n): string {
+function providerIdentity(view: ProviderRouteView): string {
   const route = safeExternalText(view.route)
   const displayName = safeExternalText(view.displayName)
-  const name = displayName === route ? route : `${route} — ${displayName}`
-  const tags = statusTags(view)
-    .map((tag) => i18n.t(statusTagKey(tag)))
-    .join(' · ')
-  const envNames =
-    view.auth.source === 'env' && (view.auth.envNames?.length ?? 0) > 0
-      ? ` · ${view.auth.envNames?.map(safeExternalText).join(', ')}`
-      : ''
-  return `${name} · ${tags}${envNames}`
+  return displayName === route ? route : `${route} — ${displayName}`
+}
+
+function providerTagKeys(view: ProviderRouteView): MessageKey[] {
+  const keys: MessageKey[] = []
+  if (view.current) keys.push('modal.provider.status.current')
+  if (view.default) keys.push('modal.provider.status.default')
+  if (view.error !== undefined) keys.push('modal.provider.status.error')
+  return keys
+}
+
+function providerLeftPlain(view: ProviderRouteView, i18n: I18n): string {
+  const tags = providerTagKeys(view)
+    .map((key) => ` ${i18n.t(key)}`)
+    .join('')
+  return `${providerIdentity(view)}${tags}`
+}
+
+function providerLeftStyled(view: ProviderRouteView, i18n: I18n, theme: Theme): string {
+  const tags = providerTagKeys(view)
+    .map((key) => {
+      const text = ` ${i18n.t(key)}`
+      return key === 'modal.provider.status.error' ? theme.error(text) : theme.muted(text)
+    })
+    .join('')
+  return `${theme.text(providerIdentity(view))}${tags}`
+}
+
+function providerStatusValue(view: ProviderRouteView, i18n: I18n): string {
+  return i18n.t(statusValueKey(view))
+}
+
+/** Human-readable plain row for one route; external text is sanitized and redacted. */
+export function providerRowLabel(view: ProviderRouteView, i18n: I18n): string {
+  return `${providerLeftPlain(view, i18n)}  ${providerStatusValue(view, i18n)}`
+}
+
+export interface ProviderColumnLayout {
+  readonly leftWidth: number
+  readonly rightWidth: number
+}
+
+/** Two-column layout computed from the complete route set so filtering/scrolling never shifts it. */
+export function providerColumnLayout(
+  routes: readonly ProviderRouteView[],
+  i18n: I18n,
+  innerWidth: number,
+): ProviderColumnLayout {
+  if (routes.length === 0) return { leftWidth: 0, rightWidth: 0 }
+  const inner = Math.max(1, Math.floor(innerWidth))
+  const prefixWidth = 4
+  const gap = 2
+  let maxLeft = 0
+  let maxRight = 0
+  for (const view of routes) {
+    maxLeft = Math.max(maxLeft, visibleWidth(providerLeftPlain(view, i18n)))
+    maxRight = Math.max(maxRight, visibleWidth(providerStatusValue(view, i18n)))
+  }
+  const rightWidth = Math.min(maxRight, Math.max(0, inner - prefixWidth - gap - 1))
+  const gapWidth = rightWidth > 0 && gap > 0 ? gap : 0
+  const leftWidth = Math.max(1, Math.min(maxLeft, inner - prefixWidth - gapWidth - rightWidth))
+  return { leftWidth, rightWidth }
 }
 
 export interface ProviderModalOptions {
@@ -163,7 +195,8 @@ export class ProviderModal implements Component, Focusable {
     const routes = this.snapshot.routes
       .filter((view) => {
         if (query === '') return true
-        const haystack = `${view.route} ${view.displayName} ${providerRowLabel(view, this.options.i18n)} ${view.error ?? ''}`
+        const envNames = view.auth.envNames?.map(safeExternalText).join(' ') ?? ''
+        const haystack = `${view.route} ${view.displayName} ${providerRowLabel(view, this.options.i18n)} ${safeExternalText(view.error ?? '')} ${envNames}`
         return haystack.toLocaleLowerCase().includes(query)
       })
       .map(
@@ -171,8 +204,7 @@ export class ProviderModal implements Component, Focusable {
           id: view.route,
           kind: 'route',
           disabled: false,
-          label: providerRowLabel(view, this.options.i18n),
-          ...(view.error === undefined ? {} : { description: view.error }),
+          label: providerLeftPlain(view, this.options.i18n),
           view,
         }),
       )
@@ -265,27 +297,20 @@ export class ProviderModal implements Component, Focusable {
     const theme = this.options.theme
     const i18n = this.options.i18n
     const body: string[] = []
-    const search =
-      this.query === ''
-        ? theme.muted(truncateToWidth(i18n.t('modal.provider.search'), inner, '…'))
-        : sanitizeExternalText(this.query)
-    body.push(truncateToWidth(`> ${search}`, inner, '…'))
+    body.push(renderSearchRow(this.query, i18n.t('modal.provider.search'), inner, theme))
     body.push('')
 
     const maxRows = this.rowBudget()
     const focused = this.items[this.cursor]
-    const descriptions: string[] = []
-    if (focused?.description !== undefined) descriptions.push(sanitizeExternalText(focused.description))
-    if (!this.canAdd() && focused?.id !== PROVIDER_ADD_ID) {
-      descriptions.push(i18n.t('modal.provider.readOnly'))
-    }
     const hintBudget = Number.isFinite(maxRows) ? Math.max(0, Math.min(3, maxRows - 8)) : 3
-    const hints = this.hintLines(inner, hintBudget, descriptions)
+    const hints = this.hintLines(inner, hintBudget, focused)
+    const paintHint = (hint: { text: string; error: boolean }): string =>
+      hint.error ? theme.error(hint.text) : theme.muted(hint.text)
 
     if (this.items.length === 0) {
       body.push(theme.muted(truncateToWidth(i18n.t('modal.provider.empty'), inner, '…')))
       body.push('')
-      for (const line of hints) body.push(theme.muted(line))
+      for (const line of hints) body.push(paintHint(line))
       const fitted = Number.isFinite(maxRows) ? body.slice(0, Math.max(1, maxRows - 3)) : body
       return modalRows(
         i18n.t('modal.provider.title'),
@@ -295,6 +320,7 @@ export class ProviderModal implements Component, Focusable {
       )
     }
 
+    const layout = providerColumnLayout(this.snapshot.routes, i18n, inner)
     const available = Number.isFinite(maxRows) ? Math.max(1, maxRows - 7 - hints.length) : this.rowWindow()
     const windowSize = Math.min(this.rowWindow(), available)
     const { start, end } = listWindow(this.items.length, this.cursor, windowSize)
@@ -303,17 +329,37 @@ export class ProviderModal implements Component, Focusable {
       if (item === undefined) continue
       const active = index === this.cursor
       const pointer = active ? '❯ ' : '  '
-      const label = safeExternalText(item.label)
-      const line = fit(`${pointer}${label}`, inner)
-      if (active) body.push(theme.selected(line))
-      else if (item.disabled) body.push(theme.muted(line))
-      else body.push(line)
+      if (item.kind === 'add' || item.view === undefined) {
+        const label = safeExternalText(item.label)
+        const line = fit(`${pointer}${label}`, inner)
+        if (active) body.push(theme.selected(line))
+        else if (item.disabled) body.push(theme.muted(line))
+        else body.push(line)
+        continue
+      }
+      const view = item.view
+      const dotPlain = view.active ? '● ' : '  '
+      const leftPlain = providerLeftPlain(view, i18n)
+      const rightPlain = providerStatusValue(view, i18n)
+      const leftFinal = truncateToWidth(leftPlain, layout.leftWidth, '…')
+      const rightFinal = layout.rightWidth > 0 ? truncateToWidth(rightPlain, layout.rightWidth, '…') : ''
+      if (active) {
+        const leftPad = ' '.repeat(Math.max(0, layout.leftWidth - visibleWidth(leftFinal)))
+        const row = `${pointer}${dotPlain}${leftFinal}${leftPad}${layout.rightWidth > 0 ? `  ${rightFinal}` : ''}`
+        body.push(theme.selected(fit(row, inner)))
+      } else {
+        const dot = view.active ? theme.success(dotPlain) : dotPlain
+        const leftStyled = truncateToWidth(providerLeftStyled(view, i18n, theme), layout.leftWidth, '…')
+        const leftPad = ' '.repeat(Math.max(0, layout.leftWidth - visibleWidth(leftStyled)))
+        const rightStyled = layout.rightWidth > 0 ? `  ${theme.text(rightFinal)}` : ''
+        body.push(fit(`${pointer}${dot}${leftStyled}${leftPad}${rightStyled}`, inner))
+      }
     }
     if (start > 0 || end < this.items.length) {
-      body.push(theme.muted(`  (${this.cursor + 1}/${this.items.length})`))
+      body.push(pagerLine(this.cursor + 1, this.items.length, theme))
     }
     body.push('')
-    for (const line of hints) body.push(theme.muted(line))
+    for (const line of hints) body.push(paintHint(line))
     const fitted = Number.isFinite(maxRows) ? body.slice(0, Math.max(1, maxRows - 3)) : body
     return modalRows(
       i18n.t('modal.provider.title'),
@@ -323,18 +369,50 @@ export class ProviderModal implements Component, Focusable {
     )
   }
 
-  private hintLines(inner: number, allowed: number, descriptions: readonly string[]): string[] {
+  private hintLines(
+    inner: number,
+    allowed: number,
+    focused: ProviderListItem | undefined,
+  ): Array<{ text: string; error: boolean }> {
     if (allowed <= 0) return []
-    const lines: string[] = []
-    for (const description of descriptions) {
-      lines.push(...wrapTextWithAnsi(description, inner).map((line) => line.replace(/\s+$/u, '')))
+    const i18n = this.options.i18n
+    const keyLines = fitHintBlock({
+      keys: i18n.t('modal.provider.listHint'),
+      width: inner,
+      maxLines: allowed,
+    })
+    const descriptions: Array<{ text: string; error: boolean }> = []
+    const view = focused?.kind === 'route' ? focused.view : undefined
+    if (view?.error !== undefined) {
+      descriptions.push({ text: safeExternalText(view.error), error: true })
+    } else {
+      const envNames = view?.auth.envNames?.map(safeExternalText).filter((name) => name !== '') ?? []
+      if (envNames.length > 0) {
+        descriptions.push({
+          text: i18n.t('modal.provider.envHint', { names: envNames.join(', ') }),
+          error: false,
+        })
+      }
+      if (focused?.description !== undefined) {
+        descriptions.push({ text: safeExternalText(focused.description), error: false })
+      }
+      if (!this.canAdd() && focused?.id !== PROVIDER_ADD_ID) {
+        descriptions.push({ text: i18n.t('modal.provider.readOnly'), error: false })
+      }
     }
-    lines.push(
-      ...wrapTextWithAnsi(this.options.i18n.t('modal.provider.listHint'), inner).map((line) =>
-        line.replace(/\s+$/u, ''),
-      ),
-    )
-    return capLines(lines, allowed, inner)
+    const descLines: Array<{ text: string; error: boolean }> = []
+    let remaining = Math.max(0, allowed - keyLines.length)
+    for (const description of descriptions) {
+      if (remaining <= 0) break
+      const lines = fitHintBlock({
+        description: description.text,
+        width: inner,
+        maxLines: remaining,
+      })
+      for (const line of lines) descLines.push({ text: line, error: description.error })
+      remaining = Math.max(0, remaining - lines.length)
+    }
+    return [...descLines, ...keyLines.map((text) => ({ text, error: false }))]
   }
 }
 
@@ -408,18 +486,20 @@ export class AuthorizationModal implements Component, Focusable {
       body.push(...wrapTextWithAnsi(theme.muted(i18n.t('modal.provider.auth.waiting')), inner).map(fitLine))
     } else {
       if (notice.message !== '') {
-        body.push(...wrapTextWithAnsi(notice.message, inner).map(fitLine))
+        body.push(...wrapTextWithAnsi(theme.text(notice.message), inner).map(fitLine))
       }
       if (notice.url !== undefined) {
-        body.push(...wrapTextWithAnsi(i18n.t('modal.provider.auth.url', { url: notice.url }), inner).map(fitLine))
+        body.push(
+          ...wrapTextWithAnsi(theme.text(i18n.t('modal.provider.auth.url', { url: notice.url })), inner).map(fitLine),
+        )
       }
       if (notice.code !== undefined) {
-        body.push(fit(i18n.t('modal.provider.auth.code', { code: notice.code }), inner))
+        body.push(theme.text(fit(i18n.t('modal.provider.auth.code', { code: notice.code }), inner)))
       }
     }
     body.push('')
     const hint = notice?.url === undefined ? i18n.t('modal.provider.auth.hint') : i18n.t('modal.provider.auth.hintOpen')
-    body.push(theme.muted(fit(hint, inner)))
+    for (const line of fitHintBlock({ keys: hint, width: inner })) body.push(theme.muted(line))
     const maxRows = this.options.maxRows?.() ?? Number.POSITIVE_INFINITY
     const fitted = Number.isFinite(maxRows) ? body.slice(0, Math.max(1, maxRows - 3)) : body
     const title =
@@ -488,8 +568,8 @@ export class ProviderReviewModal implements Component, Focusable {
     for (const line of this.options.lines) {
       const label = sanitizeExternalText(line.label)
       const value = sanitizeExternalText(line.value)
-      const text = fit(`${label}: ${value}`, inner)
-      body.push(line.muted === true ? theme.muted(text) : text)
+      const valueText = value === '--' ? theme.muted(value) : theme.text(value)
+      body.push(fit(`${theme.muted(`${label}: `)}${valueText}`, inner))
     }
     if (this.options.warnings.length > 0) {
       body.push('')
@@ -499,7 +579,9 @@ export class ProviderReviewModal implements Component, Focusable {
       }
     }
     body.push('')
-    body.push(theme.muted(fit(i18n.t('provider.wizard.review.hint'), inner)))
+    for (const line of fitHintBlock({ keys: i18n.t('provider.wizard.review.hint'), width: inner })) {
+      body.push(theme.muted(line))
+    }
     const maxRows = this.options.maxRows?.() ?? Number.POSITIVE_INFINITY
     const fitted = Number.isFinite(maxRows) ? body.slice(0, Math.max(1, maxRows - 3)) : body
     return modalRows(
