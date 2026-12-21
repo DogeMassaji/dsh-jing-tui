@@ -290,9 +290,15 @@ test('selected styling covers the whole row while unselected rows and headings k
   const otherLine = rawLines.find((line) => stripTerminalSequences(line).includes('Beta'))
   assert.ok(selectedLine !== undefined && otherLine !== undefined)
   const selectedPlain = stripTerminalSequences(selectedLine).slice(1)
-  assert.ok(selectedLine.includes(theme.selected(selectedPlain)), 'selected row is one accent-bold span')
+  const dotTail = selectedPlain.slice(selectedPlain.indexOf('●') + 1)
+  const selectedPrefix = selectedPlain.slice(0, selectedPlain.indexOf('●'))
+  assert.equal(
+    selectedLine.slice(1),
+    `${theme.selected(selectedPrefix)}${theme.success('●')}${theme.selected(dotTail)}`,
+    'selected row selects everything except the status dot, which keeps its semantic colour',
+  )
   assert.match(selectedPlain, /❯\s+● Alpha \[current\] \s+· just now$/u)
-  assert.equal(selectedLine.includes(theme.success('●')), false, 'the dot enters selected with the row')
+  assert.equal(selectedLine.includes(theme.selected('●')), false, 'the dot never becomes accent blue')
   assert.equal(selectedLine.includes(theme.muted(' [current]')), false, 'the tag enters selected with the row')
   assert.equal(selectedLine.includes(theme.muted('just now')), false, 'the time enters selected with the row')
   assert.equal(selectedLine.includes('\u001b[7m'), false)
@@ -329,7 +335,14 @@ test('resume selected rows truncate before painting and stay bounded with colour
   const selectedRow = narrowRows.find((line) => stripTerminalSequences(line).includes('❯')) ?? ''
   const selectedPlain = stripTerminalSequences(selectedRow).slice(1)
   assert.match(selectedPlain, /❯.*…/u)
-  assert.ok(selectedRow.includes(theme.selected(selectedPlain)), 'the truncated ellipsis stays selected')
+  const dotTail = selectedPlain.slice(selectedPlain.indexOf('●') + 1)
+  const selectedPrefix = selectedPlain.slice(0, selectedPlain.indexOf('●'))
+  assert.equal(
+    selectedRow.slice(1),
+    `${theme.selected(selectedPrefix)}${theme.success('●')}${theme.selected(dotTail)}`,
+    'the truncated ellipsis stays selected while the dot keeps its colour',
+  )
+  assert.match(dotTail, /…/u)
   assert.equal(selectedRow.includes('\u001b[7m'), false)
   assert.equal(selectedRow.includes('\u001b[48;'), false)
 

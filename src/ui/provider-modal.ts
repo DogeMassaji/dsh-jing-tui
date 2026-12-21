@@ -21,8 +21,10 @@ import {
   resolveRowBudget,
   resolveRowWindow,
   sanitizeExternalText,
+  truncatePlain,
 } from './modal-primitives.js'
 import { sanitizeLine } from '../core/text/sanitize.js'
+import { selectedRowWithStatusDot } from './status-dot.js'
 import type { Theme } from './theme.js'
 
 export const PROVIDER_ADD_ID = '__add_provider__'
@@ -349,7 +351,9 @@ export class ProviderModal implements Component, Focusable {
       if (active) {
         const leftPad = ' '.repeat(Math.max(0, layout.leftWidth - visibleWidth(leftFinal)))
         const row = `${pointer}${dotPlain}${leftFinal}${leftPad}${layout.rightWidth > 0 ? `  ${rightFinal}` : ''}`
-        body.push(theme.selected(fit(row, inner)))
+        const fitted = truncatePlain(row, inner)
+        const dotCell = view.active ? `${theme.success('●')} ` : dotPlain
+        body.push(selectedRowWithStatusDot(fitted, pointer, dotPlain, dotCell, theme))
       } else {
         const dot = view.active ? theme.success(dotPlain) : dotPlain
         const leftStyled = truncateToWidth(providerLeftStyled(view, i18n, theme), layout.leftWidth, '…')

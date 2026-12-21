@@ -14,6 +14,17 @@ const theme = createTheme('256color')
 
 const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
 
+function assertSelectedWithDot(line: string, dot: string, message?: string): void {
+  const plain = stripTerminalSequences(line).slice(1)
+  const dotIndex = plain.indexOf('●')
+  assert.ok(dotIndex >= 0, `row has a status dot: ${JSON.stringify(plain)}`)
+  assert.equal(
+    line.slice(1),
+    `${theme.selected(plain.slice(0, dotIndex))}${dot}${theme.selected(plain.slice(dotIndex + 1))}`,
+    message,
+  )
+}
+
 interface Fixture {
   workspace: BackgroundData
   jobs: BackgroundData
@@ -255,18 +266,20 @@ test('session and workspace rows show live status dots with the worst child', as
   assert.ok(other.includes(theme.warning('●')), 'other aggregates its running child to yellow')
   assert.ok(find('Write docs').includes(theme.error('●')), 'unselected failed session is red')
   const selectedLogin = find('Fix login page')
-  assert.ok(
-    selectedLogin.includes(theme.selected(stripTerminalSequences(selectedLogin).slice(1))),
-    'the selected session row is one selected span',
+  const loginPlain = stripTerminalSequences(selectedLogin).slice(1)
+  const loginDot = loginPlain.indexOf('●')
+  assert.equal(
+    selectedLogin.slice(1),
+    `${theme.selected(loginPlain.slice(0, loginDot))}${theme.success('●')}${theme.selected(loginPlain.slice(loginDot + 1))}`,
+    'the selected session row keeps its green status dot and selects the rest',
   )
+  assert.doesNotMatch(selectedLogin, /\u001b\[38;5;111m●/u, 'the selected dot never becomes accent blue')
 
   h.modal.handleInput('\u001b[B')
   const selectedWrite = h.modal.render(120).find((line) => stripTerminalSequences(line).includes('Write docs'))
-  assert.ok(
-    selectedWrite?.includes(theme.selected(stripTerminalSequences(selectedWrite).slice(1))) ?? false,
-    'selection keeps the whole row in selected style',
-  )
-  assert.equal(selectedWrite?.includes(theme.error('●')) ?? false, false, 'selected dot enters selected style')
+  assert.ok(selectedWrite !== undefined)
+  assert.ok(selectedWrite.includes(theme.error('●')), 'selected failed session dot keeps its red outcome')
+  assert.equal(selectedWrite.includes(theme.selected('●')), false, 'the selected dot is not accent blue')
   assert.ok(find('Fix login page').includes(theme.success('●')), 'completed unselected session is green')
 
   h.modal.handleInput('\u001ba') // alt+a reveals the archived row
@@ -1076,9 +1089,10 @@ test('all four tabs put one static status dot before the row text', async () => 
   h.modal.handleInput('\t') // jobs
   await tick()
   const selectedJob = lineWith('bash-1')
-  assert.ok(
-    selectedJob.includes(theme.selected(stripTerminalSequences(selectedJob).slice(1))),
-    'the selected job row is one selected span',
+  assertSelectedWithDot(
+    selectedJob,
+    theme.warning('●'),
+    'the selected job row keeps its yellow dot and selects the rest',
   )
   assert.ok(lineWith('bash-2').includes(theme.error('●')), 'failed unselected job is red')
   h.modal.handleInput('\u001b[B')
@@ -1097,9 +1111,10 @@ test('all four tabs put one static status dot before the row text', async () => 
   assert.ok(lineWith('T2').includes(theme.warning('●')), 'pending is static yellow')
   h.modal.handleInput('\u001b[B')
   assert.ok(lineWith('T1').includes(theme.warning('●')), 'in-progress is static yellow')
-  assert.ok(
-    lineWith('T2').includes(theme.selected(stripTerminalSequences(lineWith('T2')).slice(1))),
-    'the selected team row is one selected span',
+  assertSelectedWithDot(
+    lineWith('T2'),
+    theme.warning('●'),
+    'the selected team row keeps its yellow dot and selects the rest',
   )
 })
 
@@ -1230,10 +1245,10 @@ test('job rows carry a weak right-edge time label and interrupted stays red', as
     raw.some((candidate) => candidate.includes(theme.muted('11:58'))),
     'unselected time is weak-colored',
   )
-  assert.ok(
-    rawLine('bash-live')?.includes(theme.selected(stripTerminalSequences(rawLine('bash-live') ?? '').slice(1))) ??
-      false,
-    'the selected job row and its time enter selected style',
+  assertSelectedWithDot(
+    rawLine('bash-live') ?? '',
+    theme.warning('●'),
+    'the selected job row and its time enter selected style around the kept dot',
   )
   for (const candidate of raw) {
     assert.ok(visibleWidth(candidate) <= 80, 'the labeled row never overflows')
@@ -1370,19 +1385,17 @@ test('a running read-only tab re-reads until the dot settles and then stops', as
   await tick()
   assert.equal(loads, 1)
   const firstJob = h.modal.render(120).find((line) => stripTerminalSequences(line).includes('bash-1')) ?? ''
-  assert.ok(
-    firstJob.includes(theme.selected(stripTerminalSequences(firstJob).slice(1))),
-    'the single selected job row enters selected style',
-  )
+  assertSelectedWithDot(firstJob, theme.warning('●'), 'the single selected job row enters selected style')
 
   t.mock.timers.tick(25)
   await tick()
   assert.equal(loads, 2, 'the running tab re-reads')
   const settledJob = h.modal.render(120).find((line) => stripTerminalSequences(line).includes('bash-1')) ?? ''
   assert.match(stripTerminalSequences(settledJob), /bash-1 · completed · npm test/u)
-  assert.ok(
-    settledJob.includes(theme.selected(stripTerminalSequences(settledJob).slice(1))),
-    'the completed snapshot keeps the row selected',
+  assertSelectedWithDot(
+    settledJob,
+    theme.success('●'),
+    'the completed snapshot keeps the row selected around its green dot',
   )
 
   t.mock.timers.tick(100)
@@ -1407,10 +1420,22 @@ test('session rows indent two columns past their workspace row', async () => {
   assert.equal(sessionPlain.indexOf('★'), workspacePlain.indexOf('project') + 2, 'the body follows the indent')
   assert.doesNotMatch(workspacePlain, /\bworkspace\b/u)
   assert.doesNotMatch(sessionPlain, /\bsession\b/u)
-  assert.ok(
-    session.includes(theme.selected(sessionPlain.slice(1))),
-    `the selected session row is one selected span: ${JSON.stringify(session)}`,
+  assertSelectedWithDot(
+    session,
+    theme.success('●'),
+    `the selected session row keeps its dot: ${JSON.stringify(session)}`,
   )
+})
+
+test('selecting a workspace keeps its aggregated status dot colour', async () => {
+  const status = new SessionStatusStore()
+  status.set('s1', 'completed')
+  status.set('s2', 'failed')
+  const h = harness({ status })
+  await tick()
+  h.modal.handleInput('\u001b[D')
+  const selected = h.modal.render(120).find((line) => stripTerminalSequences(line).includes('❯ ▾')) ?? ''
+  assertSelectedWithDot(selected, theme.error('●'), 'the selected workspace keeps its red aggregated dot')
 })
 
 test('hiding the two-line workspace hint returns three list rows', async () => {
@@ -1585,7 +1610,7 @@ test('background modal search row, tab bar, row roles and colourless output foll
 
   const workspaceSelected = rawRows.find((line) => stripTerminalSequences(line).includes('Fix login page')) ?? ''
   const workspaceSelectedPlain = stripTerminalSequences(workspaceSelected).slice(1)
-  assert.ok(workspaceSelected.includes(theme.selected(workspaceSelectedPlain)), 'selected session row is one span')
+  assert.ok(workspaceSelected.includes(theme.selected(workspaceSelectedPlain)), 'selected session row is one span') // no status source -> blank dot cell
   assert.match(workspaceSelectedPlain, /\[current\]/u)
   const workspaceUnselected = rawRows.find((line) => stripTerminalSequences(line).includes('Write docs')) ?? ''
   assert.ok(workspaceUnselected.includes(theme.text('Write docs')), 'unselected session title uses theme.text')
@@ -1608,7 +1633,13 @@ test('background modal search row, tab bar, row roles and colourless output foll
   assert.doesNotMatch(jobPlain, /  ·  /u)
   const selectedJob = jobRows.find((line) => stripTerminalSequences(line).includes('bash-1')) ?? ''
   const selectedJobPlain = stripTerminalSequences(selectedJob).slice(1)
-  assert.ok(selectedJob.includes(theme.selected(selectedJobPlain)), 'selected job row is one span')
+  const jobDot = selectedJobPlain.indexOf('●')
+  assert.equal(
+    selectedJob.slice(1),
+    `${theme.selected(selectedJobPlain.slice(0, jobDot))}${theme.warning('●')}${theme.selected(selectedJobPlain.slice(jobDot + 1))}`,
+    'selected job row keeps its yellow status dot and selects the rest',
+  )
+  assert.equal(selectedJob.includes(theme.selected('●')), false, 'the selected dot is not accent blue')
   const unselectedJob = jobRows.find((line) => stripTerminalSequences(line).includes('bash-2')) ?? ''
   assert.ok(unselectedJob.includes(theme.error('●')), 'unselected failed job dot keeps its colour')
   assert.ok(unselectedJob.includes(theme.text('build')), 'unselected job label is the main word in theme.text')

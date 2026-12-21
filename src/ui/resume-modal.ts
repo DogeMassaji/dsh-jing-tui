@@ -21,7 +21,7 @@ import {
   resumeSessionRows,
 } from './resume-view.js'
 import { sanitizeLine } from '../core/text/sanitize.js'
-import { statusDot } from './status-dot.js'
+import { selectedRowWithStatusDot, statusDot } from './status-dot.js'
 import type { Theme } from './theme.js'
 import { layoutSessionBody, layoutWorkspaceBody, rowSegmentsText } from './workspace-row.js'
 
@@ -211,7 +211,7 @@ export class ResumeModal implements Component, Focusable {
     return painted === '' ? '' : `  ${painted}`
   }
 
-  /** One session row; the selected row selects the whole line, ellipsis included. */
+  /** One session row; the selected row selects the whole line, ellipsis included, except its status dot. */
   private renderSession(row: SessionRow, selected: boolean, inner: number): string {
     const theme = this.options.theme
     const i18n = this.options.i18n
@@ -221,6 +221,7 @@ export class ResumeModal implements Component, Focusable {
     const marker = '  '
     const prefix = `${baseIndent}${cursor}${marker}`
     const dot = statusDot(this.options.status?.get(row.id), theme)
+    const dotPlain = stripTerminalSequences(dot)
     const bodyWidth = Math.max(1, inner - visibleWidth(prefix) - 2)
     const segments = layoutSessionBody(
       {
@@ -233,8 +234,8 @@ export class ResumeModal implements Component, Focusable {
     )
     const bodyPlain = rowSegmentsText(segments)
     if (selected) {
-      const rowPlain = `${prefix}${stripTerminalSequences(dot)} ${bodyPlain}`
-      return theme.selected(truncatePlain(rowPlain, inner))
+      const fitted = truncatePlain(`${prefix}${dotPlain} ${bodyPlain}`, inner)
+      return selectedRowWithStatusDot(fitted, prefix, dotPlain, dot, theme)
     }
     const paintedPrefix = theme.muted(prefix)
     const painted = segments

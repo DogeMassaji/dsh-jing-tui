@@ -582,7 +582,7 @@ test('a cold start hides subagent history from the dock but keeps it in /bg', as
   const okLine = tui.getScreenLines().find((line) => stripTerminalSequences(line).includes('helper-ok'))
   const badLine = tui.getScreenLines().find((line) => stripTerminalSequences(line).includes('helper-bad'))
   assert.ok(okLine?.includes('\u001b[1m'), 'the selected completed child uses selected bold')
-  assert.equal(okLine?.includes(theme.success('●')) ?? false, false, 'the selected dot enters selected style')
+  assert.ok(okLine?.includes(theme.success('●')) ?? false, 'the selected dot keeps its green outcome')
   assert.ok(badLine?.includes(theme.error('●')), 'a failed unselected child keeps its red outcome')
   terminal.input('\u001b[B')
   await settle()

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { stripTerminalSequences, visibleWidth } from '@earendil-works/pi-tui'
-import { statusDot } from '../src/ui/status-dot.js'
+import { selectedRowWithStatusDot, statusDot } from '../src/ui/status-dot.js'
 import { createTheme } from '../src/ui/theme.js'
 
 const theme = createTheme('256color')
@@ -30,4 +30,27 @@ test('a color-free theme leaks no ANSI sequences', () => {
     assert.equal(cell.includes('\u001b'), false, `${state} has no escape`)
     assert.equal(stripTerminalSequences(cell), '●')
   }
+})
+
+test('selected rows keep the status dot colour while selecting the rest of the row', () => {
+  const dot = statusDot('completed', theme)
+  assert.equal(
+    selectedRowWithStatusDot('❯ ● title', '❯ ', '●', dot, theme),
+    `${theme.selected('❯ ')}${dot}${theme.selected(' title')}`,
+  )
+  assert.equal(
+    selectedRowWithStatusDot('  title', '  ', ' ', ' ', theme),
+    theme.selected('  title'),
+    'rows without a status dot select as one span',
+  )
+  assert.equal(
+    selectedRowWithStatusDot('❯', '❯ ', '●', dot, theme),
+    theme.selected('❯'),
+    'rows too narrow to include the dot fall back to one selected span',
+  )
+  assert.equal(
+    selectedRowWithStatusDot('❯ ● title', '❯ ', '●', '●', createTheme('256color', false)),
+    '❯ ● title',
+    'color-free output stays plain',
+  )
 })

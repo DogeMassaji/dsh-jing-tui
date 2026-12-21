@@ -42,7 +42,7 @@ import {
   sanitizeExternalText,
   truncatePlain,
 } from '../ui/modal-primitives.js'
-import { type StatusDotState, statusDot } from '../ui/status-dot.js'
+import { type StatusDotState, selectedRowWithStatusDot, statusDot } from '../ui/status-dot.js'
 import type { Theme } from '../ui/theme.js'
 import { layoutSessionBody, layoutWorkspaceBody, rowSegmentsText } from '../ui/workspace-row.js'
 import { buildWorkspaceTree, type WorkspaceTreeRow, workspaceTreeNodeId } from '../ui/workspace-tree.js'
@@ -670,8 +670,9 @@ export class BackgroundModal implements Component, Focusable {
           )
     const bodyPlain = rowSegmentsText(segments)
     if (selected) {
-      const rowPlain = `${prefix}${stripTerminalSequences(dot)} ${bodyPlain}`
-      return theme.selected(truncatePlain(rowPlain, inner))
+      const dotPlain = stripTerminalSequences(dot)
+      const fitted = truncatePlain(`${prefix}${dotPlain} ${bodyPlain}`, inner)
+      return selectedRowWithStatusDot(fitted, prefix, dotPlain, dot, theme)
     }
     const painted = segments
       .map((segment) => {
@@ -1054,8 +1055,8 @@ export class BackgroundModal implements Component, Focusable {
   }
 
   /**
-   * One list row. The selected row enters the selected style as a whole
-   * (pointer, status dot, roles and right-edge clock); unselected rows keep the
+   * One list row. The selected row enters the selected style as a whole except
+   * its status dot, which keeps its semantic colour; unselected rows keep the
    * dot's semantic colour and paint the body roles around a weak clock.
    */
   private rowLine(row: Row, cursor: boolean, inner: number): string {
@@ -1066,13 +1067,16 @@ export class BackgroundModal implements Component, Focusable {
     const prefixPlain = `${pointerPlain}${dotPlain} `
     const prefixWidth = visibleWidth(prefixPlain)
     if (cursor) {
-      if (row.time === undefined) return theme.selected(truncatePlain(`${prefixPlain}${row.text}`, inner))
+      if (row.time === undefined) {
+        const fitted = truncatePlain(`${prefixPlain}${row.text}`, inner)
+        return selectedRowWithStatusDot(fitted, pointerPlain, dotPlain, dot, theme)
+      }
       const timeWidth = visibleWidth(row.time)
       const bodyWidth = Math.max(1, inner - prefixWidth - timeWidth - 1)
       const body = truncatePlain(row.text, bodyWidth)
       const gap = Math.max(1, inner - prefixWidth - visibleWidth(body) - timeWidth)
-      const line = truncatePlain(`${prefixPlain}${body}${' '.repeat(gap)}${row.time}`, inner)
-      return theme.selected(line)
+      const fitted = truncatePlain(`${prefixPlain}${body}${' '.repeat(gap)}${row.time}`, inner)
+      return selectedRowWithStatusDot(fitted, pointerPlain, dotPlain, dot, theme)
     }
     const paintRowBody = (width: number): string => {
       if (row.parts === undefined) {

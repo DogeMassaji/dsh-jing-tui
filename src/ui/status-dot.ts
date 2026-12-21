@@ -25,3 +25,26 @@ export function statusDot(state: StatusDotState | undefined, theme: Theme): stri
       return ' '
   }
 }
+
+/**
+ * Paint a selected row while leaving its status dot in the semantic colour.
+ *
+ * `fitted` is the width-bounded plain row, `prefix` the plain text before the
+ * dot cell, `dotCellPlain` the plain dot cell and `dotCell` the same cell with
+ * the dot already painted by {@link statusDot}. Rows whose dot cell is blank
+ * (no status) are selected as one span, as are rows too narrow to contain the
+ * full prefix and dot.
+ */
+export function selectedRowWithStatusDot(
+  fitted: string,
+  prefix: string,
+  dotCellPlain: string,
+  dotCell: string,
+  theme: Theme,
+): string {
+  if (!dotCellPlain.includes('●') || !fitted.startsWith(prefix)) return theme.selected(fitted)
+  const rest = fitted.slice(prefix.length)
+  if (!rest.startsWith(dotCellPlain)) return theme.selected(fitted)
+  const tail = rest.slice(dotCellPlain.length)
+  return `${theme.selected(prefix)}${dotCell}${tail === '' ? '' : theme.selected(tail)}`
+}

@@ -356,11 +356,14 @@ test('provider modal renders fixed status dots, aligned columns, styled hints an
 
   const selectedRow = rawRows.find((line) => stripTerminalSequences(line).includes('deepseek-account')) ?? ''
   const selectedPlain = stripTerminalSequences(selectedRow).slice(1)
-  assert.ok(
-    selectedRow.includes(theme.selected(selectedPlain)),
-    'selected route row makes pointer, dot, tags and right value one selected span',
-  )
   assert.match(selectedPlain, /^❯ ● deepseek-account — DeepSeek \[current\] \(default\) {2,}signed in$/u)
+  const dotIndex = selectedPlain.indexOf('●')
+  assert.equal(
+    selectedRow.slice(1),
+    `${theme.selected('❯ ')}${theme.success('●')} ${theme.selected(selectedPlain.slice(dotIndex + 2))}`,
+    'selected route row keeps the green active dot and selects the rest',
+  )
+  assert.equal(selectedRow.includes(theme.selected('●')), false, 'the selected active dot is not accent blue')
   assert.equal(selectedRow.includes('\u001b[7m'), false)
   assert.equal(selectedRow.includes('\u001b[48;'), false)
 
