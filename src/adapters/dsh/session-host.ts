@@ -581,6 +581,7 @@ export class DshSessionHost implements TuiSessionHost {
     }
     const live = this.agents.get(sessionId as SessionId)
     if (live !== undefined) {
+      if (sessionOrigin(live) !== 'subagent') throw new Error('session is not a subagent child')
       return {
         agent: live,
         owned: false,
@@ -637,6 +638,7 @@ export class DshSessionHost implements TuiSessionHost {
    */
   async prepareFork(boundary: number | null): Promise<PreparedSession> {
     if (this.disposed) throw new Error('session host is disposed')
+    if (this.snapshotCurrent) throw new Error('cannot fork a read-only subagent snapshot')
     const warnings: SessionWarning[] = []
     const current = this.handle
     if (current === undefined) throw new Error('no live session to branch from')

@@ -1709,6 +1709,15 @@ test('prepareSubagent rejects non-subagent snapshots, missing query and read fai
   const failing = subagentHistoryQuery({ id: 'cold', fail: new Error('log corrupt') })
   const failingRuntime = new DshRuntime({ agents, sessionQuery: failing.query })
   await assert.rejects(failingRuntime.prepareSubagent({ sessionId: 'cold' }), /log corrupt/u)
+
+  const ordinary = fakeAgent('live-ordinary')
+  ;(ordinary.session as unknown as { header: { origin?: string } }).header.origin = 'root'
+  agents.live.set('live-ordinary', ordinary)
+  const liveRuntime = new DshRuntime({ agents })
+  await assert.rejects(
+    liveRuntime.prepareSubagent({ sessionId: 'live-ordinary', mode: 'continuable' }),
+    /not a subagent child/u,
+  )
 })
 
 test('ordinary prepare refuses subagent-origin live and persisted sessions', async () => {
@@ -1864,6 +1873,9 @@ test('a committed cold snapshot keeps the parent parked and leaves no owned hand
   assert.equal(await runtime.shouldParkCurrent(), false)
   assert.equal(agents.resumed.length, 1)
   assert.equal(agents.disposed, 0)
+  const createdBefore = agents.created.length
+  await assert.rejects(runtime.prepareFork(null), /cannot fork a read-only subagent snapshot/u)
+  assert.equal(agents.created.length, createdBefore, 'snapshot fork rejection creates no session')
 
   const back = await runtime.prepare('root')
   assert.equal(back.parked, true)
