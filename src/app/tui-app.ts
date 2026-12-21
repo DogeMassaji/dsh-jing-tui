@@ -422,6 +422,7 @@ export class TuiApp {
       imageLineCodec: this.imageLineCodec,
       ...(options.imageCodec === undefined ? {} : { imageCodec: options.imageCodec }),
     })
+    const transcriptHome = options.home ?? process.env.HOME
     this.transcriptView = new TranscriptView(
       this.i18n,
       this.theme,
@@ -433,6 +434,10 @@ export class TuiApp {
       {
         copyButtonMode: options.copyButtonMode ?? defaultCopyButtonMode(),
         ...(options.copyHoverKeepMs === undefined ? {} : { copyHoverKeepMs: options.copyHoverKeepMs }),
+        ...(transcriptHome === undefined ? {} : { home: transcriptHome }),
+        onCopyPath: (path) => {
+          void this.copyPath(path)
+        },
         onHoverChange: () => {
           if (this.mounted && !this.quitting) this.tui.requestRender()
         },
@@ -1083,9 +1088,19 @@ export class TuiApp {
   /** Label copy: write pure text through the injectable seam and flash the result. */
   private async copyLabelPayload(payload: LabelCopyPayload): Promise<void> {
     if (payload.text.trim() === '') return
+    await this.copyTextToClipboard(payload.text)
+  }
+
+  /** Presented file copy: the clicked row writes its full path without touching focus or sessions. */
+  private async copyPath(path: string): Promise<void> {
+    if (path.trim() === '') return
+    await this.copyTextToClipboard(path)
+  }
+
+  private async copyTextToClipboard(text: string): Promise<void> {
     let result: boolean | string
     try {
-      result = await this.clipboardText.write(payload.text)
+      result = await this.clipboardText.write(text)
     } catch {
       result = false
     }

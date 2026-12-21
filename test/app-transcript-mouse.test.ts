@@ -13,7 +13,9 @@ import { FakeAgent } from './fake-dsh.js'
 import { FakeTerminal } from './fake-terminal.js'
 import {
   assistantMessage,
+  presented,
   resetFixtureSeq,
+  todoWrite,
   toolCall,
   toolResult,
   turnEnd,
@@ -26,8 +28,9 @@ const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0
 class Registry implements AgentRegistryLike {
   agent: FakeAgent | undefined
 
-  async create(_options?: { meta?: { cwd?: string } }, id = 'session-test'): Promise<AgentHandle> {
-    const agent = new FakeAgent(id)
+  async create(options?: { sessionId?: unknown; meta?: { cwd?: string } }, id = 'session-test'): Promise<AgentHandle> {
+    const sessionId = options?.sessionId === undefined ? id : String(options.sessionId)
+    const agent = new FakeAgent(sessionId)
     this.agent = agent
     return { agent: agent.asAgent(), dispose: async () => {} }
   }
@@ -75,6 +78,10 @@ function clickCell(terminal: FakeTerminal, column: number, row: number): void {
 
 function moveCell(terminal: FakeTerminal, column: number, row: number): void {
   terminal.input(`\u001b[<35;${column + 1};${row + 1}M`)
+}
+
+function editorFocused(app: App): boolean {
+  return (app as unknown as { editor: { editor: { focused: boolean } } }).editor.editor.focused
 }
 
 function findCell(lines: readonly string[], needle: string, offset = 0): { row: number; column: number } {
@@ -229,6 +236,140 @@ test('real mouse clicks toggle step summaries and tool titles in the alt-screen 
     for (let step = 0; step < 4; step += 1) await tick()
     tui.renderNow(true)
     assert.match(screen(tui).join('\n'), /tool output/u)
+  } finally {
+    await app.quit(0)
+  }
+})
+
+test('clicking a presented file row copies its full path with flash feedback and no session writes', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: true })
+  const registry = new Registry()
+  const runtime = new DshRuntime({ agents: registry, sessionQuery: fakeQuery(), cwd: '/tmp' })
+  const writes: string[] = []
+  let result: boolean | string = true
+  const clipboardText: ClipboardTextWriter = {
+    write: async (text) => {
+      writes.push(text)
+      return result
+    },
+  }
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+    clipboardText,
+    home: '/home/me',
+  })
+  try {
+    await app.start()
+    const agent = registry.agent
+    assert.ok(agent !== undefined)
+    agent.emitSession(userMessage('ship the report'))
+    agent.emitSession(turnStart(1_000))
+    agent.emitSession(toolCall('call-report', 'bash', '{"command":"echo report"}'))
+    agent.emitSession(toolResult('call-report', 'report output'))
+    agent.emitSession(assistantMessage('ready'))
+    agent.emitSession(
+      presented(1, 'call-present', [
+        { path: '/home/me/out/report.md', description: 'Final report' },
+        { path: '/tmp/plain.txt' },
+      ]),
+    )
+    agent.emitSession(
+      todoWrite([
+        { content: 'done task', status: 'completed' },
+        { content: 'next task', status: 'in_progress' },
+      ]),
+    )
+    agent.emitSession(turnEnd('completed', 2_000))
+    tui.renderNow(true)
+    const logBefore = agent.log.length
+    const followupsBefore = agent.followups.length
+    assert.equal(editorFocused(app), true)
+
+    let lines = screen(tui)
+    const text = lines.join('\n')
+    assert.match(text, /Presented files \(2\)/u)
+    assert.match(text, /report\.md · ~\/out\/report\.md — Final report/u)
+    assert.match(text, /plain\.txt · \/tmp\/plain\.txt/u)
+    assert.match(text, /Todo · 1\/2 done/u)
+    assert.match(text, /✓ done task/u)
+
+    const first = findCell(lines, 'report.md', 2)
+    clickCell(terminal, first.column, first.row)
+    for (let step = 0; step < 4; step += 1) await tick()
+    tui.renderNow(true)
+    assert.deepEqual(writes, ['/home/me/out/report.md'])
+    assert.match(screen(tui).join('\n'), /Copied/u)
+    assert.equal(editorFocused(app), true, 'copying keeps focus in the editor')
+    assert.equal(agent.log.length, logBefore, 'copying writes no events')
+    assert.equal(agent.followups.length, followupsBefore, 'copying submits nothing')
+
+    result = 'clipboard unavailable'
+    lines = screen(tui)
+    const second = findCell(lines, 'plain.txt', 2)
+    clickCell(terminal, second.column, second.row)
+    for (let step = 0; step < 4; step += 1) await tick()
+    tui.renderNow(true)
+    assert.deepEqual(writes, ['/home/me/out/report.md', '/tmp/plain.txt'])
+    assert.match(screen(tui).join('\n'), /Copy failed/u)
+    assert.equal(editorFocused(app), true)
+    assert.equal(agent.log.length, logBefore)
+    assert.equal(agent.followups.length, followupsBefore)
+  } finally {
+    await app.quit(0)
+  }
+})
+
+test('switching sessions clears the temporary todo fold state', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: true })
+  const registry = new Registry()
+  const runtime = new DshRuntime({ agents: registry, sessionQuery: fakeQuery(), cwd: '/tmp' })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+  })
+  try {
+    await app.start()
+    const first = registry.agent
+    assert.ok(first !== undefined)
+    first.emitSession(userMessage('first session'))
+    first.emitSession(turnStart(1_000))
+    first.emitSession(todoWrite([{ content: 'fold me', status: 'pending' }]))
+    tui.renderNow(true)
+    const lines = screen(tui)
+    assert.match(lines.join('\n'), /▾ Todo · 0\/1 done/u)
+    const header = findCell(lines, 'Todo · 0/1 done')
+    clickCell(terminal, header.column, header.row)
+    for (let step = 0; step < 4; step += 1) await tick()
+    tui.renderNow(true)
+    assert.match(screen(tui).join('\n'), /▸ Todo · 0\/1 done/u)
+    assert.doesNotMatch(screen(tui).join('\n'), /fold me/u)
+
+    terminal.input('/new')
+    terminal.input('\r')
+    for (let step = 0; step < 8; step += 1) await tick()
+    tui.renderNow(true)
+    const second = registry.agent
+    assert.ok(second !== undefined && second !== first, 'a new session was created')
+    second.emitSession(userMessage('second session'))
+    second.emitSession(turnStart(1_100))
+    second.emitSession(todoWrite([{ content: 'fresh task', status: 'pending' }]))
+    tui.renderNow(true)
+    const text = screen(tui).join('\n')
+    assert.match(text, /▾ Todo · 0\/1 done/u)
+    assert.match(text, /fresh task/u)
   } finally {
     await app.quit(0)
   }
