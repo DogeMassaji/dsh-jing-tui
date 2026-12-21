@@ -3,11 +3,18 @@ import type {
   LiveAgentLike,
   PreparedSession,
   SessionFeed,
+  SubagentOpenTarget,
   TuiSessionHost,
 } from '../core/ports/session.js'
 import type { SendWhileRunning } from '../core/preferences/settings.js'
 import { resolveNewSessionContext } from '../core/session/new-session-context.js'
 import { statusFromTranscript } from '../core/session/status.js'
+import {
+  isSubagentReadOnly,
+  resolveSubagentFrames,
+  type SubagentCatalogRow,
+  type SubagentFrame,
+} from '../core/session/subagent-navigation.js'
 import type { BranchForkInput, BranchForkOutcome } from './branch-controller.js'
 import type { NoticeMessageKey } from '../core/transcript/types.js'
 import type { InteractionRouter } from './interaction-router.js'
@@ -53,8 +60,18 @@ export interface SessionCoordinatorOptions {
   readonly onSwitchSettled?: () => void
 }
 
+export interface EnterSubagentInput {
+  readonly row: SubagentCatalogRow
+  readonly rows: readonly SubagentCatalogRow[]
+}
+
 interface StagedOpen {
   adapter: SessionFeed
+}
+
+interface NavigationUpdate {
+  readonly chain: readonly SubagentFrame[]
+  readonly rootSessionId?: string
 }
 
 /**
@@ -72,6 +89,8 @@ export class SessionCoordinator {
   private staging: StagedOpen | undefined
   private currentCwdValue: string
   private lastTitle: string | undefined
+  private subagentChainValue: readonly SubagentFrame[] = []
+  private subagentRootIdValue: string | undefined
   private closing = false
   private shutdownPromise: Promise<void> | undefined
 
@@ -103,6 +122,21 @@ export class SessionCoordinator {
 
   get currentCwd(): string {
     return this.currentCwdValue
+  }
+
+  /** The subagent layer currently bound to the UI, or undefined at an ordinary session. */
+  get currentSubagent(): SubagentFrame | undefined {
+    return this.subagentChainValue.at(-1)
+  }
+
+  /** Current nested subagent chain from the root toward the bound child. */
+  get subagentChain(): readonly SubagentFrame[] {
+    return this.subagentChainValue
+  }
+
+  get currentSubagentReadOnly(): boolean {
+    const frame = this.currentSubagent
+    return frame !== undefined && isSubagentReadOnly(frame.mode)
   }
 
   /**
@@ -182,6 +216,158 @@ export class SessionCoordinator {
       fallbackCwd: this.deps.runtime.cwd,
     })
     void this.switchSession(undefined, cwd)
+  }
+
+  /** Enter one subagent child from the current session's catalog listing. */
+  async enterSubagent(input: EnterSubagentInput): Promise<void> {
+    const token = this.fsm.begin('subagent')
+    if (token === undefined) return
+    this.deps.closeDialogs?.('session-switch')
+    this.deps.onSwitchStart?.()
+    this.deps.onTransitionChange?.()
+    try {
+      await this.enterSubagentPrepared(input, token)
+      this.finishTransition(token, true)
+    } catch (error) {
+      this.finishTransition(token, false)
+      this.deps.onSwitchError?.(error)
+    } finally {
+      this.deps.onTransitionChange?.()
+      this.deps.onSwitchSettled?.()
+    }
+  }
+
+  private async enterSubagentPrepared(input: EnterSubagentInput, token: SessionTransition): Promise<void> {
+    const currentId = this.currentSessionId
+    if (currentId === undefined) throw new Error('No live session')
+    const basePath = this.currentSubagent?.path
+    const resolved = resolveSubagentFrames({
+      rows: input.rows,
+      targetId: input.row.id,
+      currentSessionId: currentId,
+      ...(basePath === undefined ? {} : { basePath }),
+    })
+    if (resolved === undefined || resolved.length === 0) {
+      throw new Error('SUBAGENT_ANCESTRY_UNRESOLVED')
+    }
+    const target = resolved[resolved.length - 1]
+    if (target === undefined) throw new Error('SUBAGENT_ANCESTRY_UNRESOLVED')
+    const chain = [...this.subagentChainValue, ...resolved]
+    const rootSessionId = this.subagentRootIdValue ?? currentId
+    const prepared = await this.prepareSubagentFrame(target, token)
+    await this.openPreparedSession(prepared, token, { chain, rootSessionId })
+  }
+
+  /** Leave the bound subagent and return to its direct parent agent. */
+  async exitSubagent(): Promise<boolean> {
+    if (this.subagentChainValue.length === 0) {
+      this.deps.notice?.('info', 'command.parent.noParent')
+      return false
+    }
+    const token = this.fsm.begin('subagent')
+    if (token === undefined) return false
+    this.deps.closeDialogs?.('session-switch')
+    this.deps.onSwitchStart?.()
+    this.deps.onTransitionChange?.()
+    try {
+      await this.exitSubagentPrepared(token)
+      this.finishTransition(token, true)
+      return true
+    } catch (error) {
+      this.finishTransition(token, false)
+      this.deps.onSwitchError?.(error)
+      return false
+    } finally {
+      this.deps.onTransitionChange?.()
+      this.deps.onSwitchSettled?.()
+    }
+  }
+
+  private async exitSubagentPrepared(token: SessionTransition): Promise<void> {
+    const chain = this.subagentChainValue
+    const current = chain.at(-1)
+    if (current === undefined) throw new Error('SUBAGENT_CHAIN_EMPTY')
+    if (chain.length > 1) {
+      const parent = chain[chain.length - 2]
+      if (parent === undefined) throw new Error('SUBAGENT_ANCESTRY_UNRESOLVED')
+      const prepared = await this.prepareSubagentFrame(parent, token)
+      await this.openPreparedSession(prepared, token, {
+        chain: chain.slice(0, -1),
+        ...(this.subagentRootIdValue === undefined ? {} : { rootSessionId: this.subagentRootIdValue }),
+      })
+      return
+    }
+    const rootSessionId = this.subagentRootIdValue ?? current.parentId
+    let prepared: PreparedSession
+    try {
+      prepared = await this.deps.runtime.prepare(rootSessionId)
+    } catch (error) {
+      if (this.transitionCancelled(token)) throw new Error('TUI is quitting')
+      throw error
+    }
+    if (this.transitionCancelled(token)) {
+      await this.deps.runtime.rollback(prepared)
+      throw new Error('TUI is quitting')
+    }
+    await this.openPreparedSession(prepared, token, { chain: [] })
+  }
+
+  /** Prepare and bind the target subagent frame through the host's safe path. */
+  private async prepareSubagentFrame(frame: SubagentFrame, token: SessionTransition): Promise<PreparedSession> {
+    const prepareSubagent = this.deps.runtime.prepareSubagent
+    if (prepareSubagent === undefined) throw new Error('SUBAGENT_OPEN_UNAVAILABLE')
+    const target: SubagentOpenTarget = {
+      sessionId: frame.sessionId,
+      parentId: frame.parentId,
+      mode: frame.mode,
+      path: frame.path,
+      ...(frame.name === undefined ? {} : { name: frame.name }),
+      ...(frame.label === undefined ? {} : { label: frame.label }),
+    }
+    try {
+      return await prepareSubagent.call(this.deps.runtime, target)
+    } catch (error) {
+      if (this.transitionCancelled(token)) throw new Error('TUI is quitting')
+      throw error
+    }
+  }
+
+  /**
+   * Re-bind the current subagent after a cold continuation accepts its first
+   * prompt. The navigation chain stays unchanged; a still-cold host result or
+   * any failure leaves the read-only snapshot bound.
+   */
+  async refreshCurrentSubagent(): Promise<boolean> {
+    const frame = this.currentSubagent
+    if (frame === undefined || this.busy) return false
+    const token = this.fsm.begin('subagent')
+    if (token === undefined) return false
+    this.deps.onTransitionChange?.()
+    let succeeded = false
+    try {
+      const prepared = await this.prepareSubagentFrame(frame, token)
+      if (this.transitionCancelled(token)) {
+        await this.deps.runtime.rollback(prepared)
+        throw new Error('TUI is quitting')
+      }
+      if (prepared.snapshot !== undefined) {
+        await this.deps.runtime.rollback(prepared)
+        return false
+      }
+      await this.openPreparedSession(prepared, token, {
+        chain: this.subagentChainValue,
+        ...(this.subagentRootIdValue === undefined ? {} : { rootSessionId: this.subagentRootIdValue }),
+      })
+      succeeded = true
+      return true
+    } catch (error) {
+      this.deps.onSwitchError?.(error)
+      return false
+    } finally {
+      this.finishTransition(token, succeeded)
+      this.deps.onTransitionChange?.()
+      this.deps.onSwitchSettled?.()
+    }
   }
 
   /** Run a fork transaction under the session FSM and apply its title. */
@@ -292,16 +478,22 @@ export class SessionCoordinator {
    * then publish it to the UI. Plain switches and forks share this path so
    * rollback, access history and status refresh cannot drift apart.
    */
-  private async openPreparedSession(prepared: PreparedSession, token: SessionTransition): Promise<void> {
+  private async openPreparedSession(
+    prepared: PreparedSession,
+    token: SessionTransition,
+    navigation: NavigationUpdate = { chain: [] },
+  ): Promise<void> {
     if (this.transitionCancelled(token)) {
       // A quit during creation must not leave an owned handle behind.
       await this.deps.runtime.rollback(prepared)
       throw new Error('TUI is quitting')
     }
     const presentation = this.deps.presentation
+    const snapshot = prepared.snapshot !== undefined
     let adapter: SessionFeed | undefined
     let approvalBroker: InteractionBrokerLike | undefined
     let questionBroker: InteractionBrokerLike | undefined
+    let brokers: { approval: InteractionBrokerLike; question: InteractionBrokerLike } | undefined
     let committed = false
     try {
       let created!: SessionFeed
@@ -313,6 +505,16 @@ export class SessionCoordinator {
         // page on commit instead of scrolling through intermediate pages.
         emitHydrationFrames: false,
         submissionMode: () => this.deps.submissionMode(),
+        ...(prepared.subagent === undefined
+          ? {}
+          : {
+              onSubagentContinued: () => {
+                if (this.adapter !== created || this.currentSubagent?.sessionId !== created.sessionId) return
+                queueMicrotask(() => {
+                  void this.refreshCurrentSubagent()
+                })
+              },
+            }),
         onState: (state) => {
           if (!this.acceptsAdapterUpdate(created)) return
           const previousTitle = this.lastTitle
@@ -350,19 +552,24 @@ export class SessionCoordinator {
       })
       adapter = created
       this.beginStaging(created)
-      const hosts = this.deps.interactions.createHosts(created.sessionId)
-      approvalBroker = this.deps.runtime.createApprovalBroker(prepared.agent, hosts.approval)
-      questionBroker = this.deps.runtime.createQuestionBroker(prepared.agent, hosts.question)
-      // Broker ownership lives with the session coordinator/router, not the
-      // adapter's detach hook: parking keeps the brokers alive for background
-      // fail-closed routing, while failures/cancellation close them explicitly.
-      created.setInteractions({
-        close: () => {
-          if (!this.staging || this.staging.adapter !== created) return
-          approvalBroker?.close()
-          questionBroker?.close()
-        },
-      })
+      const hosts = snapshot ? undefined : this.deps.interactions.createHosts(created.sessionId)
+      if (hosts !== undefined) {
+        const approval = this.deps.runtime.createApprovalBroker(prepared.agent, hosts.approval)
+        const question = this.deps.runtime.createQuestionBroker(prepared.agent, hosts.question)
+        approvalBroker = approval
+        questionBroker = question
+        brokers = { approval, question }
+        // Broker ownership lives with the session coordinator/router, not the
+        // adapter's detach hook: parking keeps the brokers alive for background
+        // fail-closed routing, while failures/cancellation close them explicitly.
+        created.setInteractions({
+          close: () => {
+            if (!this.staging || this.staging.adapter !== created) return
+            approval.close()
+            question.close()
+          },
+        })
+      }
       await created.load()
       if (this.transitionCancelled(token)) throw new Error('TUI is quitting')
 
@@ -396,19 +603,20 @@ export class SessionCoordinator {
       this.deps.onBeforePublish?.()
       this.staging = undefined
       this.adapter = created
-      this.deps.recordVisit?.(created.sessionId)
+      this.subagentChainValue = navigation.chain
+      this.subagentRootIdValue = navigation.rootSessionId
+      if (prepared.subagent === undefined) this.deps.recordVisit?.(created.sessionId)
       const status = this.deps.runtime.sessionStatus
-      if (status !== undefined) {
+      if (status !== undefined && !snapshot) {
         status.observe(created.sessionId, prepared.agent.session?.header)
         if (status.get(created.sessionId) === undefined) {
           status.seed(created.sessionId, statusFromTranscript(created.state))
         }
       }
       this.deps.restartDockGroups?.()
-      this.deps.interactions.registerSession(created.sessionId, hosts, {
-        approval: approvalBroker,
-        question: questionBroker,
-      })
+      if (hosts !== undefined && brokers !== undefined) {
+        this.deps.interactions.registerSession(created.sessionId, hosts, brokers)
+      }
       this.deps.interactions.activate(created.sessionId)
       // The new session is committed and live. Old-session teardown is best
       // effort: a failure here must not roll back the session the user sees.

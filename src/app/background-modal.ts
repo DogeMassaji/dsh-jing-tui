@@ -177,6 +177,14 @@ export interface BackgroundSubagentActions {
   killAllSubagents(rows: readonly SubagentSummary[]): Promise<boolean> | boolean
 }
 
+/**
+ * Subagent navigation actions, independent from stop controls so a host
+ * without interrupt support can still open read-only children.
+ */
+export interface BackgroundSubagentOpenActions {
+  openSubagent(row: SubagentSummary, rows: readonly SubagentSummary[]): Promise<void> | void
+}
+
 export interface BackgroundModalOptions {
   /** Tab shown first; `/jobs`, `/team` and `/subagents` land on their own tab. */
   tab?: BackgroundTab
@@ -215,6 +223,8 @@ export interface BackgroundModalOptions {
   jobActions?: BackgroundJobActions
   /** Subagent stop actions; absent when the host has no `subagents.interrupt`. */
   subagentActions?: BackgroundSubagentActions
+  /** Subagent open action; absent when the host cannot navigate into children. */
+  subagentOpenActions?: BackgroundSubagentOpenActions
   onCancel: () => void
 }
 
@@ -258,6 +268,7 @@ export class BackgroundModal implements Component, Focusable {
   private readonly actionsValue: BackgroundWorkspaceActions | undefined
   private readonly jobActionsValue: BackgroundJobActions | undefined
   private readonly subagentActionsValue: BackgroundSubagentActions | undefined
+  private readonly subagentOpenActionsValue: BackgroundSubagentOpenActions | undefined
 
   constructor(private readonly options: BackgroundModalOptions) {
     this.maxVisible = options.maxVisible ?? 8
@@ -290,6 +301,7 @@ export class BackgroundModal implements Component, Focusable {
     this.actionsValue = options.actions ?? this.controller.workspaceActions()
     this.jobActionsValue = options.jobActions ?? this.controller.jobActions()
     this.subagentActionsValue = options.subagentActions ?? this.controller.subagentActions()
+    this.subagentOpenActionsValue = options.subagentOpenActions ?? this.controller.subagentOpenActions()
     this.controller.setRunningCheck(() => this.hasRunning())
     this.syncRows()
   }
@@ -316,6 +328,10 @@ export class BackgroundModal implements Component, Focusable {
 
   private get subagentActions(): BackgroundSubagentActions | undefined {
     return this.subagentActionsValue
+  }
+
+  private get subagentOpenActions(): BackgroundSubagentOpenActions | undefined {
+    return this.subagentOpenActionsValue
   }
 
   get focused(): boolean {
@@ -400,6 +416,10 @@ export class BackgroundModal implements Component, Focusable {
       }
     }
     if (this.tab === 'subagents') {
+      if (matchesKey(data, 'enter')) {
+        this.openSelectedSubagent()
+        return
+      }
       if (matchesKey(data, 'k')) {
         this.killSelectedSubagent()
         return
@@ -861,6 +881,27 @@ export class BackgroundModal implements Component, Focusable {
     this.runListAction(this.tab, () => actions.killAllJobs(live))
   }
 
+  /** Enter the child under the cursor from the loaded catalog rows. */
+  private openSelectedSubagent(): void {
+    const row = this.filtered[this.selected]?.subagent
+    if (row === undefined || row.kind !== 'child') {
+      this.options.notify?.('command.bg.cannotEnterSubagent')
+      return
+    }
+    const actions = this.subagentOpenActions
+    if (actions === undefined) {
+      this.options.notify?.('command.bg.subagentNavigationUnavailable')
+      return
+    }
+    const state = this.controller.state('subagents')
+    const rows = state?.phase === 'ready' && state.data?.kind === 'subagents' ? state.data.items : []
+    void Promise.resolve()
+      .then(() => actions.openSubagent(row, rows))
+      .catch(() => {
+        // The App owns switch failure notices.
+      })
+  }
+
   /** Single interrupt of the running child under the cursor. */
   private killSelectedSubagent(): void {
     const actions = this.subagentActions
@@ -1261,7 +1302,11 @@ export class BackgroundModal implements Component, Focusable {
       return this.jobActions === undefined ? 'modal.bg.jobs.degradedHint' : 'modal.bg.jobs.hint'
     }
     if (this.tab === 'subagents') {
-      return this.subagentActions === undefined ? 'modal.bg.subagents.degradedHint' : 'modal.bg.subagents.hint'
+      const canOpen = this.subagentOpenActions !== undefined
+      const canStop = this.subagentActions !== undefined
+      if (canOpen && canStop) return 'modal.bg.subagents.hintOpen'
+      if (canOpen) return 'modal.bg.subagents.hintOpenDegraded'
+      return canStop ? 'modal.bg.subagents.hint' : 'modal.bg.subagents.degradedHint'
     }
     return 'modal.bg.hint'
   }

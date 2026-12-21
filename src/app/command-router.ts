@@ -43,6 +43,7 @@ const LOCAL_COMMANDS: readonly LocalCommandDescriptor[] = [
   { name: 'jobs', descriptionKey: 'command.jobs.description' },
   { name: 'team', descriptionKey: 'command.team.description' },
   { name: 'subagents', descriptionKey: 'command.subagents.description' },
+  { name: 'parent', descriptionKey: 'command.parent.description' },
   { name: 'rename', descriptionKey: 'command.rename.description', inputHintKey: 'command.rename.hint' },
   { name: 'compact', descriptionKey: 'command.compact.description' },
   { name: 'help', descriptionKey: 'command.help.description' },

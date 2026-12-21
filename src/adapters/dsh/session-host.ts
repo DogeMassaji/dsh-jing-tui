@@ -9,11 +9,19 @@ import type {
   AgentLike,
   InteractionBrokerLike,
   LastActivityIndexLike,
+  LiveAgentLike,
   NewSessionOverrides,
+  SessionFeed,
+  PreparedSessionSnapshot,
   SessionBrowserLike,
+  SessionEventLike,
   SessionWarning,
+  SubagentOpenTarget,
+  SubagentSessionInfo,
   TuiSessionHost,
 } from '../../core/ports/session.js'
+import { normalizeSubagentMode } from '../../core/session/subagent-navigation.js'
+import { SubagentReadOnlyError } from '../../core/errors.js'
 import type { ApprovalHost, QuestionHost } from '../../core/interaction/types.js'
 import type { CommandGateway as CommandGatewayPort } from '../../core/ports/command.js'
 import { ApprovalBroker } from './interactions/approval-broker.js'
@@ -49,6 +57,7 @@ import type {
 import type { ContextPressureService } from './session-adapter.js'
 import type { ReclaimResult } from '../../core/session/reclaim.js'
 import { SessionAdapter, type SessionAdapterOptions } from './session-adapter.js'
+import { SubagentHistoryAdapter } from './subagent-history-adapter.js'
 import type { SessionStatusStore } from './session-status.js'
 import type { ToolRegistryLike } from './tool-presenters.js'
 
@@ -165,6 +174,10 @@ export interface PreparedSession extends RuntimeSession {
   contextCwd?: string
   /** Structured warnings produced while preparing this binding. */
   warnings: readonly SessionWarning[]
+  /** Present when this binding is a subagent child rather than an ordinary session. */
+  subagent?: SubagentSessionInfo
+  /** Present when a cold subagent is displayed from durable history only. */
+  snapshot?: PreparedSessionSnapshot
 }
 
 /** Commit options: park the previous owned handle instead of disposing it. */
@@ -227,6 +240,47 @@ function sessionCwd(agent: Agent): string | undefined {
   return (agent.session as { header?: { cwd?: string } }).header?.cwd
 }
 
+function sessionOrigin(agent: Agent): string | undefined {
+  return (agent.session as { header?: { origin?: string } }).header?.origin
+}
+
+/**
+ * Minimal idle Agent shape used only to let views/commands inspect a cold
+ * subagent snapshot. It owns no inbox, model or live event stream.
+ */
+function subagentFacade(header: PreparedSessionSnapshot['header']): Agent {
+  return {
+    id: header.id,
+    status: 'idle',
+    session: {
+      id: header.id,
+      seq: 0,
+      header,
+      snapshotEvents: () => [],
+    },
+    inbox: {
+      nextTurn: [],
+      nextStep: [],
+      remove: () => false,
+    },
+    model: {
+      current: () => undefined,
+      select: () => {},
+    },
+    ctx: {
+      get: () => undefined,
+      on: () => () => true,
+    },
+    followup: () => {
+      throw new SubagentReadOnlyError()
+    },
+    steer: () => {
+      throw new SubagentReadOnlyError()
+    },
+    cancel: () => {},
+  } as unknown as Agent
+}
+
 function presetValue(value: unknown): string | undefined {
   return typeof value === 'string' && value !== '' ? value : undefined
 }
@@ -247,6 +301,8 @@ export class DshSessionHost implements TuiSessionHost {
   readonly cwd: string
   private handle: AgentHandle | undefined
   private owned = false
+  /** True while the current binding is a cold read-only subagent snapshot. */
+  private snapshotCurrent = false
   /** Sessions with unfinished work, keyed by session id; always owned handles. */
   private readonly parked = new Map<string, AgentHandle>()
   private readonly reclaim: SessionReclaim | undefined
@@ -255,7 +311,7 @@ export class DshSessionHost implements TuiSessionHost {
   /** Created sessions that recorded content, so reclaim skips the disk scan. */
   private readonly used = new Set<string>()
   /** Adapters waiting for commit, keyed by their prepared handle for used-marking. */
-  private readonly pendingAdapters = new Map<AgentHandle, SessionAdapter>()
+  private readonly pendingAdapters = new Map<AgentHandle, SessionFeed>()
   /** Sessions this process attached to a workspace, for detach on reclaim. */
   private readonly attached = new Map<string, WorkspaceEntityLike>()
   /** Created sessions waiting for a late workspace registry. */
@@ -385,7 +441,7 @@ export class DshSessionHost implements TuiSessionHost {
     if (sessionId !== undefined) {
       // Switching to the session that already owns the UI is a no-op: returning
       // a borrowed handle would let commit dispose the live agent underneath it.
-      if (this.handle !== undefined && String(this.handle.agent.id) === sessionId) {
+      if (this.handle !== undefined && !this.snapshotCurrent && String(this.handle.agent.id) === sessionId) {
         return {
           agent: this.handle.agent,
           owned: this.owned,
@@ -412,6 +468,9 @@ export class DshSessionHost implements TuiSessionHost {
       }
       const live = this.agents.get(sessionId as SessionId)
       if (live !== undefined) {
+        if (sessionOrigin(live) === 'subagent') {
+          throw new Error('subagent sessions must be opened through subagent navigation')
+        }
         return {
           agent: live,
           owned: false,
@@ -420,7 +479,21 @@ export class DshSessionHost implements TuiSessionHost {
           contextCwd: this.resumeContextCwd(live),
         }
       }
-      const cachedPreset = await this.cachedPreset(sessionId)
+      let resumeSnapshot: SessionPersistenceSnapshotLike | undefined
+      let statChecked = false
+      const stat = this.sessionPersistence?.stat
+      if (stat !== undefined) {
+        statChecked = true
+        try {
+          resumeSnapshot = await stat.call(this.sessionPersistence, sessionId)
+        } catch {
+          resumeSnapshot = undefined
+        }
+      }
+      if (resumeSnapshot?.header.origin === 'subagent') {
+        throw new Error('subagent sessions must be opened through subagent navigation')
+      }
+      const cachedPreset = await this.cachedPreset(sessionId, statChecked ? { snapshot: resumeSnapshot } : undefined)
       if (this.disposed) throw new Error('session host is disposed')
       const setup =
         cachedPreset !== undefined
@@ -482,6 +555,77 @@ export class DshSessionHost implements TuiSessionHost {
   }
 
   /**
+   * Open one subagent child without taking ownership of it.
+   *
+   * A live child is borrowed from the agent registry; a cold child is read as a
+   * durable snapshot through sessionQuery without activating an Agent. The
+   * ordinary `prepare(sessionId)` path refuses subagent-origin sessions so no
+   * older entry can resume one as an ordinary session.
+   */
+  async prepareSubagent(target: SubagentOpenTarget): Promise<PreparedSession> {
+    if (this.disposed) throw new Error('session host is disposed')
+    const sessionId = target.sessionId
+    if (sessionId === '') throw new Error('invalid subagent session id')
+    const mode = normalizeSubagentMode(target.mode)
+    const base = {
+      sessionId,
+      mode,
+      readOnly: mode !== 'continuable',
+      ...(target.parentId === undefined ? {} : { parentId: target.parentId }),
+      ...(target.path === undefined ? {} : { path: target.path }),
+      ...(target.name === undefined ? {} : { name: target.name }),
+      ...(target.label === undefined ? {} : { label: target.label }),
+    }
+    const live = this.agents.get(sessionId as SessionId)
+    if (live !== undefined) {
+      if (sessionOrigin(live) !== 'subagent') throw new Error('session is not a subagent child')
+      return {
+        agent: live,
+        owned: false,
+        handle: { agent: live, dispose: async () => {} },
+        warnings: [],
+        contextCwd: this.resumeContextCwd(live),
+        subagent: { ...base, live: true },
+      }
+    }
+    const query = this.sessionQuery
+    if (query === undefined) throw new Error('subagent history is unavailable: session query service is missing')
+    let observation: SessionObservation
+    try {
+      observation = await query.observeSession(sessionId as SessionId, { projectionMode: 'none' })
+    } catch (error) {
+      throw new Error(`could not read subagent history: ${errorMessage(error)}`)
+    }
+    try {
+      if (this.disposed) throw new Error('session host is disposed')
+      const header = observation.header
+      if (header.origin !== 'subagent') throw new Error('session is not a subagent child')
+      const snapshotHeader: PreparedSessionSnapshot['header'] = {
+        id: String(header.id),
+        createdAt: typeof header.createdAt === 'number' ? header.createdAt : 0,
+        ...(header.cwd === undefined ? {} : { cwd: header.cwd }),
+        ...(header.origin === undefined ? {} : { origin: header.origin }),
+        ...(header.parentSession === undefined ? {} : { parentSession: String(header.parentSession) }),
+        ...(header.agentPreset === undefined ? {} : { agentPreset: header.agentPreset }),
+      }
+      const events = observation.events.map((event) => event as unknown as SessionEventLike)
+      const facade = subagentFacade(snapshotHeader)
+      const parentId = base.parentId ?? snapshotHeader.parentSession
+      return {
+        agent: facade,
+        owned: false,
+        handle: { agent: facade, dispose: async () => {} },
+        warnings: [],
+        contextCwd: this.resumeContextCwd(facade),
+        subagent: { ...base, ...(parentId === undefined ? {} : { parentId }), live: false },
+        snapshot: { header: snapshotHeader, events },
+      }
+    } finally {
+      observation[Symbol.dispose]()
+    }
+  }
+
+  /**
    * Prepare a child session forked from the live session at an inclusive
    * event boundary. `null` means "before the first event": the child starts
    * with empty history but still records its parent lineage.
@@ -491,6 +635,7 @@ export class DshSessionHost implements TuiSessionHost {
    */
   async prepareFork(boundary: number | null): Promise<PreparedSession> {
     if (this.disposed) throw new Error('session host is disposed')
+    if (this.snapshotCurrent) throw new Error('cannot fork a read-only subagent snapshot')
     const warnings: SessionWarning[] = []
     const current = this.handle
     if (current === undefined) throw new Error('no live session to branch from')
@@ -710,7 +855,7 @@ export class DshSessionHost implements TuiSessionHost {
    * "what gets parked" on the same object: callers do not pass an agent in.
    */
   async shouldParkCurrent(): Promise<boolean> {
-    return this.handle !== undefined && this.shouldPark(this.handle.agent)
+    return this.handle !== undefined && !this.snapshotCurrent && this.shouldPark(this.handle.agent)
   }
 
   async commit(prepared: PreparedSession, options: CommitOptions = {}): Promise<void> {
@@ -720,8 +865,10 @@ export class DshSessionHost implements TuiSessionHost {
     this.pendingAdapters.delete(prepared.handle)
     const previous = this.handle
     const previousOwned = this.owned
+    const previousSnapshot = this.snapshotCurrent
     this.handle = prepared.handle
     this.owned = prepared.owned
+    this.snapshotCurrent = prepared.snapshot !== undefined
     if (previous === undefined || !previousOwned) {
       this.markCommittedContent(prepared, adapter)
       return
@@ -751,6 +898,7 @@ export class DshSessionHost implements TuiSessionHost {
       // record that so a later DRAINING failure is diagnosable.
       this.handle = previous
       this.owned = previousOwned
+      this.snapshotCurrent = previousSnapshot
       console.warn(
         `[dsh-jing-tui] could not dispose session ${String(previous.agent.id)}; its subagent admission may be closed`,
       )
@@ -850,6 +998,37 @@ export class DshSessionHost implements TuiSessionHost {
     return loadDshBackgroundData(options)
   }
 
+  /** Deliver one text follow-up through DSH's subagent continuation service. */
+  private continueSubagent(sessionId: string, text: string, delivery: 'queue' | 'steer'): Promise<void> {
+    const service = this.subagents
+    const prompt = service?.prompt
+    if (service === undefined || typeof prompt !== 'function') {
+      return Promise.reject(new Error('subagent continuation is unavailable'))
+    }
+    return Promise.resolve(
+      prompt.call(
+        service,
+        {
+          requestId: randomUUID(),
+          childSessionId: sessionId,
+          delivery,
+          content: [{ type: 'text', text }],
+        },
+        new AbortController().signal,
+      ),
+    ).then(() => undefined)
+  }
+
+  /** Interrupt one live child through DSH's trusted user authority. */
+  private interruptSubagent(sessionId: string): void {
+    const service = this.subagents
+    const interrupt = service?.interrupt
+    if (service === undefined || typeof interrupt !== 'function') {
+      throw new Error('subagent interrupt is unavailable')
+    }
+    interrupt.call(service, sessionId, { kind: 'user' })
+  }
+
   /** Options supplied by the UI shell; services and agent wiring stay here. */
   createSessionAdapter(
     prepared: PreparedSession,
@@ -857,12 +1036,56 @@ export class DshSessionHost implements TuiSessionHost {
       SessionAdapterOptions,
       'agent' | 'tools' | 'sessionQuery' | 'tokenMeter' | 'attachments' | 'llm' | 'defaultModel' | 'onContent'
     >,
-  ): SessionAdapter {
+  ): SessionFeed {
     const id = String(prepared.agent.id)
+    const subagent = prepared.subagent
+    const snapshot = prepared.snapshot
+    if (snapshot !== undefined) {
+      const prompt =
+        subagent !== undefined && !subagent.readOnly
+          ? (text: string, delivery: 'queue' | 'steer') => this.continueSubagent(subagent.sessionId, text, delivery)
+          : undefined
+      const adapter = new SubagentHistoryAdapter({
+        agent: prepared.agent as unknown as LiveAgentLike,
+        sessionId: id,
+        header: snapshot.header,
+        events: snapshot.events,
+        readOnly: subagent?.readOnly ?? true,
+        ...(this.tools === undefined ? {} : { tools: this.tools }),
+        ...(options.clock === undefined ? {} : { clock: options.clock }),
+        ...(options.loadChunkSize === undefined ? {} : { loadChunkSize: options.loadChunkSize }),
+        ...(options.emitHydrationFrames === undefined ? {} : { emitHydrationFrames: options.emitHydrationFrames }),
+        ...(options.yieldToLoop === undefined ? {} : { yieldToLoop: options.yieldToLoop }),
+        ...(options.submissionMode === undefined ? {} : { submissionMode: options.submissionMode }),
+        ...(prompt === undefined ? {} : { prompt }),
+        ...(options.onSubagentContinued === undefined ? {} : { onPromptAccepted: options.onSubagentContinued }),
+        onState: options.onState,
+        onDraft: options.onDraft,
+        onStatus: options.onStatus,
+        ...(options.onPending === undefined ? {} : { onPending: options.onPending }),
+        ...(options.onJobHistoryChange === undefined ? {} : { onJobHistoryChange: options.onJobHistoryChange }),
+      })
+      this.pendingAdapters.set(prepared.handle, adapter)
+      return adapter
+    }
+    const subagentHooks =
+      subagent === undefined
+        ? undefined
+        : {
+            readOnly: subagent.readOnly,
+            ...(subagent.readOnly
+              ? {}
+              : {
+                  prompt: (text: string, delivery: 'queue' | 'steer') =>
+                    this.continueSubagent(subagent.sessionId, text, delivery),
+                  interrupt: () => this.interruptSubagent(subagent.sessionId),
+                }),
+          }
     const adapter = new SessionAdapter({
       ...options,
       agent: prepared.agent,
       owned: prepared.owned,
+      ...(subagentHooks === undefined ? {} : { subagent: subagentHooks }),
       ...(this.tools === undefined ? {} : { tools: this.tools }),
       ...(this.sessionQuery === undefined ? {} : { sessionQuery: this.sessionQuery }),
       ...(this.tokenMeter === undefined ? {} : { tokenMeter: this.tokenMeter }),
@@ -877,7 +1100,7 @@ export class DshSessionHost implements TuiSessionHost {
     return adapter
   }
 
-  private markCommittedContent(prepared: PreparedSession, adapter: SessionAdapter | undefined): void {
+  private markCommittedContent(prepared: PreparedSession, adapter: SessionFeed | undefined): void {
     if (adapter === undefined || !adapter.hasContent) return
     const id = String(prepared.agent.id)
     if (this.created.has(id)) this.used.add(id)
@@ -910,6 +1133,7 @@ export class DshSessionHost implements TuiSessionHost {
     const owned = this.owned
     this.handle = undefined
     this.owned = false
+    this.snapshotCurrent = false
     if (handle !== undefined) this.pendingAdapters.delete(handle)
     if (handle === undefined || !owned) return
     if (options.park === true && !this.disposed) {
@@ -983,6 +1207,7 @@ export class DshSessionHost implements TuiSessionHost {
     const currentOwned = this.owned
     this.handle = undefined
     this.owned = false
+    this.snapshotCurrent = false
     const parked = [...this.parked.values()]
     this.parked.clear()
     const outstanding = [...this.outstanding]
@@ -1311,14 +1536,21 @@ export class DshSessionHost implements TuiSessionHost {
    * runs. The creation-time header preset is never used as an answer because
    * later `agent-preset/selected` events can change it.
    */
-  private async cachedPreset(sessionId: string): Promise<string | undefined> {
-    const persistence = this.sessionPersistence
-    if (persistence?.stat === undefined) return undefined
+  private async cachedPreset(
+    sessionId: string,
+    preloaded?: { readonly snapshot: SessionPersistenceSnapshotLike | undefined },
+  ): Promise<string | undefined> {
     let snapshot: SessionPersistenceSnapshotLike | undefined
-    try {
-      snapshot = await persistence.stat(sessionId)
-    } catch {
-      return undefined
+    if (preloaded !== undefined) {
+      snapshot = preloaded.snapshot
+    } else {
+      const persistence = this.sessionPersistence
+      if (persistence?.stat === undefined) return undefined
+      try {
+        snapshot = await persistence.stat(sessionId)
+      } catch {
+        return undefined
+      }
     }
     if (snapshot === undefined) return undefined
     const eventCount = snapshot.eventCount

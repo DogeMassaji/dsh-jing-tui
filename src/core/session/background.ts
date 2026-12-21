@@ -22,6 +22,8 @@ export interface TaskSummary {
 export interface SubagentSummary {
   kind: 'child' | 'diagnostic'
   id: string
+  parentId?: string
+  depth?: number
   path?: string
   name?: string
   label?: string
@@ -113,6 +115,8 @@ export function summarizeSubagents(
 ): SubagentSummary[] {
   return rows.map((row) => {
     const summary: SubagentSummary = { kind: row.kind, id: row.id }
+    if (row.parentId !== undefined) summary.parentId = row.parentId
+    if (row.depth !== undefined) summary.depth = row.depth
     if (row.path !== undefined) summary.path = row.path
     if (row.name !== undefined) summary.name = row.name
     if (row.label !== undefined) summary.label = row.label

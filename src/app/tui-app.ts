@@ -26,6 +26,7 @@ import {
   MAX_PENDING_IMAGES,
   type PendingImage,
 } from '../core/attachment/types.js'
+import { SubagentAttachmentUnsupportedError, SubagentReadOnlyError } from '../core/errors.js'
 import { applyModelSelection, currentSelection } from '../core/provider/model-catalog.js'
 import type { JobLike } from '../core/ports/services.js'
 import { nextResumeSession, orderResumeRows, type SessionRow } from '../core/session/catalog.js'
@@ -319,6 +320,14 @@ export class TuiApp {
         this.syncEditor()
       },
       onSwitchError: (error) => {
+        if (error instanceof Error && error.message === 'SUBAGENT_OPEN_UNAVAILABLE') {
+          this.pushNotice('warn', 'notice.subagent.openUnavailable')
+          return
+        }
+        if (error instanceof Error && error.message === 'SUBAGENT_ANCESTRY_UNRESOLVED') {
+          this.pushNotice('warn', 'notice.subagent.ancestryUnavailable')
+          return
+        }
         this.pushNotice('error', 'error.resume', { reason: errorMessage(error) })
       },
       onSwitchSettled: () => {
@@ -407,6 +416,7 @@ export class TuiApp {
           if (this.mounted && !this.quitting) this.publishDockGroups()
         })
       },
+      enterSubagent: (row, rows) => this.enterSubagent(row, rows),
       session: {
         switchSession: (sessionId, cwd) => this.switchSession(sessionId, cwd),
         renameSession: (title) => this.renameSession(title),
@@ -943,6 +953,9 @@ export class TuiApp {
         subagents: () => {
           void this.backgroundController.show('subagents')
         },
+        parent: async () => {
+          await this.coordinator.exitSubagent()
+        },
         tree: () => this.branchController.showTree(),
         fork: () => this.branchController.showBranch(),
         rename: ({ rawInput }) => this.renameSession(rawInput),
@@ -956,6 +969,10 @@ export class TuiApp {
   async switchSession(sessionId?: string, cwd?: string): Promise<void> {
     await this.refreshWorkspaceTitles()
     await this.coordinator.switchSession(sessionId, cwd)
+  }
+
+  private enterSubagent(row: SubagentSummary, rows: readonly SubagentSummary[]): Promise<void> {
+    return this.coordinator.enterSubagent({ row, rows })
   }
 
   private requestSessionSwitch(row: SessionRow): Promise<void> {
@@ -978,6 +995,7 @@ export class TuiApp {
     if (this.quitting) return
     const adapter = this.coordinator.current
     if (adapter === undefined) throw new Error('No live session')
+    if (this.coordinator.currentSubagentReadOnly) throw new SubagentReadOnlyError()
     await adapter.send(text, images)
     if (images.length > 0) {
       // Remove only the snapshot that was sent; an image pasted while admission
@@ -999,6 +1017,14 @@ export class TuiApp {
     }
     if (error instanceof ImageRejectedError) {
       this.pushNotice('error', 'error.imageRejected', { reason: error.reason })
+      return
+    }
+    if (error instanceof SubagentReadOnlyError) {
+      this.pushNotice('warn', 'notice.subagent.readOnly')
+      return
+    }
+    if (error instanceof SubagentAttachmentUnsupportedError) {
+      this.pushNotice('warn', 'notice.subagent.attachmentsUnsupported')
       return
     }
     this.pushNotice('error', 'error.submit', { reason: errorMessage(error) })
@@ -1158,6 +1184,12 @@ export class TuiApp {
       return { consume: true }
     }
 
+    if (matchesKey(data, 'ctrl+q')) {
+      if (this.quitting || this.coordinator.busy) return { consume: true }
+      void this.coordinator.exitSubagent()
+      return { consume: true }
+    }
+
     if (matchesKey(data, 'escape') && this.started && this.editor.editor.focused) {
       // The first esc keeps its editor meaning. A second one within the window
       // starts a branch, but only when nothing unsent would be overwritten.
@@ -1295,6 +1327,10 @@ export class TuiApp {
   private refreshStatus(): void {
     if (this.quitting) return
     const snapshot = this.presentation.status
+    const subagent = this.coordinator.currentSubagent
+    this.workingLabel.setContext(
+      subagent === undefined ? undefined : { path: subagent.path, readOnly: this.coordinator.currentSubagentReadOnly },
+    )
     this.workingLabel.setIndicator(
       snapshot?.compacting === true
         ? 'compacting'
@@ -1493,7 +1529,7 @@ export class TuiApp {
     // adapter applies its own default, resolved for display but never saved.
     const defaults = this.attempt(() => this.options.runtime.agentDefaultModel?.currentSelection())
     const effort = selection?.reasoningEffort ?? this.providerController.effectiveEffort ?? defaults?.reasoningEffort
-    const sessionName = this.presentation.baseState?.title
+    const sessionName = this.presentation.baseState?.title ?? this.coordinator.currentSubagent?.path
     // Optional services: a deployment without permission presets or a preset
     // registry still renders, with `--` in the affected field.
     const permission =

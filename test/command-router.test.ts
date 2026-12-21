@@ -94,6 +94,7 @@ function harness(
     jobs: handler('jobs'),
     team: handler('team'),
     subagents: handler('subagents'),
+    parent: handler('parent'),
     quit: handler('quit'),
   }
   const router = new CommandRouter({ i18n, notice, gateway, handlers })
@@ -126,6 +127,7 @@ test('local commands route through the handler map with raw input and signal', a
     'jobs',
     'team',
     'subagents',
+    'parent',
     'tree',
     'fork',
     'quit',
@@ -166,10 +168,10 @@ test('local commands route through the handler map with raw input and signal', a
       'jobs',
       'team',
       'subagents',
+      'parent',
       'rename',
       'compact',
       'help',
-      'quit',
     ].join(','),
   )
   assert.equal(h.router.list().at(-1)?.name, 'goal')

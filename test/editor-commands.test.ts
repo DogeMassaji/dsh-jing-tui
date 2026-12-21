@@ -209,6 +209,7 @@ test('dispatches local commands and lists remote descriptors', async () => {
       'jobs',
       'team',
       'subagents',
+      'parent',
       'rename',
       'compact',
       'help',

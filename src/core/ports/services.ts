@@ -308,6 +308,8 @@ export interface AgentTeamsLike {
 export interface SubagentDescendantLike {
   readonly kind: 'child' | 'diagnostic'
   readonly id: string
+  readonly parentId?: string
+  readonly depth?: number
   readonly mode?: string
   readonly label?: string
   readonly name?: string
@@ -322,8 +324,25 @@ export interface SubagentDescendantLike {
  * Declared structurally for the same reason as {@link AgentTeamsLike}; a
  * composition without the service shows an empty tab instead of failing.
  */
+export interface SubagentPromptInputLike {
+  readonly requestId: string
+  readonly childSessionId: string
+  readonly delivery: 'queue' | 'steer'
+  readonly content: readonly { readonly type: 'text'; readonly text: string }[]
+}
+
+export interface SubagentPromptReceiptLike {
+  readonly messageId?: string
+}
+
 export interface SubagentsLike {
   listDescendants(rootSessionId: string, signal?: AbortSignal): Promise<readonly SubagentDescendantLike[]>
+  /**
+   * Deliver one human follow-up to a continuable local child through DSH's
+   * subagent continuation route. Optional so older compositions still list
+   * and view subagents; missing support degrades continuation to an error.
+   */
+  prompt?(request: SubagentPromptInputLike, signal?: AbortSignal): Promise<SubagentPromptReceiptLike>
   /**
    * Interrupt the active turn/activation of one descendant session. DSH takes
    * a trusted user authority; the TUI always passes `{ kind: 'user' }` and

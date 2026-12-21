@@ -6,6 +6,7 @@ import type { LlmAttemptId, UserMessage } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type { SendWhileRunning } from '../src/core/preferences/settings.js'
 import type { AttachmentsLike } from '../src/core/ports/services.js'
+import { SubagentAttachmentUnsupportedError, SubagentReadOnlyError } from '../src/core/errors.js'
 import {
   type PendingSubmission,
   SessionAdapter,
@@ -1228,4 +1229,79 @@ test('suppressed hydration frames still yield between chunks and emit only the f
   assert.equal(yields, 2, 'chunks still yield to the event loop')
   assert.equal(states, 1, 'only the final state is emitted')
   assert.equal(adapter.state.entries.length, 5)
+})
+
+test('live continuable subagent sends through the prompt hook and cancels through interrupt', async () => {
+  const agent = new FakeAgent()
+  agent.status = 'running'
+  let submissionMode: SendWhileRunning = 'interject'
+  const prompts: Array<{ text: string; delivery: 'queue' | 'steer' }> = []
+  let interrupts = 0
+  const { adapter } = createAdapter(agent, undefined, undefined, {
+    submissionMode: () => submissionMode,
+    subagent: {
+      readOnly: false,
+      prompt: async (text, delivery) => {
+        prompts.push({ text, delivery })
+      },
+      interrupt: () => {
+        interrupts += 1
+      },
+    },
+  })
+  await adapter.send('follow up')
+  assert.deepEqual(prompts, [{ text: 'follow up', delivery: 'steer' }])
+  assert.equal(agent.followups.length, 0)
+  assert.equal(agent.steers.length, 0)
+
+  submissionMode = 'queue'
+  await adapter.send('later')
+  assert.deepEqual(prompts.at(-1), { text: 'later', delivery: 'queue' })
+
+  adapter.cancel()
+  assert.equal(interrupts, 1)
+  assert.equal(agent.cancels.length, 0, 'subagent cancel uses the subagent interrupt route')
+})
+
+test('read-only subagent rejects input and cancel without touching prompt or agent', async () => {
+  const agent = new FakeAgent()
+  let prompts = 0
+  let interrupts = 0
+  const { adapter } = createAdapter(agent, undefined, undefined, {
+    subagent: {
+      readOnly: true,
+      prompt: async () => {
+        prompts += 1
+      },
+      interrupt: () => {
+        interrupts += 1
+      },
+    },
+  })
+  await assert.rejects(adapter.send('nope'), SubagentReadOnlyError)
+  adapter.cancel()
+  assert.equal(prompts, 0)
+  assert.equal(interrupts, 0)
+  assert.equal(agent.cancels.length, 0)
+  assert.equal(agent.followups.length, 0)
+})
+
+test('subagent attachment sends are rejected before reaching the prompt hook', async () => {
+  const agent = new FakeAgent()
+  let prompts = 0
+  const { adapter } = createAdapter(agent, undefined, undefined, {
+    subagent: {
+      readOnly: false,
+      prompt: async () => {
+        prompts += 1
+      },
+    },
+  })
+  const image = { data: 'AA==', mediaType: 'image/png', name: 'a.png' } as unknown as Parameters<
+    SessionAdapter['send']
+  >[1] extends readonly (infer T)[] | undefined
+    ? T
+    : never
+  await assert.rejects(adapter.send('', [image]), SubagentAttachmentUnsupportedError)
+  assert.equal(prompts, 0)
 })

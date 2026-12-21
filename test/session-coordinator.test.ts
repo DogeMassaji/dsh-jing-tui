@@ -12,6 +12,7 @@ import type {
   PreparedSession,
   SessionFeed,
   SessionHost,
+  SubagentOpenTarget,
   TuiSessionHost,
 } from '../src/core/ports/session.js'
 import type { ApprovalHost, ApprovalPrompt, QuestionHost, QuestionPrompt } from '../src/core/interaction/types.js'
@@ -126,6 +127,9 @@ class FakeFeed implements SessionFeed {
 class FakeRuntime implements TuiSessionHost {
   readonly cwd = '/workspace'
   readonly prepares: Array<string | undefined> = []
+  readonly subagentPrepares: SubagentOpenTarget[] = []
+  subagentPrepareImpl: ((target: SubagentOpenTarget) => Promise<PreparedSession> | PreparedSession) | undefined
+  failSubagentPrepare: Error | undefined
   readonly commits: Array<{ id: string; park: boolean }> = []
   readonly rollbacks: string[] = []
   readonly closedCurrent: string[] = []
@@ -157,6 +161,13 @@ class FakeRuntime implements TuiSessionHost {
       contextCwd: agent.session.header.cwd,
       handle: { id },
     }
+  }
+
+  async prepareSubagent(target: SubagentOpenTarget): Promise<PreparedSession> {
+    this.subagentPrepares.push(target)
+    if (this.failSubagentPrepare !== undefined) throw this.failSubagentPrepare
+    if (this.subagentPrepareImpl !== undefined) return this.subagentPrepareImpl(target)
+    return liveSubagentPrepared(target, this.cwd)
   }
 
   async prepareFork(): Promise<PreparedSession> {
@@ -231,6 +242,60 @@ class FakeRuntime implements TuiSessionHost {
   }
   async loadBackgroundData() {
     return { kind: 'unavailable' as const, reason: 'service' as const }
+  }
+}
+
+function subagentMode(target: SubagentOpenTarget): 'continuable' | 'one-shot' | 'unknown' {
+  return target.mode === 'continuable' || target.mode === 'one-shot' ? target.mode : 'unknown'
+}
+
+function liveSubagentPrepared(target: SubagentOpenTarget, cwd = '/workspace'): PreparedSession {
+  const agent = new FakeAgent(target.sessionId, cwd)
+  const mode = subagentMode(target)
+  return {
+    agent: agent.asAgent(),
+    owned: false,
+    contextCwd: cwd,
+    handle: { id: target.sessionId },
+    warnings: [],
+    subagent: {
+      sessionId: target.sessionId,
+      ...(target.parentId === undefined ? {} : { parentId: target.parentId }),
+      mode,
+      ...(target.path === undefined ? {} : { path: target.path }),
+      live: true,
+      readOnly: mode !== 'continuable',
+    },
+  }
+}
+
+function snapshotSubagentPrepared(target: SubagentOpenTarget, cwd = '/workspace/child'): PreparedSession {
+  const agent = new FakeAgent(target.sessionId, cwd)
+  const mode = subagentMode(target)
+  return {
+    agent: agent.asAgent(),
+    owned: false,
+    contextCwd: cwd,
+    handle: { id: target.sessionId },
+    warnings: [],
+    subagent: {
+      sessionId: target.sessionId,
+      ...(target.parentId === undefined ? {} : { parentId: target.parentId }),
+      mode,
+      ...(target.path === undefined ? {} : { path: target.path }),
+      live: false,
+      readOnly: mode !== 'continuable',
+    },
+    snapshot: {
+      header: {
+        id: target.sessionId,
+        createdAt: 1,
+        cwd,
+        origin: 'subagent',
+        ...(target.parentId === undefined ? {} : { parentSession: target.parentId }),
+      },
+      events: [],
+    },
   }
 }
 
@@ -389,4 +454,192 @@ test('a hanging workspace flush never blocks session commit or startup', async (
   assert.equal(coordinator.currentSessionId, 'a')
   assert.equal(coordinator.busy, false)
   await coordinator.shutdown()
+})
+
+const grandchildRows = [
+  { kind: 'child' as const, id: 'c1', parentId: 'root', path: 'reviewer', name: 'reviewer', mode: 'continuable' },
+  {
+    kind: 'child' as const,
+    id: 'c2',
+    parentId: 'c1',
+    path: 'reviewer/checker',
+    name: 'checker',
+    label: 'Check the diff',
+    mode: 'continuable',
+  },
+]
+
+test('entering a grandchild directly builds its ancestor chain and exits layer by layer', async () => {
+  const visits: string[] = []
+  const { runtime, coordinator } = setup({ recordVisit: (id) => visits.push(id) })
+  await coordinator.startSession('root')
+  await coordinator.enterSubagent({ row: grandchildRows[1]!, rows: grandchildRows })
+  assert.equal(coordinator.currentSessionId, 'c2')
+  assert.deepEqual(coordinator.currentSubagent, {
+    sessionId: 'c2',
+    parentId: 'c1',
+    mode: 'continuable',
+    path: 'reviewer/checker',
+    name: 'checker',
+    label: 'Check the diff',
+  })
+  assert.deepEqual(
+    coordinator.subagentChain.map((frame) => frame.sessionId),
+    ['c1', 'c2'],
+  )
+  assert.deepEqual(
+    runtime.subagentPrepares.map((target) => target.sessionId),
+    ['c2'],
+  )
+  assert.equal(coordinator.currentCwd, '/workspace')
+  assert.deepEqual(visits, ['root'], 'subagent opens are not recorded in /resume history')
+
+  assert.equal(await coordinator.exitSubagent(), true)
+  assert.equal(coordinator.currentSessionId, 'c1')
+  assert.equal(coordinator.currentSubagent?.path, 'reviewer')
+  assert.equal(runtime.subagentPrepares.at(-1)?.sessionId, 'c1')
+  assert.equal(runtime.subagentPrepares.at(-1)?.parentId, 'root')
+  assert.deepEqual(visits, ['root'])
+
+  assert.equal(await coordinator.exitSubagent(), true)
+  assert.equal(coordinator.currentSessionId, 'root')
+  assert.equal(coordinator.currentSubagent, undefined)
+  assert.deepEqual(coordinator.subagentChain, [])
+  assert.equal(runtime.prepares.at(-1), 'root')
+  assert.deepEqual(visits, ['root', 'root'])
+})
+
+test('entering a nested child from inside a subagent composes the path and keeps the chain', async () => {
+  const { runtime, coordinator } = setup()
+  await coordinator.startSession('root')
+  await coordinator.enterSubagent({ row: grandchildRows[0]!, rows: grandchildRows })
+  assert.equal(coordinator.currentSessionId, 'c1')
+
+  const relativeRows = [
+    { kind: 'child' as const, id: 'c2', parentId: 'c1', path: 'checker', name: 'checker', mode: 'continuable' },
+  ]
+  await coordinator.enterSubagent({ row: relativeRows[0]!, rows: relativeRows })
+  assert.equal(coordinator.currentSessionId, 'c2')
+  assert.equal(coordinator.currentSubagent?.path, 'reviewer/checker')
+  assert.deepEqual(
+    coordinator.subagentChain.map((frame) => frame.sessionId),
+    ['c1', 'c2'],
+  )
+  assert.deepEqual(
+    runtime.subagentPrepares.map((target) => target.path),
+    ['reviewer', 'reviewer/checker'],
+  )
+  assert.equal(await coordinator.exitSubagent(), true)
+  assert.equal(coordinator.currentSessionId, 'c1')
+  assert.equal(coordinator.currentSubagent?.path, 'reviewer')
+})
+
+test('ordinary switches clear the chain on success while failed enters and switches keep it', async () => {
+  const errors: unknown[] = []
+  const { runtime, coordinator, presentation } = setup({ onSwitchError: (error) => errors.push(error) })
+  await coordinator.startSession('root')
+  await coordinator.enterSubagent({ row: grandchildRows[0]!, rows: grandchildRows })
+  const stateBefore = presentation.baseState
+
+  const nextRows = [{ kind: 'child' as const, id: 'c2', parentId: 'c1', path: 'checker', mode: 'continuable' }]
+  runtime.failSubagentPrepare = new Error('enter failed')
+  await coordinator.enterSubagent({ row: nextRows[0]!, rows: nextRows })
+  assert.equal(coordinator.currentSessionId, 'c1')
+  assert.deepEqual(
+    coordinator.subagentChain.map((frame) => frame.sessionId),
+    ['c1'],
+  )
+  assert.equal(presentation.baseState, stateBefore)
+  assert.equal(errors.length, 1)
+
+  runtime.failPrepare = new Error('switch failed')
+  await coordinator.switchSession('other')
+  assert.equal(coordinator.currentSessionId, 'c1')
+  assert.deepEqual(
+    coordinator.subagentChain.map((frame) => frame.sessionId),
+    ['c1'],
+  )
+  assert.equal(errors.length, 2)
+
+  runtime.failPrepare = undefined
+  await coordinator.switchSession('other')
+  assert.equal(coordinator.currentSessionId, 'other')
+  assert.equal(coordinator.currentSubagent, undefined)
+  assert.deepEqual(coordinator.subagentChain, [])
+})
+
+test('entering a cold snapshot creates no brokers but activates the child interaction scope', async () => {
+  const visits: string[] = []
+  const { runtime, coordinator, interactions } = setup({ recordVisit: (id) => visits.push(id) })
+  await coordinator.startSession('root')
+  const parentHost = runtime.approvalHosts[0]
+  assert.ok(parentHost !== undefined)
+  assert.equal(runtime.approvalHosts.length, 1)
+  runtime.subagentPrepareImpl = (target) => snapshotSubagentPrepared(target)
+  const rows = [{ kind: 'child' as const, id: 'c1', parentId: 'root', path: 'reviewer', mode: 'one-shot' }]
+  await coordinator.enterSubagent({ row: rows[0]!, rows })
+  assert.equal(coordinator.currentSessionId, 'c1')
+  assert.equal(coordinator.currentSubagentReadOnly, true)
+  assert.equal(runtime.approvalHosts.length, 1, 'no approval broker for a snapshot')
+  assert.equal(runtime.questionHosts.length, 1, 'no question broker for a snapshot')
+  assert.equal(interactions.currentSessionId, 'c1')
+  assert.equal(await parentHost.approval({ toolName: 'bash' }), 'unavailable')
+  assert.deepEqual(visits, ['root'])
+
+  assert.equal(await coordinator.exitSubagent(), true)
+  assert.equal(coordinator.currentSessionId, 'root')
+  assert.equal(interactions.currentSessionId, 'root')
+})
+
+test('refreshing a cold subagent rebinds the live adapter without changing the chain', async () => {
+  const { runtime, coordinator, errors } = (() => {
+    const list: unknown[] = []
+    return { ...setup({ onSwitchError: (error) => list.push(error) }), errors: list }
+  })()
+  await coordinator.startSession('root')
+  runtime.subagentPrepareImpl = (target) => snapshotSubagentPrepared(target)
+  const rows = [{ kind: 'child' as const, id: 'c1', parentId: 'root', path: 'reviewer', mode: 'continuable' }]
+  await coordinator.enterSubagent({ row: rows[0]!, rows })
+  const snapshotFeed = runtime.feeds.get('c1')
+  assert.ok(snapshotFeed !== undefined)
+  assert.equal(typeof snapshotFeed.options.onSubagentContinued, 'function')
+
+  runtime.subagentPrepareImpl = (target) => liveSubagentPrepared(target)
+  const continued = snapshotFeed.options.onSubagentContinued
+  continued?.()
+  for (let step = 0; step < 4; step += 1) await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.equal(coordinator.currentSessionId, 'c1')
+  assert.equal(runtime.subagentPrepares.at(-1)?.sessionId, 'c1')
+  assert.deepEqual(
+    coordinator.subagentChain.map((frame) => frame.sessionId),
+    ['c1'],
+  )
+  const liveFeed = runtime.feeds.get('c1')
+  assert.ok(liveFeed !== undefined)
+  assert.notEqual(liveFeed, snapshotFeed)
+  assert.equal(errors.length, 0)
+
+  runtime.subagentPrepareImpl = (target) => snapshotSubagentPrepared(target)
+  const stillCold = await coordinator.refreshCurrentSubagent()
+  assert.equal(stillCold, false)
+  assert.equal(runtime.feeds.get('c1'), liveFeed, 'a still-cold host result keeps the current binding')
+  assert.deepEqual(
+    coordinator.subagentChain.map((frame) => frame.sessionId),
+    ['c1'],
+  )
+})
+
+test('exiting without a subagent chain notifies and leaves the root session unchanged', async () => {
+  const notices: Array<{ level: string; key: string }> = []
+  const { runtime, coordinator } = setup({
+    notice: (level, key) => {
+      notices.push({ level, key })
+    },
+  })
+  await coordinator.startSession('root')
+  const preparesBefore = runtime.prepares.length
+  assert.equal(await coordinator.exitSubagent(), false)
+  assert.equal(coordinator.currentSessionId, 'root')
+  assert.equal(runtime.prepares.length, preparesBefore)
+  assert.deepEqual(notices, [{ level: 'info', key: 'command.parent.noParent' }])
 })

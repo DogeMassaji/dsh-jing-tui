@@ -28,6 +28,7 @@ import type { ImageAttachmentRef, OutgoingImage } from '../attachment/types.js'
 import type { JobHistoryRowLike, JobSummaryLike } from './background-types.js'
 import type { ObservedSession, SessionRunState, SessionStatusSource } from '../session/status.js'
 import type { SessionRow } from '../session/catalog.js'
+import type { SubagentMode } from '../session/subagent-navigation.js'
 import type { ModelAgentLike } from '../provider/model-catalog.js'
 
 export type { AgentLike, SessionLike } from './services.js'
@@ -59,6 +60,43 @@ export type LiveAgentLike = AgentLike &
     readonly session?: { readonly header?: { readonly cwd?: string; readonly origin?: string } }
   }
 
+/** One subagent child the shell asks the host to open. */
+export interface SubagentOpenTarget {
+  readonly sessionId: string
+  readonly parentId?: string
+  readonly mode?: string
+  readonly path?: string
+  readonly name?: string
+  readonly label?: string
+}
+
+/** Metadata attached to one prepared subagent session. */
+export interface SubagentSessionInfo {
+  readonly sessionId: string
+  readonly parentId?: string
+  readonly mode: SubagentMode
+  readonly path?: string
+  readonly name?: string
+  readonly label?: string
+  /** True when the host found the child already live and borrowed its Agent. */
+  readonly live: boolean
+  /** True for one-shot / unknown children whose input is read-only. */
+  readonly readOnly: boolean
+}
+
+/** Durable read-only history for a cold subagent opened without an Agent. */
+export interface PreparedSessionSnapshot {
+  readonly header: {
+    readonly id: string
+    readonly cwd?: string
+    readonly createdAt: number
+    readonly origin?: string
+    readonly parentSession?: string
+    readonly agentPreset?: string
+  }
+  readonly events: readonly SessionEventLike[]
+}
+
 export interface PreparedSession {
   readonly agent: LiveAgentLike
   readonly owned: boolean
@@ -72,6 +110,10 @@ export interface PreparedSession {
   readonly parked?: boolean
   /** Opaque handle owned by the host implementation. */
   readonly handle?: unknown
+  /** Present when this binding is a subagent child rather than an ordinary session. */
+  readonly subagent?: SubagentSessionInfo
+  /** Present when a cold subagent is displayed from durable history only. */
+  readonly snapshot?: PreparedSessionSnapshot
 }
 
 /** Choices applied when the host creates a session. */
@@ -103,6 +145,15 @@ export interface RuntimePresetWarning {
 
 /** One live/durable session observation cut used by query adapters. */
 export interface SessionObservationLike {
+  readonly header?: {
+    readonly id: string
+    readonly cwd?: string
+    readonly createdAt: number
+    readonly origin?: string
+    readonly parentSession?: string
+    readonly agentPreset?: string
+  }
+  readonly events?: readonly SessionEventLike[]
   readonly projections?: { readonly values?: Readonly<Record<string, unknown>> }
   [Symbol.dispose](): void
 }
@@ -154,6 +205,8 @@ export interface SessionAdapterOptionsLike {
   onStatus: (status: StatusSnapshot) => void
   onPending?: (pending: readonly PendingSubmission[]) => void
   onJobHistoryChange?: () => void
+  /** Called once a cold continuable subagent accepts a prompt and becomes live. */
+  onSubagentContinued?: () => void
 }
 
 export interface SessionInteractionsLike {
@@ -206,6 +259,8 @@ export interface LastActivityIndexLike {
 /** Narrow host-owned session lifecycle port. */
 export interface SessionHost {
   prepare(sessionId?: string, overrides?: NewSessionOverrides): Promise<PreparedSession>
+  /** Open a subagent child without taking ownership of it; optional for older hosts. */
+  prepareSubagent?(target: SubagentOpenTarget): Promise<PreparedSession>
   prepareFork(boundary: number | null): Promise<PreparedSession>
   commit(prepared: PreparedSession, options?: CommitOptions): Promise<void>
   rollback(prepared: PreparedSession): Promise<void>

@@ -22,6 +22,9 @@ export const en = {
   'status.groups.jobs': 'jobs',
   'status.workingHints': 'ctrl+o tools · ctrl+t thinking · ctrl+c interrupt',
   'status.idleHints': 'ctrl+o tools · ctrl+t thinking · ctrl+c clear · ctrl+d quit',
+  'status.subagent.context': '↳ {path}',
+  'status.subagent.readOnlyContext': '↳ {path} · read-only',
+  'status.subagent.hint': 'ctrl+q parent · /parent',
 
   'transcript.thinkingCollapsed': 'Thinking…',
   'transcript.userLabel': 'You',
@@ -59,6 +62,11 @@ export const en = {
   'notice.command': 'Command: /{name}',
   'notice.orphanToolResult': 'Tool result arrived without a matching call.',
   'notice.turnError': 'Turn failed: {reason}',
+  'notice.subagent.readOnly': 'This subagent is read-only; only a continuable subagent accepts follow-ups.',
+  'notice.subagent.attachmentsUnsupported': 'Subagent follow-ups accept text only; images and files are not supported.',
+  'notice.subagent.openUnavailable': 'Subagent navigation is unavailable in this profile.',
+  'notice.subagent.ancestryUnavailable':
+    'Could not resolve this subagent’s parent from the catalog. Refresh /subagents and try again.',
   'notice.imageKept': 'Images stay attached for the next message.',
 
   'tool.running': 'running',
@@ -581,6 +589,10 @@ export const en = {
   'modal.bg.subagents.unavailable': 'The subagent service is not available.',
   'modal.bg.subagents.noSession': 'No live session yet.',
   'modal.bg.subagents.hint': 'tab/shift+tab switch · ↑/↓ scroll · k kill · ctrl+x kill all · esc close',
+  'modal.bg.subagents.hintOpen':
+    'enter open · tab/shift+tab switch · ↑/↓ scroll · k kill · ctrl+x kill all · esc close',
+  'modal.bg.subagents.hintOpenDegraded':
+    'enter open · read-only · subagent stop unavailable · tab/shift+tab switch · esc close',
   'modal.bg.subagents.degradedHint': 'Read-only · subagent stop unavailable · tab/shift+tab switch · esc close',
   'modal.bg.jobStatus.running': 'running',
   'modal.bg.jobStatus.stopping': 'stopping',
@@ -609,6 +621,8 @@ export const en = {
   'command.bg.onlyRunningSubagent': 'Only running subagents can be stopped.',
   'command.bg.noRunningSubagents': 'No running subagents to stop.',
   'command.bg.subagentControlUnavailable': 'Stopping subagents is unavailable in this profile.',
+  'command.bg.subagentNavigationUnavailable': 'Subagent navigation is unavailable in this profile.',
+  'command.bg.cannotEnterSubagent': 'Only readable subagent sessions can be opened.',
   'command.bg.killAllSubagentsTitle': 'Stop all running subagents?',
   'command.bg.killAllSubagentsHint': 'Stops all running subagents in this tab. enter confirm · esc cancel',
   'command.bg.interruptSubagentFailed': 'Could not stop subagent: {reason}',
@@ -639,6 +653,8 @@ export const en = {
   'command.jobs.description': 'List this session’s background jobs',
   'command.team.description': 'List this session’s Team tasks',
   'command.subagents.description': 'List this session’s subagents',
+  'command.parent.description': 'Return to the parent agent',
+  'command.parent.noParent': 'Not inside a subagent.',
 
   'command.rename.description': 'Rename the current session',
   'command.rename.hint': '<new title>',

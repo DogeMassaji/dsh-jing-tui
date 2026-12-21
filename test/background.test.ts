@@ -104,15 +104,33 @@ test('team tasks keep id, status and subject', () => {
   assert.deepEqual(summarizeTasks([]), [])
 })
 
-test('subagents keep child fields and diagnostic reasons', () => {
+test('subagents keep child fields, parent lineage and diagnostic reasons', () => {
   assert.deepEqual(
     summarizeSubagents([
-      { kind: 'child', id: 'c1', name: 'reviewer', path: 'reviewer', mode: 'continuable', activity: 'running' },
-      { kind: 'diagnostic', id: 'c2', reason: 'corrupt' },
+      {
+        kind: 'child',
+        id: 'c1',
+        parentId: 'root',
+        depth: 1,
+        name: 'reviewer',
+        path: 'reviewer',
+        mode: 'continuable',
+        activity: 'running',
+      },
+      { kind: 'diagnostic', id: 'c2', parentId: 'c1', depth: 2, reason: 'corrupt' },
     ]),
     [
-      { kind: 'child', id: 'c1', path: 'reviewer', name: 'reviewer', mode: 'continuable', activity: 'running' },
-      { kind: 'diagnostic', id: 'c2', reason: 'corrupt' },
+      {
+        kind: 'child',
+        id: 'c1',
+        parentId: 'root',
+        depth: 1,
+        path: 'reviewer',
+        name: 'reviewer',
+        mode: 'continuable',
+        activity: 'running',
+      },
+      { kind: 'diagnostic', id: 'c2', parentId: 'c1', depth: 2, reason: 'corrupt' },
     ],
   )
 })
