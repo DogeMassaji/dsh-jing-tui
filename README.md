@@ -104,6 +104,7 @@ fullscreen 期间宿主写入 stderr 的日志会改道到 `$DSH_HOME/logs/dsh-j
 | `enter` | 发送 |
 | `ctrl+j` | 换行 |
 | `ctrl+v` | 读取系统剪贴板：图片进入待发送附件，文件路径 / 文本插入编辑器 |
+| `tab` / `shift+tab` | 输入框为空、无弹层且无待发送图片时，按 `/resume` 固定顺序快速切换下一个 / 上一个会话（跳过当前会话并在首尾回绕）；非空输入时 `tab` 保留补全语义，有待发送图片时 `shift+tab` 进入附件条 |
 | `shift+tab` | 有待发送图片时进入附件条；`↑` / `↓` 选择图片，`backspace` / `delete` 删除，`shift+tab` / `esc` 返回编辑器 |
 | `ctrl+z` | 撤销最新一条尚未发送的插话 / 排队消息 |
 | `↑` / `↓` | 历史 / 模态内选择 / 附件条内选择图片 |
@@ -144,13 +145,13 @@ transcript 区支持以下鼠标左键操作（不抢编辑器焦点，不写入
 
 `jobs` 与 `team` 是两个不同来源：`jobs` 合并 DSH 的内存 registry 与当前会话 append-only 日志里的 `job/registered` / `job/settled`。live 行以 `ctx.jobs.list(sessionId)` 的状态与 progress 为准；registry 在 owner dispose 时丢弃的已结束行从日志恢复，所以切走再切回、或退出后用 `/resume` 回到同一会话，仍能看到这些历史行。日志只保留 `owner` 等于当前会话的事件，fork 复制来的父会话 job 不显示，同一 jobId 只显示一行。普通前台 bash 调用会被 DSH 临时注册为 job，但 dock 与 `/bg` 历史都会按 tool result 过滤掉；只有 `run_in_background` 或超时转后台（promoted）的 bash 才显示。行内显示 id、状态、label、progress / detail，行尾弱色显示时间：running 显示已运行时长，已结束行显示完成时间，只有 registered、没有 settled 的记录显示 `interrupted`（红点），不会伪装成 running。`/jobs` 不显示 job 输出；列表不设条数上限，用 `↑` / `↓`、`pgup` / `pgdn` 与 `(n/N)` pager 浏览，检索同时匹配 id、label 与时间文本。`team` 读取 Agent Teams 的任务板，只有该会话启用 Team 模式后才有数据。`subagents` 读取当前会话的持久子代理目录，显示全部后代与 durable 的 completed / failed 结果；dock 只用本进程观察到的状态，不合并这份 durable 历史。三者都只读。
 
-`/resume` 列出**成功访问过**的会话（最多保留 20 条，持久化在 jing-tui defaults，重启后保留），跨工作区，按最近访问倒序，当前会话置顶并标 `[current]`；检索匹配标题与工作区路径。不会列出从未访问过的会话。
+`/resume` 列出**成功访问过**的会话（最多保留 20 条，访问历史持久化在 jing-tui defaults，重启后保留），跨工作区；展示顺序固定：工作区按显示名升序（忽略大小写，同名按 cwd 路径），同一工作区内按创建时间倒序（新→旧），当前会话保留 `[current]` 标记但不置顶。不会列出从未访问过的会话。输入框为空、无弹层且无待发送图片时，`tab` / `shift+tab` 按这套固定顺序快速切换下一个 / 上一个会话（跳过当前会话并在首尾回绕），走与 `/resume` 相同的切换事务。
 
 `/bg` 四标签的每一行前置静态状态点（`/resume` 的会话行沿用同一套绿 / 黄 / 红）：绿色 = 最后一次 turn 正常 `completed`；黄色 = 正在工作（session / job running、Team `in_progress`、subagent running）或排队 / 未开始（如 Team `pending`）；红色 = 被取消 / 打断 / 报错等非正常结束（含 `blocked`、`max-tokens`，job 的 `killed` / `failed` / `interrupted`）；空列 = 从未运行、没有结果或不在本进程内的冷会话。所有黄点都不闪烁。`/bg` 的 workspace 点取子会话的最坏状态（红 > 黄 > 绿）。dock 第二行的 `jobs(...)` 统计当前进程 registry 里的 job：completed 绿、running / stopping 黄、failed / killed 红；registry 被 owner dispose 或进程重启后为空，历史只留在 `/bg`，不点亮 dock。`subagents(...)` 同样使用本进程 `SessionStatusStore` 的结果：completed / failed 在会话存活期间保留绿 / 红，重启后冷子代理没有状态，组隐藏。dock 在 job 的 registered / stopping / settled / removed 事件后重算，不依赖 turn 状态迁移，也不因 output / progress 事件重算。会话状态由进程内 `agent/status` 与 `session/event` 实时推送；jobs / subagents / team 在存在运行中行时每秒重读当前标签，结束后停表。其它 DSH 进程里的会话不会显示实时状态。
 
 `/tree` 打开当前会话树：默认只显示用户输入与模型输出，`→` 展开该轮的思考 / 工具 / notice，`←` 收起；`enter` 跳到 transcript，目标被步骤组、工具正文或思考正文折叠时会先展开。树是打开时的快照，不做实时刷新，也不显示 fork/分支。
 
-`/model` 同时选择模型与推理强度（effort）；有推理等级的模型必须选一个具体 effort，不再提供 `default` 选项。model 的全局默认**没有初始值**：首次使用时仍按部署默认模型运行，选择一次 model+effort 后才写入全局默认并标记 `(default)`。状态栏右侧第一行是 `session · preset`，第二行是 `model · effort · ctx · tok/s`；`ctx` 显示上下文占用，`tok/s` 在流式输出时按最近 2 秒窗口实时估算；同一会话内一旦产生速率就保留最后一次有效值（暂停、换轮都不清零），切换或重新进入会话后重置为 `-- tok/s`。effort 显示实际生效值（用户未固定时取模型 adapter 的默认值，仅用于显示，不写成默认）。
+`/model` 同时选择模型与推理强度（effort）；有推理等级的模型必须选一个具体 effort，不再提供 `default` 选项。model 的全局默认**没有初始值**：首次使用时仍按部署默认模型运行，选择一次 model+effort 后才写入全局默认并标记 `(default)`。状态栏第一行左侧是 `workspace · session · git branch`（工作区使用主题蓝色），右侧是 `permission · preset`，第二行是 `model · effort · ctx · tok/s`；`ctx` 显示上下文占用，`tok/s` 在流式输出时按最近 2 秒窗口实时估算；同一会话内一旦产生速率就保留最后一次有效值（暂停、换轮都不清零），切换或重新进入会话后重置为 `-- tok/s`。effort 显示实际生效值（用户未固定时取模型 adapter 的默认值，仅用于显示，不写成默认）。
 
 ### 全局默认
 
