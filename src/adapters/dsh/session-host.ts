@@ -994,6 +994,37 @@ export class DshSessionHost implements TuiSessionHost {
     return loadDshBackgroundData(options)
   }
 
+  /** Deliver one text follow-up through DSH's subagent continuation service. */
+  private continueSubagent(sessionId: string, text: string, delivery: 'queue' | 'steer'): Promise<void> {
+    const service = this.subagents
+    const prompt = service?.prompt
+    if (service === undefined || typeof prompt !== 'function') {
+      return Promise.reject(new Error('subagent continuation is unavailable'))
+    }
+    return Promise.resolve(
+      prompt.call(
+        service,
+        {
+          requestId: randomUUID(),
+          childSessionId: sessionId,
+          delivery,
+          content: [{ type: 'text', text }],
+        },
+        new AbortController().signal,
+      ),
+    ).then(() => undefined)
+  }
+
+  /** Interrupt one live child through DSH's trusted user authority. */
+  private interruptSubagent(sessionId: string): void {
+    const service = this.subagents
+    const interrupt = service?.interrupt
+    if (service === undefined || typeof interrupt !== 'function') {
+      throw new Error('subagent interrupt is unavailable')
+    }
+    interrupt.call(service, sessionId, { kind: 'user' })
+  }
+
   /** Options supplied by the UI shell; services and agent wiring stay here. */
   createSessionAdapter(
     prepared: PreparedSession,
@@ -1003,10 +1034,25 @@ export class DshSessionHost implements TuiSessionHost {
     >,
   ): SessionAdapter {
     const id = String(prepared.agent.id)
+    const subagent = prepared.subagent
+    const subagentHooks =
+      subagent === undefined
+        ? undefined
+        : {
+            readOnly: subagent.readOnly,
+            ...(subagent.readOnly
+              ? {}
+              : {
+                  prompt: (text: string, delivery: 'queue' | 'steer') =>
+                    this.continueSubagent(subagent.sessionId, text, delivery),
+                  interrupt: () => this.interruptSubagent(subagent.sessionId),
+                }),
+          }
     const adapter = new SessionAdapter({
       ...options,
       agent: prepared.agent,
       owned: prepared.owned,
+      ...(subagentHooks === undefined ? {} : { subagent: subagentHooks }),
       ...(this.tools === undefined ? {} : { tools: this.tools }),
       ...(this.sessionQuery === undefined ? {} : { sessionQuery: this.sessionQuery }),
       ...(this.tokenMeter === undefined ? {} : { tokenMeter: this.tokenMeter }),

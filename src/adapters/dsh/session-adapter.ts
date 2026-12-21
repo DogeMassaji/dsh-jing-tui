@@ -16,6 +16,7 @@ import {
 } from './attachments.js'
 import { JobHistory, type JobHistoryRow } from './jobs.js'
 import { contentImages, contentText } from '../../core/transcript/messages.js'
+import { SubagentAttachmentUnsupportedError, SubagentReadOnlyError } from '../../core/errors.js'
 import type { AdmittedPromptContentPartLike, AttachmentsLike, LlmLike } from './services.js'
 import { applyStatusEvent } from '../dsh/status-projector.js'
 import {
@@ -76,6 +77,15 @@ export interface PendingSubmission {
   time: number
 }
 
+/** Routing hooks injected when the bound live Agent belongs to a subagent child. */
+export interface SubagentAdapterHooks {
+  readonly readOnly: boolean
+  /** Continuable follow-up routed through DSH's subagent continuation entry. */
+  readonly prompt?: (text: string, delivery: 'queue' | 'steer') => Promise<void>
+  /** Stop the child's active turn through DSH's user interrupt entry. */
+  readonly interrupt?: () => void
+}
+
 export interface SessionAdapterOptions {
   agent: Agent
   tools?: ToolRegistryLike
@@ -98,6 +108,8 @@ export interface SessionAdapterOptions {
   submissionMode?: () => SendWhileRunning
   /** Whether this adapter's handle is owned by the TUI; borrowed sessions are never cancelled. */
   owned?: boolean
+  /** Subagent child routing; absent for ordinary sessions. */
+  subagent?: SubagentAdapterHooks
   onState: (state: TranscriptState) => void
   onDraft: (draft: StreamDraft | undefined) => void
   onStatus: (status: StatusSnapshot) => void
@@ -316,6 +328,16 @@ export class SessionAdapter {
   private async sendNow(text: string, images: readonly OutgoingImage[]): Promise<void> {
     if (this.stopped) throw new Error('session is closed')
     if (text === '' && images.length === 0) throw new Error('empty message')
+    const subagent = this.options.subagent
+    if (subagent !== undefined) {
+      if (subagent.readOnly) throw new SubagentReadOnlyError()
+      if (images.length > 0) throw new SubagentAttachmentUnsupportedError()
+      if (subagent.prompt === undefined) throw new Error('subagent continuation is unavailable')
+      const requested = this.options.submissionMode?.() ?? 'interject'
+      const delivery: 'queue' | 'steer' = requested === 'queue' ? 'queue' : 'steer'
+      await subagent.prompt(text, delivery)
+      return
+    }
     if (images.length === 0) {
       this.deliver(createUserMessage([{ type: 'text', text }]))
       return
@@ -447,6 +469,15 @@ export class SessionAdapter {
   }
 
   cancel(): void {
+    const subagent = this.options.subagent
+    if (subagent !== undefined) {
+      if (subagent.readOnly) return
+      if (subagent.interrupt === undefined) throw new Error('subagent interrupt is unavailable')
+      this.status = markCancelling(markRunning(this.status))
+      subagent.interrupt()
+      this.emit()
+      return
+    }
     this.status = markCancelling(markRunning(this.status))
     this.agent.cancel({ kind: 'user' }, { keepInbox: true })
     this.emit()

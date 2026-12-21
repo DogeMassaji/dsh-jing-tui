@@ -1734,6 +1734,80 @@ test('ordinary prepare refuses subagent-origin live and persisted sessions', asy
   assert.equal(agents.resumed.length, 0)
 })
 
+test('live subagent adapters route prompts and interrupts through the subagent service', async () => {
+  const agents = new FakeRegistry()
+  const live = fakeAgent('child-live')
+  ;(live.session as unknown as { header: { origin?: string } }).header.origin = 'subagent'
+  agents.live.set('child-live', live)
+  const promptCalls: Array<{
+    request: { requestId: string; childSessionId: string; delivery: string; content: readonly { type: string; text?: string }[] }
+    signalAborted: boolean
+  }> = []
+  const interruptCalls: unknown[][] = []
+  const subagents: SubagentsLike = {
+    listDescendants: async () => [],
+    prompt: async (request, signal) => {
+      promptCalls.push({ request, signalAborted: signal?.aborted === true })
+      return {}
+    },
+    interrupt: (...args) => {
+      interruptCalls.push(args)
+    },
+  }
+  const runtime = new DshRuntime({ agents, subagents })
+  const prepared = await runtime.prepareSubagent({
+    sessionId: 'child-live',
+    parentId: 'root',
+    mode: 'continuable',
+  })
+  const adapter = runtime.createSessionAdapter(prepared, {
+    ...adapterCallbacks(),
+    submissionMode: () => 'queue',
+  })
+  await adapter.send('continue please')
+  assert.equal(promptCalls.length, 1)
+  assert.equal(promptCalls[0]?.request.childSessionId, 'child-live')
+  assert.equal(promptCalls[0]?.request.delivery, 'queue')
+  assert.deepEqual(promptCalls[0]?.request.content, [{ type: 'text', text: 'continue please' }])
+  assert.equal(promptCalls[0]?.request.requestId.length > 0, true)
+  assert.equal(promptCalls[0]?.signalAborted, false)
+  assert.equal((live as unknown as { followups?: unknown[] }).followups, undefined)
+
+  adapter.cancel()
+  assert.deepEqual(interruptCalls, [['child-live', { kind: 'user' }]])
+})
+
+test('read-only live subagent adapter exposes no prompt or interrupt route', async () => {
+  const agents = new FakeRegistry()
+  const live = fakeAgent('child-one-shot')
+  ;(live.session as unknown as { header: { origin?: string } }).header.origin = 'subagent'
+  agents.live.set('child-one-shot', live)
+  const promptCalls: unknown[] = []
+  const interruptCalls: unknown[] = []
+  const subagents: SubagentsLike = {
+    listDescendants: async () => [],
+    prompt: async (...args) => {
+      promptCalls.push(args)
+      return {}
+    },
+    interrupt: (...args) => {
+      interruptCalls.push(args)
+    },
+  }
+  const runtime = new DshRuntime({ agents, subagents })
+  const prepared = await runtime.prepareSubagent({
+    sessionId: 'child-one-shot',
+    parentId: 'root',
+    mode: 'one-shot',
+  })
+  const adapter = runtime.createSessionAdapter(prepared, adapterCallbacks())
+  await assert.rejects(adapter.send('nope'), /read-only/u)
+  adapter.cancel()
+  assert.deepEqual(promptCalls, [])
+  assert.deepEqual(interruptCalls, [])
+  assert.equal((live as unknown as { cancels?: unknown[] }).cancels, undefined)
+})
+
 test('a committed cold snapshot keeps the parent parked and leaves no owned handle', async () => {
   const agents = new FakeRegistry()
   const { query } = subagentHistoryQuery({ id: 'child-cold' })
