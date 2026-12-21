@@ -236,11 +236,11 @@ test('the model picker saves the chosen effort as the global default', async () 
   terminal.input('\r')
   await settle()
   tui.renderNow(true)
-  assert.match(screen(), /p1\/m1 · Model one \(default\)/u)
+  assert.match(screen(), /p1\/m1 · Model one \[current\] \(default\)/u)
   terminal.input('\r')
   await settle()
   tui.renderNow(true)
-  assert.match(screen(), /Low \(default\)/u)
+  assert.match(screen(), /Low \[current\] \(default\)/u)
   terminal.input('\u001b')
   terminal.input('\u001b')
   await tick()
@@ -300,7 +300,7 @@ test('/permission lists the catalog in the dock and applies full access directly
   await tick()
   tui.renderNow(true)
   assert.match(screen(), /Permission preset/u)
-  assert.match(screen(), /❯ · workspace-write — Workspace Write \(default\)/u)
+  assert.match(screen(), /❯ workspace-write — Workspace Write \[current\] \(default\)/u)
   assert.match(screen(), /danger-full-access — Full access/u)
 
   // Full access is applied on the first Enter: no risk confirmation step.
@@ -318,7 +318,7 @@ test('/permission lists the catalog in the dock and applies full access directly
   terminal.input('\r')
   await tick()
   tui.renderNow(true)
-  assert.match(screen(), /· danger-full-access — Full access/u)
+  assert.match(screen(), /danger-full-access — Full access \[current\]/u)
   terminal.input('\u001b')
   await tick()
   tui.renderNow(true)
@@ -424,7 +424,7 @@ test('/preset lists presets in the dock and switches on a blank session', async 
   await tick()
   tui.renderNow(true)
   assert.match(screen(), /Agent preset/u)
-  assert.match(screen(), /❯ · standard — Standard mode \(default\)/u)
+  assert.match(screen(), /❯ standard — Standard mode \[current\] \(default\)/u)
   assert.match(screen(), /ptc — PTC mode/u)
 
   terminal.input('\u001b[B')
@@ -474,7 +474,7 @@ test('the dock picker routes Shift+Enter to the default callback without closing
       .render(60)
       .map((line) => stripTerminalSequences(line))
       .join('\n'),
-    /standard \(default\)/u,
+    /standard \[current\] \(default\)/u,
   )
 
   await tick()
@@ -528,7 +528,7 @@ test('/effort lists the model efforts, applies the pick and persists it', async 
   await settle()
   tui.renderNow(true)
   assert.match(screen(), /Reasoning effort/u)
-  assert.match(screen(), /❯ · high — High/u)
+  assert.match(screen(), /❯ high — High \[current\]/u)
   assert.match(screen(), /  low — Low/u)
   assertFits(tui, 120)
 
@@ -673,7 +673,7 @@ test('/provider narrows the catalog to one provider and saves the route', async 
   await settle()
   tui.renderNow(true)
   assert.match(screen(), /Provider/u)
-  assert.match(screen(), /❯ · p1 — P1/u)
+  assert.match(screen(), /❯ p1 — P1 \[current\]/u)
   assert.match(screen(), /  p2 — P2/u)
 
   terminal.input('\u001b[B')
@@ -840,7 +840,7 @@ test('/effort applies the pick to the live session and persists it', async () =>
   await settle()
   tui.renderNow(true)
   // The model's default effort is what the draft would use, so it starts focused.
-  assert.match(screen(), /❯ · high — High/u)
+  assert.match(screen(), /❯ high — High \[current\]/u)
 
   terminal.input('\u001b[A')
   terminal.input('\r')

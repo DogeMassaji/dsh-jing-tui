@@ -181,16 +181,17 @@ test('model modal filters, cycles reasoning effort and applies the selection', (
     .map((line) => line.replace(/\u001b\[[0-9;]*m/gu, ''))
     .join('\n')
   assert.match(text, /p1\/m1/)
-  // One row per model: identity, current marker and description; context and
-  // effort moved to the second step.
-  assert.match(text, /❯ · p1\/m1 · Model one/)
+  // One row per model: identity and current/default tags; context and effort
+  // moved to the second step or the focused hint.
+  assert.match(text, /❯ p1\/m1 · Model one \[current\] \(default\)/u)
+  assert.doesNotMatch(text, /❯ ·/u)
   assert.doesNotMatch(text, /ctx \d|effort (?:Low|High|default)/)
   assert.equal(text.split('\n').filter((line) => line.includes('Model three')).length, 1)
   const wide = modal
     .render(120)
     .map((line) => line.replace(/\u001b\[[0-9;]*m/gu, ''))
     .join('\n')
-  assert.match(wide, /❯ · p1\/m1 · Model one/)
+  assert.match(wide, /❯ p1\/m1 · Model one \[current\] \(default\)/u)
   assert.match(wide, /   p2\/m3 · Model three/)
   for (const line of modal.render(120)) assert.ok(visibleWidth(line) <= 120)
 
@@ -200,8 +201,8 @@ test('model modal filters, cycles reasoning effort and applies the selection', (
     .render(80)
     .map((line) => line.replace(/\u001b\[[0-9;]*m/gu, ''))
     .join('\n')
-  assert.match(effortStep, /Reasoning effort · p1\/m1/)
-  assert.match(effortStep, /❯ Low/)
+  assert.match(effortStep, /Reasoning effort · p1\/m1/u)
+  assert.match(effortStep, /❯ Low \[current\]/u)
   assert.match(effortStep, /High \(default\)/u)
   modal.handleInput('\u001b[B')
   modal.handleInput('\r')
@@ -263,10 +264,10 @@ test('Enter opens an effort step that preselects the effective effort', () => {
       .render(120)
       .map((line) => stripTerminalSequences(line))
       .join('\n')
-  assert.match(text(), /❯ · p1\/m1 · Model one/)
+  assert.match(text(), /❯ p1\/m1 · Model one \[current\]/u)
   modal.handleInput('\r')
   // The session's recorded effort wins over the model's declared default.
-  assert.match(text(), /❯ High/)
+  assert.match(text(), /❯ High \[current\]/u)
 
   // Esc goes back to the model list; the effort step is not a cancel.
   modal.handleInput('\u001b')
@@ -347,6 +348,95 @@ test('model modal shows a loading state that can be replaced or cancelled', () =
   )
   modal.handleInput('\u001b')
   assert.equal(cancelled, 1)
+})
+
+test('model modal search rows, tags, focused hints and effort descriptions follow the style rules', () => {
+  const rows = [
+    {
+      provider: 'p1',
+      providerName: 'P1',
+      model: 'm1',
+      name: 'Model one',
+      description: 'Reasoning model',
+      contextWindow: 128_000,
+      efforts: [
+        { id: 'low', name: 'Low', description: 'Fast replies' },
+        { id: 'high', name: 'High', description: 'More reasoning effort' },
+      ],
+      defaultEffort: 'low',
+    },
+    { provider: 'p2', providerName: 'P2', model: 'm2', name: 'Model two', efforts: [] },
+  ]
+  const modal = new ModelModal({
+    rows,
+    current: { provider: 'p1', model: 'm1', reasoningEffort: 'low' },
+    defaultSelection: { provider: 'p1', model: 'm1', reasoningEffort: 'high' },
+    i18n,
+    theme,
+    onApply: () => {},
+    onCancel: () => {},
+  })
+  const rawRows = modal.render(120)
+  const raw = rawRows.join('\n')
+  const plain = rawRows.map((line) => stripTerminalSequences(line)).join('\n')
+  const searchRow = rawRows.find((line) => stripTerminalSequences(line).startsWith(' > ')) ?? ''
+  assert.ok(searchRow.startsWith(` ${theme.muted('> ')}`), 'search prompt is muted')
+  assert.ok(searchRow.includes(theme.muted('S')), 'search placeholder is muted')
+  assert.match(stripTerminalSequences(searchRow), /^ > Search provider or model/u)
+
+  const selected = rawRows.find((line) => stripTerminalSequences(line).includes('p1/m1')) ?? ''
+  assert.ok(selected.includes(theme.selected('❯ p1/m1 · Model one [current] (default)')))
+  const unselected = rawRows.find((line) => stripTerminalSequences(line).includes('p2/m2')) ?? ''
+  assert.ok(unselected.includes(theme.text('p2/m2')), 'unselected model id uses theme.text')
+  assert.ok(unselected.includes(theme.muted(' · Model two')), 'unselected name is muted')
+  assert.equal(unselected.includes('\u001b[1m'), false)
+  assert.ok(raw.includes(theme.muted('Reasoning model · 128k context')), 'focused description and context are muted')
+  assert.match(plain, /type to search · ↑\/↓ model · enter next · esc cancel/u)
+
+  for (const char of 'p1') modal.handleInput(char)
+  const typedSearch = modal.render(120).find((line) => stripTerminalSequences(line).startsWith(' > ')) ?? ''
+  assert.match(stripTerminalSequences(typedSearch), /^ > p1/u)
+  assert.ok(typedSearch.startsWith(` ${theme.muted('> ')}${theme.text('x').split('x')[0]}`))
+
+  modal.handleInput('\r')
+  const effortRows = modal.render(120)
+  const effortRaw = effortRows.join('\n')
+  const effortPlain = effortRows.map((line) => stripTerminalSequences(line)).join('\n')
+  assert.ok(effortRaw.includes(theme.selected('❯ Low [current]')), 'selected effort is one selected span')
+  assert.ok(effortRaw.includes(theme.muted('Fast replies')), 'focused effort description is muted in the hint')
+  assert.match(effortPlain, /High \(default\)/u)
+  const highRow = effortRows.find((line) => stripTerminalSequences(line).trimStart().startsWith('High')) ?? ''
+  assert.ok(highRow.includes(theme.text('High')), 'unselected effort label uses theme.text')
+  assert.ok(highRow.includes(theme.muted(' (default)')), 'unselected effort tag is muted')
+  assert.match(effortPlain, /↑\/↓ effort · enter apply · esc back/u)
+
+  modal.handleInput('\u001b[B')
+  const movedEffort = modal
+    .render(120)
+    .map((line) => stripTerminalSequences(line))
+    .join('\n')
+  assert.match(movedEffort, /More reasoning effort/u)
+  assert.doesNotMatch(movedEffort, /Fast replies/u)
+
+  const noColor = createTheme('256color', false)
+  const plainModal = new ModelModal({
+    rows,
+    current: { provider: 'p1', model: 'm1', reasoningEffort: 'low' },
+    i18n,
+    theme: noColor,
+    onApply: () => {},
+    onCancel: () => {},
+  })
+  plainModal.focused = false
+  for (const width of [20, 80, 120]) {
+    for (const line of plainModal.render(width)) {
+      assert.equal(line.includes('\u001b'), false, `model colourless at ${width}`)
+      assert.ok(visibleWidth(line) <= width, `model width ${width}: ${visibleWidth(line)}`)
+    }
+    for (const line of modal.render(width)) {
+      assert.ok(visibleWidth(line) <= width, `model width ${width}: ${visibleWidth(line)}`)
+    }
+  }
 })
 
 test('an invalidated in-flight request cannot write or return stale rows over a newer cache', async () => {

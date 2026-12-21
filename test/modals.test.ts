@@ -1073,7 +1073,7 @@ test('settings modal filters by typing, keeps a key/value column and explains th
   modal.handleInput('\u001b[B')
   assert.match(text(), /Thinking blocks in the transcript/u)
   assert.match(text(), /fold: collapsed by default · expand: shown by default/u)
-  assert.match(text(), /←\/→ change · ↑\/↓ select · Esc close/u)
+  assert.match(text(), /←\/→ change · ↑\/↓ select · esc close/u)
 
   // Typing filters the rows; the hint follows the only remaining setting.
   for (const char of 'tools') modal.handleInput(char)
@@ -1101,6 +1101,85 @@ test('settings modal filters by typing, keeps a key/value column and explains th
 
   modal.handleInput('\u001b')
   assert.equal(cancelled, true)
+})
+
+test('settings modal search row, text rows, hint roles and key-first budget follow the style rules', () => {
+  const modal = new SettingsModal({
+    values: { stepsView: 'afterTurn', thinkingView: 'fold', toolsView: 'fold' },
+    i18n,
+    theme,
+    maxRows: () => 20,
+    onChange: () => {},
+    onCancel: () => {},
+  })
+  const rawRows = modal.render(80)
+  const raw = rawRows.join('\n')
+  const plainRows = rawRows.map((line) => stripTerminalSequences(line))
+  const plain = plainRows.join('\n')
+  const searchRow = rawRows.find((line) => stripTerminalSequences(line).startsWith(' > ')) ?? ''
+  assert.ok(searchRow.startsWith(` ${theme.muted('> ')}`), 'settings search prompt is muted')
+  assert.ok(searchRow.includes(theme.muted('S')), 'settings placeholder is muted')
+  assert.match(plain, /^ > Search settings\s*$/mu)
+  for (const needle of ['Work steps', 'after turn: collapse at turn end', '←/→ change']) {
+    const line = rawRows.find((entry) => stripTerminalSequences(entry).includes(needle)) ?? ''
+    assert.ok(line !== '', `missing hint line containing ${needle}`)
+    assert.ok(line.includes(theme.muted(stripTerminalSequences(line).trim())), `hint line ${needle} is muted`)
+  }
+  assert.ok(raw.includes(theme.muted('←/→ change · ↑/↓ select · esc close')))
+
+  const stepsRow = rawRows.find((line) => stripTerminalSequences(line).includes('steps view')) ?? ''
+  const stepsPlain = stripTerminalSequences(stepsRow).trim()
+  assert.ok(stepsRow.includes(theme.selected(stepsPlain)), 'selected setting row is one selected span')
+  assert.match(stepsPlain, /^❯ steps view +after turn$/u)
+  const thinkingRow = rawRows.find((line) => stripTerminalSequences(line).includes('thinking view')) ?? ''
+  const thinkingPlain = stripTerminalSequences(thinkingRow).slice(1)
+  assert.ok(thinkingRow.includes(theme.text(thinkingPlain)), 'unselected setting row uses theme.text')
+  assert.match(thinkingPlain.trim(), /^thinking view +fold$/u)
+
+  for (const char of 'tools') modal.handleInput(char)
+  const typedRows = modal.render(80)
+  const typedSearch = typedRows.find((line) => stripTerminalSequences(line).startsWith(' > ')) ?? ''
+  assert.match(stripTerminalSequences(typedSearch), /^ > tools/u)
+  assert.ok(typedSearch.startsWith(` ${theme.muted('> ')}${theme.text('x').split('x')[0]}`))
+  const typedPlain = typedRows.map((line) => stripTerminalSequences(line)).join('\n')
+  assert.doesNotMatch(typedPlain, /steps view/u)
+  assert.match(typedPlain, /tools view +fold/u)
+  assert.match(typedPlain, /Tool output cards/u)
+
+  // With one hint row left, the key hint survives and the explanation is cut.
+  const tight = new SettingsModal({
+    values: { stepsView: 'afterTurn', thinkingView: 'fold', toolsView: 'fold' },
+    i18n,
+    theme,
+    maxRows: () => 11,
+    onChange: () => {},
+    onCancel: () => {},
+  })
+  const tightPlain = tight
+    .render(80)
+    .map((line) => stripTerminalSequences(line))
+    .join('\n')
+  assert.match(tightPlain, /←\/→ change · ↑\/↓ select · esc close/u)
+  assert.doesNotMatch(tightPlain, /Work steps/u, 'the explanation is dropped before the key hint')
+
+  const noColor = createTheme('256color', false)
+  const plainModal = new SettingsModal({
+    values: { stepsView: 'afterTurn', thinkingView: 'fold', toolsView: 'fold' },
+    i18n,
+    theme: noColor,
+    onChange: () => {},
+    onCancel: () => {},
+  })
+  plainModal.focused = false
+  for (const width of [20, 80, 120]) {
+    for (const line of plainModal.render(width)) {
+      assert.equal(line.includes('\u001b'), false, `settings colourless at ${width}`)
+      assert.ok(visibleWidth(line) <= width)
+    }
+    for (const line of modal.render(width)) {
+      assert.ok(visibleWidth(line) <= width, `settings width ${width}: ${visibleWidth(line)}`)
+    }
+  }
 })
 
 test('settings modal cycles steps view through three states', () => {

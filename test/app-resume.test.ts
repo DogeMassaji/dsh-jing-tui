@@ -339,7 +339,7 @@ test('/model applies a selection, /rename calls the title service, /resume switc
   const modelLines = tui.getScreenLines().map((line) => stripTerminalSequences(line))
   const modelTitleLine = modelLines.findIndex((line) => line.includes('Model and reasoning'))
   assert.ok(modelTitleLine >= 0 && modelTitleLine < modelLines.length - 1)
-  assert.match(modelLines.at(-1) ?? '', /Esc cancel/)
+  assert.match(modelLines.at(-1) ?? '', /esc cancel/)
   // Enter opens the effort step; the model's default effort is preselected.
   terminal.input('\r')
   await tick(20)

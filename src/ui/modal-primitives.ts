@@ -7,7 +7,7 @@ import {
 } from '@earendil-works/pi-tui'
 import { redactSecretText } from '../core/security/redact.js'
 import { sanitizeLine } from '../core/text/sanitize.js'
-import { sanitizePreservingCursorMarkers, stripCursorMarkers } from './runtime/pi-tui-compat.js'
+import { sanitizePreservingCursorMarkers, stripCursorMarkers, stripFakeCursorMarkers } from './runtime/pi-tui-compat.js'
 import type { Theme } from './theme.js'
 
 /**
@@ -186,7 +186,8 @@ export function renderInputRow(input: Input, width: number, theme: Theme): strin
   const prompt = (input as unknown as { prompt?: string }).prompt ?? '> '
   const promptWidth = visibleWidth(prompt)
   if (max < promptWidth) return truncateToWidth(prompt, max, '')
-  const raw = input.render(max)[0] ?? ''
+  const rendered = input.render(max)[0] ?? ''
+  const raw = input.focused ? rendered : stripFakeCursorMarkers(rendered)
   if (prompt !== '' && raw.startsWith(prompt)) {
     const rest = raw.slice(prompt.length)
     return rest === '' ? prompt : `${prompt}${theme.text(rest)}`

@@ -10,7 +10,7 @@ import type { GlobalSettings, SettingsKey, StepsViewSetting, ToggleSetting } fro
 import { DEFAULT_SETTINGS } from '../core/preferences/settings.js'
 import type { I18n, MessageKey } from '../i18n/index.js'
 import { MODAL_CHROME_ROWS, modalRows } from './modal.js'
-import { capLines, wrapHintLines } from './modal-primitives.js'
+import { fitHintBlock, renderInputRow } from './modal-primitives.js'
 import type { Theme } from './theme.js'
 
 /** Group-level step display first, then the two body-level view toggles and submission. */
@@ -79,6 +79,7 @@ export class SettingsModal implements Component, Focusable {
   constructor(private readonly options: SettingsModalOptions) {
     this.values = { ...DEFAULT_SETTINGS, ...options.values }
     this.input = new Input({
+      prompt: options.theme.muted('> '),
       placeholder: options.i18n.t('modal.settings.search'),
       placeholderStyle: options.theme.muted,
     })
@@ -135,7 +136,7 @@ export class SettingsModal implements Component, Focusable {
     const i18n = this.options.i18n
     const theme = this.options.theme
     const body: string[] = []
-    body.push(theme.muted(truncateToWidth(this.input.render(inner).join(' '), inner, '…')))
+    body.push(renderInputRow(this.input, inner, theme))
     body.push('')
 
     if (this.filtered.length === 0) {
@@ -151,7 +152,7 @@ export class SettingsModal implements Component, Focusable {
         const label = i18n.t(SETTING_LABEL_KEYS[key])
         const gap = ' '.repeat(Math.max(1, labelWidth - visibleWidth(label) + 2))
         const line = fit(`${active ? '❯ ' : '  '}${label}${gap}${this.valueLabel(key)}`, inner)
-        body.push(active ? theme.selected(line) : line)
+        body.push(active ? theme.selected(line) : theme.text(line))
       }
     }
 
@@ -168,24 +169,32 @@ export class SettingsModal implements Component, Focusable {
   private hintLines(inner: number): string[] {
     const i18n = this.options.i18n
     const key = this.filtered[this.rowIndex]
-    const description = key === undefined ? [] : wrap(i18n.t(SETTING_DESCRIPTION_KEYS[key]), inner)
+    const description = key === undefined ? [] : [i18n.t(SETTING_DESCRIPTION_KEYS[key])]
     const valuesKey =
       key === 'stepsView'
         ? 'modal.settings.stepsValues'
         : key === 'sendWhileRunning'
           ? 'modal.settings.sendValues'
           : 'modal.settings.values'
-    const content = [...description, ...wrap(i18n.t(valuesKey), inner)]
-    const keys = wrap(i18n.t('modal.settings.hint'), inner)
     const maxRows = this.options.maxRows?.() ?? Number.POSITIVE_INFINITY
-    if (!Number.isFinite(maxRows)) return [...content, ...keys]
+    if (!Number.isFinite(maxRows)) {
+      return fitHintBlock({
+        description: [...description, i18n.t(valuesKey)],
+        keys: i18n.t('modal.settings.hint'),
+        width: inner,
+      })
+    }
     // Rule + title + blank, the search row and its blank, the visible rows, one
     // blank, then the hint block. Keep the key hints even when a narrow dock has
     // to drop explanation lines: they are the only discoverable controls.
     const rows = Math.max(1, this.filtered.length)
     const budget = Math.max(0, Math.floor(maxRows) - MODAL_CHROME_ROWS - 2 - rows - 1)
-    const contentBudget = Math.max(0, budget - keys.length)
-    return [...capLines(content, contentBudget, inner), ...keys.slice(0, budget - contentBudget)]
+    return fitHintBlock({
+      description: [...description, i18n.t(valuesKey)],
+      keys: i18n.t('modal.settings.hint'),
+      width: inner,
+      maxLines: budget,
+    })
   }
 
   private valueLabel(key: SettingsKey): string {
@@ -248,8 +257,4 @@ function nextStepsView(value: StepsViewSetting): StepsViewSetting {
     case 'expand':
       return 'afterTurn'
   }
-}
-
-function wrap(value: string, width: number): string[] {
-  return wrapHintLines(value, width)
 }

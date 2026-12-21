@@ -182,6 +182,7 @@ test('renderInputRow keeps the muted prompt, normal input text, placeholder styl
     placeholder: 'Search choices',
     placeholderStyle: theme.muted,
   })
+  input.focused = true
   const placeholderRow = renderInputRow(input, 40, theme)
   assert.ok(placeholderRow.startsWith(theme.muted('> ')), 'prompt is muted')
   assert.match(stripTerminalSequences(placeholderRow), /^> Search choices/u)
@@ -209,7 +210,7 @@ test('renderInputRow keeps the muted prompt, normal input text, placeholder styl
   plainInput.setValue('abc')
   const plainRow = renderInputRow(plainInput, 40, noColorTheme)
   assert.equal(stripTerminalSequences(plainRow).trimEnd(), '> abc')
-  assert.doesNotMatch(plainRow, /\u001b\[/u, 'colourless input row has no SGR ANSI')
+  assert.equal(plainRow.includes('\u001b'), false, 'colourless unfocused input row has no ANSI')
 })
 
 test('pagerLine renders the shared weak two-space pager', () => {

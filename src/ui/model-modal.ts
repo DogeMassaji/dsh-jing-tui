@@ -9,7 +9,9 @@ import {
 import type { ModelChoice, ModelSelectionChoice } from '../core/provider/model-catalog.js'
 import { sameSelection } from '../core/provider/model-catalog.js'
 import type { I18n } from '../i18n/index.js'
+import { formatTokenCount } from './format.js'
 import { modalRows } from './modal.js'
+import { fitHintBlock, pagerLine, renderInputRow } from './modal-primitives.js'
 import { sanitizeLine } from '../core/text/sanitize.js'
 import type { Theme } from './theme.js'
 
@@ -62,6 +64,7 @@ export class ModelModal implements Component, Focusable {
     this.maxVisible = options.maxVisible ?? 8
     this.current = options.current
     this.input = new Input({
+      prompt: options.theme.muted('> '),
       placeholder: options.i18n.t('modal.model.search'),
       placeholderStyle: options.theme.muted,
     })
@@ -144,9 +147,7 @@ export class ModelModal implements Component, Focusable {
   private renderModels(width: number): readonly string[] {
     const inner = Math.max(1, width - 2)
     const body: string[] = []
-    // Input draws its own `> ` prompt and pads to width; adding a second one
-    // produced `> > Search …`.
-    body.push(fit(this.input.render(inner).join(' '), inner))
+    body.push(renderInputRow(this.input, inner, this.options.theme))
     body.push('')
     if (this.error !== undefined) {
       body.push(this.options.theme.error(fit(this.error, inner)))
@@ -174,45 +175,88 @@ export class ModelModal implements Component, Focusable {
         const active = index === this.selected
         const isCurrent =
           this.current !== undefined && this.current.provider === row.provider && this.current.model === row.model
-        // One row per model: identity and description only. Context window and
-        // effort belong to the second step (or to the status bar); `·` marks the
-        // session value and `(default)` marks the user-set global default.
+        // One row per model: identity and tags only. Context window and effort
+        // belong to the second step or the focused hint.
         const isDefault =
           this.options.defaultSelection !== undefined &&
           this.options.defaultSelection.provider === row.provider &&
           this.options.defaultSelection.model === row.model
-        const identity = [`${row.provider}/${row.model}`, row.name].filter((piece) => piece.trim() !== '').join(' · ')
-        const label = `${active ? '❯ ' : '  '}${isCurrent ? '· ' : ''}${identity}${isDefault ? ` (${this.options.i18n.t('modal.model.default')})` : ''}`
-        body.push(active ? this.options.theme.selected(fit(label, inner)) : fit(label, inner))
+        const core = `${row.provider}/${row.model}`
+        const namePart = row.name.trim() === '' ? '' : ` · ${row.name}`
+        const tags = `${isCurrent ? ` ${this.options.i18n.t('modal.model.current')}` : ''}${isDefault ? ` ${this.options.i18n.t('modal.model.default')}` : ''}`
+        if (active) {
+          const label = `❯ ${core}${namePart}${tags}`
+          body.push(this.options.theme.selected(fit(label, inner)))
+        } else {
+          const label = `${this.options.theme.text(core)}${namePart === '' ? '' : this.options.theme.muted(namePart)}${tags === '' ? '' : this.options.theme.muted(tags)}`
+          body.push(fit(`  ${label}`, inner))
+        }
       }
       if (start > 0 || end < this.filtered.length) {
-        body.push(this.options.theme.muted(`  (${this.selected + 1}/${this.filtered.length})`))
+        body.push(pagerLine(this.selected + 1, this.filtered.length, this.options.theme))
       }
     }
     body.push('')
-    body.push(this.options.theme.muted(fit(this.options.i18n.t('modal.model.hint'), inner)))
+    for (const line of this.modelHintLines(inner)) body.push(this.options.theme.muted(line))
     const safe = body.map((line) => (visibleWidth(line) > inner ? truncateToWidth(line, inner, '…') : line))
     return modalRows(this.options.i18n.t('modal.model.title'), safe, width, this.options.theme)
+  }
+
+  private modelHintLines(inner: number): string[] {
+    const focused = this.filtered[this.selected]
+    const meta: string[] = []
+    if (focused?.description !== undefined && focused.description.trim() !== '') meta.push(focused.description.trim())
+    if (focused?.contextWindow !== undefined) {
+      meta.push(
+        this.options.i18n.t('modal.model.contextWindow', {
+          window: formatTokenCount(focused.contextWindow),
+        }),
+      )
+    }
+    return fitHintBlock({
+      ...(meta.length === 0 ? {} : { description: meta.join(' · ') }),
+      keys: this.options.i18n.t('modal.model.hint'),
+      width: inner,
+    })
+  }
+
+  private effortHintLines(inner: number, row: ModelChoice): string[] {
+    const focused = row.efforts[this.effortIndex]
+    const description =
+      focused?.description === undefined || focused.description.trim() === '' ? undefined : focused.description.trim()
+    return fitHintBlock({
+      ...(description === undefined ? {} : { description }),
+      keys: this.options.i18n.t('modal.model.effortHint'),
+      width: inner,
+    })
   }
 
   private renderEffort(row: ModelChoice, width: number): readonly string[] {
     const inner = Math.max(1, width - 2)
     const body: string[] = []
     const options = this.effortOptions(row)
+    const currentOnModel =
+      this.current !== undefined && this.current.provider === row.provider && this.current.model === row.model
     for (let index = 0; index < options.length; index += 1) {
       const option = options[index]
       if (option === undefined) continue
       const active = index === this.effortIndex
+      const isCurrent = currentOnModel && this.current?.reasoningEffort === option.id
       const isDefault =
         this.options.defaultSelection !== undefined &&
         this.options.defaultSelection.provider === row.provider &&
         this.options.defaultSelection.model === row.model &&
         this.options.defaultSelection.reasoningEffort === row.efforts[index]?.id
-      const label = `${active ? '❯ ' : '  '}${option.name}${isDefault ? ` (${this.options.i18n.t('modal.model.default')})` : ''}`
-      body.push(active ? this.options.theme.selected(fit(label, inner)) : fit(label, inner))
+      const tags = `${isCurrent ? ` ${this.options.i18n.t('modal.model.current')}` : ''}${isDefault ? ` ${this.options.i18n.t('modal.model.default')}` : ''}`
+      if (active) {
+        body.push(this.options.theme.selected(fit(`❯ ${option.name}${tags}`, inner)))
+      } else {
+        const colored = `${this.options.theme.text(option.name)}${tags === '' ? '' : this.options.theme.muted(tags)}`
+        body.push(fit(`  ${colored}`, inner))
+      }
     }
     body.push('')
-    body.push(this.options.theme.muted(fit(this.options.i18n.t('modal.model.effortHint'), inner)))
+    for (const line of this.effortHintLines(inner, row)) body.push(this.options.theme.muted(line))
     const title = `${this.options.i18n.t('modal.model.effortTitle')} · ${row.provider}/${row.model}`
     const safe = body.map((line) => (visibleWidth(line) > inner ? truncateToWidth(line, inner, '…') : line))
     return modalRows(title, safe, width, this.options.theme)
@@ -256,7 +300,7 @@ export class ModelModal implements Component, Focusable {
     if (matchesKey(data, 'enter')) this.apply(row, this.effortAt(this.effortIndex))
   }
 
-  private effortOptions(row: ModelChoice): readonly { name: string }[] {
+  private effortOptions(row: ModelChoice): ModelChoice['efforts'] {
     return row.efforts
   }
 
@@ -331,7 +375,12 @@ function sanitizeModelChoices(rows: readonly ModelChoice[]): ModelChoice[] {
     providerName: sanitizeLine(row.providerName),
     model: sanitizeLine(row.model),
     name: sanitizeLine(row.name),
-    efforts: row.efforts.map((effort) => ({ ...effort, name: sanitizeLine(effort.name) })),
+    ...(row.description === undefined ? {} : { description: sanitizeLine(row.description) }),
+    efforts: row.efforts.map((effort) => ({
+      ...effort,
+      name: sanitizeLine(effort.name),
+      ...(effort.description === undefined ? {} : { description: sanitizeLine(effort.description) }),
+    })),
   }))
 }
 
