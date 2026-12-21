@@ -497,7 +497,7 @@ test('authorization modal renders notice, URL and code, opens URL and cancels', 
     code: 'CODE-1234',
   })
   const text = plain(modal.render(80))
-  assert.match(text, /Sign in — ChatGPT \(Codex\)/u)
+  assert.match(text, /Sign in: ChatGPT \(Codex\)/u)
   assert.match(text, /Continue in your browser api_key=\[redacted\]/u)
   assert.match(text, /URL: https:\/\/auth\.example\/start\?state=1&api_key=\[redacted\]/u)
   assert.match(text, /Code: CODE-1234/u)
@@ -533,7 +533,7 @@ test('authorization modal keeps the URL when the opener fails and handles missin
   assert.match(plain(noUrl.modal.render(80)), /esc cancel/u)
   assert.match(
     plain(noUrl.modal.render(80)),
-    /^ Sign in — ChatGPT \(Codex\)\n \n Paste code\n Code: ABC\n \n esc cancel$/mu,
+    /^ Sign in: ChatGPT \(Codex\)\n \n Paste code\n Code: ABC\n \n esc cancel$/mu,
   )
 })
 

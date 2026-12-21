@@ -388,7 +388,7 @@ test('discovery failure shows a redacted reason and allows manual model entry', 
   await harness.key('\r') // discover
   await settle()
   const failed = harness.render()
-  assert.match(failed, /Model discovery failed/u)
+  assert.match(failed, /Could not discover models/u)
   assert.match(failed, /\[redacted\]/u)
   assert.doesNotMatch(failed, /sk-secret/u)
   assert.match(failed, /Model ids/u)

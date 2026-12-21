@@ -180,7 +180,7 @@ test('a failed /compact reports only the command failure, where the attempt happ
   assert.equal(screen.includes('Compaction failed:'), false)
   assert.match(
     screen,
-    /Compacted 1 history items\.[\s\S]*Command failed: Compaction could not produce a useful summary\./,
+    /Compacted 1 history items\.[\s\S]*Could not run the command: Compaction could not produce a useful summary\./,
   )
   await app.app.quit(0)
 })

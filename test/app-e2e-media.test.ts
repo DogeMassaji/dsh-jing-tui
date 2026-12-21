@@ -555,7 +555,7 @@ test('typing @ opens the root file completion list', async () => {
   terminal.input(' ')
   await settle()
   tui.renderNow(true)
-  assert.doesNotMatch(screen(), /Workspace file search failed|path is required/u)
+  assert.doesNotMatch(screen(), /Could not search workspace files|path is required/u)
   assert.doesNotMatch(screen(), /README\.md/u)
 
   await app.quit(0)
