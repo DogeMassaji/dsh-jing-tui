@@ -18,7 +18,9 @@ export type TranscriptHitTarget =
   | { kind: 'steps'; turn: number }
   | { kind: 'thinking'; entryKey: string }
   | { kind: 'tool'; entryKey: string }
+  | { kind: 'todo'; entryKey: string }
   | { kind: 'copy'; labelId: string; labelKind: 'user' | 'assistant'; turn: number }
+  | { kind: 'copyPath'; path: string }
 
 /** One horizontal clickable span on a flat transcript row. */
 export interface TranscriptHitRegion {
@@ -35,6 +37,9 @@ export interface TranscriptMouseLike {
   button: string
   x: number
   y: number
+  shift?: boolean
+  alt?: boolean
+  ctrl?: boolean
 }
 
 /**
@@ -175,6 +180,7 @@ export function hitTestTranscriptMouse(
   event: TranscriptMouseLike,
 ): TranscriptHitTarget | undefined {
   if (event.type !== 'click' || event.button !== 'left') return undefined
+  if (event.shift === true || event.alt === true || event.ctrl === true) return undefined
   let fallback: TranscriptHitTarget | undefined
   for (const region of regions) {
     if (event.y !== region.y) continue

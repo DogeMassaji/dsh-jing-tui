@@ -30,6 +30,7 @@ import { renderStartupBanner, type StartupBannerData } from './startup-banner.js
 import { buildStepPlan, type StepPlan } from '../core/transcript/step-view.js'
 import type { Theme } from './theme.js'
 import { renderToolCard, SPINNER_FRAME_MS, spinnerFrame } from './tool-card-view.js'
+import { type PresentedFileRow, renderPresentedBlock, renderTodoBlock } from './transcript-extras-view.js'
 import {
   DRAFT_LABEL_ID,
   hitTestTranscriptMouse,
@@ -54,6 +55,10 @@ export interface TranscriptViewOptions {
   onHoverChange?: () => void
   /** Notified when temporary expand/fold overlay state changes. */
   onExpandChange?: () => void
+  /** Home directory used to shorten displayed delivery paths. */
+  home?: string
+  /** Called when a presented file row is clicked, with its full absolute path. */
+  onCopyPath?: (path: string) => void
   /** Timer source for hover cleanup; defaults to the system scheduler. */
   scheduler?: Scheduler
 }
@@ -83,6 +88,8 @@ interface CachedBlock {
   textOffset?: number
   stepSummaryOffset?: number
   toolTitleOffset?: number
+  todoHeaderOffset?: number
+  presentedRows?: readonly PresentedFileRow[]
   copyButton?: CopyButtonBox
   /** Label row offset used to map hover ranges to their copy label. */
   labelOffset?: number
@@ -99,6 +106,8 @@ interface RenderedBlock {
   textOffset?: number
   stepSummaryOffset?: number
   toolTitleOffset?: number
+  todoHeaderOffset?: number
+  presentedRows?: readonly PresentedFileRow[]
   copyButton?: CopyButtonBox
   labelOffset?: number
   /** True when this block reused cached lines instead of rendering fresh. */
@@ -233,8 +242,11 @@ export class TranscriptView implements Component {
   private readonly copyHoverKeepMs: number
   private readonly onHoverChange: (() => void) | undefined
   private readonly onExpandChange: (() => void) | undefined
+  private readonly home: string | undefined
+  private readonly onCopyPath: ((path: string) => void) | undefined
   private readonly scheduler: Scheduler
   private readonly imageLineCodec: ImageLineCodec | undefined
+  private collapsedTodoKey: string | undefined
   private hoveredLabelId: string | undefined
   private hoverClearTimer: ScheduledTimer | undefined
   private readonly pendingHoverEntries = new Set<string>()
@@ -261,6 +273,8 @@ export class TranscriptView implements Component {
     this.copyHoverKeepMs = Math.max(0, options.copyHoverKeepMs ?? COPY_HOVER_KEEP_MS)
     this.onHoverChange = options.onHoverChange
     this.onExpandChange = options.onExpandChange
+    this.home = options.home
+    this.onCopyPath = options.onCopyPath
     this.scheduler = options.scheduler ?? fallbackScheduler
     this.imageLineCodec = options.imageLineCodec
   }
@@ -368,6 +382,15 @@ export class TranscriptView implements Component {
     return true
   }
 
+  /** Toggle one todo block's temporary fold state. */
+  toggleTodoEntry(entryKey: string): boolean {
+    if (this.state?.entries.some((entry) => entry.kind === 'todo' && entry.key === entryKey) !== true) return false
+    this.collapsedTodoKey = this.collapsedTodoKey === entryKey ? undefined : entryKey
+    this.invalidateFromEntry(entryKey)
+    this.onExpandChange?.()
+    return true
+  }
+
   /**
    * Reveal one target without changing persisted view settings. A tool or
    * thinking step also opens its turn's step group; the caller still needs to
@@ -458,6 +481,12 @@ export class TranscriptView implements Component {
         if (payload !== undefined && payload.text.trim() !== '') this.onCopyLabel?.(payload)
         break
       }
+      case 'todo':
+        this.toggleTodoEntry(target.entryKey)
+        break
+      case 'copyPath':
+        if (target.path.trim() !== '') this.onCopyPath?.(target.path)
+        break
     }
     return { handled: true }
   }
@@ -513,6 +542,24 @@ export class TranscriptView implements Component {
           xEnd: width,
           target: { kind: 'tool', entryKey: entry.key },
         })
+      }
+      if (entry.kind === 'todo' && block.todoHeaderOffset !== undefined) {
+        regions.push({
+          y: block.start + block.todoHeaderOffset,
+          xStart: 0,
+          xEnd: width,
+          target: { kind: 'todo', entryKey: entry.key },
+        })
+      }
+      if (entry.kind === 'presented' && block.presentedRows !== undefined) {
+        for (const row of block.presentedRows) {
+          regions.push({
+            y: block.start + row.offset,
+            xStart: 0,
+            xEnd: width,
+            target: { kind: 'copyPath', path: row.path },
+          })
+        }
       }
       if (entry.kind === 'user') addCopy(entry.key, 'user', turn)
       else if (entry.kind === 'assistant') addCopy(entry.key, 'assistant', turn)
@@ -759,6 +806,7 @@ export class TranscriptView implements Component {
     this.revealedTurns.clear()
     this.thinkingOverrides.clear()
     this.toolOverrides.clear()
+    this.collapsedTodoKey = undefined
     this.planCache = undefined
     this.planSignature = ''
     this.previousPlan = undefined
@@ -781,10 +829,12 @@ export class TranscriptView implements Component {
     this.revealedTurns.clear()
     this.thinkingOverrides.clear()
     this.toolOverrides.clear()
+    this.collapsedTodoKey = undefined
     this.firstEntryTurn.clear()
     this.firstUserTurn.clear()
     this.planCache = undefined
     this.assistantLabelCache = undefined
+    this.invalidate()
   }
 
   render(width: number): readonly string[] {
@@ -831,7 +881,13 @@ export class TranscriptView implements Component {
     const entries = this.state?.entries ?? []
     const hasDraft = this.draft !== undefined
     if (this.sourcesEntries !== entries || this.sourcesHasDraft !== hasDraft) {
-      this.sources = hasDraft ? [...entries, DRAFT_SOURCE] : entries
+      if (hasDraft) {
+        const last = entries.at(-1)
+        this.sources =
+          last?.kind === 'todo' ? [...entries.slice(0, -1), DRAFT_SOURCE, last] : [...entries, DRAFT_SOURCE]
+      } else {
+        this.sources = entries
+      }
       this.sourcesEntries = entries
       this.sourcesHasDraft = hasDraft
       this.rebuildFirstEntryTurns()
@@ -927,13 +983,8 @@ export class TranscriptView implements Component {
   /** Indices whose spinner/streaming-thinking frame changes with the bucket. */
   private animatedBlockIndices(sources: readonly (TranscriptEntry | typeof DRAFT_SOURCE)[]): number[] {
     const indices = [...this.runningBlockIndices]
-    const draftIndex = sources.length - 1
-    if (
-      draftIndex >= 0 &&
-      sources[draftIndex] === DRAFT_SOURCE &&
-      this.draftThinkingRunning() &&
-      !indices.includes(draftIndex)
-    ) {
+    const draftIndex = sources.indexOf(DRAFT_SOURCE)
+    if (draftIndex >= 0 && this.draftThinkingRunning() && !indices.includes(draftIndex)) {
       indices.push(draftIndex)
     }
     indices.sort((left, right) => left - right)
@@ -1213,6 +1264,7 @@ export class TranscriptView implements Component {
       entry.kind === 'user' && turn !== undefined && this.firstUserTurn.get(entry.key) === turn
         ? plan.summaries.get(turn)
         : undefined
+    const todoCollapsed = entry.kind === 'todo' && this.collapsedTodoKey === entry.key
     const planKey =
       entry.kind === 'user'
         ? summary === undefined
@@ -1220,7 +1272,9 @@ export class TranscriptView implements Component {
           : `summary:${summary.count}:${summary.expanded ? 1 : 0}:${summary.latest ? 1 : 0}`
         : entry.kind === 'assistant'
           ? `assistant:${showThinking ? 1 : 0}:${plan.assistantContinuations.has(entry.key) ? 0 : 1}`
-          : entry.kind
+          : entry.kind === 'todo'
+            ? `todo:${todoCollapsed ? 'fold' : 'open'}`
+            : entry.kind
     const copyShown =
       (entry.kind === 'user' || entry.kind === 'assistant') &&
       entry.text.trim() !== '' &&
@@ -1249,6 +1303,8 @@ export class TranscriptView implements Component {
           ...(cached.textOffset === undefined ? {} : { textOffset: cached.textOffset }),
           ...(cached.stepSummaryOffset === undefined ? {} : { stepSummaryOffset: cached.stepSummaryOffset }),
           ...(cached.toolTitleOffset === undefined ? {} : { toolTitleOffset: cached.toolTitleOffset }),
+          ...(cached.todoHeaderOffset === undefined ? {} : { todoHeaderOffset: cached.todoHeaderOffset }),
+          ...(cached.presentedRows === undefined ? {} : { presentedRows: cached.presentedRows }),
           ...(cached.copyButton === undefined ? {} : { copyButton: cached.copyButton }),
           ...(cached.labelOffset === undefined ? {} : { labelOffset: cached.labelOffset }),
         }
@@ -1260,6 +1316,8 @@ export class TranscriptView implements Component {
     let textOffset: number | undefined
     let stepSummaryOffset: number | undefined
     let toolTitleOffset: number | undefined
+    let todoHeaderOffset: number | undefined
+    let presentedRows: readonly PresentedFileRow[] | undefined
     let copyButton: CopyButtonBox | undefined
     let labelOffset: number | undefined
     if (entry.kind === 'user') {
@@ -1344,6 +1402,30 @@ export class TranscriptView implements Component {
       )
       toolTitleOffset = toolLines.length > 0 ? divider.length : undefined
       lines = [...divider, ...toolLines]
+    } else if (entry.kind === 'todo') {
+      const todoLines = renderTodoBlock({
+        todos: entry.todos,
+        collapsed: todoCollapsed,
+        width,
+        i18n: this.i18n,
+        theme: this.theme,
+        ...(this.home === undefined ? {} : { home: this.home }),
+      })
+      todoHeaderOffset = todoLines.length > 0 ? divider.length : undefined
+      lines = [...divider, ...todoLines]
+    } else if (entry.kind === 'presented') {
+      const presented = renderPresentedBlock({
+        files: entry.files,
+        width,
+        i18n: this.i18n,
+        theme: this.theme,
+        ...(this.home === undefined ? {} : { home: this.home }),
+      })
+      presentedRows =
+        presented.fileRows.length === 0
+          ? undefined
+          : presented.fileRows.map((row) => ({ ...row, offset: row.offset + divider.length }))
+      lines = [...divider, ...presented.lines]
     } else if (entry.kind === 'turn') {
       lines = [...divider, ...renderTurnEntry(entry, width, this.i18n, this.theme)]
     } else if (entry.kind === 'notice') {
@@ -1366,6 +1448,8 @@ export class TranscriptView implements Component {
       ...(textOffset === undefined ? {} : { textOffset }),
       ...(stepSummaryOffset === undefined ? {} : { stepSummaryOffset }),
       ...(toolTitleOffset === undefined ? {} : { toolTitleOffset }),
+      ...(todoHeaderOffset === undefined ? {} : { todoHeaderOffset }),
+      ...(presentedRows === undefined ? {} : { presentedRows }),
       ...(copyButton === undefined ? {} : { copyButton }),
       ...(labelOffset === undefined ? {} : { labelOffset }),
     })
@@ -1377,6 +1461,8 @@ export class TranscriptView implements Component {
       ...(textOffset === undefined ? {} : { textOffset }),
       ...(stepSummaryOffset === undefined ? {} : { stepSummaryOffset }),
       ...(toolTitleOffset === undefined ? {} : { toolTitleOffset }),
+      ...(todoHeaderOffset === undefined ? {} : { todoHeaderOffset }),
+      ...(presentedRows === undefined ? {} : { presentedRows }),
       ...(copyButton === undefined ? {} : { copyButton }),
       ...(labelOffset === undefined ? {} : { labelOffset }),
     }
