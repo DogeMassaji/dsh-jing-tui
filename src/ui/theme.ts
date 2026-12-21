@@ -47,7 +47,7 @@ export interface Theme {
 }
 
 const palette = {
-  text: parseColor('#c0caf5'),
+  text: parseColor('#ffffff'),
   muted: parseColor('#737aa2'),
   accent: parseColor('#7aa2f7'),
   success: parseColor('#9ece6a'),
@@ -120,7 +120,7 @@ export function createTheme(mode: TerminalColorMode = getTerminalColorMode(), co
 
   const selectList: SelectListTheme = {
     selectedPrefix: accent,
-    selectedText: (value) => paint(value, palette.text, { bold: true }),
+    selectedText: selected,
     description: muted,
     scrollInfo: muted,
     noMatch: muted,

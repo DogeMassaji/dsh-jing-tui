@@ -1,4 +1,4 @@
-import type { SelectListLayoutOptions } from '@earendil-works/pi-tui'
+import { type SelectListLayoutOptions, stripTerminalSequences } from '@earendil-works/pi-tui'
 
 /**
  * Compatibility shim for pi-tui 1.6.1 private protocols and methods.
@@ -114,6 +114,26 @@ export function sanitizePreservingCursorMarkers(value: string, sanitize: (text: 
   return out + sanitize(value.slice(last))
 }
 
+/**
+ * pi-tui's SelectList hardcodes `→ ` for the selected row while every dock list
+ * uses `❯ `. Move the glyph swap into the compat wrapper so every autocomplete
+ * list rendered through pi-tui uses the dock pointer; rows that do not start
+ * with the pointer are untouched.
+ */
+export function swapAutocompletePointer(line: string): string {
+  if (!stripTerminalSequences(line).startsWith('→')) return line
+  return line.replace('→', '❯')
+}
+
+function installAutocompletePointer(list: CompatAutocompleteList, report: CompatReporter): void {
+  const render = list.render.bind(list)
+  try {
+    list.render = (width: number) => render(width).map(swapAutocompletePointer)
+  } catch (error) {
+    report('Editor.autocompleteList', `autocomplete render could not be wrapped (${describeError(error)})`)
+  }
+}
+
 function isCompatAutocompleteList(value: unknown): value is CompatAutocompleteList {
   if (typeof value !== 'object' || value === null) return false
   return typeof (value as { render?: unknown }).render === 'function'
@@ -219,6 +239,7 @@ export function installEditorCompat<T extends EditorCompatTarget>(
         } catch (error) {
           report('Editor.autocompleteList', `autocomplete list hook failed (${describeError(error)})`)
         }
+        installAutocompletePointer(list, report)
       }
       return list
     }

@@ -3,7 +3,8 @@ import test from 'node:test'
 import { stripTerminalSequences, type TUI, visibleWidth } from '@earendil-works/pi-tui'
 import { en } from '../src/i18n/en.js'
 import { I18n } from '../src/i18n/index.js'
-import { applyArgumentHint, EditorPane, swapAutocompletePointer } from '../src/ui/editor-pane.js'
+import { applyArgumentHint, EditorPane } from '../src/ui/editor-pane.js'
+import { swapAutocompletePointer } from '../src/ui/runtime/pi-tui-compat.js'
 import { createTheme } from '../src/ui/theme.js'
 
 const i18n = new I18n(en)
@@ -131,7 +132,18 @@ test('autocomplete rows use the dock pointer glyph', async () => {
   })
   editor.editor.handleInput('/')
   await new Promise((resolve) => setTimeout(resolve, 120))
-  const lines = editor.editor.render(80).map((line) => stripTerminalSequences(line))
+  const rawLines = editor.editor.render(80)
+  const rawRow = rawLines.find((line) => stripTerminalSequences(line).includes('/model'))
+  assert.ok(rawRow !== undefined, 'the completion list is rendered')
+  const plainRow = stripTerminalSequences(rawRow).trim()
+  assert.match(plainRow, /^❯ \/model +Choose the model$/u)
+  assert.ok(
+    rawRow.includes(theme.selected(plainRow)),
+    'the selected completion row makes the pointer, command, and description one selected span',
+  )
+  assert.equal(rawRow.includes('\u001b[7m'), false, 'completion selection is not reverse video')
+  assert.equal(rawRow.includes('\u001b[48;'), false, 'completion selection has no background')
+  const lines = rawLines.map((line) => stripTerminalSequences(line))
   const row = lines.find((line) => line.includes('/model'))
   assert.ok(row !== undefined, 'the completion list is rendered')
   assert.match(row, /^ ❯ \/model/)
@@ -148,4 +160,34 @@ test('insertText sanitizes external text while keeping logical newlines and norm
   editor.editor.handleInput('o')
   editor.editor.handleInput('k')
   assert.equal(editor.text, 'ok')
+})
+
+test('editor input rows use theme.text while the argument hint stays muted and cursor markers survive', () => {
+  const editor = pane([{ name: 'rename', description: 'Rename', inputHint: '<new title>' }])
+  editor.editor.focused = true
+  editor.setText('hello')
+  const plainLine = editor.editor.render(80)[1] ?? ''
+  const textStart = theme.text('x').slice(0, theme.text('x').indexOf('x'))
+  assert.ok(plainLine.startsWith(textStart), 'input row starts with the text colour')
+  assert.match(stripTerminalSequences(plainLine), /hello/u)
+  assert.equal(plainLine.includes('\u001b[7m'), false)
+  assert.equal(plainLine.includes('\u001b[48;'), false)
+
+  editor.setText('/rename ')
+  const hintedLine = editor.editor.render(80)[1] ?? ''
+  assert.ok(hintedLine.startsWith(textStart), 'hinted input row still uses the text colour')
+  assert.ok(hintedLine.includes(theme.muted('<new title>')), 'the argument hint is painted muted')
+  assert.match(stripTerminalSequences(hintedLine), /\/rename\s+<new title>/u)
+  assert.equal(hintedLine.includes('\u001b[7m'), false)
+  assert.equal(hintedLine.includes('\u001b[48;'), false)
+})
+
+test('blurred editor rows drop fake cursor markers but keep the text colour when focused', () => {
+  const editor = pane([{ name: 'rename', description: 'Rename', inputHint: '<new title>' }])
+  editor.editor.focused = false
+  editor.setText('/rename ')
+  const lines = editor.editor.render(80)
+  assert.equal(lines.join('\n').includes('\x1b_pi:fc\x07'), false)
+  assert.equal(lines.join('\n').includes('\u001b[38;5;231m'), true)
+  for (const line of lines) assert.ok(visibleWidth(line) <= 80)
 })

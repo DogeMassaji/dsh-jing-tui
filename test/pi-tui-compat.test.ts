@@ -131,6 +131,7 @@ test('autocomplete compat wrapper passes prefixes and trigger handle through on 
     createAutocompleteList(prefix: string, items: readonly unknown[]): unknown
   }
   assert.equal(internals.createAutocompleteList('@', []), list)
+  assert.deepEqual(list.render(80), ['❯ row'], 'the compat wrapper swaps the autocomplete pointer centrally')
   compat.triggerAutocomplete()
   compat.triggerAutocomplete()
   assert.deepEqual(seen, ['@'])

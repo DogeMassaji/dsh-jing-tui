@@ -20,16 +20,6 @@ import {
 import type { Theme } from './theme.js'
 
 /**
- * pi-tui's SelectList hardcodes `→ ` for the selected row while every dock list
- * uses `❯ `. Swap the glyph in the autocomplete rows only, so both lists read
- * the same; rows that do not start with the pointer are untouched.
- */
-export function swapAutocompletePointer(line: string): string {
-  if (!stripTerminalSequences(line).startsWith('→')) return line
-  return line.replace('→', '❯')
-}
-
-/**
  * Append a dim argument hint to the editor's first content row without changing
  * the row width: the hint borrows the trailing padding and keeps one column as
  * the gap after the cursor. Rows that are already full stay untouched.
@@ -57,6 +47,22 @@ export function applyArgumentHint(lines: readonly string[], hint: string): reado
  * The editor also has no placeholder API, so the pane draws the active
  * command's argument hint itself through `argumentHint`.
  */
+function isEditorBorderLine(line: string): boolean {
+  const plain = stripTerminalSequences(line)
+  if (/^─+$/u.test(plain)) return true
+  return /^[─\s]*[↑↓]\s+\d+\s+more[─\s]*$/u.test(plain.trim())
+}
+
+function paintEditorInputLines(lines: readonly string[], paint: (value: string) => string): string[] {
+  const painted = [...lines]
+  for (let index = 1; index < painted.length; index += 1) {
+    const line = painted[index] ?? ''
+    if (isEditorBorderLine(line)) break
+    painted[index] = paint(line)
+  }
+  return painted
+}
+
 class FocusAwareEditor extends Editor {
   argumentHint: (() => string | undefined) | undefined
 
@@ -64,6 +70,7 @@ class FocusAwareEditor extends Editor {
     tui: TUI,
     theme: EditorTheme,
     options: EditorOptions,
+    private readonly paintText: (value: string) => string,
     private readonly paintHint: (value: string) => string,
   ) {
     super(tui, theme, options)
@@ -71,8 +78,9 @@ class FocusAwareEditor extends Editor {
 
   override render(width: number): string[] {
     const hint = this.argumentHint?.()
-    const rendered = super.render(width)
-    const lines = hint === undefined ? rendered : [...applyArgumentHint(rendered, this.paintHint(sanitizeLine(hint)))]
+    let lines = super.render(width)
+    if (hint !== undefined) lines = [...applyArgumentHint(lines, this.paintHint(sanitizeLine(hint)))]
+    lines = paintEditorInputLines(lines, this.paintText)
     if (this.focused) return lines
     return stripFakeCursorMarkersFromLines(lines)
   }
@@ -107,22 +115,21 @@ export class EditorPane {
       options.tui,
       options.theme.editor,
       { paddingX: 1, autocompleteMaxVisible: 8 },
+      options.theme.text,
       options.theme.muted,
     )
     const editor = this.editor as FocusAwareEditor
     editor.argumentHint = () => this.resolveArgumentHint()
-    // The editor builds its completion list internally; wrap the factory so the
-    // rendered rows can use the dock's pointer glyph.
+    // The editor builds its completion list internally; the compat layer wraps
+    // the factory so every rendered list uses the dock's pointer glyph.
     const compat = installEditorCompat(this.editor, {
       ...(options.onFocusChange === undefined ? {} : { onFocusChange: options.onFocusChange }),
-      onAutocompleteList: (list, prefix) => {
-        const render = list.render.bind(list)
-        list.render = (width: number) => render(width).map(swapAutocompletePointer)
+      onAutocompleteList: (_list, prefix) => {
         // pi-tui's default SelectList layout caps the primary column at 32
         // whenever the items carry a description. File names need the available
         // editor width, so relax the cap for `@` completions only.
         if (prefix.startsWith('@')) {
-          list.layout = { minPrimaryColumnWidth: 12, maxPrimaryColumnWidth: 1_000 }
+          _list.layout = { minPrimaryColumnWidth: 12, maxPrimaryColumnWidth: 1_000 }
         }
       },
       ...(options.onDiagnostic === undefined ? {} : { onDiagnostic: options.onDiagnostic }),

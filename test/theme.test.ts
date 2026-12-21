@@ -76,3 +76,28 @@ test("thinking uses pi's thinkingText colour", () => {
   const expected = styleText('reasoning', { fg: okhslColor(226, 0.07, 0.65) }, 'truecolor')
   assert.equal(createTheme('truecolor').thinking('reasoning'), expected)
 })
+
+test('text is pure white (256-colour index 231) and colourless mode leaves it unchanged', () => {
+  const truecolor = createTheme('truecolor')
+  assert.equal(truecolor.text('x'), styleText('x', { fg: parseColor('#ffffff') }, 'truecolor'))
+  const palette256 = createTheme('256color')
+  assert.equal(palette256.text('x'), '\u001b[38;5;231mx\u001b[39m')
+  assert.equal(createTheme('256color', false).text('x'), 'x')
+})
+
+test('selected rows and autocomplete entries use accent plus bold with no reverse video or background', () => {
+  const theme = createTheme('truecolor')
+  const expected = styleText('row', { fg: parseColor('#7aa2f7'), bold: true }, 'truecolor')
+  assert.equal(theme.selected('row'), expected)
+  assert.equal(theme.selectList.selectedText('→ /model  Choose the model'), theme.selected('→ /model  Choose the model'))
+  const painted = theme.selectList.selectedText('→ /model  Choose the model')
+  assert.ok(painted.includes('\u001b[1m'), 'selected row is bold')
+  assert.ok(painted.includes('\u001b[38;2;122;162;247m'), 'selected row uses accent blue')
+  assert.equal(painted.includes('\u001b[7m'), false, 'selected row is not reverse video')
+  assert.equal(painted.includes('\u001b[48;'), false, 'selected row has no background')
+  assert.equal(painted.includes('\u001b[49m'), false, 'selected row has no background reset')
+  assert.equal(theme.selectList.selectedText('row'), theme.selected('row'))
+  assert.equal(createTheme('truecolor', false).selected('row'), 'row')
+  assert.equal(createTheme('truecolor', false).selectList.selectedText('row'), 'row')
+})
+
