@@ -236,7 +236,7 @@ export const en = {
   'error.interjection.undo': 'Could not undo the pending message: {reason}',
 
   'modal.resume.noMatch': 'No matching sessions.',
-  'modal.resume.hint': '↑/↓ select · Enter resume · d/Delete remove · Ctrl+X clear · Esc cancel',
+  'modal.resume.hint': '↑/↓ select · enter resume · d/delete remove · ctrl+x clear · esc cancel',
   'modal.resume.keepCurrent': 'The current session stays in the list.',
 
   'modal.model.title': 'Model and reasoning',

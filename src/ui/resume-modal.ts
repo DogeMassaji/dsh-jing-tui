@@ -1,10 +1,18 @@
-import { type Component, type Focusable, matchesKey, truncateToWidth, visibleWidth } from '@earendil-works/pi-tui'
+import {
+  type Component,
+  type Focusable,
+  matchesKey,
+  stripTerminalSequences,
+  truncateToWidth,
+  visibleWidth,
+} from '@earendil-works/pi-tui'
 import { sessionLabel, type SessionRow, workspaceLabel } from '../core/session/catalog.js'
 import type { SessionStatusSource } from '../core/session/status.js'
 import { workspaceName } from '../core/session/workspaces.js'
 import type { I18n } from '../i18n/index.js'
 import { formatRelativeTime } from './format.js'
 import { modalRows } from './modal.js'
+import { fitHintBlock, pagerLine, truncatePlain } from './modal-primitives.js'
 import {
   flattenResumeGroups,
   groupResumeRows,
@@ -15,7 +23,7 @@ import {
 import { sanitizeLine } from '../core/text/sanitize.js'
 import { statusDot } from './status-dot.js'
 import type { Theme } from './theme.js'
-import { layoutSessionBody, layoutWorkspaceBody } from './workspace-row.js'
+import { layoutSessionBody, layoutWorkspaceBody, rowSegmentsText } from './workspace-row.js'
 
 export interface ResumeModalOptions {
   rows: readonly SessionRow[]
@@ -46,8 +54,9 @@ export interface ResumeModalOptions {
  *
  * Rows arrive already projected into visit order. Workspace headings are not
  * selectable, so every key is either a session action or ignored; there is no
- * search box. Session rows reuse the background workspace column style: status
- * dot, title, `[current]` tag and a right-aligned relative activity time.
+ * search box. Session rows use the workspace column style: status dot, title,
+ * `[current]` tag and a right-aligned relative activity time. The selected row
+ * enters the whole-row selected style; unselected rows keep their role colours.
  */
 export class ResumeModal implements Component, Focusable {
   private _focused = true
@@ -156,9 +165,9 @@ export class ResumeModal implements Component, Focusable {
     const body: string[] = []
 
     if (this.error !== undefined) {
-      body.push(theme.error(fit(this.error, inner)))
+      body.push(theme.error(truncatePlain(this.error, inner)))
     } else if (this.rows.length === 0) {
-      body.push(theme.muted(i18n.t(this.loading ? 'modal.resume.loading' : 'modal.resume.empty')))
+      body.push(theme.muted(truncatePlain(i18n.t(this.loading ? 'modal.resume.loading' : 'modal.resume.empty'), inner)))
     } else {
       const display = flattenResumeGroups(groupResumeRows(this.rows))
       const { start, end } = this.windowBounds(display)
@@ -172,12 +181,12 @@ export class ResumeModal implements Component, Focusable {
         }
       }
       if (start > 0 || end < display.length) {
-        body.push(theme.muted(`  (${this.selected + 1}/${this.rows.length})`))
+        body.push(pagerLine(this.selected + 1, this.rows.length, theme))
       }
     }
     body.push('')
     const hint = this.message ?? i18n.t('modal.resume.hint')
-    body.push(theme.muted(fit(hint, inner)))
+    for (const line of fitHintBlock({ keys: hint, width: inner })) body.push(theme.muted(line))
     const title = i18n.t('modal.resume.title')
     const safe = body.map((line) => (visibleWidth(line) > inner ? truncateToWidth(line, inner, '…') : line))
     return modalRows(title, safe, width, theme)
@@ -199,10 +208,10 @@ export class ResumeModal implements Component, Focusable {
     const painted = segments
       .map((segment) => (segment.role === 'muted' ? theme.muted(segment.text) : theme.text(segment.text)))
       .join('')
-    return truncateToWidth(painted === '' ? '' : `  ${painted}`, inner, '…')
+    return painted === '' ? '' : `  ${painted}`
   }
 
-  /** One session row; selected styling covers only the cursor and title. */
+  /** One session row; the selected row selects the whole line, ellipsis included. */
   private renderSession(row: SessionRow, selected: boolean, inner: number): string {
     const theme = this.options.theme
     const i18n = this.options.i18n
@@ -211,9 +220,6 @@ export class ResumeModal implements Component, Focusable {
     const cursor = selected ? '❯ ' : '  '
     const marker = '  '
     const prefix = `${baseIndent}${cursor}${marker}`
-    const paintedPrefix = selected
-      ? `${theme.muted(baseIndent)}${theme.selected(cursor)}${theme.muted(marker)}`
-      : theme.muted(prefix)
     const dot = statusDot(this.options.status?.get(row.id), theme)
     const bodyWidth = Math.max(1, inner - visibleWidth(prefix) - 2)
     const segments = layoutSessionBody(
@@ -225,14 +231,20 @@ export class ResumeModal implements Component, Focusable {
       },
       bodyWidth,
     )
+    const bodyPlain = rowSegmentsText(segments)
+    if (selected) {
+      const rowPlain = `${prefix}${stripTerminalSequences(dot)} ${bodyPlain}`
+      return theme.selected(truncatePlain(rowPlain, inner))
+    }
+    const paintedPrefix = theme.muted(prefix)
     const painted = segments
       .map((segment) => {
         if (segment.role === 'muted') return theme.muted(segment.text)
-        if (segment.role === 'title') return selected ? theme.selected(segment.text) : theme.text(segment.text)
+        if (segment.role === 'title') return theme.text(segment.text)
         return segment.text
       })
       .join('')
-    return truncateToWidth(`${paintedPrefix}${dot} ${painted}`, inner, '…')
+    return `${paintedPrefix}${dot} ${painted}`
   }
 
   /** Registry title when supplied and non-empty; otherwise the path tail. */
@@ -332,8 +344,4 @@ export class ResumeModal implements Component, Focusable {
     this.selected = 0
     this.options.onClear?.()
   }
-}
-
-function fit(value: string, width: number): string {
-  return truncateToWidth(value, Math.max(1, width), '…')
 }

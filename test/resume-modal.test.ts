@@ -224,7 +224,7 @@ test('parent headings truncate the path before the name and fit narrow widths', 
 test('colored dots follow the live status and keep the title column fixed', () => {
   const status = statusSource({ done: 'completed', live: 'running', bad: 'failed' })
   const modal = new ResumeModal({
-    rows: [row('done', 'Done'), row('live', 'Live'), row('bad', 'Bad'), row('cold', 'Cold')],
+    rows: [row('cold', 'Cold'), row('done', 'Done'), row('live', 'Live'), row('bad', 'Bad')],
     now: 0,
     i18n,
     theme,
@@ -239,9 +239,9 @@ test('colored dots follow the live status and keep the title column fixed', () =
   const lines = plainLines(modal.render(80)).filter((line) => line.includes('· just now'))
   assert.deepEqual(
     lines.map((line) => line.replace(/^.*?([A-Za-z]+)\s+· just now.*$/u, '$1')),
-    ['Done', 'Live', 'Bad', 'Cold'],
+    ['Cold', 'Done', 'Live', 'Bad'],
   )
-  const columns = lines.map((line) => line.search(/Done|Live|Bad|Cold/u))
+  const columns = lines.map((line) => line.search(/Cold|Done|Live|Bad/u))
   assert.equal(new Set(columns).size, 1, `the status slot keeps one title column: ${columns.join(',')}`)
   modal.dispose()
 })
@@ -272,8 +272,8 @@ test('the current tag follows the title and status changes repaint', () => {
   assert.equal(repaints, 1, 'dispose releases the subscription')
 })
 
-test('selected styling covers only the cursor and title while dot, tag and time keep their roles', () => {
-  const status = statusSource({ a1: 'completed' })
+test('selected styling covers the whole row while unselected rows and headings keep their roles', () => {
+  const status = statusSource({ a1: 'completed', a2: 'running' })
   const modal = new ResumeModal({
     rows: [row('a1', 'Alpha'), row('a2', 'Beta')],
     now: 0,
@@ -289,18 +289,72 @@ test('selected styling covers only the cursor and title while dot, tag and time 
   const selectedLine = rawLines.find((line) => stripTerminalSequences(line).includes('Alpha'))
   const otherLine = rawLines.find((line) => stripTerminalSequences(line).includes('Beta'))
   assert.ok(selectedLine !== undefined && otherLine !== undefined)
-  assert.ok(selectedLine.includes(theme.success('●')), 'status dot keeps its state color')
-  assert.ok(selectedLine.includes(theme.selected('❯ ')), 'cursor is selected')
-  assert.ok(selectedLine.includes(theme.selected('Alpha')), 'title is selected')
-  assert.ok(selectedLine.includes(theme.muted(' [current]')), 'current tag stays muted')
-  assert.ok(selectedLine.includes(theme.muted('just now')), 'time stays muted')
-  assert.equal(selectedLine.includes(theme.selected('●')), false)
-  assert.equal(selectedLine.includes(theme.selected('Alpha [current]')), false)
-  assert.equal(otherLine.includes(theme.selected('Beta')), false)
+  const selectedPlain = stripTerminalSequences(selectedLine).slice(1)
+  assert.ok(selectedLine.includes(theme.selected(selectedPlain)), 'selected row is one accent-bold span')
+  assert.match(selectedPlain, /❯\s+● Alpha \[current\] \s+· just now$/u)
+  assert.equal(selectedLine.includes(theme.success('●')), false, 'the dot enters selected with the row')
+  assert.equal(selectedLine.includes(theme.muted(' [current]')), false, 'the tag enters selected with the row')
+  assert.equal(selectedLine.includes(theme.muted('just now')), false, 'the time enters selected with the row')
+  assert.equal(selectedLine.includes('\u001b[7m'), false)
+  assert.equal(selectedLine.includes('\u001b[48;'), false)
+
+  assert.ok(otherLine.includes(theme.warning('●')), 'unselected status dot keeps its semantic colour')
+  assert.ok(otherLine.includes(theme.text('Beta')), 'unselected title uses theme.text')
+  assert.ok(otherLine.includes(theme.muted('just now')), 'unselected time stays muted')
+  assert.equal(otherLine.includes('\u001b[1m'), false, 'unselected row is not bold')
+
   const headingLine = rawLines.find((line) => stripTerminalSequences(line).includes('Workspace · /w/a'))
   assert.ok(headingLine !== undefined)
   assert.ok(headingLine.includes(theme.text('Workspace')))
   assert.ok(headingLine.includes(theme.muted('/w/a')))
+  modal.dispose()
+})
+
+test('resume selected rows truncate before painting and stay bounded with colour off', () => {
+  const status = statusSource({ long: 'completed' })
+  const modal = new ResumeModal({
+    rows: [
+      row('long', 'A very long session title that must be truncated safely', '/w/a', 1),
+      row('short', 'Short', '/w/a', 2),
+    ],
+    now: 0,
+    i18n,
+    theme,
+    currentSessionId: 'long',
+    status,
+    onSelect: () => {},
+    onCancel: () => {},
+  })
+  const narrowRows = modal.render(24)
+  const selectedRow = narrowRows.find((line) => stripTerminalSequences(line).includes('❯')) ?? ''
+  const selectedPlain = stripTerminalSequences(selectedRow).slice(1)
+  assert.match(selectedPlain, /❯.*…/u)
+  assert.ok(selectedRow.includes(theme.selected(selectedPlain)), 'the truncated ellipsis stays selected')
+  assert.equal(selectedRow.includes('\u001b[7m'), false)
+  assert.equal(selectedRow.includes('\u001b[48;'), false)
+
+  for (const width of [20, 80, 120]) {
+    for (const line of modal.render(width)) {
+      assert.ok(visibleWidth(line) <= width, `resume width ${width}: ${visibleWidth(line)}`)
+    }
+  }
+  const plainTheme = createTheme('256color', false)
+  const plainModal = new ResumeModal({
+    rows: [row('a', 'Alpha'), row('b', 'Beta')],
+    now: 0,
+    i18n,
+    theme: plainTheme,
+    currentSessionId: 'a',
+    status: statusSource({ a: 'completed' }),
+    onSelect: () => {},
+    onCancel: () => {},
+  })
+  for (const width of [20, 80, 120]) {
+    for (const line of plainModal.render(width)) {
+      assert.equal(line.includes('\u001b'), false, `resume colourless at ${width}`)
+      assert.ok(visibleWidth(line) <= width)
+    }
+  }
   modal.dispose()
 })
 
@@ -494,10 +548,10 @@ test('Delete on the current row is a no-op with a light hint', () => {
   assert.match(text, /Alpha/)
   assert.match(text, /Beta/)
   assert.deepEqual(removed, [])
-  assert.doesNotMatch(text, /d\/Delete remove/, 'the hint line is temporarily replaced')
+  assert.doesNotMatch(text, /d\/delete remove/, 'the hint line is temporarily replaced')
 
   modal.handleInput('\u001b[B')
-  assert.match(plain(modal.render(80)), /d\/Delete remove · Ctrl\+X clear/)
+  assert.match(plain(modal.render(80)), /d\/delete remove · ctrl\+x clear/)
   modal.handleInput('\u001b')
   assert.equal(cancelled, 1)
 })
@@ -579,7 +633,7 @@ test('the cleanup hint fits 80 columns and leaks no ANSI without color', () => {
     onCancel: () => {},
   })
   const lines = modal.render(80)
-  assert.match(plain(lines), /d\/Delete remove · Ctrl\+X clear/)
+  assert.match(plain(lines), /d\/delete remove · ctrl\+x clear/)
   for (const line of lines) {
     assert.ok(visibleWidth(line) <= 80)
     assert.doesNotMatch(line, /\u001b\[[0-9;]*m/u, 'no color SGR without color')
