@@ -45,10 +45,15 @@ test('status bar renders environment/session on row one and model/context/rate o
   assert.equal(visibleWidth(lines[1]), 120)
   assert.equal(
     first,
-    'dsh-jing-tui · danger-full-access · main'.padEnd(120 - 'fix the login page · standard'.length) +
-      'fix the login page · standard',
+    'dsh-jing-tui · fix the login page · main'.padEnd(120 - 'danger-full-access · standard'.length) +
+      'danger-full-access · standard',
   )
   assert.equal(second, 'deepseek-v3 · high · ctx 12% (123k/1M) · 42 tok/s'.padStart(120))
+  assert.ok(lines[0]?.includes(theme.accent('dsh-jing-tui')), 'workspace uses the theme blue accent')
+  assert.ok(lines[0]?.includes(theme.text('fix the login page')), 'session uses the normal text colour')
+  assert.ok(lines[0]?.includes(theme.muted('main')), 'branch uses the muted colour')
+  assert.ok(lines[0]?.includes(theme.warning('danger-full-access')), 'full access keeps the warning colour')
+  assert.ok(lines[0]?.includes(theme.muted('standard')), 'preset uses the muted colour')
 })
 
 test('a long session title at 80 columns keeps the preset on row one and context/rate on row two', () => {
@@ -74,9 +79,10 @@ test('a long session title at 80 columns keeps the preset on row one and context
   const second = plain(secondRow ?? '')
   assert.equal(visibleWidth(firstRow ?? ''), 80)
   assert.equal(visibleWidth(secondRow ?? ''), 80)
-  assert.match(first, /… · standard$/)
+  assert.match(first, /… · main\s+workspace-write · standard$/)
   assert.match(first, /a very long session/)
   assert.match(first, /…/)
+  assert.doesNotMatch(first, /dsh-jing-tui/)
   assert.doesNotMatch(first, /deepseek-flash|ctx 12%/)
   assert.match(second, /deepseek-flash · high · ctx 12% \(123k\/1M\) · 42 tok\/s$/)
 })
@@ -102,6 +108,32 @@ test('status bar stays bounded at 80 and 120 columns with long workspace and ses
     const lines = bar.render(width)
     assert.equal(lines.length, 2)
     for (const line of lines) assert.ok(visibleWidth(line) <= width)
+  }
+})
+
+test('status bar keeps both rows exactly width-bounded at every width from 1 to 120', () => {
+  const bar = new StatusBar(i18n, theme, {
+    workspace: 'w'.repeat(30),
+    permission: 'danger-full-access',
+    gitBranch: `feature/${'b'.repeat(40)}`,
+    sessionName: 's'.repeat(50),
+    preset: 'standard',
+    effort: 'high',
+    snapshot: {
+      phase: 'running',
+      elapsedMs: 0,
+      model: 'm'.repeat(30),
+      contextPercent: 12,
+      contextTokens: 1_000,
+      contextWindow: 2_000,
+      tokenRate: 42,
+    },
+    groups: { sessions: { completed: 1, running: 1, failed: 1, total: 3 } },
+  })
+  for (let width = 1; width <= 120; width += 1) {
+    const lines = bar.render(width)
+    assert.equal(lines.length, 2)
+    for (const line of lines) assert.equal(visibleWidth(line), width, `width ${width}`)
   }
 })
 
@@ -200,8 +232,8 @@ test('row one truncates the workspace name from the head before touching the ses
   })
   const first = plain(bar.render(80)[0] ?? '')
   assert.equal(visibleWidth(first), 80)
-  assert.match(first, /^….*testing-tail · workspace-write · main /u)
-  assert.match(first, /fix the login page · standard$/)
+  assert.match(first, /^….*testing-tail · fix the login page · main /u)
+  assert.match(first, /workspace-write · standard$/)
   assert.doesNotMatch(first, /deepseek-flash|ctx 12%/)
 })
 
@@ -223,9 +255,23 @@ test('row one truncates the session name only after the workspace is gone and ke
   })
   const first = plain(bar.render(80)[0] ?? '')
   assert.equal(visibleWidth(first), 80)
-  assert.match(first, /^workspace-write · main /u)
+  assert.match(first, /^a very long session/)
   assert.doesNotMatch(first, /project/)
-  assert.match(first, /… · standard$/)
+  assert.match(first, /… · main\s+workspace-write · standard$/)
+})
+
+test('row one shortens the branch while keeping session and the right column', () => {
+  const bar = new StatusBar(i18n, theme, {
+    workspace: 'w',
+    permission: 'read-only',
+    gitBranch: 'feature/a-very-long-branch-name',
+    preset: 'standard',
+    sessionName: 's',
+  })
+  const firstRow = bar.render(30)[0] ?? ''
+  assert.equal(visibleWidth(firstRow), 30)
+  const first = plain(firstRow)
+  assert.match(first, /^s · feat… read-only · standard$/)
 })
 
 test('row two drops groups jobs then subagents then sessions before trimming model fields', () => {

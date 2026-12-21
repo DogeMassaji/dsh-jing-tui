@@ -29,8 +29,8 @@ const SEPARATOR = ' · '
 /**
  * Two-row dock status.
  *
- * Row 1 — environment left, session right:
- *   `dsh-jing-tui · workspace-write · main       修复登录页 · standard`
+ * Row 1 — workspace/session/branch left, permission/preset right:
+ *   `dsh-jing-tui · 修复登录页 · main        workspace-write · standard`
  * Row 2 — observed status groups left, model right:
  *   `sessions(●:1) · subagents(●:1) · jobs(●:1)      deepseek-v3 · high · ctx 12% (123k/1m) · 42 tok/s`
  *
@@ -64,63 +64,70 @@ export class StatusBar implements Component {
   }
 
   /**
-   * Row 1: workspace/permission/branch on the left, session name + preset on
-   * the right. A narrow row shrinks the workspace name first (keeping its
-   * tail), then the session name; the preset is preserved.
+   * Row 1: workspace/session/branch on the left, permission/preset on the
+   * right. A narrow row shortens the workspace name first (keeping its tail),
+   * then drops it, then shortens the session name, then the branch; the right
+   * side is preserved until the final alignment fallback.
    */
   private environmentAndSessionLine(width: number, unknownText: string): string {
     const sep = this.theme.muted(SEPARATOR)
     const permission = this.permissionText(unknownText)
+    const preset = this.presetText(unknownText)
     const branch = this.branchText(unknownText)
-    const workspacePlain = this.data.workspace.trim() === '' ? unknownText : this.data.workspace
-    const workspaceStyled = this.theme.text(workspacePlain)
+    const branchPlain = this.data.gitBranch ?? unknownText
+    const workspaceValid = this.data.workspace.trim() !== ''
+    const workspacePlain = workspaceValid ? this.data.workspace : unknownText
+    const workspaceStyled = workspaceValid ? this.theme.accent(workspacePlain) : this.theme.muted(unknownText)
     const rawName =
       this.data.sessionName !== undefined && this.data.sessionName.trim() !== '' ? this.data.sessionName : undefined
+    const sessionPlain = rawName ?? unknownText
     const sessionStyled = rawName === undefined ? this.theme.muted(unknownText) : this.theme.text(rawName)
-    const preset = this.presetText(unknownText)
-    const rightFull = `${sessionStyled}${sep}${preset}`
-    const leftFull = `${workspaceStyled}${sep}${permission}${sep}${branch}`
-
-    if (visibleWidth(leftFull) + visibleWidth(rightFull) + 1 <= width) {
-      return alignStatusRow(leftFull, rightFull, width)
-    }
-
-    const leftFixed = `${permission}${sep}${branch}`
-    const fmtWidth = visibleWidth(sep) + visibleWidth(leftFixed)
-    const rightWidth = visibleWidth(rightFull)
-    let left: string
-    const workspaceBudget = width - fmtWidth - rightWidth - 1
-    if (workspaceBudget >= 1) {
-      const fitted = truncateHead(workspacePlain, workspaceBudget)
-      left = `${this.theme.text(fitted)}${sep}${leftFixed}`
-    } else {
-      left = leftFixed
-    }
-    if (visibleWidth(left) + rightWidth + 1 <= width) {
-      return alignStatusRow(left, rightFull, width)
-    }
-
-    // Even with the workspace removed the row is too wide: shorten the
-    // session name next while keeping the preset intact.
-    const leftWidth = visibleWidth(left)
-    const availableRight = width - leftWidth - 1
-    const presetWidth = visibleWidth(preset)
+    const right = `${permission}${sep}${preset}`
+    const rightWidth = visibleWidth(right)
     const sepWidth = visibleWidth(sep)
-    if (availableRight >= sepWidth + presetWidth + 1) {
-      const nameBudget = availableRight - sepWidth - presetWidth
-      const fittedName =
-        rawName === undefined
-          ? visibleWidth(unknownText) <= nameBudget
-            ? this.theme.muted(unknownText)
-            : ''
-          : this.theme.text(truncateToWidth(rawName, Math.max(1, nameBudget), '…'))
-      if (fittedName !== '') {
-        return alignStatusRow(left, `${fittedName}${sep}${preset}`, width)
-      }
+
+    const leftFull = `${workspaceStyled}${sep}${sessionStyled}${sep}${branch}`
+    if (visibleWidth(leftFull) + rightWidth + 1 <= width) {
+      return alignStatusRow(leftFull, right, width)
     }
-    // Extreme widths: keep the preset, dropping the left side before it if needed.
-    if (leftWidth + 1 + presetWidth <= width) return alignStatusRow(left, preset, width)
-    return alignStatusRow('', preset, width)
+
+    // Shorten the workspace from its head first while keeping session and branch.
+    const tailWidth = visibleWidth(sessionStyled) + sepWidth + visibleWidth(branch)
+    const workspaceBudget = width - rightWidth - 1 - sepWidth - tailWidth
+    if (workspaceBudget >= 1) {
+      const fittedPlain = truncateHead(workspacePlain, workspaceBudget)
+      const fittedStyled = workspaceValid ? this.theme.accent(fittedPlain) : this.theme.muted(fittedPlain)
+      return alignStatusRow(`${fittedStyled}${sep}${sessionStyled}${sep}${branch}`, right, width)
+    }
+
+    // Drop the workspace, then shorten the session while keeping the branch.
+    const withoutWorkspace = `${sessionStyled}${sep}${branch}`
+    if (visibleWidth(withoutWorkspace) + rightWidth + 1 <= width) {
+      return alignStatusRow(withoutWorkspace, right, width)
+    }
+    const branchWidth = visibleWidth(branch)
+    const sessionBudget = width - rightWidth - 1 - sepWidth - branchWidth
+    if (sessionBudget >= 1) {
+      const fittedPlain = truncateToWidth(sessionPlain, sessionBudget, '…')
+      const fittedStyled = rawName === undefined ? this.theme.muted(fittedPlain) : this.theme.text(fittedPlain)
+      return alignStatusRow(`${fittedStyled}${sep}${branch}`, right, width)
+    }
+
+    // Shorten the branch next; then drop it and shorten the session alone.
+    const branchBudget = width - rightWidth - 1 - sepWidth - visibleWidth(sessionStyled)
+    if (branchBudget >= 1) {
+      const fittedBranch = this.theme.muted(truncateToWidth(branchPlain, branchBudget, '…'))
+      return alignStatusRow(`${sessionStyled}${sep}${fittedBranch}`, right, width)
+    }
+    const sessionOnlyBudget = width - rightWidth - 1
+    if (sessionOnlyBudget >= 1) {
+      const fittedPlain = truncateToWidth(sessionPlain, sessionOnlyBudget, '…')
+      const fittedStyled = rawName === undefined ? this.theme.muted(fittedPlain) : this.theme.text(fittedPlain)
+      return alignStatusRow(fittedStyled, right, width)
+    }
+
+    // Extreme widths: keep the right side and let alignment truncate it if needed.
+    return alignStatusRow('', right, width)
   }
 
   /**
