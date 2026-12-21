@@ -30,7 +30,7 @@ export interface SessionBrowserOptions {
  * or a stale record only costs a title.
  *
  * The browser keeps every workspace; the caller projects the rows it wants
- * (the resume picker uses the in-memory visit order). Rows are ordered by
+ * (the resume picker applies its fixed display order). Rows are ordered by
  * creation time: `lastPromptAt` would need the `sessionListMetadata`
  * projection, which only the web session controller registers, so jing-tui
  * falls back to `createdAt` for ordering and row timestamps.

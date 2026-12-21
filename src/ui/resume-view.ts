@@ -25,8 +25,8 @@ export type ResumeDisplayRow =
  * Group rows by exact cwd.
  *
  * Group order follows the first session of each workspace in the incoming
- * visit order, and sessions keep their order inside the group. Two workspaces
- * with the same directory name but different paths stay separate.
+ * display order, and sessions keep their order inside the group. Two
+ * workspaces with the same directory name but different paths stay separate.
  */
 export function groupResumeRows(rows: readonly SessionRow[]): ResumeGroup[] {
   const groups = new Map<string, SessionRow[]>()

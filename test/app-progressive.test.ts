@@ -372,7 +372,7 @@ test('/resume selection hydrates out of view and paints only the final page', as
   await new Promise((resolve) => setTimeout(resolve, 30))
   h.tui.renderNow(true)
   assert.match(h.screen(), /Resume session/)
-  h.terminal.input('\u001b[B')
+  // Fixed order lists session-b (created newer) first; the current session is not pinned.
   h.terminal.input('\r')
   await waitFor(() => h.waiters.length > 0)
   h.tui.renderNow(true)

@@ -568,6 +568,70 @@ test('quick switch failure keeps the current session and a typed draft aborts th
   await app.quit(0)
 })
 
+test('a superseded quick-switch load never prunes visit history while /resume loads', async () => {
+  const { app, terminal, tui, registry, query, screen } = await harness(
+    120,
+    40,
+    0,
+    {},
+    {
+      sessions: [
+        { id: 'session-test', createdAt: 1, cwd: '/tmp/project' },
+        { id: 'older', createdAt: 2, cwd: '/tmp/project' },
+      ],
+    },
+  )
+  await switchTo(app, 'older')
+  await switchTo(app, 'session-test')
+  registry.resumed.length = 0
+  let calls = 0
+  let releaseFirst: (() => void) | undefined
+  let releaseSecond: (() => void) | undefined
+  const firstGate = new Promise<void>((resolve) => {
+    releaseFirst = resolve
+  })
+  const secondGate = new Promise<void>((resolve) => {
+    releaseSecond = resolve
+  })
+  const listSessions = query.listSessions.bind(query)
+  query.listSessions = async () => {
+    calls += 1
+    if (calls === 1) await firstGate
+    else if (calls === 2) await secondGate
+    return listSessions()
+  }
+
+  terminal.input('\t')
+  while (calls < 1) await tick(5)
+  terminal.input('/resume')
+  terminal.input('\r')
+  while (calls < 2) await tick(5)
+  await tick(20)
+  tui.renderNow(true)
+  assert.match(screen(), /Resume session/)
+
+  releaseFirst?.()
+  await tick(60)
+  tui.renderNow(true)
+  assert.equal(app.currentSessionId, 'session-test', 'the open picker cancels the quick switch')
+  assert.match(screen(), /Resume session/)
+  assert.deepEqual(registry.resumed, [])
+
+  releaseSecond?.()
+  await tick(80)
+  tui.renderNow(true)
+  assert.match(screen(), /title older/u)
+  assert.match(screen(), /title session-test \[current\]/u)
+  terminal.input('\u001b')
+  await tick(20)
+  terminal.input('/resume')
+  terminal.input('\r')
+  await tick(50)
+  tui.renderNow(true)
+  assert.match(screen(), /title older/u, 'visit history survived the superseded load')
+  await app.quit(0)
+})
+
 test('quick switch is a safe no-op with only the current session or a failing corpus', async () => {
   const single = await harness(
     120,

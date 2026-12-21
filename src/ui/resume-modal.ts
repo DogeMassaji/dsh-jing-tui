@@ -52,9 +52,9 @@ export interface ResumeModalOptions {
 /**
  * List of the sessions this process has visited, grouped under their workspace.
  *
- * Rows arrive already projected into visit order. Workspace headings are not
- * selectable, so every key is either a session action or ignored; there is no
- * search box. Session rows use the workspace column style: status dot, title,
+ * Rows arrive already projected into the fixed display order. Workspace
+ * headings are not selectable, so every key is either a session action or
+ * ignored; there is no search box. Session rows use the workspace column style: status dot, title,
  * `[current]` tag and a right-aligned relative activity time. The selected row
  * enters the whole-row selected style; unselected rows keep their role colours.
  */

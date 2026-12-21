@@ -72,12 +72,7 @@ export function orderResumeRows(
       const titleOrder = compareText(left.title, right.title)
       return titleOrder !== 0 ? titleOrder : compareText(left.cwd, right.cwd)
     })
-    .flatMap((group) =>
-      group.rows.sort((left, right) => {
-        if (left.createdAt !== right.createdAt) return right.createdAt - left.createdAt
-        return left.id < right.id ? -1 : left.id > right.id ? 1 : 0
-      }),
-    )
+    .flatMap((group) => group.rows.sort(compareSessionRows))
 }
 
 function compareText(left: string, right: string): number {

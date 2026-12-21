@@ -1630,6 +1630,16 @@ export class TuiApp {
     )
   }
 
+  /** Membership ids requested by both `/resume` and quick switching, capped at 20. */
+  private resumeWantedSessionIds(currentSessionId = this.coordinator.currentSessionId): string[] {
+    return [
+      ...new Set([
+        ...(currentSessionId === undefined ? [] : [currentSessionId]),
+        ...this.visitedSessionIds,
+      ]),
+    ].slice(0, RESUME_HISTORY_LIMIT)
+  }
+
   /** `tab` / `shift+tab` on an empty prompt: cycle the fixed `/resume` session order. */
   private async quickSwitchSession(direction: 1 | -1): Promise<void> {
     if (this.quickSwitchBusy || this.quitting) return
@@ -1642,13 +1652,12 @@ export class TuiApp {
       await this.refreshWorkspaceTitles()
       if (this.quitting) return
       browser.setCwd(this.coordinator.currentCwd)
-      const wanted = [...new Set([fromSessionId, ...this.visitedSessionIds])].slice(0, RESUME_HISTORY_LIMIT)
-      await browser.load(wanted)
+      const rows = await browser.load(this.resumeWantedSessionIds(fromSessionId))
       if (this.quitting || browser.hasError) return
-      this.pruneResumeHistory(browser.currentRows)
-      // Re-check after the await: typing, a new dialog or another switch cancels this cycle.
+      // Re-check before using the rows: typing, a dialog or a switch cancels this cycle.
+      // Quick switching never prunes visit history; `/resume` owns that after its load.
       if (!this.canQuickSwitch() || this.coordinator.currentSessionId !== fromSessionId) return
-      const sessions = resumeSessionRows(groupResumeRows(this.orderedResumeRows(browser.currentRows)))
+      const sessions = resumeSessionRows(groupResumeRows(this.orderedResumeRows(rows)))
       const target = nextResumeSession(sessions, fromSessionId, direction)
       if (target === undefined) return
       await this.coordinator.resumeSession(target.id)
@@ -1713,13 +1722,7 @@ export class TuiApp {
       )
       this.tui.requestRender()
     })
-    const wanted = [
-      ...new Set([
-        ...(this.coordinator.currentSessionId === undefined ? [] : [this.coordinator.currentSessionId]),
-        ...this.visitedSessionIds,
-      ]),
-    ].slice(0, RESUME_HISTORY_LIMIT)
-    await browser.load(wanted)
+    await browser.load(this.resumeWantedSessionIds())
     // A successful corpus read is the existence check: drop ids the session
     // service no longer lists so ghosts cannot occupy the 20-entry budget.
     // A failed read keeps the history untouched.
