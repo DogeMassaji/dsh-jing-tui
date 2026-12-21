@@ -75,11 +75,20 @@ export class CommandRouter {
       description: this.i18n.t(descriptor.descriptionKey),
       ...(descriptor.inputHintKey === undefined ? {} : { inputHint: this.i18n.t(descriptor.inputHintKey) }),
     }))
-    const remote = this.gateway.descriptors().map((descriptor) => ({
-      name: descriptor.name,
-      description: descriptor.description,
-      ...(descriptor.input === undefined ? {} : { inputHint: descriptor.input.hint }),
-    }))
+    const remote = this.gateway.descriptors().map((descriptor) => {
+      // DSH's /feedback command is about the harness itself; label it clearly
+      // so it is not mistaken for feedback about the current project.
+      const suffix = this.i18n.t('command.feedback.descriptionSuffix')
+      const description =
+        descriptor.name === 'feedback' && !descriptor.description.includes(suffix)
+          ? `${descriptor.description.trim()} ${suffix}`.trim()
+          : descriptor.description
+      return {
+        name: descriptor.name,
+        description,
+        ...(descriptor.input === undefined ? {} : { inputHint: descriptor.input.hint }),
+      }
+    })
     const seen = new Set(local.map((item) => item.name))
     return [...local, ...remote.filter((item) => !seen.has(item.name))]
   }

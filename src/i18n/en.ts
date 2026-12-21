@@ -110,6 +110,7 @@ export const en = {
   'command.quit.description': 'Exit the TUI',
   'command.help.title': 'Commands',
   'command.help.body': 'Commands: {commands}',
+  'command.feedback.descriptionSuffix': '(DeepSeek Harness)',
   'command.unknown': 'Unknown command: /{name}',
   'command.failed': 'Could not run the command: {reason}',
 

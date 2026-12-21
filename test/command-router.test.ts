@@ -188,6 +188,29 @@ test('help includes local and remote commands and remote commands map outcomes',
   assert.deepEqual(h.outputs, ['done'])
 })
 
+test('remote feedback description identifies DeepSeek Harness without duplicating the suffix', async () => {
+  const h = harness({
+    remote: [
+      { name: 'feedback', description: 'Record feedback about this session' },
+      { name: 'goal', description: 'Goal' },
+    ],
+  })
+  const feedback = h.router.list().find((item) => item.name === 'feedback')
+  assert.equal(feedback?.description, 'Record feedback about this session (DeepSeek Harness)')
+
+  const already = harness({
+    remote: [{ name: 'feedback', description: 'Record feedback about this session (DeepSeek Harness)' }],
+  })
+  assert.equal(
+    already.router.list().find((item) => item.name === 'feedback')?.description,
+    'Record feedback about this session (DeepSeek Harness)',
+  )
+
+  assert.equal(await h.router.execute('/help', new AbortController().signal), true)
+  const help = h.notices.find((notice) => notice.key === 'command.help.body')
+  assert.match(String(help?.params?.commands), /\/feedback Record feedback about this session \(DeepSeek Harness\)/u)
+})
+
 test('remote failures, unknown executions and missing registrations stay distinct', async () => {
   const failing = harness({
     execute: () => ({ commandId: 'c1', result: { kind: 'error', text: 'boom' } }) as CommandExecution,
