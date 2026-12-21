@@ -1346,7 +1346,7 @@ export class TranscriptView implements Component {
       lines = [...divider, ...toolLines]
     } else if (entry.kind === 'turn') {
       lines = [...divider, ...renderTurnEntry(entry, width, this.i18n, this.theme)]
-    } else {
+    } else if (entry.kind === 'notice') {
       lines = [...divider, ...renderNoticeEntry(entry, width, this.i18n, this.theme)]
     }
     // Never let a block emit cursor-moving bytes: a stray newline or escape

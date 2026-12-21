@@ -15,6 +15,12 @@ export interface TodoItem {
   status: TodoStatus
 }
 
+/** One successfully presented deliverable recorded for a turn. */
+export interface PresentedFile {
+  path: string
+  description?: string
+}
+
 export type TurnEndReasonKind = 'completed' | 'aborted' | 'blocked' | 'error' | 'max-tokens' | 'interrupted' | 'forked'
 
 /* ------------------------------------------------------------------ */
@@ -273,6 +279,20 @@ export type TranscriptEntry =
       attemptTurn?: number
       attemptStep?: number
     }
+  | {
+      /** View-derived snapshot of the latest `todo/write`; not a durable entry. */
+      kind: 'todo'
+      key: string
+      seq: number
+      todos: readonly TodoItem[]
+    }
+  | {
+      /** View-derived successful deliverables for one settled turn. */
+      kind: 'presented'
+      key: string
+      seq: number
+      files: readonly PresentedFile[]
+    }
 
 /** Message keys that can appear on a local notice row (app/adapters). */
 import type { ProviderMessageKey } from '../provider/keys.js'
@@ -416,6 +436,8 @@ export interface TranscriptState {
   todos?: readonly TodoItem[]
   /** Event time of the latest todo snapshot. */
   todosUpdatedAt?: number
+  /** Successful `deliverables/presented` files aggregated by turn. */
+  presentedByTurn?: ReadonlyMap<number, readonly PresentedFile[]>
 }
 
 export interface ToolResolvers {

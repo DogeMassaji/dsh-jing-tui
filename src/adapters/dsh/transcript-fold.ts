@@ -3,6 +3,7 @@ import { contentImages, contentText, parseToolArguments, reasoningText } from '.
 import type {
   ContentBlock,
   NoticeMessageKey,
+  PresentedFile,
   SubCallSlot,
   TodoItem,
   ToolCallView,
@@ -272,6 +273,7 @@ export function applySessionEvent(
 function affectsTranscript(type: string): boolean {
   switch (type) {
     case 'todo/write':
+    case 'deliverables/presented':
     case 'user/message':
     case 'assistant/message':
     case 'tool/call':
@@ -327,6 +329,7 @@ export function applySessionEvents(
       ...(state.title === undefined ? {} : { title: state.title }),
       ...(state.todos === undefined ? {} : { todos: state.todos }),
       ...(state.todosUpdatedAt === undefined ? {} : { todosUpdatedAt: state.todosUpdatedAt }),
+      ...(state.presentedByTurn === undefined ? {} : { presentedByTurn: state.presentedByTurn }),
     }
   }
 
@@ -345,6 +348,7 @@ export function applySessionEvents(
     ...(state.title === undefined ? {} : { title: state.title }),
     ...(state.todos === undefined ? {} : { todos: state.todos }),
     ...(state.todosUpdatedAt === undefined ? {} : { todosUpdatedAt: state.todosUpdatedAt }),
+    ...(state.presentedByTurn === undefined ? {} : { presentedByTurn: state.presentedByTurn }),
   }
   for (const event of events) foldOne(draft, event, resolvers)
   return draft
@@ -408,6 +412,93 @@ function removeAttemptNotices(
   rebuildIndexAfterRemoval(state, entries)
 }
 
+function parseTodoSnapshot(data: unknown): readonly TodoItem[] | undefined {
+  if (typeof data !== 'object' || data === null) return undefined
+  const todos = (data as { todos?: unknown }).todos
+  if (!Array.isArray(todos)) return undefined
+  return todos as TodoItem[]
+}
+
+interface ParsedPresented {
+  turn: number
+  files: PresentedFile[]
+}
+
+function parsePresentedData(data: unknown): ParsedPresented | undefined {
+  if (typeof data !== 'object' || data === null) return undefined
+  const record = data as { turn?: unknown; callId?: unknown; files?: unknown }
+  if (typeof record.turn !== 'number' || !Number.isSafeInteger(record.turn) || record.turn <= 0) return undefined
+  if (typeof record.callId !== 'string' || record.callId === '') return undefined
+  if (!Array.isArray(record.files)) return undefined
+  const files: PresentedFile[] = []
+  for (const candidate of record.files) {
+    if (typeof candidate !== 'object' || candidate === null) continue
+    const file = candidate as { path?: unknown; description?: unknown }
+    if (typeof file.path !== 'string' || file.path.trim().length === 0) continue
+    if (file.description !== undefined && typeof file.description !== 'string') continue
+    files.push(
+      file.description === undefined ? { path: file.path } : { path: file.path, description: file.description },
+    )
+  }
+  return { turn: record.turn, files }
+}
+
+/** Merge per turn: keep first occurrence order, latest declaration wins. */
+function mergePresentedFiles(existing: readonly PresentedFile[], incoming: readonly PresentedFile[]): PresentedFile[] {
+  const byPath = new Map<string, PresentedFile>()
+  for (const file of existing) byPath.set(file.path, file)
+  for (const file of incoming) byPath.set(file.path, file)
+  return [...byPath.values()]
+}
+
+/**
+ * Remove the current turn's derived todo row. During a running turn it is the
+ * last entry; after turn/end it sits in the closing tail block before the footer.
+ */
+function removeLatestTodo(entries: TranscriptEntry[], turnIndexByKey: Map<string, number>, turnOpen: boolean): void {
+  const removeAt = (index: number): void => {
+    const [removed] = entries.splice(index, 1)
+    if (removed !== undefined) turnIndexByKey.delete(removed.key)
+  }
+  const last = entries[entries.length - 1]
+  if (last?.kind === 'todo') {
+    removeAt(entries.length - 1)
+    return
+  }
+  if (turnOpen) return
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    const entry = entries[index]
+    if (entry === undefined) continue
+    if (entry.kind === 'turn') {
+      for (let cursor = index - 1; cursor >= 0; cursor -= 1) {
+        const candidate = entries[cursor]
+        if (candidate === undefined) break
+        if (candidate.kind === 'todo') {
+          removeAt(cursor)
+          return
+        }
+        if (candidate.kind === 'presented') continue
+        if (candidate.kind === 'notice' && candidate.messageKey === 'notice.turnError') continue
+        return
+      }
+      return
+    }
+  }
+}
+
+/** Keep the running turn's todo row last with a non-decreasing seq. */
+function moveTodoToTail(entries: TranscriptEntry[]): void {
+  const last = entries[entries.length - 1]
+  if (last === undefined || last.kind === 'todo') return
+  for (let index = entries.length - 2; index >= 0; index -= 1) {
+    const entry = entries[index]
+    if (entry?.kind !== 'todo') continue
+    entries.splice(index, 1)
+    entries.push({ ...entry, seq: last.seq })
+    return
+  }
+}
+
 function foldOne(state: TranscriptState, event: SessionEvent, resolvers: ToolResolvers): void {
   if (state.seenSeq.has(event.seq)) return
   const seenSeq = state.seenSeq as Set<number>
@@ -420,8 +511,15 @@ function foldOne(state: TranscriptState, event: SessionEvent, resolvers: ToolRes
   let runningToolCount = state.runningToolCount
   // `applySessionEvents` already cloned the map for this batch; fold directly.
   const turnIndexByKey = state.turnIndexByKey as Map<string, number>
+  let title = state.title
+  let todos = state.todos
+  let todosUpdatedAt = state.todosUpdatedAt
+  let presentedByTurn = state.presentedByTurn
   const ensureTurn = (): number => {
     if (!turnOpen) {
+      if (todos !== undefined && todos.length > 0) removeLatestTodo(entries, turnIndexByKey, false)
+      todos = undefined
+      todosUpdatedAt = undefined
       turnCount += 1
       turnOpen = true
     }
@@ -430,15 +528,79 @@ function foldOne(state: TranscriptState, event: SessionEvent, resolvers: ToolRes
   const markTurn = (key: string): void => {
     if (turnOpen) turnIndexByKey.set(key, turnCount)
   }
-  let title = state.title
-  let todos = state.todos
-  let todosUpdatedAt = state.todosUpdatedAt
   const type = event.type as string
 
   if (type === 'todo/write') {
-    const data = (event as unknown as { data: { todos: readonly TodoItem[] } }).data
-    todos = [...data.todos]
-    todosUpdatedAt = event.time
+    const snapshot = parseTodoSnapshot((event as unknown as { data?: unknown }).data)
+    if (snapshot !== undefined) {
+      if (snapshot.length === 0) {
+        if (todos !== undefined && todos.length > 0) removeLatestTodo(entries, turnIndexByKey, turnOpen)
+        todos = []
+        todosUpdatedAt = event.time
+      } else {
+        ensureTurn()
+        if (todos !== undefined && todos.length > 0) removeLatestTodo(entries, turnIndexByKey, turnOpen)
+        todos = [...snapshot]
+        todosUpdatedAt = event.time
+        const entry: TranscriptEntry = {
+          kind: 'todo',
+          key: `todo:${turnCount}`,
+          seq: event.seq,
+          todos,
+        }
+        entries.push(entry)
+        markTurn(entry.key)
+      }
+    }
+  } else if (type === 'deliverables/presented') {
+    const parsed = parsePresentedData((event as unknown as { data?: unknown }).data)
+    if (parsed !== undefined && parsed.files.length > 0) {
+      const previous = presentedByTurn?.get(parsed.turn) ?? []
+      const merged = mergePresentedFiles(previous, parsed.files)
+      const nextMap = new Map(presentedByTurn)
+      nextMap.set(parsed.turn, merged)
+      presentedByTurn = nextMap
+
+      const presentedKey = `presented:${parsed.turn}`
+      const existingIndex = entries.findIndex((entry) => entry.key === presentedKey)
+      if (existingIndex >= 0) {
+        const existing = entries[existingIndex]
+        if (existing?.kind === 'presented') entries[existingIndex] = { ...existing, files: merged }
+      } else {
+        let footerIndex = -1
+        for (let index = entries.length - 1; index >= 0; index -= 1) {
+          const entry = entries[index]
+          if (entry?.kind === 'turn' && turnIndexByKey.get(entry.key) === parsed.turn) {
+            footerIndex = index
+            break
+          }
+        }
+        if (footerIndex >= 0) {
+          let insertAt = footerIndex
+          while (insertAt > 0) {
+            const previousEntry = entries[insertAt - 1]
+            if (previousEntry === undefined) break
+            if (
+              previousEntry.key === `todo:${parsed.turn}` ||
+              (previousEntry.kind === 'notice' && turnIndexByKey.get(previousEntry.key) === parsed.turn)
+            ) {
+              insertAt -= 1
+              continue
+            }
+            break
+          }
+          const footer = entries[footerIndex]
+          const presentedEntry: TranscriptEntry = {
+            kind: 'presented',
+            key: presentedKey,
+            seq: footer?.seq ?? event.seq,
+            files: merged,
+          }
+          entries.splice(insertAt, 0, presentedEntry)
+          turnIndexByKey.set(presentedEntry.key, parsed.turn)
+        }
+      }
+    }
   } else {
     switch (event.type) {
       case 'user/message': {
@@ -566,6 +728,31 @@ function foldOne(state: TranscriptState, event: SessionEvent, resolvers: ToolRes
         const outcome = cancelled ? 'stopped' : event.data.reason.kind === 'error' ? 'failed' : 'completed'
         if (event.data.reason.kind === 'error') {
           removeAttemptNotices(state, (turn) => turn === undefined || turn === turnCount)
+        }
+        const turn = turnCount
+        if (todos !== undefined && todos.length > 0) removeLatestTodo(entries, turnIndexByKey, turnOpen)
+        const presentedFiles = presentedByTurn?.get(turn)
+        if (presentedFiles !== undefined && presentedFiles.length > 0) {
+          const presentedEntry: TranscriptEntry = {
+            kind: 'presented',
+            key: `presented:${turn}`,
+            seq: event.seq,
+            files: presentedFiles,
+          }
+          entries.push(presentedEntry)
+          markTurn(presentedEntry.key)
+        }
+        if (todos !== undefined && todos.length > 0) {
+          const todoEntry: TranscriptEntry = {
+            kind: 'todo',
+            key: `todo:${turn}`,
+            seq: event.seq,
+            todos,
+          }
+          entries.push(todoEntry)
+          markTurn(todoEntry.key)
+        }
+        if (event.data.reason.kind === 'error') {
           const reason = event.data.reason.error.message
           const errorNotice = notice(event.seq, 'error', 'notice.turnError', { reason })
           entries.push(errorNotice)
@@ -634,6 +821,10 @@ function foldOne(state: TranscriptState, event: SessionEvent, resolvers: ToolRes
     }
   }
 
+  if (turnOpen && type !== 'turn/end' && type !== 'todo/write' && todos !== undefined && todos.length > 0) {
+    moveTodoToTail(entries)
+  }
+
   state.lastSeq = Math.max(state.lastSeq, event.seq)
   state.turnStartedAt = turnStartedAt
   state.lastTurnDurationMs = lastTurnDurationMs
@@ -644,4 +835,6 @@ function foldOne(state: TranscriptState, event: SessionEvent, resolvers: ToolRes
   state.title = title
   state.todos = todos
   state.todosUpdatedAt = todosUpdatedAt
+  if (presentedByTurn === undefined) delete state.presentedByTurn
+  else state.presentedByTurn = presentedByTurn
 }

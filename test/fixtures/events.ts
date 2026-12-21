@@ -1,4 +1,5 @@
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
+import type { PresentedFile, TodoItem } from '../../src/core/transcript/types.js'
 
 let nextSeq = 1
 
@@ -89,6 +90,19 @@ export function toolResult(
         }),
     ...(options.meta === undefined ? {} : { meta: options.meta }),
   })
+}
+
+export function todoWrite(todos: readonly TodoItem[], options: { time?: number } = {}): SessionEvent {
+  return event('todo/write', { todos }, options)
+}
+
+export function presented(
+  turn: number,
+  callId: string,
+  files: readonly PresentedFile[],
+  options: { time?: number } = {},
+): SessionEvent {
+  return event('deliverables/presented', { turn, callId, files }, options)
 }
 
 export function turnStart(time = 1_000): SessionEvent {
