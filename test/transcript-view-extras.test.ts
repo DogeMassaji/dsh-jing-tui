@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { stripTerminalSequences, type TuiMouseEvent, visibleWidth } from '@earendil-works/pi-tui'
 import { applySessionEvent, emptyTranscriptState } from '../src/adapters/dsh/transcript-fold.js'
+import { mergeLocalEntries } from '../src/core/transcript/overlay.js'
 import { buildStepPlan } from '../src/core/transcript/step-view.js'
 import { createStreamDraft } from '../src/core/transcript/stream-draft.js'
 import {
@@ -164,6 +165,38 @@ test('puts a running todo after visible content and after the streaming draft, w
   view.setState(state, undefined)
   lines = view.render(100)
   assert.ok(rowOf(lines, 'earlier answer') < rowOf(lines, 'Todo · 1/2 done'))
+
+  const localNotice = {
+    entry: {
+      kind: 'notice' as const,
+      key: 'app-notice:1',
+      seq: -1,
+      level: 'info' as const,
+      text: 'local notice',
+    },
+    afterSeq: state.lastSeq,
+  }
+  const overlayed = { ...state, entries: mergeLocalEntries(state.entries, [localNotice]) }
+  assert.equal(overlayed.entries.at(-1)?.key, 'app-notice:1')
+  view.setState(overlayed, undefined)
+  lines = view.render(100)
+  assert.ok(
+    rowOf(lines, 'local notice') < rowOf(lines, 'Todo · 1/2 done'),
+    'todo stays at the visible tail over local rows',
+  )
+  view.setState(overlayed, draft)
+  lines = view.render(100)
+  assert.ok(rowOf(lines, 'local notice') < rowOf(lines, 'streaming answer'))
+  assert.ok(
+    rowOf(lines, 'streaming answer') < rowOf(lines, 'Todo · 1/2 done'),
+    'todo stays after draft over local rows',
+  )
+  assert.equal(overlayed.entries.at(-1)?.key, 'app-notice:1', 'the view never reorders state entries')
+
+  assert.deepEqual(view.handleMouse(mouse('click', 0, rowOf(lines, 'Todo · 1/2 done'))), { handled: true })
+  lines = view.render(100)
+  assert.match(plain(lines).join('\n'), /▸ Todo · 1\/2 done/u)
+  assert.equal(view.renderStats.renderedBlocks, 1, 'toggling still re-renders only the todo block')
 })
 
 test('Presents are absent while a turn runs and appear in the closing tail after turn/end', () => {

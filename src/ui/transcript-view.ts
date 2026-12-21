@@ -881,12 +881,19 @@ export class TranscriptView implements Component {
     const entries = this.state?.entries ?? []
     const hasDraft = this.draft !== undefined
     if (this.sourcesEntries !== entries || this.sourcesHasDraft !== hasDraft) {
-      if (hasDraft) {
-        const last = entries.at(-1)
-        this.sources =
-          last?.kind === 'todo' ? [...entries.slice(0, -1), DRAFT_SOURCE, last] : [...entries, DRAFT_SOURCE]
+      let todoIndex = -1
+      for (let index = entries.length - 1; index >= 0; index -= 1) {
+        if (entries[index]?.kind === 'todo') {
+          todoIndex = index
+          break
+        }
+      }
+      if (todoIndex < 0 || this.state?.turnOpen !== true) {
+        this.sources = hasDraft ? [...entries, DRAFT_SOURCE] : entries
       } else {
-        this.sources = entries
+        const todo = entries[todoIndex]
+        const withoutTodo = [...entries.slice(0, todoIndex), ...entries.slice(todoIndex + 1)]
+        this.sources = hasDraft ? [...withoutTodo, DRAFT_SOURCE, todo] : [...withoutTodo, todo]
       }
       this.sourcesEntries = entries
       this.sourcesHasDraft = hasDraft
