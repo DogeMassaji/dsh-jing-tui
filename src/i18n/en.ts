@@ -47,6 +47,10 @@ export const en = {
   'transcript.turnCompletedPlain': 'Completed',
   'transcript.turnStopped': 'Stopped',
   'transcript.turnFailed': 'Failed',
+  'transcript.todo.title': 'Todo',
+  'transcript.todo.progress': '{done}/{total} done',
+  'transcript.presented.title': 'Presented files',
+  'transcript.presented.count': '({count})',
 
   'notice.attempt': 'Assistant attempt ended without a visible message.',
   'notice.compaction': 'Session compacted.',
