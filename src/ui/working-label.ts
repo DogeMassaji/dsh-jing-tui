@@ -99,11 +99,7 @@ export class WorkingLabel implements Component {
     }
     if (context !== undefined) {
       return [
-        alignStatusRow(
-          ` ${this.theme.text(context)}`,
-          this.theme.muted(this.i18n.t('status.subagent.hint')),
-          width,
-        ),
+        alignStatusRow(` ${this.theme.text(context)}`, this.theme.muted(this.i18n.t('status.subagent.hint')), width),
       ]
     }
     // Idle keeps the row so the available shortcuts stay discoverable; there is

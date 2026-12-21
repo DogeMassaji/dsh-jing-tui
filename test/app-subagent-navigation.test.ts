@@ -8,11 +8,7 @@ import type { AgentRegistryLike } from '../src/adapters/dsh/session-host.js'
 import { DshRuntime } from '../src/adapters/dsh/session-host.js'
 import { SessionStatusStore } from '../src/adapters/dsh/session-status.js'
 import { App } from '../src/app/tui-app.js'
-import type {
-  SubagentDescendantLike,
-  SubagentPromptInputLike,
-  SubagentsLike,
-} from '../src/core/ports/services.js'
+import type { SubagentDescendantLike, SubagentPromptInputLike, SubagentsLike } from '../src/core/ports/services.js'
 import { en } from '../src/i18n/en.js'
 import { I18n } from '../src/i18n/index.js'
 import { createTheme } from '../src/ui/theme.js'
@@ -61,7 +57,11 @@ interface Observation {
   [Symbol.dispose](): void
 }
 
-function makeObservation(source: 'live' | 'prepared', header: Record<string, unknown>, events: readonly SessionEvent[]): Observation {
+function makeObservation(
+  source: 'live' | 'prepared',
+  header: Record<string, unknown>,
+  events: readonly SessionEvent[],
+): Observation {
   const observation: Observation = {
     source,
     header,
@@ -84,7 +84,10 @@ class MultiRegistry implements AgentRegistryLike {
     const id = String(options.sessionId)
     const agent = new FakeAgent(id)
     const Cwd = (options.meta as { cwd?: string } | undefined)?.cwd
-    setHeader(agent, { ...(Cwd === undefined ? {} : { cwd: Cwd }), ...(options.meta?.agentPreset === undefined ? {} : { agentPreset: options.meta.agentPreset }) })
+    setHeader(agent, {
+      ...(Cwd === undefined ? {} : { cwd: Cwd }),
+      ...(options.meta?.agentPreset === undefined ? {} : { agentPreset: options.meta.agentPreset }),
+    })
     this.agents.set(id, agent)
     this.created.push(id)
     return { agent: agent.asAgent(), dispose: async () => this.dispose(id, agent) }
@@ -248,7 +251,14 @@ test('live subagents open from /subagents, nest, exit with ctrl+q and /parent, a
     { kind: 'child', id: 'c-reviewer', parentId: 'root', path: 'reviewer', mode: 'continuable', activity: 'running' },
   ])
   h.roster.set('c-reviewer', [
-    { kind: 'child', id: 'c-checker', parentId: 'c-reviewer', path: 'checker', mode: 'continuable', activity: 'inactive' },
+    {
+      kind: 'child',
+      id: 'c-checker',
+      parentId: 'c-reviewer',
+      path: 'checker',
+      mode: 'continuable',
+      activity: 'inactive',
+    },
   ])
 
   await h.openSubagents()
@@ -466,7 +476,14 @@ test('a parked parent with pending interactions stays fail-closed while inside a
 test('an unresolved subagent ancestry reports a clear notice and keeps the current session', async () => {
   const h = await harness()
   h.roster.set('root', [
-    { kind: 'child', id: 'c-orphan', parentId: 'missing-parent', path: 'orphan', mode: 'continuable', activity: 'running' },
+    {
+      kind: 'child',
+      id: 'c-orphan',
+      parentId: 'missing-parent',
+      path: 'orphan',
+      mode: 'continuable',
+      activity: 'running',
+    },
   ])
   await h.openSubagents()
   h.terminal.input('\r')

@@ -45,9 +45,7 @@ function harness(
     ...(options.onPromptAccepted === undefined ? {} : { onPromptAccepted: options.onPromptAccepted }),
     ...(options.submissionMode === undefined ? {} : { submissionMode: options.submissionMode }),
     ...(options.loadChunkSize === undefined ? {} : { loadChunkSize: options.loadChunkSize }),
-    ...(options.emitHydrationFrames === undefined
-      ? {}
-      : { emitHydrationFrames: options.emitHydrationFrames }),
+    ...(options.emitHydrationFrames === undefined ? {} : { emitHydrationFrames: options.emitHydrationFrames }),
     yieldToLoop: async () => {
       yields += 1
     },

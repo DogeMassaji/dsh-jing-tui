@@ -1298,9 +1298,7 @@ export class TuiApp {
     const snapshot = this.presentation.status
     const subagent = this.coordinator.currentSubagent
     this.workingLabel.setContext(
-      subagent === undefined
-        ? undefined
-        : { path: subagent.path, readOnly: this.coordinator.currentSubagentReadOnly },
+      subagent === undefined ? undefined : { path: subagent.path, readOnly: this.coordinator.currentSubagentReadOnly },
     )
     this.workingLabel.setIndicator(
       snapshot?.compacting === true

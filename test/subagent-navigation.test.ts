@@ -23,9 +23,7 @@ test('resolves a direct child frame relative to the current session', () => {
     targetId: 'c1',
     rows: [{ kind: 'child', id: 'c1', parentId: 'root', path: 'reviewer', mode: 'continuable' }],
   })
-  assert.deepEqual(frames, [
-    { sessionId: 'c1', parentId: 'root', mode: 'continuable', path: 'reviewer' },
-  ])
+  assert.deepEqual(frames, [{ sessionId: 'c1', parentId: 'root', mode: 'continuable', path: 'reviewer' }])
 })
 
 test('resolves ancestor frames when entering a grandchild from the root list', () => {
@@ -87,9 +85,7 @@ test('treats legacy rows without parentId as direct children', () => {
     targetId: 'c1',
     rows: [{ kind: 'child', id: 'c1', path: 'legacy', mode: 'one-shot' }],
   })
-  assert.deepEqual(frames, [
-    { sessionId: 'c1', parentId: 'root', mode: 'one-shot', path: 'legacy' },
-  ])
+  assert.deepEqual(frames, [{ sessionId: 'c1', parentId: 'root', mode: 'one-shot', path: 'legacy' }])
 })
 
 test('rejects missing targets, diagnostics, missing parents and cycles', () => {

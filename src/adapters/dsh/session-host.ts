@@ -493,10 +493,7 @@ export class DshSessionHost implements TuiSessionHost {
       if (resumeSnapshot?.header.origin === 'subagent') {
         throw new Error('subagent sessions must be opened through subagent navigation')
       }
-      const cachedPreset = await this.cachedPreset(
-        sessionId,
-        statChecked ? { snapshot: resumeSnapshot } : undefined,
-      )
+      const cachedPreset = await this.cachedPreset(sessionId, statChecked ? { snapshot: resumeSnapshot } : undefined)
       if (this.disposed) throw new Error('session host is disposed')
       const setup =
         cachedPreset !== undefined
@@ -1046,8 +1043,7 @@ export class DshSessionHost implements TuiSessionHost {
     if (snapshot !== undefined) {
       const prompt =
         subagent !== undefined && !subagent.readOnly
-          ? (text: string, delivery: 'queue' | 'steer') =>
-              this.continueSubagent(subagent.sessionId, text, delivery)
+          ? (text: string, delivery: 'queue' | 'steer') => this.continueSubagent(subagent.sessionId, text, delivery)
           : undefined
       const adapter = new SubagentHistoryAdapter({
         agent: prepared.agent as unknown as LiveAgentLike,
@@ -1058,15 +1054,11 @@ export class DshSessionHost implements TuiSessionHost {
         ...(this.tools === undefined ? {} : { tools: this.tools }),
         ...(options.clock === undefined ? {} : { clock: options.clock }),
         ...(options.loadChunkSize === undefined ? {} : { loadChunkSize: options.loadChunkSize }),
-        ...(options.emitHydrationFrames === undefined
-          ? {}
-          : { emitHydrationFrames: options.emitHydrationFrames }),
+        ...(options.emitHydrationFrames === undefined ? {} : { emitHydrationFrames: options.emitHydrationFrames }),
         ...(options.yieldToLoop === undefined ? {} : { yieldToLoop: options.yieldToLoop }),
         ...(options.submissionMode === undefined ? {} : { submissionMode: options.submissionMode }),
         ...(prompt === undefined ? {} : { prompt }),
-        ...(options.onSubagentContinued === undefined
-          ? {}
-          : { onPromptAccepted: options.onSubagentContinued }),
+        ...(options.onSubagentContinued === undefined ? {} : { onPromptAccepted: options.onSubagentContinued }),
         onState: options.onState,
         onDraft: options.onDraft,
         onStatus: options.onStatus,

@@ -1640,8 +1640,9 @@ test('prepareSubagent borrows a live child without resuming or creating', async 
   const live = fakeAgent('child-live')
   ;(live.session as unknown as { header: { origin?: string; parentSession?: string; cwd?: string } }).header.origin =
     'subagent'
-  ;(live.session as unknown as { header: { origin?: string; parentSession?: string; cwd?: string } }).header.parentSession =
-    'root'
+  ;(
+    live.session as unknown as { header: { origin?: string; parentSession?: string; cwd?: string } }
+  ).header.parentSession = 'root'
   agents.live.set('child-live', live)
   const runtime = new DshRuntime({ agents })
 
@@ -1795,7 +1796,12 @@ test('live subagent adapters route prompts and interrupts through the subagent s
   ;(live.session as unknown as { header: { origin?: string } }).header.origin = 'subagent'
   agents.live.set('child-live', live)
   const promptCalls: Array<{
-    request: { requestId: string; childSessionId: string; delivery: string; content: readonly { type: string; text?: string }[] }
+    request: {
+      requestId: string
+      childSessionId: string
+      delivery: string
+      content: readonly { type: string; text?: string }[]
+    }
     signalAborted: boolean
   }> = []
   const interruptCalls: unknown[][] = []
