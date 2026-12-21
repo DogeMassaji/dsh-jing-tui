@@ -44,6 +44,9 @@ interface CacheEntry {
   rows: readonly ModelChoice[]
 }
 
+/** Bound invalidation retries so a continuously changing host catalog cannot spin forever. */
+const MAX_LIST_ATTEMPTS = 3
+
 /**
  * Builds the model picker from the DSH LLM catalog.
  *
@@ -73,7 +76,7 @@ export class ModelCatalog {
 
   async list(signal?: AbortSignal): Promise<readonly ModelChoice[]> {
     const aborted = (): boolean => signal?.aborted === true
-    while (true) {
+    for (let attempt = 0; attempt < MAX_LIST_ATTEMPTS; attempt += 1) {
       if (aborted()) return []
       const generation = this.generation
       const now = this.options.now()
@@ -151,6 +154,7 @@ export class ModelCatalog {
       this.cached = { at: now, rows: complete }
       return complete
     }
+    throw new Error('model catalog kept changing while it was being read')
   }
 }
 

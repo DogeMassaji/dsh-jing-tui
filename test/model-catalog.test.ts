@@ -579,3 +579,84 @@ test('an invalidation during the first listing retries instead of returning an e
     'the retried rows are cached',
   )
 })
+
+test('an invalidation during metadata resolution retries without caching the stale rows', async () => {
+  let catalog: ModelCatalog | undefined
+  let listCalls = 0
+  let metadataCalls = 0
+  const llm: LlmLike = {
+    listProviders: () => [{ id: 'p1', name: 'Provider one' }],
+    listModels: async (provider) => {
+      listCalls += 1
+      return [{ provider, id: listCalls === 1 ? 'stale-model' : 'fresh-model', name: 'Model' }]
+    },
+    resolveModelInfo: async (provider, model) => {
+      metadataCalls += 1
+      if (metadataCalls === 1) catalog?.invalidate()
+      return { provider, id: model, name: model }
+    },
+  }
+  catalog = new ModelCatalog({ llm, now: () => 1_000, ttlMs: 300_000 })
+  const rows = await catalog.list()
+  assert.deepEqual(
+    rows.map((row) => row.model),
+    ['fresh-model'],
+  )
+  assert.equal(listCalls, 2)
+  assert.equal(metadataCalls, 2)
+  assert.deepEqual(
+    (await catalog.list()).map((row) => row.model),
+    ['fresh-model'],
+    'the retried rows are cached instead of the invalidated metadata',
+  )
+})
+
+test('an aborted read returns an empty catalog without further I/O', async () => {
+  let listProvidersCalls = 0
+  let listModelsCalls = 0
+  let metadataCalls = 0
+  const controller = new AbortController()
+  const llm: LlmLike = {
+    listProviders: () => {
+      listProvidersCalls += 1
+      return [{ id: 'p1', name: 'Provider one' }]
+    },
+    listModels: async (provider) => {
+      listModelsCalls += 1
+      controller.abort()
+      return [{ provider, id: 'm1', name: 'Model' }]
+    },
+    resolveModelInfo: async (provider, model) => {
+      metadataCalls += 1
+      return { provider, id: model, name: model }
+    },
+  }
+  const catalog = new ModelCatalog({ llm, now: () => 0 })
+  assert.deepEqual(await catalog.list(controller.signal), [])
+  assert.equal(listModelsCalls, 1)
+  assert.equal(metadataCalls, 0)
+
+  const preAborted = new AbortController()
+  preAborted.abort()
+  assert.deepEqual(await catalog.list(preAborted.signal), [])
+  assert.equal(listProvidersCalls, 1)
+  assert.equal(listModelsCalls, 1)
+  assert.equal(metadataCalls, 0)
+})
+
+test('continuous invalidation stops after a bounded number of retries', async () => {
+  let catalog: ModelCatalog | undefined
+  let calls = 0
+  const llm: LlmLike = {
+    listProviders: () => [{ id: 'p1', name: 'Provider one' }],
+    listModels: async (provider) => {
+      calls += 1
+      catalog?.invalidate()
+      return [{ provider, id: `m${calls}`, name: 'Model' }]
+    },
+    resolveModelInfo: async (provider, model) => ({ provider, id: model, name: model }),
+  }
+  catalog = new ModelCatalog({ llm, now: () => 0 })
+  await assert.rejects(catalog.list(), /model catalog kept changing/u)
+  assert.equal(calls, 3)
+})

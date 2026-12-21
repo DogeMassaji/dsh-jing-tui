@@ -298,6 +298,33 @@ test('model picker retries when a host event invalidates the catalog during load
   assert.equal(h.host.size, 0)
 })
 
+test('closing the model picker aborts its in-flight catalog read', async () => {
+  let release: ((models: readonly { provider: string; id: string; name: string }[]) => void) | undefined
+  let metadataCalls = 0
+  const llm: LlmLike = {
+    listProviders: () => [{ id: 'fake', name: 'Fake' }],
+    listModels: () =>
+      new Promise<readonly { provider: string; id: string; name: string }[]>((resolve) => {
+        release = resolve
+      }),
+    resolveModelInfo: async (provider, model) => {
+      metadataCalls += 1
+      return { provider, id: model, name: 'Model 1' }
+    },
+  }
+  const h = harness({ llm })
+  const pending = h.controller.showModel()
+  await waitFor(() => h.host.size === 1)
+  h.host.top?.view.handleInput('\u001b')
+  await pending
+  assert.equal(h.host.size, 0)
+  release?.([{ provider: 'fake', id: 'm1', name: 'Model 1' }])
+  await tick()
+  await tick()
+  assert.equal(metadataCalls, 0)
+  assert.equal(h.notices.length, 0)
+})
+
 test('resolveEffectiveEffort reads the model default and refreshes status', async () => {
   const h = harness()
   h.controller.resolveEffectiveEffort()

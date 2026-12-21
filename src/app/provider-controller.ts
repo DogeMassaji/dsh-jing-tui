@@ -226,6 +226,7 @@ export class ProviderController {
     // No default until the user has picked model+effort at least once.
     const global = this.models.defaultSelection()
     const defaultSelection = global?.reasoningEffort === undefined ? undefined : global
+    const controller = new AbortController()
     let active = true
     let modal: ModelModal | undefined
     const picker = this.dialogs.open<'applied' | 'back' | 'cancelled'>({
@@ -233,6 +234,7 @@ export class ProviderController {
       priority: 'picker',
       createView: (handlers) => {
         const settle = (outcome: 'applied' | 'back' | 'cancelled'): void => {
+          controller.abort()
           handlers.resolve(outcome)
         }
         const finish = (choice: ModelChoice, selection: ModelSelectionChoice): void => {
@@ -267,18 +269,19 @@ export class ProviderController {
       cancel: () => ({ ok: true, value: options.backOnCancel === true ? 'back' : 'cancelled' }),
       dispose: () => {
         active = false
+        controller.abort()
       },
     })
     void this.models
-      .list()
+      .list(controller.signal)
       .then((rows) => {
-        if (!active || this.deps.isQuitting()) return
+        if (!active || controller.signal.aborted || this.deps.isQuitting()) return
         const visible = options.provider === undefined ? rows : rows.filter((row) => row.provider === options.provider)
         modal?.setRows(visible)
         this.requestRender()
       })
       .catch((error: unknown) => {
-        if (!active || this.deps.isQuitting()) return
+        if (!active || controller.signal.aborted || this.deps.isQuitting()) return
         modal?.setError(this.i18n.t('error.modelCatalog'))
         this.pushNotice('warn', 'error.modelCatalog', { reason: errorMessage(error) })
         this.requestRender()
