@@ -306,7 +306,7 @@ function headerText(tool: ToolCardData, i18n: I18n, theme: Theme, now: number, i
         : tool.callView?.card === 'terminal'
           ? `$ ${presented}`
           : presented
-  const title = theme.bold(theme.text(rawTitle))
+  const title = theme.bold(theme.muted(rawTitle))
   const durationMs = (tool.endedAt ?? now) - tool.startedAt
   const duration = durationMs >= 0 ? theme.muted(formatDuration(durationMs)) : ''
   const status = statusColor(theme, tool.status)(statusLabel(i18n, tool.status))
