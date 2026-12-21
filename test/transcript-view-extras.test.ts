@@ -88,6 +88,42 @@ function settledState() {
   return state
 }
 
+function multiTurnTodoState() {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, userMessage('round a'))
+  state = applySessionEvent(state, turnStart(1_000))
+  state = applySessionEvent(
+    state,
+    todoWrite([
+      { content: 'a-check', status: 'completed' },
+      { content: 'a-second', status: 'completed' },
+    ]),
+  )
+  state = applySessionEvent(state, turnEnd('completed', 2_000))
+
+  state = applySessionEvent(state, userMessage('round b'))
+  state = applySessionEvent(state, turnStart(3_000))
+  state = applySessionEvent(
+    state,
+    todoWrite([
+      { content: 'b-check', status: 'completed' },
+      { content: 'b-pending', status: 'pending' },
+    ]),
+  )
+  state = applySessionEvent(state, turnEnd('completed', 4_000))
+
+  state = applySessionEvent(state, userMessage('round c'))
+  state = applySessionEvent(state, turnStart(5_000))
+  state = applySessionEvent(state, turnEnd('completed', 6_000))
+
+  state = applySessionEvent(state, userMessage('round d'))
+  state = applySessionEvent(state, turnStart(7_000))
+  state = applySessionEvent(state, todoWrite([{ content: 'd-active', status: 'in_progress' }]))
+  state = applySessionEvent(state, turnEnd('completed', 8_000))
+  return state
+}
+
 function runningTodoState() {
   resetFixtureSeq()
   let state = emptyTranscriptState()
@@ -223,6 +259,67 @@ test('Presents are absent while a turn runs and appear in the closing tail after
   text = plain(lines).join('\n')
   assert.match(text, /a\.txt · ~\/out\/a\.txt/u)
   assert.match(text, /○ task/u)
+})
+
+test('persists todo blocks for every calling turn while turns without todo_write stay empty', () => {
+  const view = new TranscriptView(i18n, theme)
+  view.setState(multiTurnTodoState(), undefined)
+  const rows = plain(view.render(120))
+  const text = rows.join('\n')
+  assert.equal(rows.filter((line) => line.includes('Todo ·')).length, 3, 'rounds A, B and D show one block each')
+  assert.match(text, /▾ Todo · 2\/2 done · ctrl\+l/u)
+  assert.match(text, /▾ Todo · 1\/2 done · ctrl\+l/u)
+  assert.match(text, /▾ Todo · 0\/1 done · ctrl\+l/u)
+  assert.match(text, /a-check/u)
+  assert.match(text, /b-pending/u)
+  assert.match(text, /d-active/u)
+  assert.ok(rowOf(rows, 'a-check') < rowOf(rows, 'round b'))
+  assert.ok(rowOf(rows, 'round b') < rowOf(rows, 'b-pending'))
+  assert.ok(rowOf(rows, 'b-pending') < rowOf(rows, 'round c'))
+  assert.ok(rowOf(rows, 'round c') < rowOf(rows, 'd-active'))
+})
+
+test('a turn that calls todo_write with an empty list still renders its todo header', () => {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, userMessage('empty plan'))
+  state = applySessionEvent(state, turnStart(1_000))
+  state = applySessionEvent(state, todoWrite([]))
+  state = applySessionEvent(state, turnEnd('completed', 2_000))
+  const view = new TranscriptView(i18n, theme)
+  view.setState(state, undefined)
+  const text = plain(view.render(100)).join('\n')
+  assert.match(text, /▾ Todo · 0\/0 done · ctrl\+l/u)
+  assert.equal(plain(view.render(100)).filter((line) => line.includes('Todo ·')).length, 1)
+})
+
+test('todo blocks fold individually by click and all together by ctrl+l', () => {
+  const view = new TranscriptView(i18n, theme)
+  view.setState(multiTurnTodoState(), undefined)
+  let rows = plain(view.render(120))
+  const firstHeader = rowOf(rows, 'Todo · 2/2 done')
+  assert.deepEqual(view.handleMouse(mouse('click', 0, firstHeader)), { handled: true })
+  rows = plain(view.render(120))
+  let text = rows.join('\n')
+  assert.match(text, /▸ Todo · 2\/2 done/u)
+  assert.match(text, /▾ Todo · 1\/2 done/u)
+  assert.match(text, /▾ Todo · 0\/1 done/u)
+  assert.doesNotMatch(text, /a-check/u)
+  assert.match(text, /b-pending/u)
+
+  assert.equal(view.toggleTodo(), true)
+  rows = plain(view.render(120))
+  text = rows.join('\n')
+  assert.equal(rows.filter((line) => line.includes('▸ Todo ·')).length, 3, 'mixed state collapses every block')
+  assert.doesNotMatch(text, /a-check|b-pending|d-active/u)
+
+  assert.equal(view.toggleTodo(), true)
+  rows = plain(view.render(120))
+  text = rows.join('\n')
+  assert.equal(rows.filter((line) => line.includes('▾ Todo ·')).length, 3, 'all collapsed expands every block')
+  assert.match(text, /a-check/u)
+  assert.match(text, /b-pending/u)
+  assert.match(text, /d-active/u)
 })
 
 test('clicks toggle the todo header row, re-render only that block, and keep the folded state per key', () => {

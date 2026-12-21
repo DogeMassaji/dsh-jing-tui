@@ -49,7 +49,9 @@ test('renders the todo header and all three status glyphs with semantic colours'
   assert.ok(collapsed[0]?.includes(colorTheme.muted('▸')))
   assertNoChrome(collapsed)
 
-  assert.deepEqual(renderTodoBlock({ todos: [], width: 80, i18n, theme: colorTheme }), [])
+  assert.deepEqual(plain(renderTodoBlock({ todos: [], width: 80, i18n, theme: colorTheme })), [
+    ' ▾ Todo · 0/0 done · ctrl+l',
+  ])
   assert.deepEqual(renderTodoBlock({ todos, width: 0, i18n, theme: colorTheme }), [])
 })
 

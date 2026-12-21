@@ -454,6 +454,70 @@ test('ctrl+l toggles the todo list only on an empty editor', async () => {
   await app.quit(0)
 })
 
+test('todo blocks persist per calling turn and ctrl+l toggles all blocks', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  terminal.columns = 120
+  terminal.rows = 80
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const registry = new Registry()
+  const runtime = new DshRuntime({ agents: registry, sessionQuery: fakeQuery(), cwd: '/tmp/project' })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+  })
+  const screen = (): string => stripTerminalSequences(tui.getScreenLines().join('\n'))
+
+  await app.start()
+  const agent = await startLive(terminal, registry)
+  agent.emitSession(userMessage('round a'))
+  agent.emitSession(turnStart(1_000))
+  agent.emitSession(todoWrite([{ content: 'a item', status: 'completed' }]))
+  agent.emitSession(turnEnd('completed', 2_000))
+  agent.emitSession(userMessage('round b'))
+  agent.emitSession(turnStart(3_000))
+  agent.emitSession(
+    todoWrite([
+      { content: 'b done', status: 'completed' },
+      { content: 'b left', status: 'pending' },
+    ]),
+  )
+  agent.emitSession(turnEnd('completed', 4_000))
+  agent.emitSession(userMessage('round c'))
+  agent.emitSession(turnStart(5_000))
+  agent.emitSession(turnEnd('completed', 6_000))
+  agent.emitSession(userMessage('round d'))
+  agent.emitSession(turnStart(7_000))
+  agent.emitSession(todoWrite([{ content: 'd active', status: 'in_progress' }]))
+  agent.emitSession(turnEnd('completed', 8_000))
+  tui.renderNow(true)
+  const expanded = screen()
+  assert.equal(expanded.match(/Todo ·/gu)?.length, 3, 'rounds A, B and D render, round C stays empty')
+  assert.match(expanded, /a item/u)
+  assert.match(expanded, /b left/u)
+  assert.match(expanded, /d active/u)
+  assert.doesNotMatch(expanded, /Todo · 0\/0 done/u)
+
+  terminal.input('\u000c')
+  tui.renderNow(true)
+  const collapsed = screen()
+  assert.equal(collapsed.match(/▸ Todo ·/gu)?.length, 3)
+  assert.doesNotMatch(collapsed, /a item|b left|d active/u)
+
+  terminal.input('\u000c')
+  tui.renderNow(true)
+  const reopened = screen()
+  assert.equal(reopened.match(/▾ Todo ·/gu)?.length, 3)
+  assert.match(reopened, /a item/u)
+  assert.match(reopened, /b left/u)
+  assert.match(reopened, /d active/u)
+  await app.quit(0)
+})
+
 test('/settings steps view applies to the live transcript', async () => {
   resetFixtureSeq()
   const terminal = new FakeTerminal()

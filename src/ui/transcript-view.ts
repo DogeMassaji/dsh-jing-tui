@@ -246,7 +246,7 @@ export class TranscriptView implements Component {
   private readonly onCopyPath: ((path: string) => void) | undefined
   private readonly scheduler: Scheduler
   private readonly imageLineCodec: ImageLineCodec | undefined
-  private collapsedTodoKey: string | undefined
+  private readonly collapsedTodoKeys = new Set<string>()
   private hoveredLabelId: string | undefined
   private hoverClearTimer: ScheduledTimer | undefined
   private readonly pendingHoverEntries = new Set<string>()
@@ -382,20 +382,28 @@ export class TranscriptView implements Component {
     return true
   }
 
-  /** Toggle the displayed todo block (the latest snapshot) fold state. */
+  /** Collapse every displayed todo block, or expand them all when already collapsed. */
   toggleTodo(): boolean {
-    const entries = this.state?.entries ?? []
-    for (let index = entries.length - 1; index >= 0; index -= 1) {
-      const entry = entries[index]
-      if (entry?.kind === 'todo') return this.toggleTodoEntry(entry.key)
+    const todoEntries = (this.state?.entries ?? []).filter(
+      (entry): entry is Extract<TranscriptEntry, { kind: 'todo' }> => entry.kind === 'todo',
+    )
+    if (todoEntries.length === 0) return false
+    const allCollapsed = todoEntries.every((entry) => this.collapsedTodoKeys.has(entry.key))
+    for (const entry of todoEntries) {
+      if (allCollapsed) this.collapsedTodoKeys.delete(entry.key)
+      else this.collapsedTodoKeys.add(entry.key)
     }
-    return false
+    const first = todoEntries[0]
+    if (first !== undefined) this.invalidateFromEntry(first.key)
+    this.onExpandChange?.()
+    return true
   }
 
   /** Toggle one todo block's temporary fold state. */
   toggleTodoEntry(entryKey: string): boolean {
     if (this.state?.entries.some((entry) => entry.kind === 'todo' && entry.key === entryKey) !== true) return false
-    this.collapsedTodoKey = this.collapsedTodoKey === entryKey ? undefined : entryKey
+    if (this.collapsedTodoKeys.has(entryKey)) this.collapsedTodoKeys.delete(entryKey)
+    else this.collapsedTodoKeys.add(entryKey)
     this.invalidateFromEntry(entryKey)
     this.onExpandChange?.()
     return true
@@ -816,7 +824,7 @@ export class TranscriptView implements Component {
     this.revealedTurns.clear()
     this.thinkingOverrides.clear()
     this.toolOverrides.clear()
-    this.collapsedTodoKey = undefined
+    this.collapsedTodoKeys.clear()
     this.planCache = undefined
     this.planSignature = ''
     this.previousPlan = undefined
@@ -839,7 +847,7 @@ export class TranscriptView implements Component {
     this.revealedTurns.clear()
     this.thinkingOverrides.clear()
     this.toolOverrides.clear()
-    this.collapsedTodoKey = undefined
+    this.collapsedTodoKeys.clear()
     this.firstEntryTurn.clear()
     this.firstUserTurn.clear()
     this.planCache = undefined
@@ -898,12 +906,18 @@ export class TranscriptView implements Component {
           break
         }
       }
-      if (todoIndex < 0 || this.state?.turnOpen !== true) {
-        this.sources = hasDraft ? [...entries, DRAFT_SOURCE] : entries
-      } else {
-        const todo = entries[todoIndex]
+      const latestTodo = todoIndex >= 0 ? entries[todoIndex] : undefined
+      const state = this.state
+      const currentTodoTurn = state?.turnOpen === true ? state.turnCount : undefined
+      if (
+        latestTodo !== undefined &&
+        currentTodoTurn !== undefined &&
+        state?.turnIndexByKey.get(latestTodo.key) === currentTodoTurn
+      ) {
         const withoutTodo = [...entries.slice(0, todoIndex), ...entries.slice(todoIndex + 1)]
-        this.sources = hasDraft ? [...withoutTodo, DRAFT_SOURCE, todo] : [...withoutTodo, todo]
+        this.sources = hasDraft ? [...withoutTodo, DRAFT_SOURCE, latestTodo] : [...withoutTodo, latestTodo]
+      } else {
+        this.sources = hasDraft ? [...entries, DRAFT_SOURCE] : entries
       }
       this.sourcesEntries = entries
       this.sourcesHasDraft = hasDraft
@@ -1281,7 +1295,7 @@ export class TranscriptView implements Component {
       entry.kind === 'user' && turn !== undefined && this.firstUserTurn.get(entry.key) === turn
         ? plan.summaries.get(turn)
         : undefined
-    const todoCollapsed = entry.kind === 'todo' && this.collapsedTodoKey === entry.key
+    const todoCollapsed = entry.kind === 'todo' && this.collapsedTodoKeys.has(entry.key)
     const planKey =
       entry.kind === 'user'
         ? summary === undefined

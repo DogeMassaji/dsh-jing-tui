@@ -411,7 +411,7 @@ test('folds todo/write snapshots last-write-wins', () => {
   resetFixtureSeq()
   let state = emptyTranscriptState()
   state = applySessionEvent(state, event('todo/write', { todos: [{ content: 'a', status: 'pending' }] }))
-  assert.deepEqual(state.todos, [{ content: 'a', status: 'pending' }])
+  assert.deepEqual(state.todosByTurn?.get(1), [{ content: 'a', status: 'pending' }])
   state = applySessionEvent(
     state,
     event('todo/write', {
@@ -421,7 +421,7 @@ test('folds todo/write snapshots last-write-wins', () => {
       ],
     }),
   )
-  assert.deepEqual(state.todos, [
+  assert.deepEqual(state.todosByTurn?.get(1), [
     { content: 'a', status: 'completed' },
     { content: 'b', status: 'in_progress' },
   ])
@@ -448,11 +448,11 @@ test('ignores malformed todo snapshots without corrupting the current list', () 
   ]
   for (const data of malformed) {
     state = applySessionEvent(state, event('todo/write', data))
-    assert.deepEqual(state.todos, [{ content: 'keep', status: 'pending' }])
+    assert.deepEqual(state.todosByTurn?.get(1), [{ content: 'keep', status: 'pending' }])
     assert.equal(state.entries.filter((entry) => entry.kind === 'todo').length, 1)
   }
   state = applySessionEvent(state, todoWrite([{ content: 'next', status: 'completed' }]))
-  assert.deepEqual(state.todos, [{ content: 'next', status: 'completed' }])
+  assert.deepEqual(state.todosByTurn?.get(1), [{ content: 'next', status: 'completed' }])
 })
 
 test('local notices after a todo row do not duplicate or strand the checklist', () => {
@@ -480,11 +480,10 @@ test('local notices after a todo row do not duplicate or strand the checklist', 
   if (endedTodo?.kind === 'todo') assert.deepEqual(endedTodo.todos, [{ content: 'task', status: 'pending' }])
 
   const emptied = applySessionEvent(withLocalNotice(base), todoWrite([]))
-  assert.deepEqual(emptied.todos, [])
-  assert.equal(
-    emptied.entries.some((entry) => entry.kind === 'todo'),
-    false,
-  )
+  assert.deepEqual(emptied.todosByTurn?.get(1), [])
+  const emptiedTodo = emptied.entries.find((entry) => entry.kind === 'todo')
+  assert.equal(emptiedTodo?.kind, 'todo')
+  if (emptiedTodo?.kind === 'todo') assert.deepEqual(emptiedTodo.todos, [])
 
   const updated = applySessionEvent(withLocalNotice(base), toolResult('call-local', 'ok'))
   const moved = updated.entries.at(-1)
@@ -671,7 +670,7 @@ test('unknown events preserve the state reference while advancing the seq waterm
   assert.equal(next.subCallIndex, state.subCallIndex)
   assert.equal(next.turnIndexByKey, state.turnIndexByKey)
   assert.equal(next.title, state.title)
-  assert.equal(next.todos, state.todos)
+  assert.equal(next.todosByTurn, state.todosByTurn)
   assert.equal(next.turnCount, state.turnCount)
   assert.equal(next.turnOpen, state.turnOpen)
   assert.equal(next.runningToolCount, state.runningToolCount)
@@ -742,7 +741,41 @@ function assertNondecreasingSeq(entries: readonly TranscriptEntry[]): void {
   }
 }
 
-test('todo snapshots stay unique at the running turn tail and clear on the next turn', () => {
+test('persists a todo snapshot only for turns that called todo_write, including empty lists', () => {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, userMessage('round a'))
+  state = applySessionEvent(state, turnStart(1_000))
+  state = applySessionEvent(state, todoWrite([{ content: 'a1', status: 'completed' }]))
+  state = applySessionEvent(state, turnEnd('completed', 2_000))
+
+  state = applySessionEvent(state, userMessage('round b'))
+  state = applySessionEvent(state, turnStart(3_000))
+  state = applySessionEvent(state, todoWrite([{ content: 'b1', status: 'pending' }]))
+  state = applySessionEvent(state, turnEnd('completed', 4_000))
+
+  state = applySessionEvent(state, userMessage('round c'))
+  state = applySessionEvent(state, turnStart(5_000))
+  state = applySessionEvent(state, turnEnd('completed', 6_000))
+
+  state = applySessionEvent(state, userMessage('round d'))
+  state = applySessionEvent(state, turnStart(7_000))
+  state = applySessionEvent(state, todoWrite([]))
+  state = applySessionEvent(state, turnEnd('completed', 8_000))
+
+  assert.deepEqual(
+    state.entries.filter((entry) => entry.kind === 'todo').map((entry) => entry.key),
+    ['todo:1', 'todo:2', 'todo:4'],
+  )
+  assert.deepEqual(state.todosByTurn?.get(1), [{ content: 'a1', status: 'completed' }])
+  assert.deepEqual(state.todosByTurn?.get(2), [{ content: 'b1', status: 'pending' }])
+  assert.equal(state.todosByTurn?.has(3), false)
+  assert.deepEqual(state.todosByTurn?.get(4), [])
+  assert.equal(state.turnIndexByKey.has('todo:4'), true)
+  assertNondecreasingSeq(state.entries)
+})
+
+test('todo snapshots stay unique per turn and persist across later turns', () => {
   resetFixtureSeq()
   let state = emptyTranscriptState()
   state = applySessionEvent(state, userMessage('plan work'))
@@ -752,8 +785,7 @@ test('todo snapshots stay unique at the running turn tail and clear on the next 
 
   const first = todoWrite([{ content: 'one', status: 'pending' }])
   state = applySessionEvent(state, first)
-  assert.deepEqual(state.todos, [{ content: 'one', status: 'pending' }])
-  assert.equal(state.todosUpdatedAt, first.time)
+  assert.deepEqual(state.todosByTurn?.get(1), [{ content: 'one', status: 'pending' }])
   assert.equal(state.entries.filter((entry) => entry.kind === 'todo').length, 1)
   assert.equal(state.entries.at(-1)?.kind, 'todo')
   assert.equal(
@@ -789,7 +821,7 @@ test('todo snapshots stay unique at the running turn tail and clear on the next 
   ])
   state = applySessionEvent(state, second)
   const todoRows = state.entries.filter((entry) => entry.kind === 'todo')
-  assert.equal(todoRows.length, 1, 'later snapshots overwrite the single todo row')
+  assert.equal(todoRows.length, 1, 'later snapshots overwrite the same turn row')
   todo = todoRows[0]
   if (todo?.kind === 'todo') {
     assert.deepEqual(todo.todos, [
@@ -803,13 +835,11 @@ test('todo snapshots stay unique at the running turn tail and clear on the next 
 
   const empty = todoWrite([])
   state = applySessionEvent(state, empty)
-  assert.deepEqual(state.todos, [])
-  assert.equal(state.todosUpdatedAt, empty.time)
-  assert.equal(
-    state.entries.some((entry) => entry.kind === 'todo'),
-    false,
-  )
-  assert.equal(state.turnIndexByKey.has('todo:1'), false)
+  assert.deepEqual(state.todosByTurn?.get(1), [])
+  const emptyCallRow = state.entries.find((entry) => entry.kind === 'todo')
+  assert.equal(emptyCallRow?.kind, 'todo', 'an empty todo/write call still records the block')
+  if (emptyCallRow?.kind === 'todo') assert.deepEqual(emptyCallRow.todos, [])
+  assert.equal(state.turnIndexByKey.get('todo:1'), 1)
 
   const third = todoWrite([{ content: 'three', status: 'pending' }])
   state = applySessionEvent(state, third)
@@ -818,7 +848,7 @@ test('todo snapshots stay unique at the running turn tail and clear on the next 
   assert.equal(state.entries.at(-1)?.kind, 'turn')
   assert.deepEqual(state.entries.slice(-2).map(label), ['todo:pending:three', 'turn:completed'])
   assert.equal(state.entries.at(-2)?.seq, state.entries.at(-1)?.seq)
-  assert.deepEqual(state.todos, [{ content: 'three', status: 'pending' }])
+  assert.deepEqual(state.todosByTurn?.get(1), [{ content: 'three', status: 'pending' }])
   for (const key of ['todo:1', `turn:${end.seq}`]) assert.equal(state.turnIndexByKey.get(key), 1)
   assertNondecreasingSeq(state.entries)
 
@@ -839,12 +869,12 @@ test('todo snapshots stay unique at the running turn tail and clear on the next 
   assert.equal(state.turnCount, 2)
   assert.equal(state.turnOpen, true)
   assert.equal(
-    state.entries.some((entry) => entry.kind === 'todo'),
-    false,
+    state.entries.some((entry) => entry.key === 'todo:1'),
+    true,
+    'the previous turn keeps its todo block',
   )
-  assert.equal(state.todos, undefined)
-  assert.equal(state.todosUpdatedAt, undefined)
-  assert.equal(state.turnIndexByKey.has('todo:1'), false)
+  assert.deepEqual(state.todosByTurn?.get(1), [{ content: 'three', status: 'pending' }])
+  assert.equal(state.turnIndexByKey.get('todo:1'), 1)
   assert.equal(
     state.entries.some((entry) => entry.kind === 'turn'),
     true,
@@ -856,24 +886,27 @@ test('todo snapshots stay unique at the running turn tail and clear on the next 
   assert.equal(state.entries.at(-1)?.kind, 'todo')
   const secondToDo = state.entries.at(-1)
   if (secondToDo?.kind === 'todo') assert.equal(secondToDo.key, 'todo:2')
+  assert.deepEqual(state.todosByTurn?.get(2), [{ content: 'second', status: 'in_progress' }])
   state = applySessionEvent(state, turnEnd('aborted', 3_000))
   assert.equal(state.entries.at(-1)?.kind, 'turn')
-  assert.equal(
-    state.entries.some((entry) => entry.kind === 'todo'),
-    true,
-    'stopped turns keep the checklist',
+  const persistedRows = state.entries.filter((entry) => entry.kind === 'todo')
+  assert.deepEqual(
+    persistedRows.map((entry) => entry.key),
+    ['todo:1', 'todo:2'],
+    'stopped turns keep every per-turn checklist',
   )
+  assert.deepEqual(state.entries.slice(-2).map(label), ['todo:in_progress:second', 'turn:stopped'])
   state = applySessionEvent(state, turnStart(4_000))
   assert.equal(state.turnCount, 3)
   assert.equal(
-    state.entries.some((entry) => entry.kind === 'todo'),
-    false,
+    state.entries.filter((entry) => entry.kind === 'todo').length,
+    2,
+    'a turn without todo_write adds no block and removes none',
   )
-  assert.equal(state.todos, undefined)
-  assert.equal(state.todosUpdatedAt, undefined)
+  assert.deepEqual(state.todosByTurn?.get(1), [{ content: 'three', status: 'pending' }])
+  assert.deepEqual(state.todosByTurn?.get(2), [{ content: 'second', status: 'in_progress' }])
   assertNondecreasingSeq(state.entries)
 })
-
 test('merges presented files per turn, delays display until turn end, and keeps order rules', () => {
   resetFixtureSeq()
   let state = emptyTranscriptState()
@@ -978,7 +1011,7 @@ test('merges presented files per turn, delays display until turn end, and keeps 
   assert.deepEqual(state.presentedByTurn?.get(2), [{ path: '/repo/x.md', description: 'x' }])
   state = applySessionEvent(state, userMessage('second'))
   assert.equal(state.turnCount, 2)
-  assert.deepEqual(state.todos, undefined)
+  assert.deepEqual(state.todosByTurn, undefined)
   state = applySessionEvent(state, presented(2, 'call-p4', [{ path: '/repo/y.txt' }]))
   assert.equal(
     state.entries.some((entry) => entry.key === 'presented:2'),
@@ -1033,7 +1066,7 @@ test('old state stays immutable and unknown events preserve todo and presented f
   )
   assert.equal(previous.entries.at(-1), previousFooter)
   assert.deepEqual(previous.presentedByTurn?.get(1), previousPresented)
-  assert.equal(previous.todos?.length, 1)
+  assert.equal(previous.todosByTurn?.get(1)?.length, 1)
 
   state = applySessionEvent(
     state,
@@ -1047,8 +1080,7 @@ test('old state stays immutable and unknown events preserve todo and presented f
   assert.notEqual(next, state)
   assert.equal(next.entries, state.entries)
   assert.equal(next.turnIndexByKey, state.turnIndexByKey)
-  assert.equal(next.todos, state.todos)
-  assert.equal(next.todosUpdatedAt, state.todosUpdatedAt)
+  assert.equal(next.todosByTurn, state.todosByTurn)
   assert.equal(next.presentedByTurn, state.presentedByTurn)
   assert.equal(next.seenSeq.has(unknown.seq), true)
 })

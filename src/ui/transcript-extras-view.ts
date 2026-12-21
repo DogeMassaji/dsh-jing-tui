@@ -56,7 +56,7 @@ function todoStatusSymbol(status: TodoItem['status'], theme: Theme): string {
  */
 export function renderTodoBlock(options: TodoBlockOptions): string[] {
   const { todos, collapsed = false, width, i18n, theme } = options
-  if (todos.length === 0 || width <= 0) return []
+  if (width <= 0) return []
   const done = todos.filter((item) => item.status === 'completed').length
   const marker = theme.muted(collapsed ? '▸' : '▾')
   const title = theme.bold(theme.warning(i18n.t('transcript.todo.title')))

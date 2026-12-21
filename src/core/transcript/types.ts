@@ -280,7 +280,7 @@ export type TranscriptEntry =
       attemptStep?: number
     }
   | {
-      /** View-derived snapshot of the latest `todo/write`; not a durable entry. */
+      /** Latest `todo/write` snapshot for one turn; turns that never wrote keep no entry. */
       kind: 'todo'
       key: string
       seq: number
@@ -432,10 +432,8 @@ export interface TranscriptState {
   turnStartedAt?: number
   lastTurnDurationMs?: number
   title?: string
-  /** Latest `todo/write` snapshot; last write wins. */
-  todos?: readonly TodoItem[]
-  /** Event time of the latest todo snapshot. */
-  todosUpdatedAt?: number
+  /** Successful `todo/write` snapshots per turn; an empty list still counts as a call. */
+  todosByTurn?: ReadonlyMap<number, readonly TodoItem[]>
   /** Successful `deliverables/presented` files aggregated by turn. */
   presentedByTurn?: ReadonlyMap<number, readonly PresentedFile[]>
 }
