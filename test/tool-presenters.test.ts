@@ -606,6 +606,171 @@ test('renders read and web output in the weak output colour', () => {
   assert.ok(!snippetLine.includes(textPrefix), 'web snippet must be weak')
 })
 
+test('tool card headers use bold text, output stays muted, errors use error, and diff signs keep diff colours', () => {
+  const card = tool({
+    name: 'bash',
+    status: 'failed',
+    callView: { card: 'terminal', title: 'npm test', description: 'Run the tests' },
+    argumentsValue: { command: 'npm test' },
+    resultView: { card: 'terminal', output: 'line one\nline two', exitCode: 2 },
+    error: 'command failed',
+  })
+  const rows = renderToolCard(card, 80, i18n, theme, 2_000, true)
+  const header = rows[0] ?? ''
+  assert.ok(header.includes(theme.bold(theme.text('Run the tests'))), 'header combines bold and text')
+  assert.ok(header.includes('\u001b[1m'), 'header is bold')
+  assert.ok(header.includes('\u001b[38;5;231m'), 'header uses the white text colour')
+  const output = rows.find((row) => stripTerminalSequences(row).includes('line one'))
+  assert.ok(output !== undefined)
+  assert.ok(output.includes(theme.muted('line one')), 'output body is muted')
+  const error = rows.find((row) => stripTerminalSequences(row).includes('command failed'))
+  assert.ok(error !== undefined)
+  assert.ok(error.includes(theme.error('command failed')), 'error body uses the error colour')
+
+  const diffRows = renderToolCard(
+    tool({
+      name: 'edit',
+      callView: { card: 'generic', title: 'Edit a.ts' },
+      resultView: {
+        card: 'diff',
+        diffs: [{ path: 'a.ts', oldText: 'const a = 1', newText: 'const a = 2' }],
+      },
+    }),
+    80,
+    i18n,
+    theme,
+    2_000,
+    true,
+  )
+  const diffText = diffRows.join('\n')
+  assert.ok(diffText.includes(theme.diffAdd('+ const a = 2')), 'added lines use diffAdd')
+  assert.ok(diffText.includes(theme.diffDel('- const a = 1')), 'removed lines use diffDel')
+})
+
+test('diff, read and search path headers use normal text without bold', () => {
+  const diffRows = renderToolCard(
+    tool({
+      name: 'edit',
+      callView: { card: 'generic', title: 'Edit src/a.ts' },
+      resultView: { card: 'diff', diffs: [{ path: 'src/a.ts', oldText: 'a', newText: 'b' }] },
+    }),
+    80,
+    i18n,
+    theme,
+    2_000,
+    true,
+  )
+  const diffPath = diffRows.find((row) => stripTerminalSequences(row).trim() === 'src/a.ts')
+  assert.ok(diffPath !== undefined)
+  assert.ok(diffPath.includes(theme.text('src/a.ts')), 'diff path uses normal text')
+  assert.equal(diffPath.includes('\u001b[1m'), false, 'diff path is not bold')
+
+  const readRows = renderToolCard(
+    tool({
+      resultView: {
+        card: 'read',
+        path: 'src/b.ts',
+        offset: 1,
+        lines: [{ number: 1, text: 'const y = 2' }],
+        totalLines: 1,
+      },
+    }),
+    80,
+    i18n,
+    theme,
+    2_000,
+    true,
+  )
+  const readPath = readRows.find((row) => stripTerminalSequences(row).trim() === 'src/b.ts')
+  assert.ok(readPath !== undefined)
+  assert.ok(readPath.includes(theme.text('src/b.ts')), 'read path uses normal text')
+  assert.equal(readPath.includes('\u001b[1m'), false, 'read path is not bold')
+  const readContent = readRows.find((row) => stripTerminalSequences(row).includes('const y = 2'))
+  assert.ok(readContent !== undefined)
+  assert.ok(readContent.includes(theme.muted('   1 const y = 2')), 'read content stays muted')
+
+  for (const shape of ['paths', 'matches'] as const) {
+    const searchRows = renderToolCard(
+      tool({
+        name: 'grep',
+        resultView:
+          shape === 'paths'
+            ? { card: 'search', shape, paths: ['src/c.ts'], truncated: false, total: 1 }
+            : {
+                card: 'search',
+                shape,
+                files: [{ path: 'src/c.ts', matches: [{ lineNumber: 1, line: 'hit' }] }],
+                truncated: false,
+                total: 1,
+              },
+      }),
+      80,
+      i18n,
+      theme,
+      2_000,
+      true,
+    )
+    const searchPath = searchRows.find((row) => stripTerminalSequences(row).trim() === 'src/c.ts')
+    assert.ok(searchPath !== undefined, `search ${shape} path row exists`)
+    assert.ok(searchPath.includes(theme.text('src/c.ts')), `search ${shape} path uses normal text`)
+    assert.equal(searchPath.includes('\u001b[1m'), false, `search ${shape} path is not bold`)
+  }
+})
+
+test('collapsed fallback arguments truncate with a single ellipsis and stay width-bounded', () => {
+  const card = tool({
+    name: 'grep',
+    status: 'ok',
+    argumentsValue: { pattern: '~'.repeat(160) },
+  })
+  for (const width of [80, 120]) {
+    const rows = renderToolCard(card, width, i18n, theme)
+    assert.equal(rows.length, 1)
+    const line = plain(rows)[0] ?? ''
+    assert.match(line, /…/u)
+    assert.doesNotMatch(line, /\.\.\./u)
+    assert.ok(visibleWidth(rows[0] ?? '') <= width)
+  }
+})
+
+test('tool cards emit no ANSI when colours are disabled at 80, 120 and narrow widths', () => {
+  const plainTheme = createTheme('256color', false)
+  const cards = [
+    tool({ name: 'bash', status: 'failed', callView: { card: 'terminal', title: 'npm test' }, error: 'boom' }),
+    tool({
+      name: 'grep',
+      resultView: {
+        card: 'search',
+        shape: 'matches',
+        files: [{ path: 'src/a.ts', matches: [{ lineNumber: 1, line: 'hit' }] }],
+        truncated: false,
+        total: 1,
+      },
+    }),
+    tool({
+      resultView: {
+        card: 'read',
+        path: 'src/b.ts',
+        offset: 1,
+        lines: [{ number: 1, text: 'const y = 2' }],
+        totalLines: 1,
+      },
+    }),
+    tool({
+      name: 'edit',
+      callView: { card: 'generic', title: 'Edit a.ts' },
+      resultView: { card: 'diff', diffs: [{ path: 'a.ts', oldText: 'a', newText: 'b' }] },
+    }),
+  ]
+  for (const width of [20, 80, 120]) {
+    for (const card of cards) {
+      const rows = renderToolCard(card, width, i18n, plainTheme, 2_000, true)
+      assert.equal(rows.join('\n').includes('\u001b'), false, `no ANSI at ${width}`)
+      for (const row of rows) assert.ok(visibleWidth(row) <= width, `${visibleWidth(row)} > ${width}`)
+    }
+  }
+})
+
 test('keeps result rows free of bold so only the call line stands out', () => {
   const cases = [
     {

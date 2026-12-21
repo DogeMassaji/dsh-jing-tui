@@ -131,7 +131,7 @@ function simpleDiff(oldText: string | null, newText: string): Array<{ kind: 'add
 function diffLines(theme: Theme, diffs: readonly FileDiff[]): string[] {
   const lines: string[] = []
   for (const diff of diffs) {
-    lines.push(theme.muted(diff.path))
+    lines.push(theme.text(diff.path))
     for (const line of simpleDiff(diff.oldText, diff.newText)) {
       const marker = line.kind === 'add' ? '+' : line.kind === 'del' ? '-' : ' '
       const text = `${marker} ${line.text}`
@@ -144,7 +144,7 @@ function diffLines(theme: Theme, diffs: readonly FileDiff[]): string[] {
 }
 
 function readLines(theme: Theme, i18n: I18n, view: ReadResultView): string[] {
-  const lines = [theme.muted(view.path)]
+  const lines = [theme.text(view.path)]
   for (const line of view.lines) {
     lines.push(theme.muted(`${String(line.number).padStart(4, ' ')} ${line.text}`))
   }
@@ -154,14 +154,14 @@ function readLines(theme: Theme, i18n: I18n, view: ReadResultView): string[] {
 
 function searchLines(theme: Theme, view: SearchResultView): string[] {
   const lines: string[] = []
-  // Search output is tool output: weak like the terminal/generic bodies. Only
-  // the file group headers stay bold so files remain distinguishable.
+  // Search output is weak like the terminal/generic bodies; file and path
+  // group headers use the normal text colour (not bold) to stay distinguishable.
   if (view.shape === 'paths') {
-    for (const path of view.paths) lines.push(theme.muted(path))
+    for (const path of view.paths) lines.push(theme.text(path))
     return lines
   }
   for (const file of view.files) {
-    lines.push(theme.muted(file.path))
+    lines.push(theme.text(file.path))
     for (const match of file.matches) {
       const number = theme.muted(String(match.lineNumber).padStart(4, ' '))
       lines.push(`${number} ${theme.muted(match.line)}`)
@@ -248,11 +248,11 @@ function argumentEntries(tool: ToolCardData): ArgumentEntry[] {
   return [{ key: 'args', value }]
 }
 
-/** Collapsed arguments follow pi: `key=value` pairs on the title row, cut at 100 chars. */
+/** Collapsed arguments follow pi: `key=value` pairs on the title row, cut at 100 chars with `…`. */
 function collapsedArguments(entries: readonly ArgumentEntry[]): string {
   if (entries.length === 0) return ''
   const pairs = entries.map(({ key, value }) => `${key}=${JSON.stringify(value) ?? String(value)}`).join(' ')
-  return pairs.length > COLLAPSED_ARGS_CHARS ? `${pairs.slice(0, COLLAPSED_ARGS_CHARS - 3)}...` : pairs
+  return pairs.length > COLLAPSED_ARGS_CHARS ? `${pairs.slice(0, COLLAPSED_ARGS_CHARS - 1)}…` : pairs
 }
 
 /** Expanded arguments follow pi: one `key: value` row per argument, continuations indented. */
@@ -298,14 +298,15 @@ function valueCoveredByTitle(value: unknown, title: string): boolean {
 function headerText(tool: ToolCardData, i18n: I18n, theme: Theme, now: number, inlineArgs: string): string {
   const description = terminalDescription(tool)
   const presented = presentedTitle(tool)
-  const title =
+  const rawTitle =
     description !== undefined
-      ? theme.bold(description)
+      ? description
       : presented === undefined
-        ? theme.bold(tool.name)
+        ? tool.name
         : tool.callView?.card === 'terminal'
-          ? theme.bold(`$ ${presented}`)
-          : theme.bold(presented)
+          ? `$ ${presented}`
+          : presented
+  const title = theme.bold(theme.text(rawTitle))
   const durationMs = (tool.endedAt ?? now) - tool.startedAt
   const duration = durationMs >= 0 ? theme.muted(formatDuration(durationMs)) : ''
   const status = statusColor(theme, tool.status)(statusLabel(i18n, tool.status))
