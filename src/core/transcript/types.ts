@@ -382,6 +382,7 @@ export type NoticeMessageKey =
   | 'notice.subagent.readOnly'
   | 'notice.subagent.attachmentsUnsupported'
   | 'notice.subagent.openUnavailable'
+  | 'notice.subagent.ancestryUnavailable'
   | 'notice.turnError'
   | 'notice.workspace.attachFailed'
   | 'notice.workspace.created'

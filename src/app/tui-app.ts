@@ -322,6 +322,10 @@ export class TuiApp {
           this.pushNotice('warn', 'notice.subagent.openUnavailable')
           return
         }
+        if (error instanceof Error && error.message === 'SUBAGENT_ANCESTRY_UNRESOLVED') {
+          this.pushNotice('warn', 'notice.subagent.ancestryUnavailable')
+          return
+        }
         this.pushNotice('error', 'error.resume', { reason: errorMessage(error) })
       },
       onSwitchSettled: () => {

@@ -463,6 +463,21 @@ test('a parked parent with pending interactions stays fail-closed while inside a
   await h.app.quit(0)
 })
 
+test('an unresolved subagent ancestry reports a clear notice and keeps the current session', async () => {
+  const h = await harness()
+  h.roster.set('root', [
+    { kind: 'child', id: 'c-orphan', parentId: 'missing-parent', path: 'orphan', mode: 'continuable', activity: 'running' },
+  ])
+  await h.openSubagents()
+  h.terminal.input('\r')
+  await h.settle()
+  assert.equal(h.app.currentSessionId, 'root')
+  const failed = h.screen()
+  assert.match(failed, /Could not resolve this subagent.s parent from the catalog/u)
+  assert.doesNotMatch(failed, /SUBAGENT_ANCESTRY_UNRESOLVED/u)
+  await h.app.quit(0)
+})
+
 test('entering and exiting subagent views stay within 80 and 120 columns', async () => {
   for (const [columns, rows] of [
     [80, 24],
