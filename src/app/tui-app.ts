@@ -1606,11 +1606,22 @@ export class TuiApp {
     }
   }
 
+  /** Archived session ids hidden from `/resume`; degrade to empty when the registry is unavailable. */
+  private archivedSessionIds(): ReadonlySet<string> {
+    try {
+      return new Set((this.options.runtime.workspaceRegistry?.archivedSessionIds ?? []).map(String))
+    } catch {
+      return new Set()
+    }
+  }
+
   /** Fixed-order projection shared by `/resume` and empty-editor quick switching. */
   private orderedResumeRows(rows: readonly SessionRow[]): readonly SessionRow[] {
-    return orderResumeRows(rows, this.visitedSessionIds, this.coordinator.currentSessionId, {
+    const current = this.coordinator.currentSessionId
+    const archived = this.archivedSessionIds()
+    return orderResumeRows(rows, this.visitedSessionIds, current, {
       workspaceTitleOf: (cwd) => this.workspaceNameOf(cwd),
-    })
+    }).filter((row) => row.id === current || !archived.has(row.id))
   }
 
   /** Drop visited ids missing from a successful corpus read; returns whether history changed. */
