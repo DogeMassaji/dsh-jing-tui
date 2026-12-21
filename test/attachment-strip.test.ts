@@ -29,10 +29,42 @@ test('lists numbered rows and the Shift+Tab hint while unfocused', () => {
   const strip = new AttachmentStrip(i18n, theme)
   strip.setImages([image('a.png'), image('b.png', 2 * 1024 * 1024)])
   const lines = plain(strip.render(100))
-  assert.equal(lines[0], '🖼 2 images · Shift+Tab to manage images')
+  assert.equal(lines[0], '🖼 2 images · shift+tab to manage images')
   assert.equal(lines[1], '  1 a.png (512 B)', 'unfocused rows have no selection pointer')
   assert.equal(lines[2], '  2 b.png (2.0 MB)')
-  assert.doesNotMatch(strip.render(100)[1] ?? '', /\u001b\[1m/u, 'unfocused rows have no highlighted number')
+  const unfocused = strip.render(100)
+  assert.doesNotMatch(unfocused[1] ?? '', /\u001b\[1m/u, 'unfocused rows have no highlighted number')
+  assert.ok(unfocused[0]?.includes(theme.muted('🖼 2 images · shift+tab to manage images')))
+  assert.ok(unfocused[1]?.includes(theme.muted('  1 a.png (512 B)')), 'unfocused rows are muted')
+})
+
+test('focused attachment rows select the whole line and truncate before painting', () => {
+  const strip = new AttachmentStrip(i18n, theme)
+  strip.setImages([image('a.png'), image('b.png')])
+  strip.focused = true
+  const raw = strip.render(100)
+  assert.equal(raw[1], theme.selected('❯ 1 a.png (512 B)'), 'selected row is one accent-bold span')
+  assert.equal(raw[2], theme.muted('  2 b.png (512 B)'), 'unselected row is muted')
+  assert.equal(raw[0], theme.muted('🖼 2 images'))
+  assert.equal(raw.at(-1), theme.muted('↑/↓ select · backspace/delete remove · shift+tab/esc back'))
+  assert.equal(raw[1]?.includes('\u001b[7m'), false)
+  assert.equal(raw[1]?.includes('\u001b[48;'), false)
+
+  const long = new AttachmentStrip(i18n, theme)
+  long.setImages([image('very-long-file-name.png')])
+  long.focused = true
+  for (const width of [20, 80, 120]) {
+    const line = long.render(width)[1] ?? ''
+    const plainLine = stripTerminalSequences(line)
+    assert.ok(visibleWidth(line) <= width, `${visibleWidth(line)} > ${width}`)
+    if (width === 20) {
+      assert.match(plainLine, /^❯ 1 /u)
+      assert.match(plainLine, /…$/u)
+      assert.equal(line, theme.selected(plainLine), 'truncated selected row keeps one selected span')
+      assert.equal(line.includes('\u001b[7m'), false)
+      assert.equal(line.includes('\u001b[48;'), false)
+    }
+  }
 })
 
 test('shows previews and the navigation hint only while focused', () => {
@@ -55,7 +87,7 @@ test('shows previews and the navigation hint only while focused', () => {
     '[thumb a.png]',
     '  2 b.png (512 B)',
     '[thumb b.png]',
-    '↑/↓ select · Backspace/Delete remove · Shift+Tab/Esc back',
+    '↑/↓ select · backspace/delete remove · shift+tab/esc back',
   ])
   assert.deepEqual(previews, ['a.png', 'b.png'])
 })
@@ -157,11 +189,13 @@ test('leaves the strip on Shift+Tab or Escape', () => {
 test('truncates every text row to the viewport width', () => {
   const strip = new AttachmentStrip(i18n, theme)
   strip.setImages([image('very-long-name.png'), image('another-long-name.png')])
-  for (const width of [20, 40]) {
+  for (const width of [20, 40, 80, 120]) {
     for (const line of strip.render(width)) assert.ok(visibleWidth(line) <= width)
   }
   strip.focused = true
-  for (const line of strip.render(20)) assert.ok(visibleWidth(line) <= 20)
+  for (const width of [20, 80, 120]) {
+    for (const line of strip.render(width)) assert.ok(visibleWidth(line) <= width)
+  }
 })
 
 test('emits no ANSI when colours are disabled', () => {
@@ -170,7 +204,7 @@ test('emits no ANSI when colours are disabled', () => {
   strip.focused = true
   const text = strip.render(80).join('\n')
   assert.match(text, /❯ 1 a\.png/u)
-  assert.match(text, /Shift\+Tab/u)
+  assert.match(text, /shift\+tab/u)
   assert.doesNotMatch(text, /\u001b/u)
 })
 

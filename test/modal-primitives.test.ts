@@ -14,6 +14,7 @@ import {
   resolveRowWindow,
   sanitizeExternalText,
   sanitizeModalLine,
+  truncatePlain,
   wrapHintLines,
 } from '../src/ui/modal-primitives.js'
 import { createTheme } from '../src/ui/theme.js'
@@ -255,4 +256,14 @@ test('fitHintBlock wraps keys at separators, truncates descriptions first and pr
   assert.deepEqual(fitHintBlock({ description, keys: 'esc cancel', width: 40, maxLines: 1 }), ['esc cancel'])
   assert.deepEqual(fitHintBlock({ description, keys: 'esc cancel', width: 40, maxLines: 0 }), [])
   assert.deepEqual(fitHintBlock({ width: 20 }), [])
+})
+
+test('truncatePlain keeps selected ellipses free of injected SGR resets', () => {
+  const long = 'abcdefghij'
+  assert.equal(truncatePlain(long, 5), 'abcd…')
+  assert.equal(visibleWidth(truncatePlain(long, 5)), 5)
+  assert.equal(truncatePlain(long, 5).includes('\u001b'), false)
+  assert.equal(truncatePlain('short', 10), 'short')
+  assert.equal(truncatePlain(long, 0), '')
+  assert.equal(truncatePlain(long, 1), '…')
 })

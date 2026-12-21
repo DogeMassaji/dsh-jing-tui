@@ -195,6 +195,13 @@ export function renderInputRow(input: Input, width: number, theme: Theme): strin
   return raw.startsWith(prompt) || raw === '' ? raw : theme.text(raw)
 }
 
+/** Truncate plain text to a width without injecting SGR reset codes. */
+export function truncatePlain(value: string, width: number, ellipsis = '…'): string {
+  const max = Math.max(0, Math.floor(width))
+  if (max <= 0) return ''
+  return truncateToWidth(stripTerminalSequences(value), max, ellipsis).replace(/\u001b\[[0-9;]*m/gu, '')
+}
+
 /** Shared weak pager row: `  (current/total)`, indented two columns. */
 export function pagerLine(current: number, total: number, theme: Theme): string {
   return theme.muted(`  (${current}/${total})`)

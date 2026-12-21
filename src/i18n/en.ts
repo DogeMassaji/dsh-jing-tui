@@ -72,8 +72,8 @@ export const en = {
 
   'attachment.headingOne': '🖼 1 image',
   'attachment.headingMany': '🖼 {count} images',
-  'attachment.manageHint': 'Shift+Tab to manage images',
-  'attachment.navHint': '↑/↓ select · Backspace/Delete remove · Shift+Tab/Esc back',
+  'attachment.manageHint': 'shift+tab to manage images',
+  'attachment.navHint': '↑/↓ select · backspace/delete remove · shift+tab/esc back',
 
   'modal.approval.title': 'Confirmation needed',
   'modal.approval.reason': 'Reason: {reason}',

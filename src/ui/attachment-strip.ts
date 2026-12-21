@@ -1,8 +1,9 @@
-import { type Component, matchesKey, truncateToWidth } from '@earendil-works/pi-tui'
+import { type Component, matchesKey } from '@earendil-works/pi-tui'
 import type { PendingImage } from '../core/attachment/types.js'
 import type { I18n } from '../i18n/index.js'
 import type { PendingImagePreviewRenderer } from './pending-image-preview.js'
 import { sanitizeLine } from '../core/text/sanitize.js'
+import { truncatePlain } from './modal-primitives.js'
 import type { Theme } from './theme.js'
 
 /** Compact binary size for the composer chip row. */
@@ -25,7 +26,7 @@ export interface AttachmentStripOptions {
 
 /**
  * The pending-image list above the editor. While the editor owns the keyboard
- * this is a compact multi-row list with a `Shift+Tab to manage images` hint.
+ * this is a compact multi-row list with a `shift+tab to manage images` hint.
  * `Shift+Tab` focuses the strip, at which point it grows Kitty thumbnails and a
  * navigation hint; `↑/↓` moves the numbered selection, `Backspace`/`Delete`
  * removes it, and `Shift+Tab`/`Esc` returns to the editor.
@@ -103,16 +104,19 @@ export class AttachmentStrip implements Component {
         ? this.i18n.t('attachment.headingOne')
         : this.i18n.t('attachment.headingMany', { count: this.images.length })
     const header = this.focusedFlag ? heading : `${heading} · ${this.i18n.t('attachment.manageHint')}`
-    lines.push(truncateToWidth(this.theme.muted(header), Math.max(1, width), '…'))
+    lines.push(this.theme.muted(truncatePlain(header, width)))
 
     for (const [index, image] of this.images.entries()) {
-      // The selection marker and highlighted number belong to the focused strip;
-      // with the editor focused every row stays a plain muted list.
+      // The whole focused row (pointer, number, name and size) enters selected;
+      // otherwise the row is a muted list row. Truncate before painting so the
+      // ellipsis shares the selected span and never exceeds the width.
       const selected = this.focusedFlag && index === this.selectedIndex
-      const pointer = selected ? this.theme.accent('❯') : ' '
-      const number = selected ? this.theme.selected(String(index + 1)) : this.theme.muted(String(index + 1))
-      const detail = this.theme.muted(` ${sanitizeLine(image.name)} (${formatImageBytes(image.data.byteLength)})`)
-      lines.push(truncateToWidth(`${pointer} ${number}${detail}`, Math.max(1, width), '…'))
+      const pointer = selected ? '❯' : ' '
+      const row = truncatePlain(
+        `${pointer} ${index + 1} ${sanitizeLine(image.name)} (${formatImageBytes(image.data.byteLength)})`,
+        width,
+      )
+      lines.push(selected ? this.theme.selected(row) : this.theme.muted(row))
       if (this.focusedFlag && this.options.preview !== undefined) {
         const preview = this.options.preview(image, width)
         if (preview.length > 0) lines.push(...preview)
@@ -120,7 +124,7 @@ export class AttachmentStrip implements Component {
     }
 
     if (this.focusedFlag) {
-      lines.push(truncateToWidth(this.theme.muted(this.i18n.t('attachment.navHint')), Math.max(1, width), '…'))
+      lines.push(this.theme.muted(truncatePlain(this.i18n.t('attachment.navHint'), width)))
     }
     this.cached = { width, lines }
     return lines

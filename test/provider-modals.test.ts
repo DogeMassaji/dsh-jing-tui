@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { stripTerminalSequences, visibleWidth } from '@earendil-works/pi-tui'
+import { CURSOR_MARKER, stripTerminalSequences, visibleWidth } from '@earendil-works/pi-tui'
 import { en } from '../src/i18n/en.js'
 import { I18n } from '../src/i18n/index.js'
 import { MultiSelectModal } from '../src/ui/multi-select-modal.js'
@@ -95,6 +95,38 @@ test('secret prompt fits 80/120 widths, hints budgets and disables ANSI with col
   plain.modal.handleInput('sk-secret-value')
   for (const line of plain.modal.render(80)) {
     assert.equal(line.includes('\u001b'), false, 'no ANSI when colors are disabled')
+  }
+})
+
+test('secret prompt styles the prompt/placeholder muted, mask text, and keeps cursor markers without selected', () => {
+  const { modal } = secretModal()
+  modal.focused = true
+  const emptyRows = modal.render(80)
+  const inputRow = emptyRows.find((line) => stripTerminalSequences(line).trimStart().startsWith('> ')) ?? ''
+  assert.ok(inputRow.startsWith(` ${theme.muted('> ')}`), 'secret prompt is muted')
+  assert.ok(inputRow.includes(theme.muted('Paste key')), 'placeholder is muted')
+  assert.equal(inputRow.includes('\u001b[1m'), false)
+
+  modal.handleInput('sk-XYZ')
+  const typedRows = modal.render(80)
+  const maskRow = typedRows.find((line) => stripTerminalSequences(line).includes('•')) ?? ''
+  assert.ok(maskRow.startsWith(` ${theme.muted('> ')}${theme.text('•')}`), 'mask glyphs use normal text')
+  assert.equal(maskRow.includes('sk-XYZ'), false, 'the secret value is never echoed')
+  assert.ok(maskRow.includes(theme.text('•')))
+  assert.ok(maskRow.includes(CURSOR_MARKER), 'hardware cursor marker is preserved')
+  assert.ok(maskRow.includes(theme.text(' ')), 'trailing cursor space uses normal text')
+  assert.equal(maskRow.includes(theme.selected('•')), false, 'masked characters never use selected')
+  assert.equal(maskRow.includes(theme.selected(' ')), false, 'cursor space never uses selected')
+  assert.equal(maskRow.includes('\u001b[38;5;111m'), false, 'mask row has no accent span')
+  assert.equal(maskRow.includes('\u001b[1m'), false, 'mask row is not bold')
+  assert.ok(visibleWidth(maskRow) <= 80)
+
+  modal.handleInput('\u001b[D')
+  const movedRow = modal.render(80).find((line) => stripTerminalSequences(line).includes('•')) ?? ''
+  assert.ok(movedRow.includes(CURSOR_MARKER), 'moving the cursor keeps its marker')
+  assert.equal(movedRow.includes(theme.selected('•')), false)
+  for (const width of [20, 80, 120]) {
+    for (const line of modal.render(width)) assert.ok(visibleWidth(line) <= width, `secret width ${width}`)
   }
 })
 

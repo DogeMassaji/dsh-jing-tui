@@ -1,14 +1,13 @@
-import {
-  type Component,
-  CURSOR_MARKER,
-  type Focusable,
-  matchesKey,
-  truncateToWidth,
-  visibleWidth,
-} from '@earendil-works/pi-tui'
+import { type Component, CURSOR_MARKER, type Focusable, matchesKey, visibleWidth } from '@earendil-works/pi-tui'
 import type { I18n } from '../i18n/index.js'
 import { modalRows } from './modal.js'
-import { BracketedPasteParser, isPrintableInput, sanitizeExternalText, wrapHintLines } from './modal-primitives.js'
+import {
+  BracketedPasteParser,
+  fitHintBlock,
+  isPrintableInput,
+  sanitizeExternalText,
+  truncatePlain,
+} from './modal-primitives.js'
 import type { Theme } from './theme.js'
 
 export interface SecretPromptModalOptions {
@@ -131,20 +130,20 @@ export class SecretPromptModal implements Component, Focusable {
 
   render(width: number): readonly string[] {
     const inner = Math.max(1, width - 2)
-    const body = [this.renderInput(inner), '', ...this.hintLines(inner)]
+    const body = [this.renderInput(inner), '', ...this.hintLines(inner).map((line) => this.options.theme.muted(line))]
     return modalRows(this.options.title, body, width, this.options.theme)
   }
 
   private renderInput(inner: number): string {
-    const prompt = '> '
+    const theme = this.options.theme
+    const prompt = theme.muted('> ')
     const available = Math.max(1, inner - visibleWidth(prompt))
     if (this.chars.length === 0) {
       const placeholder =
         this.options.placeholder === undefined
           ? ''
-          : truncateToWidth(sanitizeExternalText(this.options.placeholder), available, '…')
-      const line = placeholder === '' ? `${prompt} ` : `${prompt}${this.options.theme.muted(placeholder)}`
-      return line
+          : truncatePlain(sanitizeExternalText(this.options.placeholder), available)
+      return placeholder === '' ? `${prompt} ` : `${prompt}${theme.muted(placeholder)}`
     }
     const cursorAtEnd = this.cursor === this.chars.length
     const windowWidth = Math.max(1, available - (cursorAtEnd ? 1 : 0))
@@ -161,11 +160,11 @@ export class SecretPromptModal implements Component, Focusable {
     let masked = ''
     for (let index = start; index < end; index += 1) {
       const cursor = index === this.cursor
-      const glyph = this.options.theme.selected('•')
-      masked += cursor ? `${this._focused ? CURSOR_MARKER : ''}${glyph}` : '•'
+      const glyph = theme.text('•')
+      masked += cursor ? `${this._focused ? CURSOR_MARKER : ''}${glyph}` : glyph
     }
     if (cursorAtEnd) {
-      masked += `${this._focused ? CURSOR_MARKER : ''}${this.options.theme.selected(' ')}`
+      masked += `${this._focused ? CURSOR_MARKER : ''}${theme.text(' ')}`
     }
     const line = `${prompt}${masked}`
     const pad = Math.max(0, inner - visibleWidth(line))
@@ -176,6 +175,10 @@ export class SecretPromptModal implements Component, Focusable {
     const maxRows = this.options.maxRows?.() ?? Number.POSITIVE_INFINITY
     const allowed = Number.isFinite(maxRows) ? Math.max(0, maxRows - 5) : 2
     if (allowed <= 0) return []
-    return wrapHintLines(this.options.hint, Math.max(1, inner), { maxLines: Math.min(2, allowed) })
+    return fitHintBlock({
+      keys: this.options.hint,
+      width: Math.max(1, inner),
+      maxLines: Math.min(2, allowed),
+    })
   }
 }
