@@ -363,6 +363,23 @@ test('expands thinking as a header plus italic body', () => {
   assert.doesNotMatch(text, /inspect first\ninspect first/)
 })
 
+test('thinking header stays width-bounded and truncates its tail hint at narrow widths', () => {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, assistantMessage('answer', 'reasoning'))
+  const view = new TranscriptView(i18n, theme)
+  view.setThinkingExpanded(true)
+  view.setState(state, undefined)
+  for (const width of [12, 20, 40]) {
+    const rows = view.render(width)
+    for (const line of rows) assert.ok(visibleWidth(line) <= width, `${visibleWidth(line)} > ${width}`)
+    const header = rows.find((line) => stripTerminalSequences(line).includes('Thinking'))
+    assert.ok(header !== undefined)
+    assert.ok(visibleWidth(header) <= width)
+    if (width === 20) assert.match(stripTerminalSequences(header), /…/u, 'the tail truncates cleanly')
+  }
+})
+
 test('separates thinking from the Assistant badge with exactly one blank line', () => {
   for (const expanded of [false, true]) {
     let state = emptyTranscriptState()

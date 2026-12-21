@@ -279,7 +279,11 @@ export function renderAssistantBlockDetailed(options: AssistantBlockOptions): As
     const icon = thinkingRunning ? thinkingFrame : '•'
     const toggleHint = theme.muted(` · ${i18n.t('transcript.thinkingToggleKey')}`)
     lines.push(
-      ` ${theme.thinking(icon)} ${theme.italic(theme.thinking(i18n.t('transcript.thinkingCollapsed')))}${toggleHint}`,
+      truncateToWidth(
+        ` ${theme.thinking(icon)} ${theme.italic(theme.thinking(i18n.t('transcript.thinkingCollapsed')))}${toggleHint}`,
+        Math.max(1, width),
+        '…',
+      ),
     )
     if (thinkingExpanded) {
       const component = markdown(
