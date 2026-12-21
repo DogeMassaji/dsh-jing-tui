@@ -472,6 +472,125 @@ test('resume hides archived sessions and restores them after unarchive', async (
   await app.quit(0)
 })
 
+test('resume keeps the current session visible even when it is archived', async () => {
+  const workspaces = fakeWorkspaceRegistry({
+    workspaces: [{ id: 'w1', path: '/tmp/project', title: 'Project A', sessionIds: ['older', 'session-test'] }],
+    archived: ['session-test', 'older'],
+  })
+  const { app, terminal, tui, screen } = await harness(
+    120,
+    40,
+    0,
+    {},
+    {
+      workspaceRegistry: workspaces.registry,
+      sessions: [
+        { id: 'session-test', createdAt: 1, cwd: '/tmp/project' },
+        { id: 'older', createdAt: 2, cwd: '/tmp/project' },
+      ],
+    },
+  )
+  await switchTo(app, 'older')
+  await switchTo(app, 'session-test')
+
+  terminal.input('/resume')
+  terminal.input('\r')
+  await tick(50)
+  tui.renderNow(true)
+  const currentLine = screen()
+    .split('\n')
+    .find((line) => line.includes('[current]'))
+  assert.match(currentLine ?? '', /title session-test/u)
+  assert.doesNotMatch(screen(), /title older/u, 'other archived sessions stay hidden')
+
+  terminal.input('\r')
+  await tick(20)
+  tui.renderNow(true)
+  assert.doesNotMatch(screen(), /Resume session/u, 'Enter on the current session closes the picker')
+  await app.quit(0)
+})
+
+test('resume survives an unreadable archived session set', async () => {
+  const registry = workspaceRegistryOf([{ path: '/tmp/project', title: 'Project A' }])
+  Object.defineProperty(registry, 'archivedSessionIds', {
+    get() {
+      throw new Error('archive state unavailable')
+    },
+  })
+  const { app, terminal, tui, screen } = await harness(
+    120,
+    40,
+    0,
+    {},
+    {
+      workspaceRegistry: registry,
+      sessions: [
+        { id: 'session-test', createdAt: 1, cwd: '/tmp/project' },
+        { id: 'older', createdAt: 2, cwd: '/tmp/project' },
+      ],
+    },
+  )
+  await switchTo(app, 'older')
+  await switchTo(app, 'session-test')
+
+  terminal.input('/resume')
+  terminal.input('\r')
+  await tick(50)
+  tui.renderNow(true)
+  assert.match(screen(), /Resume session/u)
+  assert.match(screen(), /title session-test/u)
+  assert.match(screen(), /title older/u, 'a broken archive read degrades to showing the list')
+  terminal.input('\u001b')
+  await app.quit(0)
+})
+
+test('an open resume picker re-reads archived ids on a browser refresh', async () => {
+  const workspaces = fakeWorkspaceRegistry({
+    workspaces: [{ id: 'w1', path: '/tmp/project', title: 'Project A', sessionIds: ['older', 'session-test'] }],
+  })
+  const { app, terminal, tui, screen } = await harness(
+    120,
+    40,
+    0,
+    {},
+    {
+      workspaceRegistry: workspaces.registry,
+      sessions: [
+        { id: 'session-test', createdAt: 1, cwd: '/tmp/project' },
+        { id: 'older', createdAt: 2, cwd: '/tmp/project' },
+      ],
+    },
+  )
+  await switchTo(app, 'older')
+  await switchTo(app, 'session-test')
+
+  terminal.input('/resume')
+  terminal.input('\r')
+  await tick(50)
+  tui.renderNow(true)
+  assert.match(screen(), /title older/u)
+
+  const browser = (
+    app as unknown as {
+      sessionBrowser?: { applyTitle(id: string, title: string): void }
+    }
+  ).sessionBrowser
+  assert.ok(browser !== undefined)
+  await workspaces.registry.archiveSession('older')
+  browser.applyTitle('older', 'archived title')
+  await tick(10)
+  tui.renderNow(true)
+  assert.doesNotMatch(screen(), /archived title/u, 'a title refresh drops a newly archived row')
+
+  await workspaces.registry.unarchiveSession('older')
+  browser.applyTitle('older', 'restored title')
+  await tick(10)
+  tui.renderNow(true)
+  assert.match(screen(), /restored title/u, 'a title refresh restores an unarchived row')
+  terminal.input('\u001b')
+  await app.quit(0)
+})
+
 test('resume headings prefer the registry title, fall back to the path tail, and skip headings on navigation', async () => {
   const registry = workspaceRegistryOf([
     { path: '/tmp/project', title: 'Project Alpha' },
