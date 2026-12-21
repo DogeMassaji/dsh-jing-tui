@@ -1633,10 +1633,7 @@ export class TuiApp {
   /** Membership ids requested by both `/resume` and quick switching, capped at 20. */
   private resumeWantedSessionIds(currentSessionId = this.coordinator.currentSessionId): string[] {
     return [
-      ...new Set([
-        ...(currentSessionId === undefined ? [] : [currentSessionId]),
-        ...this.visitedSessionIds,
-      ]),
+      ...new Set([...(currentSessionId === undefined ? [] : [currentSessionId]), ...this.visitedSessionIds]),
     ].slice(0, RESUME_HISTORY_LIMIT)
   }
 

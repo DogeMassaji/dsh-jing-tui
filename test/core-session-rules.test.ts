@@ -190,12 +190,9 @@ test('resume ordering groups by displayed workspace title then fixes session ord
     '/w/m/other': 'Alpha',
     '/w/z/repo': 'Zeta',
   }
-  const ordered = orderResumeRows(
-    rows,
-    ['z-new', 'a-old', 'z-old', 'a-tie-b', 'm1', 'missing'],
-    'a-new',
-    { workspaceTitleOf: (cwd) => titles[cwd] },
-  )
+  const ordered = orderResumeRows(rows, ['z-new', 'a-old', 'z-old', 'a-tie-b', 'm1', 'missing'], 'a-new', {
+    workspaceTitleOf: (cwd) => titles[cwd],
+  })
   assert.deepEqual(
     ordered.map((row) => row.id),
     ['a-new', 'a-tie-b', 'a-old', 'm1', 'z-new', 'z-old'],
