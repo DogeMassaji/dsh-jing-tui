@@ -45,3 +45,19 @@ export function appError(code: ErrorCode, detail?: string, cause?: unknown): App
     ...(cause === undefined ? {} : { cause }),
   }
 }
+
+/** A one-shot or unknown-mode subagent is viewable but accepts no input. */
+export class SubagentReadOnlyError extends Error {
+  constructor() {
+    super('subagent is read-only')
+    this.name = 'SubagentReadOnlyError'
+  }
+}
+
+/** v1 subagent continuation supports text only; images and files are rejected. */
+export class SubagentAttachmentUnsupportedError extends Error {
+  constructor() {
+    super('subagent continuation does not accept attachments')
+    this.name = 'SubagentAttachmentUnsupportedError'
+  }
+}
