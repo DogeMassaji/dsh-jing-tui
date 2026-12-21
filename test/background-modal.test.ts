@@ -1598,7 +1598,7 @@ test('background modal search row, tab bar, row roles and colourless output foll
   assert.match(stripTerminalSequences(typedSearch), /^ > pro\s*$/u)
   assert.ok(typedSearch.startsWith(` ${theme.muted('> ')}${theme.text('x').split('x')[0]}`), 'query uses theme.text')
 
-  // Jobs: selected whole row, unselected body text and diagnostic muted, single separators.
+  // Jobs: selected whole row; unselected main word text, metadata and separators muted.
   const jobs = harness({ tab: 'jobs' })
   await tick()
   const jobRows = jobs.modal.render(120)
@@ -1611,12 +1611,13 @@ test('background modal search row, tab bar, row roles and colourless output foll
   assert.ok(selectedJob.includes(theme.selected(selectedJobPlain)), 'selected job row is one span')
   const unselectedJob = jobRows.find((line) => stripTerminalSequences(line).includes('bash-2')) ?? ''
   assert.ok(unselectedJob.includes(theme.error('●')), 'unselected failed job dot keeps its colour')
-  assert.ok(
-    unselectedJob.includes(theme.text('bash-2 · failed · build · exit code: 1')),
-    'unselected job body uses theme.text',
-  )
+  assert.ok(unselectedJob.includes(theme.text('build')), 'unselected job label is the main word in theme.text')
+  assert.ok(unselectedJob.includes(theme.muted('bash-2')), 'job id is muted')
+  assert.ok(unselectedJob.includes(theme.muted('failed')), 'job status is muted')
+  assert.ok(unselectedJob.includes(theme.muted(' · ')), 'job separators are muted')
+  assert.ok(unselectedJob.includes(theme.muted('exit code: 1')), 'job detail is muted')
 
-  // Subagents: the diagnostic is muted; unselected children use normal body text.
+  // Subagents: the diagnostic is muted; unselected child keeps only its name as text.
   const subagents = harness({ tab: 'subagents' })
   await tick()
   const subagentRows = subagents.modal.render(120)
@@ -1625,10 +1626,10 @@ test('background modal search row, tab bar, row roles and colourless output foll
   subagents.modal.handleInput('\u001b[B')
   const child =
     subagents.modal.render(120).find((line) => stripTerminalSequences(line).includes('reviewer/checker')) ?? ''
-  assert.ok(
-    child.includes(theme.text('reviewer/checker · continuable · running')),
-    'unselected child body uses theme.text',
-  )
+  assert.ok(child.includes(theme.text('reviewer/checker')), 'subagent name is the main word')
+  assert.ok(child.includes(theme.muted('continuable')), 'subagent mode is muted')
+  assert.ok(child.includes(theme.muted('running')), 'subagent activity is muted')
+  assert.ok(child.includes(theme.muted(' · ')), 'subagent separators are muted')
 
   // Colourless renders stay ANSI-free and within 80/120 and extreme narrow widths.
   const colourless = harness({ color: false })

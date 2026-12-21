@@ -99,10 +99,33 @@ const BG_ACTIVITY_KEYS: Readonly<Record<string, MessageKey>> = {
   inactive: 'modal.bg.activity.inactive',
 }
 
+/** One body fragment with its visual role; unselected rows paint these roles. */
+interface RowPart {
+  readonly text: string
+  readonly muted?: boolean
+}
+
+/** Join body parts with weak ` · ` separators, skipping empty fragments. */
+function joinRowParts(parts: readonly RowPart[]): RowPart[] {
+  const out: RowPart[] = []
+  for (const part of parts) {
+    if (part.text === '') continue
+    if (out.length > 0) out.push({ text: ' · ', muted: true })
+    out.push(part)
+  }
+  return out
+}
+
+function rowPartsText(parts: readonly RowPart[]): string {
+  return parts.map((part) => part.text).join('')
+}
+
 /** One rendered list row. `muted` marks a diagnostic that is not a child. */
 interface Row {
   id: string
   text: string
+  /** Structured body roles; absent rows fall back to whole-line `muted`/text. */
+  parts?: readonly RowPart[]
   muted?: boolean
   /** Status cell; absent leaves the single-column slot blank. */
   dot?: StatusDotState
@@ -1031,9 +1054,9 @@ export class BackgroundModal implements Component, Focusable {
   }
 
   /**
-   * One list row. When a weak time label is present it is pinned to the right
-   * edge and the body truncates to the remaining width; the selected style
-   * covers only the body so the row keeps its status and clock colors.
+   * One list row. The selected row enters the selected style as a whole
+   * (pointer, status dot, roles and right-edge clock); unselected rows keep the
+   * dot's semantic colour and paint the body roles around a weak clock.
    */
   private rowLine(row: Row, cursor: boolean, inner: number): string {
     const theme = this.options.theme
@@ -1051,17 +1074,26 @@ export class BackgroundModal implements Component, Focusable {
       const line = truncatePlain(`${prefixPlain}${body}${' '.repeat(gap)}${row.time}`, inner)
       return theme.selected(line)
     }
-    const paint = (text: string): string => (row.muted === true ? theme.muted(text) : theme.text(text))
+    const paintRowBody = (width: number): string => {
+      if (row.parts === undefined) {
+        const body = truncatePlain(row.text, width)
+        return row.muted === true ? theme.muted(body) : theme.text(body)
+      }
+      const styled = row.parts
+        .map((part) => (part.muted === true ? theme.muted(part.text) : theme.text(part.text)))
+        .join('')
+      return visibleWidth(styled) > width ? truncateToWidth(styled, width, '…') : styled
+    }
     if (row.time === undefined) {
-      const body = truncatePlain(row.text, Math.max(1, inner - prefixWidth))
-      const line = `${'  '}${dot} ${paint(body)}`
+      const body = paintRowBody(Math.max(1, inner - prefixWidth))
+      const line = `${'  '}${dot} ${body}`
       return visibleWidth(line) > inner ? fit(line, inner) : line
     }
     const timeWidth = visibleWidth(row.time)
     const bodyWidth = Math.max(1, inner - prefixWidth - timeWidth - 1)
-    const body = truncatePlain(row.text, bodyWidth)
+    const body = paintRowBody(bodyWidth)
     const gap = Math.max(1, inner - prefixWidth - visibleWidth(body) - timeWidth)
-    const line = `${'  '}${dot} ${paint(body)}${' '.repeat(gap)}${theme.muted(row.time)}`
+    const line = `${'  '}${dot} ${body}${' '.repeat(gap)}${theme.muted(row.time)}`
     return visibleWidth(line) > inner ? fit(line, inner) : line
   }
 
@@ -1101,9 +1133,11 @@ export class BackgroundModal implements Component, Focusable {
         return data.items.map((item) => {
           const dot = jobRunState(item.status)
           const time = this.jobTime(item, now)
+          const parts = joinRowParts(this.jobParts(item))
           return {
             id: item.id,
-            text: this.jobText(item),
+            text: rowPartsText(parts),
+            parts,
             job: item,
             ...(dot === undefined ? {} : { dot }),
             ...(time === undefined ? {} : { time }),
@@ -1112,20 +1146,32 @@ export class BackgroundModal implements Component, Focusable {
       case 'team':
         return data.items.map((item) => {
           const dot = taskRunState(item.status)
+          const parts = joinRowParts(this.taskParts(item))
           return {
             id: item.id,
-            text: this.taskText(item),
+            text: rowPartsText(parts),
+            parts,
             ...(dot === undefined ? {} : { dot }),
           }
         })
       case 'subagents':
         return data.items.map((item) => {
           const dot = subagentDot(item)
+          if (item.kind === 'diagnostic') {
+            return {
+              id: item.id,
+              text: this.subagentText(item),
+              subagent: item,
+              muted: true,
+              ...(dot === undefined ? {} : { dot }),
+            }
+          }
+          const parts = joinRowParts(this.subagentParts(item))
           return {
             id: item.id,
-            text: this.subagentText(item),
+            text: rowPartsText(parts),
+            parts,
             subagent: item,
-            ...(item.kind === 'diagnostic' ? { muted: true } : {}),
             ...(dot === undefined ? {} : { dot }),
           }
         })
@@ -1135,12 +1181,18 @@ export class BackgroundModal implements Component, Focusable {
     }
   }
 
-  private jobText(item: JobSummary): string {
+  /** Job row roles: id/status/extra are weak metadata, the label is the main word. */
+  private jobParts(item: JobSummary): RowPart[] {
     const i18n = this.options.i18n
     const key = BG_JOB_STATUS_KEYS[item.status]
     const status = key === undefined ? item.status : i18n.t(key)
     const extra = item.progress ?? item.detail
-    return sanitizeExternalText(`${item.id} · ${status} · ${item.label}${extra === undefined ? '' : ` · ${extra}`}`)
+    return [
+      { text: sanitizeExternalText(item.id), muted: true },
+      { text: sanitizeExternalText(status), muted: true },
+      { text: sanitizeExternalText(item.label) },
+      ...(extra === undefined ? [] : [{ text: sanitizeExternalText(extra), muted: true }]),
+    ]
   }
 
   /**
@@ -1156,21 +1208,22 @@ export class BackgroundModal implements Component, Focusable {
     return at === undefined ? undefined : formatJobClock(at, now)
   }
 
-  private taskText(item: TaskSummary): string {
+  /** Team task roles: id/status weak, the subject is the main word. */
+  private taskParts(item: TaskSummary): RowPart[] {
     const i18n = this.options.i18n
     const key = BG_TASK_STATUS_KEYS[item.status]
     const status = key === undefined ? item.status : i18n.t(key)
-    return sanitizeExternalText(`${item.id} · ${status} · ${item.subject}`)
+    return [
+      { text: sanitizeExternalText(item.id), muted: true },
+      { text: sanitizeExternalText(status), muted: true },
+      { text: sanitizeExternalText(item.subject) },
+    ]
   }
 
-  private subagentText(item: SubagentSummary): string {
+  /** Subagent row roles: the path/name is the main word, mode/activity are weak. */
+  private subagentParts(item: SubagentSummary): RowPart[] {
     const i18n = this.options.i18n
     const name = item.path ?? item.name ?? item.label ?? item.id
-    if (item.kind === 'diagnostic') {
-      return sanitizeExternalText(
-        `${i18n.t('modal.bg.diagnostic', { name })} · ${item.reason ?? i18n.t('modal.bg.unknown')}`,
-      )
-    }
     const mode = item.mode ?? i18n.t('modal.bg.unknown')
     const activityKey = item.activity === undefined ? undefined : BG_ACTIVITY_KEYS[item.activity]
     const activity =
@@ -1179,7 +1232,19 @@ export class BackgroundModal implements Component, Focusable {
         : activityKey === undefined
           ? item.activity
           : i18n.t(activityKey)
-    return sanitizeExternalText(`${name} · ${mode} · ${activity}`)
+    return [
+      { text: sanitizeExternalText(name) },
+      { text: sanitizeExternalText(mode), muted: true },
+      { text: sanitizeExternalText(activity), muted: true },
+    ]
+  }
+
+  private subagentText(item: SubagentSummary): string {
+    const i18n = this.options.i18n
+    const name = item.path ?? item.name ?? item.label ?? item.id
+    return sanitizeExternalText(
+      `${i18n.t('modal.bg.diagnostic', { name })} · ${item.reason ?? i18n.t('modal.bg.unknown')}`,
+    )
   }
 
   /**
