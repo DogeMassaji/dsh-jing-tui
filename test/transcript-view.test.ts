@@ -51,7 +51,7 @@ test('renders user, assistant, thinking and markdown in order', () => {
   const lines = plain(view.render(80))
   const text = lines.join('\n')
   assert.match(text, /Read the project structure/)
-  assert.match(text, /Thinking\.\.\./)
+  assert.match(text, /Thinking…/)
   assert.match(text, /```ts/)
   assert.match(text, /const x = 1/)
 })
@@ -135,7 +135,7 @@ test('renders pending metadata on the You header', () => {
   }
   for (const width of [80, 120]) {
     const lines = renderUserEntry(entry, width, theme, new Map(), NOW, undefined, i18n)
-    assert.equal(plain(lines)[0]?.trim(), 'You  20:26:01 [copy] · Interjection · pending · Ctrl+Z undo')
+    assert.equal(plain(lines)[0]?.trim(), 'You  20:26:01 [copy] · Interjection · pending · ctrl+z undo')
     assert.ok(visibleWidth(lines[0] ?? '') <= width)
     assert.match(lines[0] ?? '', /\u001b\[48;/, 'the You badge has a background')
     assert.equal(plain(lines)[1], '')
@@ -155,7 +155,7 @@ test('renders queued pending images below the You header and keeps colourless ou
   }
   const noColor = createTheme('256color', false)
   const lines = renderUserEntry(entry, 80, noColor, new Map(), NOW, () => ['[image]'], i18n)
-  assert.equal(plain(lines)[0]?.trim(), 'You  20:26:01 · Queued · pending · Ctrl+Z undo')
+  assert.equal(plain(lines)[0]?.trim(), 'You  20:26:01 · Queued · pending · ctrl+z undo')
   assert.deepEqual(plain(lines).slice(1), ['', '[image]'])
   for (const line of lines) assert.doesNotMatch(line, /\u001b/u)
 })
@@ -180,6 +180,44 @@ test('separates a pending You header from the block above with one blank row', (
   assert.equal(lines[header - 1], '')
   assert.equal(lines[header + 1], '')
   assert.equal(lines[header + 2], ' hold on')
+})
+
+test('assistant body renders with theme.text pure white at 80 and 120 columns', () => {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, assistantMessage('plain answer'))
+  for (const width of [80, 120]) {
+    const view = new TranscriptView(i18n, theme)
+    view.setState(state, undefined)
+    const lines = view.render(width)
+    const body = lines.find((line) => plainText(line).trim() === 'plain answer')
+    assert.ok(body !== undefined, `assistant body is rendered at ${width}`)
+    assert.ok(body.includes(theme.text('plain answer')), `assistant body uses theme.text at ${width}`)
+    assert.ok(body.includes('\u001b[38;5;231m'), `assistant body uses the 256-colour white at ${width}`)
+    assert.doesNotMatch(body, /\u001b\[48;/, 'assistant body has no background band')
+    for (const line of lines) assert.ok(visibleWidth(line) <= width, `${visibleWidth(line)} > ${width}`)
+  }
+})
+
+test('assistant and thinking output add no ANSI when colours are disabled at 80 and 120 columns', () => {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, assistantMessage('plain answer', 'hidden reasoning'))
+  const noColor = createTheme('256color', false)
+  for (const width of [80, 120]) {
+    const view = new TranscriptView(i18n, noColor, () => NOW)
+    view.setThinkingExpanded(true)
+    view.setState(state, undefined)
+    const lines = view.render(width)
+    const text = plain(lines).join('\n')
+    assert.match(text, /Thinking…/u)
+    assert.match(text, /hidden reasoning/u)
+    assert.match(text, /plain answer/u)
+    for (const line of lines) {
+      assert.equal(line.includes('\u001b'), false, `colourless output has no ANSI escape at ${width}`)
+      assert.ok(visibleWidth(line) <= width, `${visibleWidth(line)} > ${width}`)
+    }
+  }
 })
 
 test('the assistant body has no background band; only its badge does', () => {
@@ -281,8 +319,8 @@ test('folds thinking into one italic weak line without a shortcut hint', () => {
   view.setState(stateWithMessages(), undefined)
   const lines = view.render(80)
   const text = plain(lines).join('\n')
-  assert.match(text, /Thinking\.\.\./)
-  assert.doesNotMatch(text, /Ctrl\+T/)
+  assert.match(text, /Thinking…/)
+  assert.doesNotMatch(text, /ctrl\+t/)
   assert.doesNotMatch(text, /inspect first/)
   const thinkingLine = lines.find((line) => line.includes('Thinking'))
   assert.ok(thinkingLine !== undefined)
@@ -297,7 +335,7 @@ test('expands thinking as a header plus italic body', () => {
   view.setThinkingExpanded(true)
   const lines = view.render(80)
   const text = plain(lines).join('\n')
-  assert.match(text, /• Thinking\.\.\./)
+  assert.match(text, /• Thinking…/)
   assert.match(text, /inspect first/)
   const header = lines.find((line) => line.includes('Thinking'))
   assert.ok(header !== undefined)
@@ -319,7 +357,7 @@ test('separates thinking from the Assistant badge with exactly one blank line', 
     view.setState(state, undefined)
     view.setThinkingExpanded(expanded)
     const lines = plain(view.render(60))
-    const headerIndex = lines.findIndex((line) => line.includes('Thinking...'))
+    const headerIndex = lines.findIndex((line) => line.includes('Thinking…'))
     assert.ok(headerIndex >= 0, `missing thinking header when expanded=${expanded}`)
     const bodyIndex = lines.indexOf(' hidden reasoning')
     if (expanded) assert.equal(bodyIndex, headerIndex + 1)
@@ -347,7 +385,7 @@ test('thinking stays outside the Assistant badge when steps and thinking are exp
   view.setState(state, undefined)
   const raw = view.render(80)
   const lines = plain(raw)
-  const thinking = lines.findIndex((line) => line.includes('Thinking...'))
+  const thinking = lines.findIndex((line) => line.includes('Thinking…'))
   const badge = lines.findIndex((line) => line.trim() === 'Assistant [copy]')
   const answer = lines.findIndex((line) => line.trim() === 'answer')
   assert.ok(thinking >= 0)
@@ -957,12 +995,12 @@ test('renders collapsed and expanded step summaries with the latest-turn hint', 
   const collapsed = stripTerminalSequences(
     renderStepSummary({ count: 3, expanded: false, hint: true, width: 80, i18n, theme })[0] ?? '',
   )
-  assert.match(collapsed, /▸ Show steps \(3\) · Ctrl\+E/u)
+  assert.match(collapsed, /▸ Show steps \(3\) · ctrl\+e/u)
   const expanded = stripTerminalSequences(
     renderStepSummary({ count: 2, expanded: true, hint: false, width: 80, i18n, theme })[0] ?? '',
   )
   assert.match(expanded, /▾ Hide steps \(2\)/u)
-  assert.doesNotMatch(expanded, /Ctrl\+E/u)
+  assert.doesNotMatch(expanded, /ctrl\+e/u)
 })
 
 test('assistant detailed render exposes thinking and text offsets', () => {
@@ -977,7 +1015,7 @@ test('assistant detailed render exposes thinking and text offsets', () => {
     thinkingExpanded: true,
     cache: new Map<string, CachedMarkdown>(),
   })
-  assert.match(plain([rendered.lines[rendered.thinkingOffset ?? -1] ?? '']).join(''), /Thinking\.\.\./u)
+  assert.match(plain([rendered.lines[rendered.thinkingOffset ?? -1] ?? '']).join(''), /Thinking…/u)
   assert.equal(plain([rendered.lines[rendered.textOffset ?? -1] ?? '']).join(''), ' answer')
   const hidden = renderAssistantBlockDetailed({
     key: 'a-hidden',

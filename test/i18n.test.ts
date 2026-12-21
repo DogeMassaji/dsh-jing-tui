@@ -10,7 +10,10 @@ test('renders English messages and interpolates parameters', () => {
   const i18n = new I18n(en)
   assert.equal(i18n.t('status.working'), 'Working…')
   assert.equal(i18n.t('time.minutesAgo', { count: 4 }), '4m ago')
-  assert.equal(i18n.t('transcript.thinkingCollapsed'), 'Thinking...')
+  assert.equal(i18n.t('transcript.thinkingCollapsed'), 'Thinking…')
+  assert.equal(i18n.t('transcript.stepsToggleKey'), 'ctrl+e')
+  assert.equal(i18n.t('transcript.jumpToLatestKey'), 'ctrl+end')
+  assert.equal(i18n.t('status.interrupted'), 'interrupted')
 })
 
 test('swaps catalogs without changing call sites', () => {

@@ -8,7 +8,7 @@ import { JumpToLatestHintRow, renderJumpToLatestHint } from '../src/ui/transcrip
 
 const i18n = new I18n(en)
 const theme = createTheme('256color')
-const FULL = ' ↓ Jump to latest · Ctrl+End '
+const FULL = ' ↓ Jump to latest · ctrl+end '
 
 const plainHint = (hint: { text: string; paint: (value: string) => string }): string => hint.paint(hint.text)
 
@@ -47,10 +47,10 @@ test('narrow jump hint truncates inside the badge and keeps the ellipsis painted
   assert.equal(at(19), ' ↓ Jump to latest …')
   const width20 = at(20)
   assert.match(width20, /↓ Jump to latest/u)
-  assert.doesNotMatch(width20, /Ctrl/u)
+  assert.doesNotMatch(width20, /ctrl/u)
   const width24 = at(24)
   assert.match(width24, /Jump to latest/u)
-  assert.doesNotMatch(width24, /Ctrl\+End/u)
+  assert.doesNotMatch(width24, /ctrl\+End/u)
   for (const width of [3, 10, 18, 19, 20, 24, 29, 30, 80]) {
     const line = plain.render(width)[0] ?? ''
     assert.ok(visibleWidth(line) <= width, `${width}: ${visibleWidth(line)}`)

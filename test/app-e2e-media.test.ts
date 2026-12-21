@@ -360,7 +360,7 @@ test('Shift+Tab focuses the attachment strip, selects and deletes images', async
   }
 })
 
-test('Ctrl+E toggles the latest settled step group only on an empty editor', async () => {
+test('ctrl+e toggles the latest settled step group only on an empty editor', async () => {
   resetFixtureSeq()
   const terminal = new FakeTerminal()
   const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
@@ -384,12 +384,12 @@ test('Ctrl+E toggles the latest settled step group only on an empty editor', asy
   agent.emitSession(toolResult('call-e', 'ok'))
   agent.emitSession(turnEnd('completed', 3_000))
   tui.renderNow(true)
-  assert.match(screen(), /Show steps \(1\) · Ctrl\+E/u)
+  assert.match(screen(), /Show steps \(1\) · ctrl\+e/u)
   assert.doesNotMatch(screen(), /npm test/u)
 
   terminal.input('\u0005')
   tui.renderNow(true)
-  assert.match(screen(), /Hide steps \(1\) · Ctrl\+E/u)
+  assert.match(screen(), /Hide steps \(1\) · ctrl\+e/u)
   assert.match(screen(), /npm test/u)
 
   terminal.input('\u0005')
@@ -399,7 +399,7 @@ test('Ctrl+E toggles the latest settled step group only on an empty editor', asy
   terminal.input('typing')
   terminal.input('\u0005')
   tui.renderNow(true)
-  assert.match(screen(), /Show steps \(1\)/u, 'Ctrl+E keeps end-of-line while the editor has text')
+  assert.match(screen(), /Show steps \(1\)/u, 'ctrl+e keeps end-of-line while the editor has text')
   await app.quit(0)
 })
 

@@ -520,7 +520,7 @@ test('interrupted is a settled warning row without a spinner', () => {
   label.setIndicator('interrupted')
   const line = label.render(80)[0] ?? ''
   const rendered = plain(line)
-  assert.match(rendered, /^ Interrupted/u)
+  assert.match(rendered, /^ interrupted/u)
   assert.match(rendered, /ctrl\+d quit/u)
   assert.doesNotMatch(rendered, /[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/u)
   assert.ok(line.includes(theme.warning(i18n.t('status.interrupted'))))
@@ -539,7 +539,7 @@ test('transient notices defer to busy rows but not to interrupted', () => {
 
   label.setIndicator('interrupted')
   label.setTransient(undefined)
-  assert.match(plain(label.render(80)[0] ?? ''), /Interrupted/u)
+  assert.match(plain(label.render(80)[0] ?? ''), /interrupted/u)
 })
 
 test('working, compacting and interrupted rows fit 40, 80 and 120 columns', () => {
@@ -560,9 +560,9 @@ test('working, compacting and interrupted rows fit 40, 80 and 120 columns', () =
   assert.match(narrowCompacting, /…/u)
 
   label.setIndicator('interrupted')
-  const narrowInterrupted = plain(label.render(40)[0] ?? '')
-  assert.match(narrowInterrupted, /^ Interrupted/u)
-  assert.match(narrowInterrupted, /…/u, 'the right hint truncates before the label')
+  const narrowinterrupted = plain(label.render(40)[0] ?? '')
+  assert.match(narrowinterrupted, /^ interrupted/u)
+  assert.match(narrowinterrupted, /…/u, 'the right hint truncates before the label')
 })
 
 test('idle and transient rows do not request animation frames', () => {

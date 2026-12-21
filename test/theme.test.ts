@@ -36,7 +36,7 @@ test('background and emphasis painters are no-ops when colours are disabled', ()
     for (const name of bands) assert.equal(theme[name]('band'), 'band')
     assert.equal(theme.userLabel('You'), 'You')
     assert.equal(theme.assistantLabel('Assistant'), 'Assistant')
-    assert.equal(theme.italic('Thinking...'), 'Thinking...')
+    assert.equal(theme.italic('Thinking…'), 'Thinking…')
     assert.equal(theme.inverse('Jump to latest'), 'Jump to latest')
   }
 })
@@ -89,7 +89,10 @@ test('selected rows and autocomplete entries use accent plus bold with no revers
   const theme = createTheme('truecolor')
   const expected = styleText('row', { fg: parseColor('#7aa2f7'), bold: true }, 'truecolor')
   assert.equal(theme.selected('row'), expected)
-  assert.equal(theme.selectList.selectedText('→ /model  Choose the model'), theme.selected('→ /model  Choose the model'))
+  assert.equal(
+    theme.selectList.selectedText('→ /model  Choose the model'),
+    theme.selected('→ /model  Choose the model'),
+  )
   const painted = theme.selectList.selectedText('→ /model  Choose the model')
   assert.ok(painted.includes('\u001b[1m'), 'selected row is bold')
   assert.ok(painted.includes('\u001b[38;2;122;162;247m'), 'selected row uses accent blue')
@@ -100,4 +103,3 @@ test('selected rows and autocomplete entries use accent plus bold with no revers
   assert.equal(createTheme('truecolor', false).selected('row'), 'row')
   assert.equal(createTheme('truecolor', false).selectList.selectedText('row'), 'row')
 })
-

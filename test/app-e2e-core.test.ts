@@ -127,7 +127,7 @@ test('app boots, streams, shows cards, resolves approval, cancels and restores t
   agent.status = 'idle'
   await tick()
   tui.renderNow(true)
-  assert.match(stripTerminalSequences(tui.getScreenLines().join('\n')), /Interrupted/)
+  assert.match(stripTerminalSequences(tui.getScreenLines().join('\n')), /interrupted/)
   assert.doesNotMatch(stripTerminalSequences(tui.getScreenLines().join('\n')), /Working…/)
   terminal.input('\u0003')
   await tick()
@@ -210,20 +210,20 @@ test('a Kitty Ctrl+T release does not toggle thinking a second time', async () =
   agent.emitSession(assistantMessage('answer', 'visible reasoning'))
   tui.renderNow(true)
   const collapsed = stripTerminalSequences(tui.getScreenLines().join('\n'))
-  assert.match(collapsed, /Thinking\.\.\./)
+  assert.match(collapsed, /Thinking…/)
   assert.doesNotMatch(collapsed, /Ctrl\+T to expand/)
   assert.doesNotMatch(collapsed, /visible reasoning/)
 
   terminal.input('\x1b[116;5u')
   tui.renderNow(true)
   const expanded = stripTerminalSequences(tui.getScreenLines().join('\n'))
-  assert.match(expanded, /Thinking\.\.\./)
+  assert.match(expanded, /Thinking…/)
   assert.match(expanded, /visible reasoning/)
 
   terminal.input('\x1b[116;5:3u')
   tui.renderNow(true)
   const afterRelease = stripTerminalSequences(tui.getScreenLines().join('\n'))
-  assert.match(afterRelease, /Thinking\.\.\./)
+  assert.match(afterRelease, /Thinking…/)
   assert.match(afterRelease, /visible reasoning/)
   await app.quit(0)
 })
@@ -754,8 +754,8 @@ test('running sends show pending rows and ctrl+z follows the interjection settin
     await settle()
     tui.renderNow(true)
     assert.equal(agent.steers.length, 1)
-    assert.match(screen(), /You  20:26:01 \[copy\] · Interjection · pending · Ctrl\+Z undo/u)
-    assert.match(screen(), /Interjection · pending · Ctrl\+Z undo/u)
+    assert.match(screen(), /You  20:26:01 \[copy\] · Interjection · pending · ctrl\+z undo/u)
+    assert.match(screen(), /Interjection · pending · ctrl\+z undo/u)
     assert.match(screen(), /interject one/u)
 
     terminal.input('\u001a')
@@ -805,8 +805,8 @@ test('running sends show pending rows and ctrl+z follows the interjection settin
     await settle()
     tui.renderNow(true)
     assert.equal(agent.followups.length, 1)
-    assert.match(screen(), /You  20:26:01 \[copy\] · Queued · pending · Ctrl\+Z undo/u)
-    assert.match(screen(), /Queued · pending · Ctrl\+Z undo/u)
+    assert.match(screen(), /You  20:26:01 \[copy\] · Queued · pending · ctrl\+z undo/u)
+    assert.match(screen(), /Queued · pending · ctrl\+z undo/u)
     assert.match(screen(), /queued next/u)
 
     assert.equal(agent.inbox.nextTurn.length, 1)
@@ -919,7 +919,7 @@ test('ctrl+c interrupts a running turn instead of quitting', async () => {
   assert.equal(exitCode, 0)
 })
 
-test('working row shows compaction and settles Interrupted when it ends', async () => {
+test('working row shows compaction and settles interrupted when it ends', async () => {
   resetFixtureSeq()
   const terminal = new FakeTerminal()
   const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
@@ -964,24 +964,24 @@ test('working row shows compaction and settles Interrupted when it ends', async 
   agent.emitSession(turnEnd('error', now))
   agent.status = 'idle'
   tui.renderNow(true)
-  assert.match(screen(), /Interrupted/)
+  assert.match(screen(), /interrupted/)
   // The marker is durable presentation state, not a one-frame flash.
   tui.renderNow(true)
-  assert.match(screen(), /Interrupted/)
+  assert.match(screen(), /interrupted/)
 
   // Manual `/compact` runs outside a turn; finishing it settles the previous
-  // abnormal outcome instead of leaving `Interrupted` on screen forever.
+  // abnormal outcome instead of leaving `interrupted` on screen forever.
   now += 500
   agent.emitSession(compactionStart('c2'))
   tui.renderNow(true)
   assert.match(screen(), /Compacting context…/)
-  assert.doesNotMatch(screen(), /Interrupted/)
+  assert.doesNotMatch(screen(), /interrupted/)
 
   now += 500
   agent.emitSession(compactionEnd('c2'))
   tui.renderNow(true)
   assert.match(screen(), /ctrl\+d quit/)
-  assert.doesNotMatch(screen(), /Interrupted/)
+  assert.doesNotMatch(screen(), /interrupted/)
   assert.doesNotMatch(screen(), /Compacting context…/)
 
   // A later abnormal turn is still cleared by its own next `turn/start`.
@@ -990,13 +990,13 @@ test('working row shows compaction and settles Interrupted when it ends', async 
   now += 500
   agent.emitSession(turnEnd('aborted', now))
   tui.renderNow(true)
-  assert.match(screen(), /Interrupted/)
+  assert.match(screen(), /interrupted/)
 
   now += 500
   agent.emitSession(turnStart(now))
   tui.renderNow(true)
   assert.match(screen(), /Working…/)
-  assert.doesNotMatch(screen(), /Interrupted/)
+  assert.doesNotMatch(screen(), /interrupted/)
 
   // An idle session can compact too; the row returns to the idle hint after.
   now += 1_000

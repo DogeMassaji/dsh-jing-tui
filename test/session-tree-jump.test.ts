@@ -76,7 +76,7 @@ test('resolves thinking and assistant text parts separately', () => {
   const thinkingLine = view.lineOf({ entryKey: thinkingAssistant.key, part: 'thinking' })
   const textLine = view.lineOf({ entryKey: textAssistant.key, part: 'text' })
   assert.ok(thinkingLine !== undefined && textLine !== undefined)
-  assert.match(stripTerminalSequences(lines[thinkingLine] ?? ''), /Thinking\.\.\./u)
+  assert.match(stripTerminalSequences(lines[thinkingLine] ?? ''), /Thinking…/u)
   assert.match(stripTerminalSequences(lines[textLine] ?? ''), /done/u)
   assert.ok(textLine > thinkingLine)
 })

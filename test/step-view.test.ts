@@ -84,7 +84,7 @@ test('afterTurn keeps running steps and collapses them at turn end', () => {
   const after = plain(view.render(80))
   assert.doesNotMatch(after, /npm test/)
   assert.doesNotMatch(after, /reasoning/)
-  assert.match(after, /Show steps \(2\) · Ctrl\+E/)
+  assert.match(after, /Show steps \(2\) · ctrl\+e/)
   assert.match(after, /Completed in 2\.0s/)
   assert.ok(
     after.indexOf('Show steps') < after.indexOf('done'),
@@ -131,7 +131,7 @@ test('fold shows only the live step and expand keeps every step', () => {
   view.setState(settled, undefined)
   const expanded = plain(view.render(80))
   assert.match(expanded, /npm test/)
-  assert.match(expanded, /Thinking\.\.\./)
+  assert.match(expanded, /Thinking…/)
   assert.doesNotMatch(expanded, /Show steps/)
 })
 

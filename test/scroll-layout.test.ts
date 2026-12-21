@@ -67,7 +67,7 @@ test('the real alt-screen layout shows the jump hint after scrolling up', () => 
   tui.renderNow(true)
   const scrolled = screenText(tui)
   assert.equal(layout.isFollowingEnd, false)
-  assert.match(scrolled.join('\n'), /↓ Jump to latest · Ctrl\+End/u)
+  assert.match(scrolled.join('\n'), /↓ Jump to latest · ctrl\+end/u)
 
   terminal.input('\u001b[8^')
   tui.renderNow(true)
@@ -85,7 +85,7 @@ test('the hint is its own row and never inherits transcript text', () => {
   const screen = screenText(tui)
   const index = hintRowIndex(screen)
   assert.equal(index, screen.findIndex((line) => line.includes('EDITOR')) - 1)
-  assert.match(screen[index] ?? '', /^ ↓ Jump to latest · Ctrl\+End\s*$/u)
+  assert.match(screen[index] ?? '', /^ ↓ Jump to latest · ctrl\+end\s*$/u)
   assert.doesNotMatch(screen[index] ?? '', /row \d+|4\.8s|ok/u)
   assert.equal(hintRowIndex(screen.slice(0, index)), -1)
   assert.equal(hintRowIndex(screen.slice(index + 1)), -1)
@@ -194,7 +194,7 @@ test('the scrollbar reserves one content column and coexists with jump hint, fol
   tui.renderNow(true)
   assert.equal(layout.isFollowingEnd, false)
   assert.equal(layout.isTranscriptScrollbarVisible, true)
-  assert.match(screenText(tui).join('\n'), /↓ Jump to latest · Ctrl\+End/u)
+  assert.match(screenText(tui).join('\n'), /↓ Jump to latest · ctrl\+end/u)
 
   layout.scrollTranscriptToEnd()
   tui.renderNow(true)

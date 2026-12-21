@@ -135,7 +135,7 @@ function renderUserHeader(
   const time = entry.time === undefined ? '' : formatMessageTime(entry.time, now)
   let pending = ''
   if (entry.pending !== undefined && i18n !== undefined) {
-    const state = `${i18n.t(PENDING_MODE_KEYS[entry.pending.mode])} · ${i18n.t('transcript.pending.status')} · ${i18n.t('transcript.pending.undo', { key: 'Ctrl+Z' })}`
+    const state = `${i18n.t(PENDING_MODE_KEYS[entry.pending.mode])} · ${i18n.t('transcript.pending.status')} · ${i18n.t('transcript.pending.undo', { key: 'ctrl+z' })}`
     pending = ` ${theme.muted(`· ${state}`)}`
   }
   const prefix = ` ${theme.userLabel(` ${label} `)}`
@@ -217,7 +217,7 @@ export function renderNoticeEntry(
 /**
  * An assistant turn: optional thinking, then the visible text. Following pi,
  * neither carries a role label; the folded thinking run is a single italic
- * `Thinking...` line, and the expanded run is italic Markdown in the thinking
+ * `Thinking…` line, and the expanded run is italic Markdown in the thinking
  * colour. Blank lines separate the visible blocks.
  */
 export interface AssistantBlockOptions {
@@ -300,7 +300,7 @@ export function renderAssistantBlockDetailed(options: AssistantBlockOptions): As
       `a:${key}`,
       body,
       width,
-      (value) => new Markdown(value, 1, 0, theme.markdown, undefined, { renderLatex: false }),
+      (value) => new Markdown(value, 1, 0, theme.markdown, { color: theme.text }, { renderLatex: false }),
     )
     lines.push(...component.render(width))
   }
@@ -337,7 +337,7 @@ export function renderTurnDivider(index: number, width: number, i18n: I18n, them
 export function renderStepSummary(options: {
   count: number
   expanded: boolean
-  /** Show the `Ctrl+E` hint only on the latest settled turn. */
+  /** Show the `ctrl+e` hint only on the latest settled turn. */
   hint: boolean
   width: number
   i18n: I18n
