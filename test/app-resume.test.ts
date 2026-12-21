@@ -2056,6 +2056,10 @@ test('a failed workspace switch rolls back, detaches the new session and keeps t
     0,
     {},
     {
+      sessions: [
+        { id: 'session-test', createdAt: 1, cwd: '/tmp/project' },
+        { id: 'other-session', createdAt: 2, cwd: '/tmp/other' },
+      ],
       workspaceRegistry,
       reclaim: async () => ({ status: 'removed' }),
     },

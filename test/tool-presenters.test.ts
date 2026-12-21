@@ -295,7 +295,7 @@ test('folds to the title row and expands to every output row', () => {
   assert.equal(folded.trim().split('\n').length, 1, 'fold keeps only the title row')
   assert.match(folded, /\$ run/)
   assert.doesNotMatch(folded, /line 1\b/)
-  assert.doesNotMatch(folded, /ctrl\+o/)
+  assert.match(folded, / · ctrl\+o$/u)
 
   const expanded = plain(
     renderToolCard(
@@ -308,8 +308,8 @@ test('folds to the title row and expands to every output row', () => {
     ),
   ).join('\n')
   assert.match(expanded, /line 1\b/)
+  assert.match(expanded, / · ctrl\+o$/mu)
   assert.match(expanded, /line 20/)
-  assert.doesNotMatch(expanded, /ctrl\+o/)
 
   // A failed card hides the reason when folded and shows it when expanded.
   const failedCard = tool({
@@ -440,6 +440,38 @@ test('keeps the ellipsis in the title row without a background', () => {
   const header = rows[0] ?? ''
   assert.match(stripTerminalSequences(header), /…/)
   assert.doesNotMatch(header, /\u001b\[48;/u)
+})
+
+test('root tool card titles end with a muted ctrl+o hint while PTC children stay bare', () => {
+  const card = tool({ name: 'bash', callView: { card: 'terminal', title: 'npm test' } })
+  const foldedRows = renderToolCard(card, 60, i18n, theme)
+  const folded = plain(foldedRows)[0] ?? ''
+  assert.match(folded, / · ctrl\+o$/u)
+  assert.ok(foldedRows[0]?.includes(theme.muted(' · ctrl+o')), 'the hint uses the muted tail style')
+
+  const expandedRows = renderToolCard(card, 60, i18n, theme, 2_000, true)
+  assert.match(plain(expandedRows).join('\n'), /npm test[^\n]* · ctrl\+o/u)
+
+  const longHeader = plain(renderToolCard(tool({ name: 'x'.repeat(200), status: 'ok' }), 40, i18n, theme))[0] ?? ''
+  assert.match(longHeader, /… · ctrl\+o$/u, 'a long title truncates before the hint')
+
+  const child = tool({
+    name: 'read',
+    callId: 'sub-1',
+    callView: { card: 'generic', title: 'Read a.ts' },
+    resultText: 'x',
+  })
+  const parent = tool({
+    name: 'run_code',
+    callId: 'root',
+    callView: { card: 'generic', title: 'Run code' },
+    resultText: 'done',
+    subCalls: [child],
+  })
+  const rows = plain(renderToolCard(parent, 60, i18n, theme, 2_000, true))
+  const childRows = rows.filter((row) => row.includes('│'))
+  assert.ok(childRows.length > 0)
+  for (const row of childRows) assert.doesNotMatch(row, /ctrl\+o/u)
 })
 
 test('shows result summary rows only when expanded', () => {

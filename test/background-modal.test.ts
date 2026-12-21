@@ -519,7 +519,7 @@ test('right expands and enters the first session, left collapses and returns to 
   assert.deepEqual(h.actions, ['openSession:s2'])
 })
 
-test('search covers workspace and session names and restores the fold state', async () => {
+test('search matches session titles only and restores the fold state', async () => {
   const h = harness()
   await tick()
 
@@ -531,26 +531,30 @@ test('search covers workspace and session names and restores the fold state', as
   assert.doesNotMatch(text, /Fix login page/u)
   assert.doesNotMatch(text, /Old notes/u)
 
-  // Workspace hit: only the workspace row, no sessions.
+  // A workspace title/path hit no longer matches on its own.
   for (let step = 0; step < 4; step += 1) h.modal.handleInput('\u007f')
-  h.modal.handleInput('other')
+  h.modal.handleInput('project')
   text = screen(h.modal)
-  assert.match(text, /other · \/srv\/other/u)
-  assert.doesNotMatch(text, /Other work/u)
+  assert.match(text, /No matches\./u)
+  assert.doesNotMatch(text, /project \[current\]/u)
 
   // Clearing restores the expanded current workspace and the pre-search cursor.
-  for (let step = 0; step < 5; step += 1) h.modal.handleInput('\u007f')
+  for (let step = 0; step < 7; step += 1) h.modal.handleInput('\u007f')
   text = screen(h.modal)
   assert.match(text, /▾\s+project \[current\]/u)
   assert.match(text, /❯\s+★ Fix login page/u)
 
-  // Session ids and case-insensitive titles are both searchable.
+  // Session ids are not names, so they no longer match; titles stay case-insensitive.
   h.modal.handleInput('S2')
+  assert.match(screen(h.modal), /No matches\./u)
+  h.modal.handleInput('\u007f')
+  h.modal.handleInput('\u007f')
+  h.modal.handleInput('OTHER')
   text = screen(h.modal)
-  assert.match(text, /Write docs/u)
+  assert.match(text, /other · \/srv\/other/u)
+  assert.match(text, /Other work/u)
   assert.doesNotMatch(text, /Fix login page/u)
-  h.modal.handleInput('\u007f')
-  h.modal.handleInput('\u007f')
+  for (let step = 0; step < 5; step += 1) h.modal.handleInput('\u007f')
   assert.match(screen(h.modal), /Fix login page/u)
 })
 
@@ -574,7 +578,7 @@ test('workspace search reports no matches and never rewrites fold state', async 
   assert.match(screen(h.modal), /No matches\./u)
 })
 
-test('a degraded board filters workspaces and reports no matches', async () => {
+test('a degraded board filters workspaces by session title and reports no matches', async () => {
   const h = harness({
     data: {
       workspace: {
@@ -594,10 +598,13 @@ test('a degraded board filters workspaces and reports no matches', async () => {
     },
   })
   await tick()
-  h.modal.handleInput('beta')
+  h.modal.handleInput('two')
   const text = screen(h.modal)
   assert.match(text, /beta \[current\]/u)
   assert.doesNotMatch(text, /alpha/u)
+  for (let step = 0; step < 3; step += 1) h.modal.handleInput('\u007f')
+  h.modal.handleInput('beta')
+  assert.match(screen(h.modal), /No matches\./u, 'workspace names no longer match')
   for (let step = 0; step < 4; step += 1) h.modal.handleInput('\u007f')
   h.modal.handleInput('zzz')
   assert.match(screen(h.modal), /No matches\./u)

@@ -391,12 +391,14 @@ test('ctrl+e toggles the latest settled step group only on an empty editor', asy
 
   terminal.input('\u0005')
   tui.renderNow(true)
-  assert.match(screen(), /Hide steps \(1\) · ctrl\+e/u)
+  assert.match(screen(), /▾ Hide steps \(1\) · ctrl\+e/u)
+  assert.match(screen(), /▴ Hide steps \(1\) · ctrl\+e/u)
   assert.match(screen(), /npm test/u)
 
   terminal.input('\u0005')
   tui.renderNow(true)
   assert.match(screen(), /Show steps \(1\)/u)
+  assert.doesNotMatch(screen(), /▴ Hide steps/u)
 
   terminal.input('typing')
   terminal.input('\u0005')

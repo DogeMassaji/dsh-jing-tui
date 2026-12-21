@@ -494,18 +494,20 @@ test('dock modal stays width-bounded at 80 and 120 columns', () => {
 test('working label shows a transient startup notice and yields to a running turn', () => {
   const label = new WorkingLabel(i18n, theme, () => 0)
   const idle = label.render(40)[0] ?? ''
-  assert.match(plain(idle), /ctrl\+o tools/u)
+  assert.match(plain(idle), /ctrl\+c clear · ctrl\+d quit/u)
+  assert.doesNotMatch(plain(idle), /ctrl\+o|ctrl\+t/u)
   assert.equal(visibleWidth(idle), 40)
 
   label.setTransient('DSH starting…', 'warning')
   assert.deepEqual(label.render(40), [` ${theme.warning('DSH starting…')}`])
-  assert.doesNotMatch(plain(label.render(40)[0] ?? ''), /ctrl\+o tools/u, 'transient rows carry no hints')
+  assert.doesNotMatch(plain(label.render(40)[0] ?? ''), /ctrl\+c clear/u, 'transient rows carry no hints')
 
   // A running turn owns the row; the transient notice waits behind it.
   label.setIndicator('working')
   const runningRow = label.render(40)[0] ?? ''
   assert.match(plain(runningRow), /^ ⠋ Working…/u)
-  assert.match(plain(runningRow), /ctrl\+o tools/u)
+  assert.match(plain(runningRow), /ctrl\+c interrupt/u)
+  assert.doesNotMatch(plain(runningRow), /ctrl\+o|ctrl\+t/u)
   assert.ok(visibleWidth(runningRow) <= 40)
 
   label.setIndicator('idle')
@@ -513,7 +515,7 @@ test('working label shows a transient startup notice and yields to a running tur
   assert.deepEqual(label.render(40), [` ${theme.success('DSH started.')}`])
 
   label.setTransient(undefined)
-  assert.match(plain(label.render(40)[0] ?? ''), /ctrl\+o tools/u)
+  assert.match(plain(label.render(40)[0] ?? ''), /ctrl\+c clear · ctrl\+d quit/u)
 })
 
 test('working label shows the running shortcuts right-aligned within the dock width', () => {
@@ -554,7 +556,8 @@ test('working and compacting rows animate with the thinking cadence', () => {
   const compactingLine = label.render(80)[0] ?? ''
   const compacting = plain(compactingLine)
   assert.match(compacting, /^ ⠹ Compacting context…/u)
-  assert.match(compacting, /ctrl\+o tools/u)
+  assert.match(compacting, /ctrl\+c interrupt/u)
+  assert.doesNotMatch(compacting, /ctrl\+o|ctrl\+t/u)
   assert.doesNotMatch(compacting, /Working…/u)
   assert.ok(compactingLine.includes(theme.accent('Compacting context…')))
   assert.ok(compactingLine.includes(theme.accent(spinnerFrame(now))))
@@ -598,17 +601,16 @@ test('working, compacting and interrupted rows fit 40, 80 and 120 columns', () =
     }
   }
 
-  // At 40 columns the label still identifies the state and shortens with the
-  // existing ellipsis rule instead of disappearing behind the hint.
+  // At 40 columns the shortened hints still fit beside the state label.
   label.setIndicator('compacting')
   const narrowCompacting = plain(label.render(40)[0] ?? '')
   assert.match(narrowCompacting, /^ ⠋ Compacting/u)
-  assert.match(narrowCompacting, /…/u)
+  assert.match(narrowCompacting, /ctrl\+c interrupt/u)
 
   label.setIndicator('interrupted')
   const narrowinterrupted = plain(label.render(40)[0] ?? '')
   assert.match(narrowinterrupted, /^ interrupted/u)
-  assert.match(narrowinterrupted, /…/u, 'the right hint truncates before the label')
+  assert.match(narrowinterrupted, /ctrl\+d quit/u)
 })
 
 test('idle and transient rows do not request animation frames', () => {

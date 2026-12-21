@@ -40,7 +40,7 @@ export type WorkspaceTreeRow = WorkspaceTreeWorkspaceRow | WorkspaceTreeSessionR
 export interface WorkspaceTreeOptions {
   /** Workspace keys whose sessions are shown in the normal (unfiltered) view. */
   expanded: ReadonlySet<string>
-  /** Case-insensitive filter over workspace title/path and session title/id. */
+  /** Case-insensitive filter over session titles only. */
   query: string
   showArchived: boolean
 }
@@ -59,9 +59,9 @@ export function sessionTreeNodeId(id: string): string {
  * Build the visible rows.
  *
  * Normal view: every workspace is a parent row; only expanded workspaces emit
- * their visible sessions. Search view: a workspace hit is the only row for that
- * workspace, a session hit keeps its parent as a non-foldable header, and a
- * workspace hit wins when both levels match.
+ * their visible sessions. Search view matches session titles only: a hit keeps
+ * its parent as a non-foldable header and emits the matching session children;
+ * workspace titles and paths never match.
  */
 export function buildWorkspaceTree(
   board: WorkspaceBoard | undefined,
@@ -78,18 +78,14 @@ export function buildWorkspaceTree(
     const visible = options.showArchived ? sessions : sessions.filter((session) => !session.archived)
 
     if (!board.managed) {
-      // A read-only board has no session rows and no session actions; its
-      // search keeps the old cwd-group behaviour and matches workspace names.
-      if (searching && !matchesWorkspace(workspace, query)) continue
+      // A read-only board has no session rows and no session actions; search
+      // still keys on session titles so workspace names/paths never match.
+      if (searching && !visible.some((session) => matchesSession(session, query))) continue
       rows.push(workspaceRow(workspace, key, false, false))
       continue
     }
 
     if (searching) {
-      if (matchesWorkspace(workspace, query)) {
-        rows.push(workspaceRow(workspace, key, false, false))
-        continue
-      }
       const hits = visible.filter((session) => matchesSession(session, query))
       if (hits.length === 0) continue
       rows.push(workspaceRow(workspace, key, false, false))
@@ -135,10 +131,6 @@ function sessionRow(workspace: WorkspaceRow, session: WorkspaceSessionRow): Work
   }
 }
 
-function matchesWorkspace(workspace: WorkspaceRow, query: string): boolean {
-  return `${workspace.title} ${workspace.path}`.toLocaleLowerCase().includes(query)
-}
-
 function matchesSession(session: WorkspaceSessionRow, query: string): boolean {
-  return `${session.title ?? ''} ${session.id}`.toLocaleLowerCase().includes(query)
+  return (session.title ?? '').toLocaleLowerCase().includes(query)
 }

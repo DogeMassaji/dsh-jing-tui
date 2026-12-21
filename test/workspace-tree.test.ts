@@ -109,18 +109,19 @@ test('archived sessions stay hidden until showArchived is on', () => {
   assert.deepEqual(ids(shown), [workspaceTreeNodeId('id:project'), sessionTreeNodeId('s1'), sessionTreeNodeId('s2')])
 })
 
-test('a workspace hit shows only that workspace row', () => {
+test('a workspace title or path hit no longer matches on its own', () => {
   const value = board([project, other], {
     'id:project': [session('s1', 'Fix login')],
     'id:other': [session('s3', 'Other work')],
   })
-  const rows = buildWorkspaceTree(value, {
-    expanded: new Set(['id:project']),
-    query: 'PROJ',
-    showArchived: false,
-  })
-  assert.deepEqual(ids(rows), [workspaceTreeNodeId('id:project')])
-  assert.equal(rows[0]?.kind === 'workspace' ? rows[0].foldable : undefined, false)
+  for (const query of ['PROJ', '/HOME/ME', '/srv/other']) {
+    const rows = buildWorkspaceTree(value, {
+      expanded: new Set(['id:project']),
+      query,
+      showArchived: false,
+    })
+    assert.deepEqual(ids(rows), [], `workspace title/path should not match ${query}`)
+  }
 })
 
 test('a session hit keeps its parent header and only the matching sessions', () => {
@@ -137,7 +138,7 @@ test('a session hit keeps its parent header and only the matching sessions', () 
   assert.equal(rows[0]?.kind === 'workspace' ? rows[0].expanded : undefined, false)
 })
 
-test('a workspace hit wins when a session would also match', () => {
+test('a session title matching the workspace name lists that session under its parent', () => {
   const value = board([project], {
     'id:project': [session('s1', 'project follow-up')],
   })
@@ -146,23 +147,25 @@ test('a workspace hit wins when a session would also match', () => {
     query: 'project',
     showArchived: false,
   })
-  assert.deepEqual(ids(rows), [workspaceTreeNodeId('id:project')])
+  assert.deepEqual(ids(rows), [workspaceTreeNodeId('id:project'), sessionTreeNodeId('s1')])
 })
 
-test('search matches paths, ids and is case-insensitive', () => {
+test('search matches session titles case-insensitively and ignores ids', () => {
   const value = board([project], {
     'id:project': [session('session-ABC', 'Fix login')],
   })
-  const pathHit = buildWorkspaceTree(value, {
+  const rows = buildWorkspaceTree(value, {
     expanded: new Set(),
-    query: '/HOME/ME',
+    query: '  fix LOGIN  ',
     showArchived: false,
   })
-  assert.deepEqual(ids(pathHit), [workspaceTreeNodeId('id:project')])
-  for (const query of ['session-abc', '  fix LOGIN  ']) {
-    const rows = buildWorkspaceTree(value, { expanded: new Set(), query, showArchived: false })
-    assert.deepEqual(ids(rows), [workspaceTreeNodeId('id:project'), sessionTreeNodeId('session-ABC')])
-  }
+  assert.deepEqual(ids(rows), [workspaceTreeNodeId('id:project'), sessionTreeNodeId('session-ABC')])
+  const idHit = buildWorkspaceTree(value, {
+    expanded: new Set(),
+    query: 'session-abc',
+    showArchived: false,
+  })
+  assert.deepEqual(idHit, [])
 })
 
 test('a query with no hit yields no rows', () => {
@@ -195,7 +198,7 @@ test('a degraded board renders workspace rows only', () => {
   assert.equal(rows[0]?.kind === 'workspace' ? rows[0].foldable : undefined, false)
 })
 
-test('a degraded board still filters workspace rows by the query', () => {
+test('a degraded board filters workspace rows by matching session titles only', () => {
   const alpha = workspace('/a', 'alpha', { sessionCount: 1 })
   const beta = workspace('/b', 'beta', { sessionCount: 1 })
   const value = board(
@@ -209,10 +212,19 @@ test('a degraded board still filters workspace rows by the query', () => {
   assert.deepEqual(
     buildWorkspaceTree(value, {
       expanded: new Set(),
-      query: 'BET',
+      query: 'TWO',
       showArchived: false,
     }).map((row) => row.id),
     [workspaceTreeNodeId('cwd:/b')],
+  )
+  assert.deepEqual(
+    buildWorkspaceTree(value, {
+      expanded: new Set(),
+      query: 'beta',
+      showArchived: false,
+    }),
+    [],
+    'workspace names/paths no longer match on a degraded board',
   )
   assert.deepEqual(
     buildWorkspaceTree(value, {

@@ -94,6 +94,26 @@ test('clicking a step summary row toggles that settled turn; other mouse events 
   assert.match(plain(lines), /Hide steps \(2\)/u)
 })
 
+test('clicking the bottom hide-steps row collapses the expanded turn', () => {
+  const view = new TranscriptView(i18n, theme)
+  view.setThinkingExpanded(true)
+  view.setToolsExpanded(true)
+  view.setState(twoSettledTurns(), undefined)
+  let lines = view.render(100)
+  const summaryRow = rowOf(lines, 'Show steps (2)')
+  assert.deepEqual(view.handleMouse(mouse('click', 2, summaryRow)), { handled: true })
+
+  lines = view.render(100)
+  const bottomRow = rowOf(lines, '▴ Hide steps (2)')
+  assert.ok(bottomRow > rowOf(lines, 'output one'), 'the bottom control sits under the expanded content')
+  assert.doesNotMatch(stripTerminalSequences(lines[bottomRow] ?? ''), /ctrl\+e/u, 'older turns omit the key hint')
+  assert.deepEqual(view.handleMouse(mouse('click', 2, bottomRow)), { handled: true })
+
+  const collapsed = plain(view.render(100))
+  assert.doesNotMatch(collapsed, /output one/)
+  assert.doesNotMatch(collapsed, /Hide steps/u)
+})
+
 test('clicking a thinking title toggles only that block and leaves the body line unhandled', () => {
   const view = new TranscriptView(i18n, theme)
   view.setStepsView('expand')

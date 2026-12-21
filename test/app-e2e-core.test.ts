@@ -906,10 +906,9 @@ test('ctrl+c interrupts a running turn instead of quitting', async () => {
   await tick()
   tui.renderNow(true)
   // While working, the dock row carries the shortcuts that are actually usable.
-  assert.match(
-    stripTerminalSequences(tui.getScreenLines().join('\n')),
-    /Working….*ctrl\+o tools · ctrl\+t thinking · ctrl\+c interrupt/u,
-  )
+  const workingScreen = stripTerminalSequences(tui.getScreenLines().join('\n'))
+  assert.match(workingScreen, /Working….*ctrl\+c interrupt/u)
+  assert.doesNotMatch(workingScreen, /ctrl\+o tools|ctrl\+t thinking/u)
   terminal.input('\u0003')
   await tick()
   assert.equal(agent.cancels.length, 1)

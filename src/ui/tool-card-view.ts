@@ -425,16 +425,26 @@ export function renderToolCard(
   const prefix = statusPrefix(theme, tool.status, frame)
   const prefixText = `${prefix} `
   const titleWidth = Math.max(1, contentWidth - visibleWidth(prefixText))
+  // Only root tool cards are independently toggled by ctrl+o; PTC children
+  // expand with their parent, so they stay bare.
+  const toggleHint = depth === 0 ? theme.muted(` · ${i18n.t('tool.toggleKey')}`) : ''
+  const hintWidth = visibleWidth(toggleHint)
 
-  if (width < 8) return [fit(` ${prefixText}${header}`, width)]
+  if (width < 8) return [fit(` ${prefixText}${header}${toggleHint}`, width)]
 
   const imageRows = renderImageBlocks(tool.images, width, theme, images)
 
   if (!expanded) {
-    return [` ${prefixText}${fit(header, titleWidth)}`, ...(imageRows.length === 0 ? [] : ['', ...imageRows])]
+    const fitted =
+      toggleHint === ''
+        ? fit(header, titleWidth)
+        : titleWidth > hintWidth
+          ? `${fit(header, titleWidth - hintWidth)}${toggleHint}`
+          : fit(`${header}${toggleHint}`, titleWidth)
+    return [` ${prefixText}${fitted}`, ...(imageRows.length === 0 ? [] : ['', ...imageRows])]
   }
 
-  const headerRows = wrap(header, titleWidth)
+  const headerRows = wrap(`${header}${toggleHint}`, titleWidth)
   const rows: string[] = []
   const firstHeader = headerRows[0] ?? ''
   rows.push(` ${prefixText}${firstHeader}`)

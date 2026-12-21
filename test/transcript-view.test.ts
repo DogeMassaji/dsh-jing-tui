@@ -278,6 +278,20 @@ test('collapsed steps show one assistant badge for adjacent outputs without movi
   assert.equal(assistantBadgeCount(view.render(100)), 1, 'collapsing restores the single badge')
 })
 
+test('expanded turn adds a bottom hide-steps row with the latest-turn hint', () => {
+  const view = new TranscriptView(i18n, theme)
+  view.setState(multiStepTurn(), undefined)
+  assert.doesNotMatch(plain(view.render(100)).join('\n'), /▴ Hide steps/u)
+  assert.equal(view.toggleLatestSteps(), true)
+  const opened = plain(view.render(100)).join('\n')
+  assert.match(opened, /▾ Hide steps \(2\) · ctrl\+e/u)
+  assert.match(opened, /▴ Hide steps \(2\) · ctrl\+e/u)
+  const bottom = opened.indexOf('▴ Hide steps')
+  assert.ok(bottom > opened.indexOf('step three'))
+  assert.ok(bottom < opened.indexOf('Completed in'), 'the bottom row sits above the turn footer')
+  assert.equal((opened.match(/▴ Hide steps/gu) ?? []).length, 1, 'one bottom row per expanded turn')
+})
+
 test('expanded steps give every assistant output its own badge', () => {
   const state = multiStepTurn()
   const view = new TranscriptView(i18n, theme)
@@ -314,16 +328,16 @@ test('a visible notice splits the collapsed assistant badge group', () => {
   assert.ok(text.indexOf('Assistant attempt ended') < text.indexOf('third'))
 })
 
-test('folds thinking into one italic weak line without a shortcut hint', () => {
+test('folds thinking into one italic weak line with a muted ctrl+t hint', () => {
   const view = new TranscriptView(i18n, theme)
   view.setState(stateWithMessages(), undefined)
   const lines = view.render(80)
   const text = plain(lines).join('\n')
-  assert.match(text, /Thinking…/)
-  assert.doesNotMatch(text, /ctrl\+t/)
+  assert.match(text, /Thinking… · ctrl\+t/u)
   assert.doesNotMatch(text, /inspect first/)
   const thinkingLine = lines.find((line) => line.includes('Thinking'))
   assert.ok(thinkingLine !== undefined)
+  assert.ok(thinkingLine.includes(theme.muted(' · ctrl+t')), 'the hint uses the muted tail style')
   assert.match(thinkingLine, /\u001b\[3m/, 'folded thinking is italic')
   assert.match(thinkingLine, /\u001b\[38;/, 'folded thinking uses the weak thinking colour')
   assert.doesNotMatch(thinkingLine, /\u001b\[48;/, 'folded thinking has no background')
@@ -335,7 +349,7 @@ test('expands thinking as a header plus italic body', () => {
   view.setThinkingExpanded(true)
   const lines = view.render(80)
   const text = plain(lines).join('\n')
-  assert.match(text, /• Thinking…/)
+  assert.match(text, /• Thinking… · ctrl\+t/u)
   assert.match(text, /inspect first/)
   const header = lines.find((line) => line.includes('Thinking'))
   assert.ok(header !== undefined)
@@ -591,13 +605,13 @@ test('expanding tools re-renders tool cards and collapses back', () => {
   const folded = plain(view.render(80)).join('\n')
   assert.doesNotMatch(folded, /line 1\b/)
   assert.match(folded, /bash/)
-  assert.doesNotMatch(folded, /ctrl\+o/)
+  assert.match(folded, / · ctrl\+o$/mu)
 
   view.setToolsExpanded(true)
   const expanded = plain(view.render(80)).join('\n')
   assert.match(expanded, /line 1\b/)
   assert.match(expanded, /line 20/)
-  assert.doesNotMatch(expanded, /ctrl\+o/)
+  assert.match(expanded, / · ctrl\+o$/mu)
 
   view.setToolsExpanded(false)
   assert.doesNotMatch(plain(view.render(80)).join('\n'), /line 1\b/)
@@ -1001,6 +1015,15 @@ test('renders collapsed and expanded step summaries with the latest-turn hint', 
   )
   assert.match(expanded, /▾ Hide steps \(2\)/u)
   assert.doesNotMatch(expanded, /ctrl\+e/u)
+
+  const bottom = stripTerminalSequences(
+    renderStepSummary({ count: 2, expanded: true, hint: true, width: 80, i18n, theme, position: 'bottom' })[0] ?? '',
+  )
+  assert.equal(bottom, ' ▴ Hide steps (2) · ctrl+e')
+  const bottomNoHint = stripTerminalSequences(
+    renderStepSummary({ count: 2, expanded: true, hint: false, width: 80, i18n, theme, position: 'bottom' })[0] ?? '',
+  )
+  assert.equal(bottomNoHint, ' ▴ Hide steps (2)')
 })
 
 test('assistant detailed render exposes thinking and text offsets', () => {

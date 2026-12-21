@@ -277,7 +277,10 @@ export function renderAssistantBlockDetailed(options: AssistantBlockOptions): As
     separate()
     thinkingOffset = lines.length
     const icon = thinkingRunning ? thinkingFrame : '•'
-    lines.push(` ${theme.thinking(icon)} ${theme.italic(theme.thinking(i18n.t('transcript.thinkingCollapsed')))}`)
+    const toggleHint = theme.muted(` · ${i18n.t('transcript.thinkingToggleKey')}`)
+    lines.push(
+      ` ${theme.thinking(icon)} ${theme.italic(theme.thinking(i18n.t('transcript.thinkingCollapsed')))}${toggleHint}`,
+    )
     if (thinkingExpanded) {
       const component = markdown(
         cache,
@@ -333,7 +336,7 @@ export function renderTurnDivider(index: number, width: number, i18n: I18n, them
   return [`${theme.border('─'.repeat(left))} ${theme.muted(label)} ${theme.border('─'.repeat(right))}`]
 }
 
-/** One collapsed/expanded turn summary row before the turn footer. */
+/** One collapsed/expanded turn summary row; `bottom` closes an expanded group and flips its marker. */
 export function renderStepSummary(options: {
   count: number
   expanded: boolean
@@ -342,9 +345,11 @@ export function renderStepSummary(options: {
   width: number
   i18n: I18n
   theme: Theme
+  /** `top` sits under the prompt; `bottom` repeats the control under the expanded content. */
+  position?: 'top' | 'bottom'
 }): string[] {
-  const { count, expanded, hint, width, i18n, theme } = options
-  const marker = expanded ? '▾' : '▸'
+  const { count, expanded, hint, width, i18n, theme, position = 'top' } = options
+  const marker = position === 'bottom' ? '▴' : expanded ? '▾' : '▸'
   const label = i18n.t(expanded ? 'transcript.stepsCollapse' : 'transcript.stepsExpand')
   const countText = i18n.t('transcript.stepsCount', { count })
   const tail = hint ? theme.muted(` · ${i18n.t('transcript.stepsToggleKey')}`) : ''

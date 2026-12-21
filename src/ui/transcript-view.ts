@@ -87,6 +87,7 @@ interface CachedBlock {
   thinkingOffset?: number
   textOffset?: number
   stepSummaryOffset?: number
+  stepFooterOffset?: number
   toolTitleOffset?: number
   todoHeaderOffset?: number
   presentedRows?: readonly PresentedFileRow[]
@@ -105,6 +106,7 @@ interface RenderedBlock {
   thinkingOffset?: number
   textOffset?: number
   stepSummaryOffset?: number
+  stepFooterOffset?: number
   toolTitleOffset?: number
   todoHeaderOffset?: number
   presentedRows?: readonly PresentedFileRow[]
@@ -540,6 +542,14 @@ export class TranscriptView implements Component {
       if (entry.kind === 'user' && block.stepSummaryOffset !== undefined && turn !== 0) {
         regions.push({
           y: block.start + block.stepSummaryOffset,
+          xStart: 0,
+          xEnd: width,
+          target: { kind: 'steps', turn },
+        })
+      }
+      if (entry.kind === 'turn' && block.stepFooterOffset !== undefined && turn !== 0) {
+        regions.push({
+          y: block.start + block.stepFooterOffset,
           xStart: 0,
           xEnd: width,
           target: { kind: 'steps', turn },
@@ -1069,6 +1079,7 @@ export class TranscriptView implements Component {
         oldBlock.thinkingOffset !== nextBlock.thinkingOffset ||
         oldBlock.textOffset !== nextBlock.textOffset ||
         oldBlock.stepSummaryOffset !== nextBlock.stepSummaryOffset ||
+        oldBlock.stepFooterOffset !== nextBlock.stepFooterOffset ||
         oldBlock.toolTitleOffset !== nextBlock.toolTitleOffset ||
         oldBlock.labelOffset !== nextBlock.labelOffset ||
         JSON.stringify(oldBlock.copyButton) !== JSON.stringify(nextBlock.copyButton)
@@ -1291,10 +1302,12 @@ export class TranscriptView implements Component {
     const thinkingExpanded = forcedCollapsed ? false : this.effectiveThinkingExpanded(entry.key)
     const toolsExpanded = forcedCollapsed ? false : this.effectiveToolsExpanded(entry.key)
     const showThinking = entry.kind !== 'assistant' || !plan.hiddenThinking.has(entry.key)
+    const turnSummary = turn === undefined ? undefined : plan.summaries.get(turn)
     const summary =
       entry.kind === 'user' && turn !== undefined && this.firstUserTurn.get(entry.key) === turn
-        ? plan.summaries.get(turn)
+        ? turnSummary
         : undefined
+    const footerSummary = entry.kind === 'turn' && turnSummary?.expanded === true ? turnSummary : undefined
     const todoCollapsed = entry.kind === 'todo' && this.collapsedTodoKeys.has(entry.key)
     const planKey =
       entry.kind === 'user'
@@ -1305,7 +1318,11 @@ export class TranscriptView implements Component {
           ? `assistant:${showThinking ? 1 : 0}:${plan.assistantContinuations.has(entry.key) ? 0 : 1}`
           : entry.kind === 'todo'
             ? `todo:${todoCollapsed ? 'fold' : 'open'}`
-            : entry.kind
+            : entry.kind === 'turn'
+              ? turnSummary === undefined
+                ? 'turn'
+                : `turn:${turnSummary.expanded ? 1 : 0}:${turnSummary.count}:${turnSummary.latest ? 1 : 0}`
+              : entry.kind
     const copyShown =
       (entry.kind === 'user' || entry.kind === 'assistant') &&
       entry.text.trim() !== '' &&
@@ -1333,6 +1350,7 @@ export class TranscriptView implements Component {
           ...(cached.thinkingOffset === undefined ? {} : { thinkingOffset: cached.thinkingOffset }),
           ...(cached.textOffset === undefined ? {} : { textOffset: cached.textOffset }),
           ...(cached.stepSummaryOffset === undefined ? {} : { stepSummaryOffset: cached.stepSummaryOffset }),
+          ...(cached.stepFooterOffset === undefined ? {} : { stepFooterOffset: cached.stepFooterOffset }),
           ...(cached.toolTitleOffset === undefined ? {} : { toolTitleOffset: cached.toolTitleOffset }),
           ...(cached.todoHeaderOffset === undefined ? {} : { todoHeaderOffset: cached.todoHeaderOffset }),
           ...(cached.presentedRows === undefined ? {} : { presentedRows: cached.presentedRows }),
@@ -1346,6 +1364,7 @@ export class TranscriptView implements Component {
     let thinkingOffset: number | undefined
     let textOffset: number | undefined
     let stepSummaryOffset: number | undefined
+    let stepFooterOffset: number | undefined
     let toolTitleOffset: number | undefined
     let todoHeaderOffset: number | undefined
     let presentedRows: readonly PresentedFileRow[] | undefined
@@ -1458,7 +1477,22 @@ export class TranscriptView implements Component {
           : presented.fileRows.map((row) => ({ ...row, offset: row.offset + divider.length }))
       lines = [...divider, ...presented.lines]
     } else if (entry.kind === 'turn') {
-      lines = [...divider, ...renderTurnEntry(entry, width, this.i18n, this.theme)]
+      const footer = renderTurnEntry(entry, width, this.i18n, this.theme)
+      if (footerSummary === undefined) {
+        lines = [...divider, ...footer]
+      } else {
+        const bottom = renderStepSummary({
+          count: footerSummary.count,
+          expanded: true,
+          hint: footerSummary.latest,
+          width,
+          i18n: this.i18n,
+          theme: this.theme,
+          position: 'bottom',
+        })
+        stepFooterOffset = divider.length
+        lines = [...divider, ...bottom, '', ...footer]
+      }
     } else if (entry.kind === 'notice') {
       lines = [...divider, ...renderNoticeEntry(entry, width, this.i18n, this.theme)]
     }
@@ -1478,6 +1512,7 @@ export class TranscriptView implements Component {
       ...(thinkingOffset === undefined ? {} : { thinkingOffset }),
       ...(textOffset === undefined ? {} : { textOffset }),
       ...(stepSummaryOffset === undefined ? {} : { stepSummaryOffset }),
+      ...(stepFooterOffset === undefined ? {} : { stepFooterOffset }),
       ...(toolTitleOffset === undefined ? {} : { toolTitleOffset }),
       ...(todoHeaderOffset === undefined ? {} : { todoHeaderOffset }),
       ...(presentedRows === undefined ? {} : { presentedRows }),
@@ -1491,6 +1526,7 @@ export class TranscriptView implements Component {
       ...(thinkingOffset === undefined ? {} : { thinkingOffset }),
       ...(textOffset === undefined ? {} : { textOffset }),
       ...(stepSummaryOffset === undefined ? {} : { stepSummaryOffset }),
+      ...(stepFooterOffset === undefined ? {} : { stepFooterOffset }),
       ...(toolTitleOffset === undefined ? {} : { toolTitleOffset }),
       ...(todoHeaderOffset === undefined ? {} : { todoHeaderOffset }),
       ...(presentedRows === undefined ? {} : { presentedRows }),
