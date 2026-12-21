@@ -532,8 +532,16 @@ test('choice modal search rows, option roles, tags and colourless output follow 
   assert.ok(disabled.includes(theme.muted('  Beta')), 'disabled row is muted')
   assert.equal(disabled.includes('\u001b[1m'), false)
   const normal = rawRows.find((line) => plainText([line]).includes('Gamma')) ?? ''
-  assert.ok(normal.includes(theme.text('  Gamma')), 'unselected enabled row uses theme.text')
+  assert.ok(normal.includes(theme.text('Gamma')), 'unselected enabled label uses theme.text')
   assert.equal(normal.includes('\u001b[1m'), false)
+  // Moving the cursor off the tagged row keeps its tags weak while unselected.
+  modal.handleInput('\u001b[B')
+  const unselectedTagged = modal.render(80).find((line) => plainText([line]).includes('Alpha')) ?? ''
+  assert.ok(unselectedTagged.includes(theme.text('Alpha')), 'unselected owner label uses theme.text')
+  assert.ok(unselectedTagged.includes(theme.muted(' [current]')), 'unselected current tag stays muted')
+  assert.ok(unselectedTagged.includes(theme.muted(' (default)')), 'unselected default tag stays muted')
+  assert.equal(unselectedTagged.includes('\u001b[1m'), false)
+  modal.handleInput('\u001b[A')
   assert.match(plain, /↑\/↓ select · enter apply · shift\+enter default · esc cancel/u)
 
   modal.handleInput('abc')

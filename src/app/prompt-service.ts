@@ -23,7 +23,7 @@ export interface PromptServiceOptions {
   modalMaxRows: () => number
   /** Items a picker may render at once. */
   dockWindowSize: () => number
-  /** Repaint hook for in-place changes such as Shift+Enter default markers. */
+  /** Repaint hook for in-place changes such as shift+enter default markers. */
   requestRender?: (force?: boolean) => void
 }
 

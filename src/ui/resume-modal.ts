@@ -143,7 +143,7 @@ export class ResumeModal implements Component, Focusable {
     if (matchesKey(data, 'enter')) {
       const row = this.selectedRow()
       if (row === undefined) return
-      // The current session is already open: close like Esc instead of a dead key.
+      // The current session is already open: close like esc instead of a dead key.
       if (row.id === this.options.currentSessionId) this.options.onCancel()
       else this.options.onSelect(row)
       return

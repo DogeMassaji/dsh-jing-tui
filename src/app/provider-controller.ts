@@ -209,7 +209,7 @@ export class ProviderController {
 
   /**
    * Dock model picker. `provider` narrows the catalog to one provider (used by
-   * `/provider`); `backOnCancel` turns Esc into `'back'` so the caller can
+   * `/provider`); `backOnCancel` turns esc into `'back'` so the caller can
    * reopen the provider list instead of closing the whole flow.
    */
   openModelPicker(
@@ -257,6 +257,7 @@ export class ProviderController {
           theme: this.theme,
           available: true,
           maxVisible: () => this.dockWindowSize(),
+          maxRows: () => this.modalMaxRows(),
           onApply: finish,
           onCancel: cancel,
           ...(options.backOnCancel === true ? { onEffortCancel: () => settle('back') } : {}),
@@ -1201,7 +1202,7 @@ export class ProviderController {
       ...(provider.id === current?.provider ? { active: true } : {}),
       ...(provider.id === global?.provider ? { default: true } : {}),
     }))
-    // Esc on the model step returns here; Esc on the provider list ends the
+    // esc on the model step returns here; esc on the provider list ends the
     // whole flow, so the picker can be reopened without re-entering /provider.
     while (this.deps.canRunFlow()) {
       const provider = await this.choose({

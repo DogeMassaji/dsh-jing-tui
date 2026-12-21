@@ -364,6 +364,10 @@ test('provider modal renders fixed status dots, aligned columns, styled hints an
   assert.equal(selectedRow.includes('\u001b[7m'), false)
   assert.equal(selectedRow.includes('\u001b[48;'), false)
 
+  const addRow = rawRows.find((line) => stripTerminalSequences(line).includes('+ Add provider…')) ?? ''
+  assert.ok(addRow.includes(theme.text('+ Add provider…')), 'unselected enabled add row uses theme.text')
+  assert.equal(addRow.includes('\u001b[1m'), false)
+
   const openaiRow = rawRows.find((line) => stripTerminalSequences(line).includes('openai — OpenAI')) ?? ''
   assert.ok(openaiRow.includes(theme.success('● ')), 'active dot uses success green')
   assert.ok(openaiRow.includes(theme.text('openai — OpenAI')), 'unselected identity uses theme.text')

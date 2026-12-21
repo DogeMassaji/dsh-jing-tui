@@ -5,7 +5,7 @@ export interface StepSummary {
   turn: number
   count: number
   expanded: boolean
-  /** The latest settled turn carries the Ctrl+E hint. */
+  /** The latest settled turn carries the ctrl+e hint. */
   latest: boolean
 }
 

@@ -408,7 +408,7 @@ test('model modal search rows, tags, focused hints and effort descriptions follo
   const highRow = effortRows.find((line) => stripTerminalSequences(line).trimStart().startsWith('High')) ?? ''
   assert.ok(highRow.includes(theme.text('High')), 'unselected effort label uses theme.text')
   assert.ok(highRow.includes(theme.muted(' (default)')), 'unselected effort tag is muted')
-  assert.match(effortPlain, /↑\/↓ effort · enter apply · esc back/u)
+  assert.match(effortPlain, /↑\/↓ select · enter apply · esc back/u)
 
   modal.handleInput('\u001b[B')
   const movedEffort = modal
@@ -437,6 +437,58 @@ test('model modal search rows, tags, focused hints and effort descriptions follo
       assert.ok(visibleWidth(line) <= width, `model width ${width}: ${visibleWidth(line)}`)
     }
   }
+})
+
+test('model modal budgets wrapped hints under maxRows and uses its own no-match copy', () => {
+  const rows = [
+    {
+      provider: 'p1',
+      providerName: 'P1',
+      model: 'm1',
+      name: 'Model one',
+      description:
+        'A long model description that wraps across several lines on a narrow terminal and must be trimmed before the keys disappear.',
+      contextWindow: 128_000,
+      efforts: [],
+    },
+    ...Array.from({ length: 9 }, (_, index) => ({
+      provider: 'p1',
+      providerName: 'P1',
+      model: `m${index + 2}`,
+      name: `Model ${index + 2}`,
+      efforts: [],
+    })),
+  ]
+  const modal = new ModelModal({
+    rows,
+    i18n,
+    theme,
+    maxRows: () => 12,
+    onApply: () => {},
+    onCancel: () => {},
+  })
+  const rendered = modal.render(40)
+  assert.ok(rendered.length <= 12, `modal exceeds budget: ${rendered.length}`)
+  const text = rendered.map((line) => stripTerminalSequences(line)).join('\n')
+  assert.match(text, /type to search/u, 'key hints survive description trimming')
+  assert.match(text, /128k context/u)
+  for (const line of rendered) assert.ok(visibleWidth(line) <= 40)
+
+  const empty = new ModelModal({
+    rows,
+    i18n,
+    theme,
+    onApply: () => {},
+    onCancel: () => {},
+  })
+  for (const char of 'zzz') empty.handleInput(char)
+  assert.match(
+    empty
+      .render(80)
+      .map((line) => stripTerminalSequences(line))
+      .join('\n'),
+    /No matching models\./u,
+  )
 })
 
 test('an invalidated in-flight request cannot write or return stale rows over a newer cache', async () => {

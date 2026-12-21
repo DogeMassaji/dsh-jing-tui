@@ -180,7 +180,7 @@ export class FileCompletionProvider {
           query,
           excludedPaths: [],
           includeHidden: hidden,
-          // `Alt+H` turns completion into "show everything": hidden entries and
+          // `alt+h` turns completion into "show everything": hidden entries and
           // entries normally excluded by ignore rules.
           respectGitignore: !hidden,
         },

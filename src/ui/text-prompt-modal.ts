@@ -23,7 +23,7 @@ export interface TextPromptModalOptions {
 
 /**
  * One-line text prompt in the dock-modal style: title, the input row and a
- * hint. Enter submits the trimmed non-empty value; Esc cancels. Used for
+ * hint. enter submits the trimmed non-empty value; esc cancels. Used for
  * workspace/session renames and for a new workspace's directory path.
  */
 export class TextPromptModal implements Component, Focusable {

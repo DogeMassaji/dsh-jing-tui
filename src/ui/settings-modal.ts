@@ -100,7 +100,7 @@ export class SettingsModal implements Component, Focusable {
     this.input.invalidate()
   }
 
-  /** Close from any state; ctrl+c uses this instead of the Esc handling. */
+  /** Close from any state; ctrl+c uses this instead of the esc handling. */
   cancel(): void {
     this.options.onCancel()
   }
@@ -111,7 +111,7 @@ export class SettingsModal implements Component, Focusable {
       return
     }
     if (matchesKey(data, 'tab')) {
-      // The picker filters by typing; a stray Tab must not edit the query.
+      // The picker filters by typing; a stray tab must not edit the query.
       return
     }
     if (matchesKey(data, 'up')) {

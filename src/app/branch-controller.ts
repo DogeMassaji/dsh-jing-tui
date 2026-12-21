@@ -57,7 +57,7 @@ function errorMessage(error: unknown): string {
 }
 
 /**
- * Session tree and branch flows: `/tree`, `/fork`, double-Esc branching and
+ * Session tree and branch flows: `/tree`, `/fork`, double-esc branching and
  * the child-session transaction orchestration. The controller owns branch
  * protection, cut/refill/title derivation and the picker lifecycle; the shell
  * supplies narrow view/session callbacks.
@@ -67,13 +67,13 @@ export class BranchController {
 
   constructor(private readonly deps: BranchControllerDeps) {}
 
-  /** Clear the pending lone-Esc timestamp (any non-Esc input or modal change). */
+  /** Clear the pending lone-esc timestamp (any non-esc input or modal change). */
   clearEscape(): void {
     this.lastEscapeAt = undefined
   }
 
   /**
-   * Handle Esc in the focused editor. Returns `consume` when the second Esc
+   * Handle esc in the focused editor. Returns `consume` when the second esc
    * opened the branch picker or warned that branching is busy.
    */
   handleEditorEscape(now: number): 'pass' | 'consume' {
@@ -130,7 +130,7 @@ export class BranchController {
     })
   }
 
-  /** Shared `/fork` and double-Esc entry: one flat user + assistant picker. */
+  /** Shared `/fork` and double-esc entry: one flat user + assistant picker. */
   showBranch(): void {
     if (!this.canBranch()) {
       this.deps.notices.warn('notice.branch.busy')
@@ -182,7 +182,7 @@ export class BranchController {
       this.deps.notices.error('error.fork', { reason: errorMessage(error) })
     } finally {
       // A failed fork keeps its picker open: hand focus back to the modal
-      // instead of the editor, or Esc/Enter would silently go to the prompt.
+      // instead of the editor, or esc/enter would silently go to the prompt.
       this.deps.refocus()
     }
   }

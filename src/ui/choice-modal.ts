@@ -44,7 +44,7 @@ export interface ChoiceModalOptions {
   emptyText?: string
   /** Hint-bar rows kept on screen; longer copy is cut with an ellipsis. */
   maxHintLines?: number
-  /** Called by Shift+Enter; false leaves the existing marker in place. */
+  /** Called by shift+enter; false leaves the existing marker in place. */
   onDefault?: (item: ChoiceItem) => boolean
   /** Item id the cursor starts on; falls back to the first row. */
   initialId?: string
@@ -133,7 +133,7 @@ export class ChoiceModal implements Component, Focusable {
       return
     }
     if (matchesKey(data, 'tab')) {
-      // The picker filters by typing; a stray Tab must not edit the query.
+      // The picker filters by typing; a stray tab must not edit the query.
       return
     }
     if (this.items.length === 0) return
@@ -154,7 +154,7 @@ export class ChoiceModal implements Component, Focusable {
       return
     }
     // Kitty reports CSI-u; Ghostty maps shift+enter to a bare newline. Treat
-    // the newline as Shift+Enter only when this modal offers a default action.
+    // the newline as shift+enter only when this modal offers a default action.
     if (matchesKey(data, 'shift+enter') || data === '\u001b\r' || (data === '\n' && this.onDefault !== undefined)) {
       const item = this.filtered[this.selected]
       if (item !== undefined && item.disabled !== true && this.onDefault !== undefined) {
@@ -164,7 +164,7 @@ export class ChoiceModal implements Component, Focusable {
     }
     if (matchesKey(data, 'enter')) {
       const item = this.filtered[this.selected]
-      // Disabled rows stay focusable so their hint is readable; Enter still
+      // Disabled rows stay focusable so their hint is readable; enter still
       // refuses to confirm them.
       if (item !== undefined && item.disabled !== true) this.onSelect(item)
       return
@@ -178,7 +178,7 @@ export class ChoiceModal implements Component, Focusable {
   render(width: number): readonly string[] {
     const inner = Math.max(1, width - 2)
     if (this.items.length === 0) {
-      const empty = this.emptyText ?? this.i18n.t('modal.resume.empty')
+      const empty = this.emptyText ?? this.i18n.t('modal.choice.empty')
       return modalRows(this.title, [this.theme.muted(truncateToWidth(empty, inner, '…'))], width, this.theme)
     }
 
@@ -212,10 +212,19 @@ export class ChoiceModal implements Component, Focusable {
       const current = item.active === true ? ` ${this.i18n.t('modal.choice.current')}` : ''
       const suffix = isDefault ? ` ${this.i18n.t('modal.choice.default')}` : ''
       const prefix = cursor ? '❯ ' : '  '
-      const label = truncateToWidth(`${prefix}${item.label}${current}${suffix}`, inner, '…')
-      if (cursor) body.push(this.theme.selected(label))
-      else if (item.disabled === true) body.push(this.theme.muted(label))
-      else body.push(this.theme.text(label))
+      const plain = `${prefix}${item.label}${current}${suffix}`
+      if (cursor) {
+        body.push(this.theme.selected(truncateToWidth(plain, inner, '…')))
+      } else if (item.disabled === true) {
+        body.push(this.theme.muted(truncateToWidth(plain, inner, '…')))
+      } else {
+        // Unselected rows keep the label as the main word and the tags weak;
+        // truncate after colouring so width stays bounded without losing roles.
+        const styled = `${prefix}${this.theme.text(item.label)}${
+          current === '' ? '' : this.theme.muted(current)
+        }${suffix === '' ? '' : this.theme.muted(suffix)}`
+        body.push(visibleWidth(styled) > inner ? truncateToWidth(styled, inner, '…') : styled)
+      }
     }
     if (start > 0 || end < this.filtered.length) {
       body.push(pagerLine(this.selected + 1, this.filtered.length, this.theme))

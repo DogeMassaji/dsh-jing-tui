@@ -27,9 +27,9 @@ export interface AttachmentStripOptions {
 /**
  * The pending-image list above the editor. While the editor owns the keyboard
  * this is a compact multi-row list with a `shift+tab to manage images` hint.
- * `Shift+Tab` focuses the strip, at which point it grows Kitty thumbnails and a
- * navigation hint; `↑/↓` moves the numbered selection, `Backspace`/`Delete`
- * removes it, and `Shift+Tab`/`Esc` returns to the editor.
+ * `shift+tab` focuses the strip, at which point it grows Kitty thumbnails and a
+ * navigation hint; `↑/↓` moves the numbered selection, `backspace`/`delete`
+ * removes it, and `shift+tab`/`esc` returns to the editor.
  */
 export class AttachmentStrip implements Component {
   private images: readonly PendingImage[] = []

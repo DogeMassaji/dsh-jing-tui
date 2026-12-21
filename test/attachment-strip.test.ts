@@ -46,7 +46,7 @@ test('focused attachment rows select the whole line and truncate before painting
   assert.equal(raw[1], theme.selected('❯ 1 a.png (512 B)'), 'selected row is one accent-bold span')
   assert.equal(raw[2], theme.muted('  2 b.png (512 B)'), 'unselected row is muted')
   assert.equal(raw[0], theme.muted('🖼 2 images'))
-  assert.equal(raw.at(-1), theme.muted('↑/↓ select · backspace/delete remove · shift+tab/esc back'))
+  assert.equal(raw.at(-1), theme.muted('shift+tab/esc back · ↑/↓ select · backspace/delete remove'))
   assert.equal(raw[1]?.includes('\u001b[7m'), false)
   assert.equal(raw[1]?.includes('\u001b[48;'), false)
 
@@ -87,7 +87,7 @@ test('shows previews and the navigation hint only while focused', () => {
     '[thumb a.png]',
     '  2 b.png (512 B)',
     '[thumb b.png]',
-    '↑/↓ select · backspace/delete remove · shift+tab/esc back',
+    'shift+tab/esc back · ↑/↓ select · backspace/delete remove',
   ])
   assert.deepEqual(previews, ['a.png', 'b.png'])
 })

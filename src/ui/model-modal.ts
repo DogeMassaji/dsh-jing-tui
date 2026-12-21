@@ -10,8 +10,8 @@ import type { ModelChoice, ModelSelectionChoice } from '../core/provider/model-c
 import { sameSelection } from '../core/provider/model-catalog.js'
 import type { I18n } from '../i18n/index.js'
 import { formatTokenCount } from './format.js'
-import { modalRows } from './modal.js'
-import { fitHintBlock, pagerLine, renderInputRow } from './modal-primitives.js'
+import { MODAL_CHROME_ROWS, modalRows } from './modal.js'
+import { fitHintBlock, pagerLine, renderInputRow, resolveRowBudget } from './modal-primitives.js'
 import { sanitizeLine } from '../core/text/sanitize.js'
 import type { Theme } from './theme.js'
 
@@ -27,10 +27,12 @@ export interface ModelModalOptions {
   available?: boolean
   /** Rows to render at once; a function lets the dock reflow on resize. */
   maxVisible?: number | (() => number)
+  /** Total dock rows allowed; hints/descriptions are trimmed to fit. */
+  maxRows?: () => number
   onApply: (choice: ModelChoice, selection: ModelSelectionChoice) => void
   onCancel: () => void
   /**
-   * Esc on the effort step. Defaults to returning to the model list; the
+   * esc on the effort step. Defaults to returning to the model list; the
    * `/provider` flow passes this to unwind the whole model step instead.
    */
   onEffortCancel?: () => void
@@ -39,7 +41,7 @@ export interface ModelModalOptions {
 /**
  * Searchable model picker.
  *
- * Enter on a model moves to a second, short step that lists its reasoning
+ * enter on a model moves to a second, short step that lists its reasoning
  * efforts — the model list itself stays a plain model list (no per-row context
  * window or effort), and the effort choice is made explicitly instead of being
  * cycled with arrow keys while the row label changes under the cursor.
@@ -77,6 +79,11 @@ export class ModelModal implements Component, Focusable {
   private rowWindow(): number {
     const value = typeof this.maxVisible === 'function' ? this.maxVisible() : this.maxVisible
     return Math.max(1, Math.floor(value))
+  }
+
+  /** Total dock rows allowed; Infinity when the dock is unconstrained. */
+  private rowBudget(): number {
+    return resolveRowBudget(this.options.maxRows)
   }
 
   get focused(): boolean {
@@ -149,6 +156,26 @@ export class ModelModal implements Component, Focusable {
     const body: string[] = []
     body.push(renderInputRow(this.input, inner, this.options.theme))
     body.push('')
+    const hasList = this.error === undefined && this.rows.length > 0 && this.filtered.length > 0
+    const maxRows = this.rowBudget()
+    // Body rows: search block (2), list rows, optional pager, blank before hint
+    // and hint lines. Keys keep priority; descriptions are trimmed first.
+    const fixedRows = MODAL_CHROME_ROWS + 2 + 1
+    let windowSize = hasList ? Math.min(this.rowWindow(), this.filtered.length) : 0
+    let hints: string[]
+    if (Number.isFinite(maxRows)) {
+      const room = Math.max(0, Math.floor(maxRows) - fixedRows)
+      const hintCap = Math.max(0, room - (hasList ? 1 : 0) - (this.filtered.length > 1 ? 1 : 0))
+      hints = this.modelHintLines(inner, hintCap)
+      const remaining = Math.max(0, room - hints.length)
+      if (hasList) {
+        if (this.filtered.length <= remaining) windowSize = this.filtered.length
+        else if (remaining >= 2) windowSize = Math.min(this.rowWindow(), remaining - 1)
+        else windowSize = 0
+      }
+    } else {
+      hints = this.modelHintLines(inner)
+    }
     if (this.error !== undefined) {
       body.push(this.options.theme.error(fit(this.error, inner)))
     } else if (this.rows.length === 0) {
@@ -164,9 +191,8 @@ export class ModelModal implements Component, Focusable {
         ),
       )
     } else if (this.filtered.length === 0) {
-      body.push(this.options.theme.muted(this.options.i18n.t('modal.resume.noMatch')))
-    } else {
-      const windowSize = this.rowWindow()
+      body.push(this.options.theme.muted(this.options.i18n.t('modal.model.noMatch')))
+    } else if (windowSize > 0) {
       const start = Math.max(0, Math.min(this.selected - Math.floor(windowSize / 2), this.filtered.length - windowSize))
       const end = Math.min(start + windowSize, this.filtered.length)
       for (let index = start; index < end; index += 1) {
@@ -197,30 +223,41 @@ export class ModelModal implements Component, Focusable {
       }
     }
     body.push('')
-    for (const line of this.modelHintLines(inner)) body.push(this.options.theme.muted(line))
+    for (const line of hints) body.push(this.options.theme.muted(line))
     const safe = body.map((line) => (visibleWidth(line) > inner ? truncateToWidth(line, inner, '…') : line))
     return modalRows(this.options.i18n.t('modal.model.title'), safe, width, this.options.theme)
   }
 
-  private modelHintLines(inner: number): string[] {
+  private modelHintLines(inner: number, maxLines?: number): string[] {
     const focused = this.filtered[this.selected]
-    const meta: string[] = []
-    if (focused?.description !== undefined && focused.description.trim() !== '') meta.push(focused.description.trim())
-    if (focused?.contextWindow !== undefined) {
-      meta.push(
-        this.options.i18n.t('modal.model.contextWindow', {
-          window: formatTokenCount(focused.contextWindow),
-        }),
-      )
+    const description =
+      focused?.description === undefined || focused.description.trim() === '' ? undefined : focused.description.trim()
+    const context =
+      focused?.contextWindow === undefined
+        ? undefined
+        : this.options.i18n.t('modal.model.contextWindow', {
+            window: formatTokenCount(focused.contextWindow),
+          })
+    if (maxLines === undefined) {
+      const meta = [description, context].filter((entry): entry is string => entry !== undefined)
+      return fitHintBlock({
+        ...(meta.length === 0 ? {} : { description: meta.join(' · ') }),
+        keys: this.options.i18n.t('modal.model.hint'),
+        width: inner,
+      })
     }
+    // Under a row budget keep the structured context first, then the longer
+    // prose description; key hints still outrank both inside fitHintBlock.
+    const meta = [context, description].filter((entry): entry is string => entry !== undefined)
     return fitHintBlock({
-      ...(meta.length === 0 ? {} : { description: meta.join(' · ') }),
+      ...(meta.length === 0 ? {} : { description: meta }),
       keys: this.options.i18n.t('modal.model.hint'),
       width: inner,
+      maxLines,
     })
   }
 
-  private effortHintLines(inner: number, row: ModelChoice): string[] {
+  private effortHintLines(inner: number, row: ModelChoice, maxLines?: number): string[] {
     const focused = row.efforts[this.effortIndex]
     const description =
       focused?.description === undefined || focused.description.trim() === '' ? undefined : focused.description.trim()
@@ -228,6 +265,7 @@ export class ModelModal implements Component, Focusable {
       ...(description === undefined ? {} : { description }),
       keys: this.options.i18n.t('modal.model.effortHint'),
       width: inner,
+      ...(maxLines === undefined ? {} : { maxLines }),
     })
   }
 
@@ -256,13 +294,17 @@ export class ModelModal implements Component, Focusable {
       }
     }
     body.push('')
-    for (const line of this.effortHintLines(inner, row)) body.push(this.options.theme.muted(line))
+    const maxRows = this.rowBudget()
+    const hintCap = Number.isFinite(maxRows)
+      ? Math.max(0, Math.floor(maxRows) - MODAL_CHROME_ROWS - options.length - 1)
+      : undefined
+    for (const line of this.effortHintLines(inner, row, hintCap)) body.push(this.options.theme.muted(line))
     const title = `${this.options.i18n.t('modal.model.effortTitle')} · ${row.provider}/${row.model}`
     const safe = body.map((line) => (visibleWidth(line) > inner ? truncateToWidth(line, inner, '…') : line))
     return modalRows(title, safe, width, this.options.theme)
   }
 
-  /** Enter on a model: apply directly when it has no efforts, otherwise ask. */
+  /** enter on a model: apply directly when it has no efforts, otherwise ask. */
   private choose(): void {
     const row = this.filtered[this.selected]
     if (row === undefined) return

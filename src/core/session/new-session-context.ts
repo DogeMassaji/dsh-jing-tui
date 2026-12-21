@@ -4,7 +4,7 @@
  * Keeping the source of each entry explicit stops a new controller from
  * falling back to `process.cwd()` or TUI defaults by accident:
  * startup uses the configured/startup cwd, `/new` inherits the live session's
- * cwd, `/bg Ctrl+N` uses the explicitly selected workspace, and fork/resume
+ * cwd, `/bg ctrl+n` uses the explicitly selected workspace, and fork/resume
  * inherit their recorded session context.
  */
 

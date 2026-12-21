@@ -39,7 +39,7 @@ export interface MultiSelectModalOptions {
   onCancel: () => void
 }
 
-/** Searchable multi-select list: Space toggles, Enter confirms, Esc cancels. */
+/** Searchable multi-select list: space toggles, enter confirms, esc cancels. */
 export class MultiSelectModal implements Component, Focusable {
   private _focused = false
   private query = ''

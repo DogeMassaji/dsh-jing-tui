@@ -15,11 +15,11 @@ export interface SessionTreeModalOptions {
   maxRows?: () => number
   /**
    * `tree` keeps the viewer (expand / jump); `branch` shows the flat
-   * user+assistant list shared by `/fork` and double-Esc rewind.
+   * user+assistant list shared by `/fork` and double-esc rewind.
    */
   mode?: 'tree' | 'branch'
   onJump?: (target: TreeTarget) => void
-  /** Branch mode: Enter selected a user or assistant row. */
+  /** Branch mode: enter selected a user or assistant row. */
   onBranch?: (row: TreeRow) => void
   onCancel: () => void
 }

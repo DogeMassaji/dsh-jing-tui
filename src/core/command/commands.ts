@@ -10,7 +10,7 @@ export interface CommandChoiceItem {
   id: string
   label: string
   description?: string
-  /** Rendered muted; the cursor may rest on it, but Enter never selects it. */
+  /** Rendered muted; the cursor may rest on it, but enter never selects it. */
   disabled?: boolean
   /** Marks the value currently in effect (leading `·`). */
   active?: boolean
@@ -25,7 +25,7 @@ export interface CommandChoice {
   items: readonly CommandChoiceItem[]
   /** Shown when `items` is empty; defaults to the picker's built-in message. */
   emptyText?: string
-  /** Shift+Enter: persist a default; false rejects it (marker stays put). */
+  /** shift+enter: persist a default; false rejects it (marker stays put). */
   onDefault?: (id: string) => boolean
   /** Item id the picker's cursor starts on; defaults to the first row. */
   initialId?: string

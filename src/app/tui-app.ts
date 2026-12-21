@@ -89,7 +89,7 @@ export interface AppOptions {
   copyButtonMode?: CopyButtonMode
   /** Test seam: hover-clear delay; defaults to 2000 ms. */
   copyHoverKeepMs?: number
-  /** Where Ctrl+V writes an image before inserting its path; injected by the composition root. */
+  /** Where ctrl+v writes an image before inserting its path; injected by the composition root. */
   pasteDirectory?: string
   /** Platform image writer injected by the composition root. */
   writeClipboardImage?: (image: ClipboardImage, directory: string) => Promise<string>
@@ -1016,7 +1016,7 @@ export class TuiApp {
   }
 
   /**
-   * Ctrl+V: clipboard files and text remain editor text; an image becomes a
+   * ctrl+v: clipboard files and text remain editor text; an image becomes a
    * pending attachment that is admitted with the next message. When the
    * profile has no attachment store, fall back to pi's temp-file path so the
    * model can still read the image with `read_image`.
@@ -1136,7 +1136,7 @@ export class TuiApp {
     if (!this.started) return undefined
 
     if (matchesKey(data, 'escape') && this.started && this.editor.editor.focused) {
-      // The first Esc keeps its editor meaning. A second one within the window
+      // The first esc keeps its editor meaning. A second one within the window
       // starts a branch, but only when nothing unsent would be overwritten.
       return this.branchController.handleEditorEscape(this.clock()) === 'consume' ? { consume: true } : undefined
     }
@@ -1236,7 +1236,7 @@ export class TuiApp {
     this.editor.setDisabled(this.quitting || this.coordinator.busy || this.dialogs.hasOpen)
   }
 
-  /** Ctrl+Z: remove the newest message DSH still holds in the inbox. */
+  /** ctrl+z: remove the newest message DSH still holds in the inbox. */
   private undoPending(): void {
     const adapter = this.coordinator.current
     const latest = this.presentation.pendingSubmissions.at(-1)

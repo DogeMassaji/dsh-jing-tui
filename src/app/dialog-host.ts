@@ -2,7 +2,7 @@
  * Single owner of the dock modal stack and dialog result promises.
  *
  * Views never create their own result promise; they receive settle handlers
- * and report an outcome through them. External closes (Ctrl+C, owner/session
+ * and report an outcome through them. External closes (ctrl+c, owner/session
  * scope, shutdown) ask the request for a cancel outcome, so every opened
  * dialog always settles exactly once.
  */

@@ -334,7 +334,10 @@ export class ProviderModal implements Component, Focusable {
         const line = fit(`${pointer}${label}`, inner)
         if (active) body.push(theme.selected(line))
         else if (item.disabled) body.push(theme.muted(line))
-        else body.push(line)
+        else {
+          const styled = `${pointer}${theme.text(label)}`
+          body.push(visibleWidth(styled) > inner ? truncateToWidth(styled, inner, '…') : styled)
+        }
         continue
       }
       const view = item.view

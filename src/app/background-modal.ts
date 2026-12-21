@@ -386,7 +386,7 @@ export class BackgroundModal implements Component, Focusable {
         return
       }
     }
-    // Read-only tabs: Enter never opens or applies anything.
+    // Read-only tabs: enter never opens or applies anything.
     if (matchesKey(data, 'enter')) return
     if (matchesKey(data, 'up')) {
       this.move(-1)

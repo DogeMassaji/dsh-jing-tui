@@ -104,7 +104,7 @@ export class PreferencesController {
     })
   }
 
-  /** Ctrl+T / Ctrl+O persistence; the keyboard toggle and `/settings` share one store. */
+  /** ctrl+t / ctrl+o persistence; the keyboard toggle and `/settings` share one store. */
   setViewSetting(key: 'thinkingView' | 'toolsView', expanded: boolean): void {
     this.applyViewSettings(
       key === 'thinkingView'
@@ -199,7 +199,7 @@ export class PreferencesController {
     }
 
     // Presets only compose before the first turn; keep the roster visible but
-    // let the hint explain why Enter does nothing.
+    // let the hint explain why enter does nothing.
     const locked = this.deps.isBlankSession(agent) === false
     const configuredDefault = this.deps.defaults()?.preset() ?? defaultId ?? DEFAULT_AGENT_PRESET
     const items: CommandChoiceItem[] = rows.map((row) => ({
