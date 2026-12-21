@@ -733,7 +733,6 @@ export class ProviderController {
       lines: prompt.lines.map((line) => ({
         label: this.wizardText(line.labelKey),
         value: line.valueKey !== undefined ? this.wizardText(line.valueKey, line.valueParams) : (line.value ?? ''),
-        ...(line.muted === true ? { muted: true } : {}),
       })),
       warnings: prompt.warnings.map((warning) => this.wizardText(warning.key, warning.params)),
     })

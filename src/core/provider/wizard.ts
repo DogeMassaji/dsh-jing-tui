@@ -53,7 +53,6 @@ export interface WizardLine {
   readonly valueParams?: Readonly<Record<string, string | number>>
   /** Raw external value (route, endpoint, display name); rendered sanitized. */
   readonly value?: string
-  readonly muted?: boolean
 }
 
 export interface WizardModelItem {
@@ -750,8 +749,8 @@ export class ProviderWizard {
       { labelKey: 'provider.review.route', value: route },
       { labelKey: 'provider.review.displayName', value: draft.displayName ?? route },
       endpoint === ''
-        ? { labelKey: 'provider.review.endpoint', valueKey: 'provider.review.value.unset', muted: true }
-        : { labelKey: 'provider.review.endpoint', value: endpoint, muted: true },
+        ? { labelKey: 'provider.review.endpoint', valueKey: 'provider.review.value.unset' }
+        : { labelKey: 'provider.review.endpoint', value: endpoint },
       {
         labelKey: 'provider.review.protocol',
         valueKey: protocolKey,

@@ -525,7 +525,6 @@ function fitLine(line: string): string {
 export interface ProviderReviewLine {
   readonly label: string
   readonly value: string
-  readonly muted?: boolean
 }
 
 export interface ProviderReviewModalOptions {
