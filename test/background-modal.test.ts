@@ -184,7 +184,7 @@ test('workspace renders one collapsible tree and hides archived sessions by defa
   await tick()
   const raw = h.modal.render(120).join('\n')
   const text = screen(h.modal)
-  assert.ok(raw.includes(theme.selected(' workspace ')), 'the initial tab is highlighted')
+  assert.ok(raw.includes(theme.selected(' Workspace ')), 'the initial tab is highlighted')
   assert.doesNotMatch(text.split('\n').slice(2).join('\n'), /│/u, 'the two-pane separator is gone')
   assert.match(text, /▾\s+project \[current\] · ~\/project\s+2 sessions/u)
   assert.match(text, /▸\s+other · \/srv\/other\s+1 session/u)
@@ -193,9 +193,9 @@ test('workspace renders one collapsible tree and hides archived sessions by defa
   assert.match(nested ?? '', /^\s{9}Write docs/u, `session row is indented: ${nested}`)
   assert.match(text, /\[current\]/u)
   assert.doesNotMatch(text, /Old notes/u, 'archived rows stay hidden until asked for')
-  assert.match(text, /Enter open · Ctrl\+R rename · Ctrl\+D archive · Ctrl\+P pin · Ctrl\+N new session/u)
+  assert.match(text, /enter open · ctrl\+r rename · ctrl\+d archive · ctrl\+p pin · ctrl\+n new session/u)
   assert.match(text, /↑\/↓ move · → expand/u)
-  assert.match(text, /Tab switch · Esc close/u)
+  assert.match(text, /tab switch · esc close/u)
   assert.deepEqual(h.calls, ['workspace'])
 })
 
@@ -206,33 +206,33 @@ test('the workspace hint follows the row and stays two lines', async () => {
     const text = screen(h.modal, width)
     assert.match(
       text,
-      /↑\/↓ move · → expand · ← collapse · Enter open · Tab switch · Esc close/u,
+      /↑\/↓ move · → expand · ← collapse · enter open · tab switch · esc close/u,
       `navigation keys share the first line at ${width}`,
     )
     assert.match(
       text,
-      /Enter open · Ctrl\+R rename · Ctrl\+D archive · Ctrl\+P pin · Ctrl\+N new session/u,
+      /enter open · ctrl\+r rename · ctrl\+d archive · ctrl\+p pin · ctrl\+n new session/u,
       `the session row shows session keys at ${width}`,
     )
-    assert.doesNotMatch(text, /Alt\+N add workspace/u, `workspace keys stay off the session row at ${width}`)
+    assert.doesNotMatch(text, /alt\+n add workspace/u, `workspace keys stay off the session row at ${width}`)
     assert.doesNotMatch(text, /\^[A-Z]/u, 'shortcuts spell out Ctrl instead of caret notation')
   }
 
   h.modal.handleInput('\u001b[D')
   for (const width of [120, 80]) {
     const text = screen(h.modal, width)
-    assert.match(text, /Alt\+N add workspace/u, `add workspace key at ${width}`)
+    assert.match(text, /alt\+n add workspace/u, `add workspace key at ${width}`)
     if (width === 120) {
-      assert.match(text, /Alt\+D remove workspace/u, 'the remove key fits at 120')
-      assert.match(text, /Alt\+A show archived/u, 'the archived key fits at 120')
+      assert.match(text, /alt\+d remove workspace/u, 'the remove key fits at 120')
+      assert.match(text, /alt\+a show archived/u, 'the archived key fits at 120')
     } else {
       assert.match(text, /…/u, 'the long workspace hint line is truncated, never wrapped')
     }
-    assert.doesNotMatch(text, /Enter open · Ctrl\+R rename · Ctrl\+D archive/u, `row keys moved at ${width}`)
+    assert.doesNotMatch(text, /enter open · ctrl\+r rename · ctrl\+d archive/u, `row keys moved at ${width}`)
   }
   assert.match(
     screen(h.modal, 120),
-    /Ctrl\+N new session · Ctrl\+R rename · Alt\+N add workspace · Alt\+D remove workspace · Alt\+A show archived/u,
+    /ctrl\+n new session · ctrl\+r rename · alt\+n add workspace · alt\+d remove workspace · alt\+a show archived/u,
   )
 })
 
@@ -253,12 +253,21 @@ test('session and workspace rows show live status dots with the worst child', as
   assert.ok(project.includes(theme.error('●')), 'project aggregates completed + failed to red')
   const other = find('1 session')
   assert.ok(other.includes(theme.warning('●')), 'other aggregates its running child to yellow')
-  assert.ok(find('Fix login page').includes(theme.success('●')), 'completed session is green')
-  assert.ok(find('Write docs').includes(theme.error('●')), 'failed session is red')
+  assert.ok(find('Write docs').includes(theme.error('●')), 'unselected failed session is red')
+  const selectedLogin = find('Fix login page')
+  assert.ok(
+    selectedLogin.includes(theme.selected(stripTerminalSequences(selectedLogin).slice(1))),
+    'the selected session row is one selected span',
+  )
 
   h.modal.handleInput('\u001b[B')
   const selectedWrite = h.modal.render(120).find((line) => stripTerminalSequences(line).includes('Write docs'))
-  assert.ok(selectedWrite?.includes(theme.error('●')) ?? false, 'selection keeps the status color')
+  assert.ok(
+    selectedWrite?.includes(theme.selected(stripTerminalSequences(selectedWrite).slice(1))) ?? false,
+    'selection keeps the whole row in selected style',
+  )
+  assert.equal(selectedWrite?.includes(theme.error('●')) ?? false, false, 'selected dot enters selected style')
+  assert.ok(find('Fix login page').includes(theme.success('●')), 'completed unselected session is green')
 
   h.modal.handleInput('\u001ba') // alt+a reveals the archived row
   const cold = find('Old notes')
@@ -292,8 +301,8 @@ test('the current synthetic workspace keeps both tags at narrow widths', async (
   })
   await tick()
   h.modal.handleInput('\u001b[D')
-  assert.match(screen(h.modal), /Alt\+N add workspace · Alt\+A show archived/u)
-  assert.doesNotMatch(screen(h.modal), /Alt\+D remove workspace/u, 'a synthetic workspace cannot be removed')
+  assert.match(screen(h.modal), /alt\+n add workspace · alt\+a show archived/u)
+  assert.doesNotMatch(screen(h.modal), /alt\+d remove workspace/u, 'a synthetic workspace cannot be removed')
   for (const width of [80, 120]) {
     const text = screen(h.modal, width)
     assert.match(text, /b \[current\] \(unregistered\) · \/b\s+1 session/u)
@@ -652,8 +661,8 @@ test('archived rows can be shown and unarchived', async () => {
   h.modal.handleInput('\u001b[C')
   h.modal.handleInput('\u001b[B')
   h.modal.handleInput('\u001b[B')
-  assert.match(screen(h.modal), /Ctrl\+D unarchive/u)
-  assert.doesNotMatch(screen(h.modal), /Ctrl\+D archive/u)
+  assert.match(screen(h.modal), /ctrl\+d unarchive/u)
+  assert.doesNotMatch(screen(h.modal), /ctrl\+d archive/u)
   h.modal.handleInput('\u0004') // ctrl+d on the archived row
   await tick()
   assert.equal(h.actions.at(-1), 'unarchiveSession:s4')
@@ -703,16 +712,19 @@ test('unselected rows keep the tree prefix muted without the pointer or highligh
   assert.ok(!raw.includes(theme.selected('❯')), 'unselected row is not highlighted')
 })
 
-test('selecting a workspace keeps the fold marker and tags muted', async () => {
+test('selecting a workspace makes the whole row selected including fold marker and tags', async () => {
   const h = harness()
   await tick()
   h.modal.handleInput('\u001b[D')
   const raw = h.modal.render(120).find((line) => stripTerminalSequences(line).includes('❯ ▾'))
   assert.ok(raw !== undefined)
-  assert.ok(raw.includes(theme.selected('❯ ')), 'the cursor is highlighted')
-  assert.ok(raw.includes(theme.muted('▾ ')), 'the fold marker stays muted')
-  assert.ok(raw.includes(theme.selected('project')), 'the title is highlighted')
-  assert.ok(raw.includes(theme.muted(' [current]')), 'tags stay muted')
+  const plain = stripTerminalSequences(raw).slice(1)
+  assert.match(plain, /^❯ ▾   project \[current\] · ~\/project\s+2 sessions$/u)
+  assert.ok(raw.includes(theme.selected(plain)), 'the whole selected workspace row is one selected span')
+  assert.equal(raw.includes(theme.muted('▾ ')), false, 'the fold marker enters selected style')
+  assert.equal(raw.includes(theme.muted(' [current]')), false, 'tags enter selected style')
+  assert.equal(raw.includes('\u001b[7m'), false)
+  assert.equal(raw.includes('\u001b[48;'), false)
 })
 
 test('a degraded board renders a read-only tree without session rows', async () => {
@@ -1063,20 +1075,32 @@ test('all four tabs put one static status dot before the row text', async () => 
 
   h.modal.handleInput('\t') // jobs
   await tick()
-  assert.ok(lineWith('bash-1').includes(theme.warning('●')), 'running job is yellow')
-  assert.ok(lineWith('bash-2').includes(theme.error('●')), 'failed job is red')
+  const selectedJob = lineWith('bash-1')
+  assert.ok(
+    selectedJob.includes(theme.selected(stripTerminalSequences(selectedJob).slice(1))),
+    'the selected job row is one selected span',
+  )
+  assert.ok(lineWith('bash-2').includes(theme.error('●')), 'failed unselected job is red')
+  h.modal.handleInput('\u001b[B')
+  assert.ok(lineWith('bash-1').includes(theme.warning('●')), 'running unselected job is yellow')
 
   h.modal.handleInput('\t') // subagents
   await tick()
-  assert.ok(lineWith('done').includes(theme.success('●')), 'completed subagent is green')
-  assert.ok(lineWith('bad').includes(theme.error('●')), 'failed subagent is red')
-  assert.ok(lineWith('run').includes(theme.warning('●')), 'running subagent is yellow')
+  assert.ok(lineWith('bad').includes(theme.error('●')), 'failed unselected subagent is red')
+  assert.ok(lineWith('run').includes(theme.warning('●')), 'running unselected subagent is yellow')
   assert.doesNotMatch(stripTerminalSequences(lineWith('diag')), /●/u, 'a diagnostic stays blank')
+  h.modal.handleInput('\u001b[B')
+  assert.ok(lineWith('done').includes(theme.success('●')), 'completed unselected subagent is green')
 
   h.modal.handleInput('\t') // team
   await tick()
-  assert.ok(lineWith('T1').includes(theme.warning('●')), 'in-progress is static yellow')
   assert.ok(lineWith('T2').includes(theme.warning('●')), 'pending is static yellow')
+  h.modal.handleInput('\u001b[B')
+  assert.ok(lineWith('T1').includes(theme.warning('●')), 'in-progress is static yellow')
+  assert.ok(
+    lineWith('T2').includes(theme.selected(stripTerminalSequences(lineWith('T2')).slice(1))),
+    'the selected team row is one selected span',
+  )
 })
 
 test('the four tabs sit on the title row in the new order and leave the body alone', async () => {
@@ -1085,13 +1109,13 @@ test('the four tabs sit on the title row in the new order and leave the body alo
   for (const width of [80, 120]) {
     const lines = h.modal.render(width)
     const title = stripTerminalSequences(lines[1] ?? '')
-    assert.match(title, /^ Background │ workspace\s+jobs\s+subagents\s+team\s*$/u)
-    assert.ok(title.indexOf('Background') < title.indexOf('workspace'))
-    assert.ok(title.indexOf('workspace') < title.indexOf('jobs'))
-    assert.ok(title.indexOf('jobs') < title.indexOf('subagents'))
-    assert.ok(title.indexOf('subagents') < title.indexOf('team'))
+    assert.match(title, /^ Background │ Workspace\s+Jobs\s+Subagents\s+Team\s*$/u)
+    assert.ok(title.indexOf('Background') < title.indexOf('Workspace'))
+    assert.ok(title.indexOf('Workspace') < title.indexOf('Jobs'))
+    assert.ok(title.indexOf('Jobs') < title.indexOf('Subagents'))
+    assert.ok(title.indexOf('Subagents') < title.indexOf('Team'))
     assert.match(lines[1] ?? '', /\u001b\[1m/u, 'the selected tab keeps bold')
-    assert.doesNotMatch(stripTerminalSequences(lines[3] ?? ''), /workspace\s+jobs/u, 'no second tab row')
+    assert.doesNotMatch(stripTerminalSequences(lines[3] ?? ''), /Workspace\s+Jobs/u, 'no second tab row')
     for (const line of lines) {
       assert.ok(visibleWidth(stripTerminalSequences(line)) <= width, `width ${width}`)
     }
@@ -1103,7 +1127,7 @@ test('F1 hides the hint block, gives its rows back and keeps search backspace', 
   await tick()
   const visible = h.modal.render(120)
   assert.match(screen(h.modal), /↑\/↓ move/u)
-  assert.match(screen(h.modal), /Enter open · Ctrl\+R rename/u)
+  assert.match(screen(h.modal), /enter open · ctrl\+r rename/u)
 
   h.modal.handleInput('\x1bOP')
   assert.deepEqual(h.hints, [false])
@@ -1203,8 +1227,13 @@ test('job rows carry a weak right-edge time label and interrupted stays red', as
     raw.find((candidate) => stripTerminalSequences(candidate).includes(id))
   assert.ok(rawLine('bash-crash')?.includes(theme.error('●')) ?? false, 'interrupted is red')
   assert.ok(
-    raw.some((candidate) => candidate.includes(theme.muted('1:05'))),
-    'time is weak-colored',
+    raw.some((candidate) => candidate.includes(theme.muted('11:58'))),
+    'unselected time is weak-colored',
+  )
+  assert.ok(
+    rawLine('bash-live')?.includes(theme.selected(stripTerminalSequences(rawLine('bash-live') ?? '').slice(1))) ??
+      false,
+    'the selected job row and its time enter selected style',
   )
   for (const candidate of raw) {
     assert.ok(visibleWidth(candidate) <= 80, 'the labeled row never overflows')
@@ -1340,16 +1369,20 @@ test('a running read-only tab re-reads until the dot settles and then stops', as
   t.mock.timers.enable({ apis: ['setInterval'] })
   await tick()
   assert.equal(loads, 1)
-  assert.ok(h.modal.render(120).some((line) => line.includes(theme.warning('●'))))
+  const firstJob = h.modal.render(120).find((line) => stripTerminalSequences(line).includes('bash-1')) ?? ''
+  assert.ok(
+    firstJob.includes(theme.selected(stripTerminalSequences(firstJob).slice(1))),
+    'the single selected job row enters selected style',
+  )
 
   t.mock.timers.tick(25)
   await tick()
   assert.equal(loads, 2, 'the running tab re-reads')
-  assert.ok(h.modal.render(120).some((line) => line.includes(theme.success('●'))))
-  assert.equal(
-    h.modal.render(120).some((line) => line.includes(theme.warning('●'))),
-    false,
-    'the completed snapshot settles the dot',
+  const settledJob = h.modal.render(120).find((line) => stripTerminalSequences(line).includes('bash-1')) ?? ''
+  assert.match(stripTerminalSequences(settledJob), /bash-1 · completed · npm test/u)
+  assert.ok(
+    settledJob.includes(theme.selected(stripTerminalSequences(settledJob).slice(1))),
+    'the completed snapshot keeps the row selected',
   )
 
   t.mock.timers.tick(100)
@@ -1375,8 +1408,8 @@ test('session rows indent two columns past their workspace row', async () => {
   assert.doesNotMatch(workspacePlain, /\bworkspace\b/u)
   assert.doesNotMatch(sessionPlain, /\bsession\b/u)
   assert.ok(
-    session.includes(theme.muted(' [current]')),
-    `the selected row keeps its tag muted: ${JSON.stringify(session)}`,
+    session.includes(theme.selected(sessionPlain.slice(1))),
+    `the selected session row is one selected span: ${JSON.stringify(session)}`,
   )
 })
 
@@ -1533,18 +1566,101 @@ test('a running workspace row repaints without reloading the board', async (t) =
   h.modal.handleInput('\u001b')
 })
 
+test('background modal search row, tab bar, row roles and colourless output follow the style rules', async () => {
+  const h = harness()
+  await tick()
+  const rawRows = h.modal.render(120)
+  const plainRows = rawRows.map((line) => stripTerminalSequences(line))
+  const title = plainRows[1] ?? ''
+  assert.match(title, /^ Background │ Workspace\s+Jobs\s+Subagents\s+Team\s*$/u)
+  assert.ok((rawRows[1] ?? '').includes(theme.selected(' Workspace ')), 'the active tab is one selected span')
+  assert.ok((rawRows[1] ?? '').includes(theme.muted(' Jobs ')), 'inactive tabs stay muted')
+  assert.ok((rawRows[1] ?? '').includes(theme.muted(' Subagents ')))
+  assert.ok((rawRows[1] ?? '').includes(theme.muted(' Team ')))
+
+  const searchRow = rawRows.find((line) => stripTerminalSequences(line).trimStart().startsWith('> ')) ?? ''
+  assert.ok(searchRow.startsWith(` ${theme.muted('> ')}`), 'search prompt is muted')
+  assert.ok(searchRow.includes(theme.muted('S')), 'search placeholder is muted')
+  assert.match(stripTerminalSequences(searchRow), /^ > Search this view\s*$/u)
+
+  const workspaceSelected = rawRows.find((line) => stripTerminalSequences(line).includes('Fix login page')) ?? ''
+  const workspaceSelectedPlain = stripTerminalSequences(workspaceSelected).slice(1)
+  assert.ok(workspaceSelected.includes(theme.selected(workspaceSelectedPlain)), 'selected session row is one span')
+  assert.match(workspaceSelectedPlain, /\[current\]/u)
+  const workspaceUnselected = rawRows.find((line) => stripTerminalSequences(line).includes('Write docs')) ?? ''
+  assert.ok(workspaceUnselected.includes(theme.text('Write docs')), 'unselected session title uses theme.text')
+  assert.ok(workspaceUnselected.includes(theme.muted(' · ')), 'separator is muted')
+  assert.ok(workspaceUnselected.includes(theme.muted('just now')), 'unselected time is muted')
+
+  h.modal.handleInput('pro')
+  const typedSearch =
+    h.modal.render(120).find((line) => stripTerminalSequences(line).trimStart().startsWith('> ')) ?? ''
+  assert.match(stripTerminalSequences(typedSearch), /^ > pro\s*$/u)
+  assert.ok(typedSearch.startsWith(` ${theme.muted('> ')}${theme.text('x').split('x')[0]}`), 'query uses theme.text')
+
+  // Jobs: selected whole row, unselected body text and diagnostic muted, single separators.
+  const jobs = harness({ tab: 'jobs' })
+  await tick()
+  const jobRows = jobs.modal.render(120)
+  const jobPlain = jobRows.map((line) => stripTerminalSequences(line)).join('\n')
+  assert.match(jobPlain, /bash-1 · running · npm test/u)
+  assert.match(jobPlain, /bash-2 · failed · build/u)
+  assert.doesNotMatch(jobPlain, /  ·  /u)
+  const selectedJob = jobRows.find((line) => stripTerminalSequences(line).includes('bash-1')) ?? ''
+  const selectedJobPlain = stripTerminalSequences(selectedJob).slice(1)
+  assert.ok(selectedJob.includes(theme.selected(selectedJobPlain)), 'selected job row is one span')
+  const unselectedJob = jobRows.find((line) => stripTerminalSequences(line).includes('bash-2')) ?? ''
+  assert.ok(unselectedJob.includes(theme.error('●')), 'unselected failed job dot keeps its colour')
+  assert.ok(
+    unselectedJob.includes(theme.text('bash-2 · failed · build · exit code: 1')),
+    'unselected job body uses theme.text',
+  )
+
+  // Subagents: the diagnostic is muted; unselected children use normal body text.
+  const subagents = harness({ tab: 'subagents' })
+  await tick()
+  const subagentRows = subagents.modal.render(120)
+  const diagnostic = subagentRows.find((line) => stripTerminalSequences(line).includes('⚠ c2')) ?? ''
+  assert.ok(diagnostic.includes(theme.muted('⚠ c2 · corrupt')), 'diagnostic row is muted')
+  subagents.modal.handleInput('\u001b[B')
+  const child =
+    subagents.modal.render(120).find((line) => stripTerminalSequences(line).includes('reviewer/checker')) ?? ''
+  assert.ok(
+    child.includes(theme.text('reviewer/checker · continuable · running')),
+    'unselected child body uses theme.text',
+  )
+
+  // Colourless renders stay ANSI-free and within 80/120 and extreme narrow widths.
+  const colourless = harness({ color: false })
+  colourless.modal.focused = false
+  await tick()
+  for (const width of [20, 80, 120]) {
+    for (const line of colourless.modal.render(width)) {
+      assert.equal(line.includes('\u001b'), false, `background colourless at ${width}`)
+      assert.ok(visibleWidth(line) <= width, `background width ${width}: ${visibleWidth(line)}`)
+    }
+    for (const line of h.modal.render(width)) {
+      assert.ok(visibleWidth(line) <= width, `background width ${width}: ${visibleWidth(line)}`)
+    }
+  }
+  const narrow = colourless.modal.render(20)
+  const narrowRow = narrow.find((line) => stripTerminalSequences(line).includes('Fix')) ?? narrow.at(-1) ?? ''
+  assert.ok(visibleWidth(narrowRow) <= 20)
+  assert.equal(narrowRow.includes('\u001b'), false)
+})
+
 test('truncated workspace hints stay ANSI-free when color is disabled', async () => {
   const h = harness({ color: false })
   await tick()
   h.modal.handleInput('\u001b[D')
   for (const width of [80, 120]) {
     const lines = h.modal.render(width)
-    const hintLines = lines.filter((line) => line.includes('↑/↓ move') || line.includes('Ctrl+N new session'))
+    const hintLines = lines.filter((line) => line.includes('↑/↓ move') || line.includes('ctrl+n new session'))
     assert.equal(hintLines.length, 2, `both hint lines render at ${width}`)
     for (const line of hintLines) {
       assert.ok(!line.includes('\u001b'), `hint has no escape sequences at ${width}: ${JSON.stringify(line)}`)
     }
-    assert.match(hintLines.join('\n'), /…|Alt\+A show archived/u)
+    assert.match(hintLines.join('\n'), /…|alt\+a show archived/u)
   }
 })
 

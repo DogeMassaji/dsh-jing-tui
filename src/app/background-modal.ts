@@ -33,15 +33,18 @@ import { BackgroundController, type BackgroundTabState } from './background-cont
 import { formatJobClock, formatJobElapsed, formatRelativeTime } from '../ui/format.js'
 import { MODAL_CHROME_ROWS, modalRows } from '../ui/modal.js'
 import {
-  capLines,
+  fitHintBlock,
   listWindow,
+  pagerLine,
+  renderInputRow,
   resolveRowBudget,
   resolveRowWindow,
   sanitizeExternalText,
+  truncatePlain,
 } from '../ui/modal-primitives.js'
 import { type StatusDotState, statusDot } from '../ui/status-dot.js'
 import type { Theme } from '../ui/theme.js'
-import { layoutSessionBody, layoutWorkspaceBody } from '../ui/workspace-row.js'
+import { layoutSessionBody, layoutWorkspaceBody, rowSegmentsText } from '../ui/workspace-row.js'
 import { buildWorkspaceTree, type WorkspaceTreeRow, workspaceTreeNodeId } from '../ui/workspace-tree.js'
 
 /** Search box row plus its blank separator. */
@@ -252,6 +255,7 @@ export class BackgroundModal implements Component, Focusable {
         ...(options.onChange === undefined ? {} : { onChange: options.onChange }),
       })
     this.input = new Input({
+      prompt: options.theme.muted('> '),
       placeholder: options.i18n.t('modal.bg.search'),
       placeholderStyle: options.theme.muted,
     })
@@ -412,7 +416,7 @@ export class BackgroundModal implements Component, Focusable {
     const now = this.options.now?.() ?? this.controller.scheduler.now()
     const body: string[] = []
     if (this.searchEnabled()) {
-      body.push(this.options.theme.muted(fit(this.input.render(inner).join(' '), inner)))
+      body.push(renderInputRow(this.input, inner, this.options.theme))
       body.push('')
     }
 
@@ -602,7 +606,7 @@ export class BackgroundModal implements Component, Focusable {
       lines.push(this.workspaceRowLine(row, cursor === index, inner, now))
     }
     if (windowed) {
-      lines.push(theme.muted(`  (${index + 1}/${rows.length})`))
+      lines.push(pagerLine(index + 1, rows.length, theme))
     }
     return lines
   }
@@ -641,18 +645,19 @@ export class BackgroundModal implements Component, Focusable {
             },
             bodyWidth,
           )
+    const bodyPlain = rowSegmentsText(segments)
+    if (selected) {
+      const rowPlain = `${prefix}${stripTerminalSequences(dot)} ${bodyPlain}`
+      return theme.selected(truncatePlain(rowPlain, inner))
+    }
     const painted = segments
       .map((segment) => {
         if (segment.role === 'muted') return theme.muted(segment.text)
-        if (segment.role === 'title') return selected ? theme.selected(segment.text) : theme.text(segment.text)
-        return segment.text
+        return theme.text(segment.text)
       })
       .join('')
-    const paintedPrefix = selected
-      ? `${theme.muted(indent)}${theme.selected(cursor)}${theme.muted(marker)}`
-      : theme.muted(prefix)
-    const line = `${paintedPrefix}${dot} ${painted}`
-    return truncateToWidth(line, inner, '…')
+    const line = `${theme.muted(prefix)}${dot} ${painted}`
+    return visibleWidth(line) > inner ? truncateToWidth(line, inner, '…') : line
   }
 
   /** Worst live child status; undefined when no child was observed this run. */
@@ -1020,7 +1025,7 @@ export class BackgroundModal implements Component, Focusable {
       lines.push(this.rowLine(row, index === this.selected, inner))
     }
     if (start > 0 || end < this.filtered.length) {
-      lines.push(theme.muted(`  (${this.selected + 1}/${this.filtered.length})`))
+      lines.push(pagerLine(this.selected + 1, this.filtered.length, theme))
     }
     return lines
   }
@@ -1032,16 +1037,31 @@ export class BackgroundModal implements Component, Focusable {
    */
   private rowLine(row: Row, cursor: boolean, inner: number): string {
     const theme = this.options.theme
-    const pointer = cursor ? theme.selected('❯ ') : '  '
-    const prefix = `${pointer}${statusDot(row.dot, theme)} `
-    const paint = (text: string): string =>
-      cursor ? theme.selected(text) : row.muted === true ? theme.muted(text) : text
-    if (row.time === undefined) return fit(`${prefix}${paint(row.text)}`, inner)
-    const time = theme.muted(row.time)
-    const bodyWidth = Math.max(1, inner - visibleWidth(prefix) - visibleWidth(time) - 1)
-    const body = paint(truncateToWidth(row.text, bodyWidth, '…'))
-    const gap = Math.max(1, inner - visibleWidth(prefix) - visibleWidth(body) - visibleWidth(time))
-    const line = `${prefix}${body}${' '.repeat(gap)}${time}`
+    const pointerPlain = cursor ? '❯ ' : '  '
+    const dot = statusDot(row.dot, theme)
+    const dotPlain = stripTerminalSequences(dot)
+    const prefixPlain = `${pointerPlain}${dotPlain} `
+    const prefixWidth = visibleWidth(prefixPlain)
+    if (cursor) {
+      if (row.time === undefined) return theme.selected(truncatePlain(`${prefixPlain}${row.text}`, inner))
+      const timeWidth = visibleWidth(row.time)
+      const bodyWidth = Math.max(1, inner - prefixWidth - timeWidth - 1)
+      const body = truncatePlain(row.text, bodyWidth)
+      const gap = Math.max(1, inner - prefixWidth - visibleWidth(body) - timeWidth)
+      const line = truncatePlain(`${prefixPlain}${body}${' '.repeat(gap)}${row.time}`, inner)
+      return theme.selected(line)
+    }
+    const paint = (text: string): string => (row.muted === true ? theme.muted(text) : theme.text(text))
+    if (row.time === undefined) {
+      const body = truncatePlain(row.text, Math.max(1, inner - prefixWidth))
+      const line = `${'  '}${dot} ${paint(body)}`
+      return visibleWidth(line) > inner ? fit(line, inner) : line
+    }
+    const timeWidth = visibleWidth(row.time)
+    const bodyWidth = Math.max(1, inner - prefixWidth - timeWidth - 1)
+    const body = truncatePlain(row.text, bodyWidth)
+    const gap = Math.max(1, inner - prefixWidth - visibleWidth(body) - timeWidth)
+    const line = `${'  '}${dot} ${paint(body)}${' '.repeat(gap)}${theme.muted(row.time)}`
     return visibleWidth(line) > inner ? fit(line, inner) : line
   }
 
@@ -1055,9 +1075,11 @@ export class BackgroundModal implements Component, Focusable {
     // Hints give way to one list row and one pager row after their blank.
     const allowed = Number.isFinite(maxRows) ? Math.max(0, maxRows - this.fixedRows() - 3) : 2
     if (allowed <= 0) return []
-    const text = this.options.i18n.t(this.hintKey())
-    const lines = wrap(text, inner)
-    return capLines(lines, Math.min(2, allowed), inner, { stripAnsi: true })
+    return fitHintBlock({
+      keys: this.options.i18n.t(this.hintKey()),
+      width: inner,
+      maxLines: Math.min(2, allowed),
+    })
   }
 
   /**
@@ -1118,9 +1140,7 @@ export class BackgroundModal implements Component, Focusable {
     const key = BG_JOB_STATUS_KEYS[item.status]
     const status = key === undefined ? item.status : i18n.t(key)
     const extra = item.progress ?? item.detail
-    return sanitizeExternalText(
-      `${item.id}  ·  ${status}  ·  ${item.label}${extra === undefined ? '' : `  ·  ${extra}`}`,
-    )
+    return sanitizeExternalText(`${item.id} · ${status} · ${item.label}${extra === undefined ? '' : ` · ${extra}`}`)
   }
 
   /**
@@ -1140,7 +1160,7 @@ export class BackgroundModal implements Component, Focusable {
     const i18n = this.options.i18n
     const key = BG_TASK_STATUS_KEYS[item.status]
     const status = key === undefined ? item.status : i18n.t(key)
-    return sanitizeExternalText(`${item.id}  ·  ${status}  ·  ${item.subject}`)
+    return sanitizeExternalText(`${item.id} · ${status} · ${item.subject}`)
   }
 
   private subagentText(item: SubagentSummary): string {
@@ -1148,7 +1168,7 @@ export class BackgroundModal implements Component, Focusable {
     const name = item.path ?? item.name ?? item.label ?? item.id
     if (item.kind === 'diagnostic') {
       return sanitizeExternalText(
-        `${i18n.t('modal.bg.diagnostic', { name })}  ·  ${item.reason ?? i18n.t('modal.bg.unknown')}`,
+        `${i18n.t('modal.bg.diagnostic', { name })} · ${item.reason ?? i18n.t('modal.bg.unknown')}`,
       )
     }
     const mode = item.mode ?? i18n.t('modal.bg.unknown')
@@ -1159,7 +1179,7 @@ export class BackgroundModal implements Component, Focusable {
         : activityKey === undefined
           ? item.activity
           : i18n.t(activityKey)
-    return sanitizeExternalText(`${name}  ·  ${mode}  ·  ${activity}`)
+    return sanitizeExternalText(`${name} · ${mode} · ${activity}`)
   }
 
   /**
@@ -1222,25 +1242,6 @@ function fit(value: string, width: number): string {
 /** Truncate plain hint text without letting pi-tui's reset markers leak out. */
 function fitPlain(value: string, width: number): string {
   return stripTerminalSequences(truncateToWidth(value, Math.max(1, Math.floor(width)), '…'))
-}
-
-function wrap(value: string, width: number): string[] {
-  // Hints separate key phrases with ` · `; break only between phrases so a
-  // key combo such as `Ctrl+X kill all` never splits across two lines.
-  const pieces = value.split(' · ')
-  const lines: string[] = []
-  let current = ''
-  for (const piece of pieces) {
-    const candidate = current === '' ? piece : `${current} · ${piece}`
-    if (current !== '' && candidate.length > width) {
-      lines.push(current)
-      current = piece
-    } else {
-      current = candidate
-    }
-  }
-  if (current !== '') lines.push(current)
-  return lines
 }
 
 /** Rows the optional hint block spends: its blank separator plus the hints. */
