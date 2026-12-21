@@ -633,6 +633,8 @@ export const en = {
   'command.jobs.description': 'List this session’s background jobs',
   'command.team.description': 'List this session’s Team tasks',
   'command.subagents.description': 'List this session’s subagents',
+  'command.parent.description': 'Return to the parent agent',
+  'command.parent.noParent': 'Not inside a subagent.',
 
   'command.rename.description': 'Rename the current session',
   'command.rename.hint': '<new title>',

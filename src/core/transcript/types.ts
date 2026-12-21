@@ -299,6 +299,7 @@ export type NoticeMessageKey =
   | 'command.bg.noLiveJobs'
   | 'command.bg.noRunningSubagents'
   | 'command.bg.subagentControlUnavailable'
+  | 'command.parent.noParent'
   | 'command.effort.failed'
   | 'command.effort.noModel'
   | 'command.failed'

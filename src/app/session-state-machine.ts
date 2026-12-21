@@ -1,6 +1,6 @@
 export type SessionPhase = 'stable' | 'preparing' | 'committing' | 'rollingBack'
 
-export type SessionTransitionKind = 'startup' | 'switch' | 'new' | 'resume' | 'fork'
+export type SessionTransitionKind = 'startup' | 'switch' | 'new' | 'resume' | 'fork' | 'subagent'
 
 /** Opaque token that owns one in-flight session transition. */
 export interface SessionTransition {
