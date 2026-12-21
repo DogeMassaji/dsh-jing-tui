@@ -15,7 +15,7 @@ DSH 的终端前端：把 DSH Agent 的对话、工具调用、审批与提问�
 
 - Node `>=24.9.0`（验证环境 `v24.22.3`）
 - DSH `0.2.2-rc.5`（已验证版本；升级后需按本文步骤复核预设与宿主接口）
-- pi-tui `1.6.1`（固定版本；私有协议/方法集中在 `src/ui/runtime/pi-tui-compat.ts`，升级时按 [`升级与兼容检查清单.md`](docs/03-设计决策/升级与兼容检查清单.md) 执行）
+- pi-tui `1.6.1`（固定版本；私有协议/方法集中在 `src/ui/runtime/pi-tui-compat.ts`，升级时复核该兼容层与宿主接口）
 - 可交互 TTY
 
 运行时只静态依赖 bundle 自身需要的包；DSH 运行时类型/辅助值不向 `dependencies` 追加第二份宿主包（`@deepseek-ai/dsh-session`、`@deepseek-ai/dsh-attachment` 等 type-only 依赖保持在 `devDependencies`，TUI 所需的少量纯语义在仓库内实现）。`dependencies` 中的 DSH 包仅允许 `cordis.patch.yml` 插入的 `@deepseek-ai/dsh-workspace` 与 `@deepseek-ai/dsh-api-workspace-files`；`preset-host` 的宿主解析是唯一动态例外，由 `pack:check` 白名单校验。`.npmrc` 同时用 `allow-scripts=esbuild` 批准 tsx 依赖的 esbuild postinstall（npm 12 默认阻止依赖安装脚本）；`overrides.undici=8.14.1` 修复 DSH `0.2.2-rc.5` 传递锁定的 `undici@8.11.2` 审计漏洞，不改变 DSH 包版本。
@@ -231,7 +231,7 @@ fenced code block 按语言高亮：TypeScript / JavaScript / JSON / Python / Go
 
 ## 边界
 
-不做 regular / inline 模式、多窗口、多根会话并行、Mermaid / LaTeX、语音、物理删除会话与跨工作区移动会话、rewind / export、`!` shell、启动动画、第三方 TUI 插件 API、多后端登录。图片内联与附件、归档、会话树与 fork 已按功能目录实现；完整行为基线见 [`docs/01-项目概述/功能目录.md`](docs/01-项目概述/功能目录.md)，架构事实与历史审计分界见 [`docs/03-设计决策/当前架构摘要.md`](docs/03-设计决策/当前架构摘要.md) 与 [`docs/03-设计决策/项目架构建议与改善.md`](docs/03-设计决策/项目架构建议与改善.md)。
+不做 regular / inline 模式、多窗口、多根会话并行、Mermaid / LaTeX、语音、物理删除会话与跨工作区移动会话、rewind / export、`!` shell、启动动画、第三方 TUI 插件 API、多后端登录。完整行为基线与架构摘要见 [`docs/功能目录.md`](docs/功能目录.md)，视觉样式规范见 [`docs/视觉样式规范.md`](docs/视觉样式规范.md)。
 
 ## 质量基线（P0，2026-12-19）
 
@@ -249,13 +249,13 @@ fenced code block 按语言高亮：TypeScript / JavaScript / JSON / Python / Go
 
 - P5 后：`npm run typecheck`、`npm run lint`、`npm run format:check`、`npm run arch:check`、`npm run pack:check` 全部退出码 0；`npm test` 1,491 用例全部通过（0 fail / 0 skip / 0 cancel / 0 todo，约 7.4 秒），无未预期告警。验证环境 Node `v24.22.3`、npm `12.2.3`、DSH `0.2.2-rc.5`、pi-tui `1.6.1`。
 - 测试组织：无头 e2e 按域拆为 `app-e2e-core/models/background/media`（共 62 个旅程）并共享 `test/harness/app-harness.ts`；L6 基准测试移至 `test/l6/`（`npm run test:bench`），默认测试不包含 live/L6/bench、网络、真实终端或本机绝对路径依赖。
-- pi-tui 私有协议/方法集中在 `src/ui/runtime/pi-tui-compat.ts`（能力探测+诊断降级），并由 `npm run arch:check` 静态守卫；架构不变量逐项映射见 [`架构不变量检查清单.md`](docs/03-设计决策/架构不变量检查清单.md)。
+- pi-tui 私有协议/方法集中在 `src/ui/runtime/pi-tui-compat.ts`（能力探测+诊断降级），并由 `npm run arch:check` 静态守卫；架构与所有权摘要见 [`功能目录.md`](docs/功能目录.md) §15。
 - opt-in 实测：`DSH_TUI_REAL_DSH=1 npm run test:contract` 与 `DSH_TUI_PTY_SMOKE=1 npm run test:smoke` 在本机通过（隔离 `DSH_HOME`、临时 profile、tmux 3.8），未在远程 GitHub Actions 执行；Provider live 联网测试保持 opt-in 且本轮未运行。`.github/workflows/smoke.yml` 已在 push/pull_request 与手动触发上执行这两个入口。
 
 ## 质量基线（2026-12-21 架构审查修复）
 
 - 默认门禁全绿：`typecheck`、`lint`、`format:check`、`arch:check`、`pack:check` 退出码 0；`npm test` 1,564 用例全部通过（0 fail / 0 skip / 无未预期告警），真实 DSH contract 与 profile/PTY 冒烟本机各 1 项通过。
-- 修复覆盖外部剪贴板/弹层 marker 安全边界、Provider 回滚 CAS/已知 secret 集合脱敏/实时登出、borrowed 会话与重叠激活/迟到句柄所有权、workspace attach 后台化、水合分块让出、Windows 回收 fail-closed、平台锁/隔离区、打包动态白名单与 CI 门禁；完整清单与证据见 [`架构审查修复验证.md`](docs/02-技术验证/架构审查修复验证.md)。
+- 修复覆盖外部剪贴板/弹层 marker 安全边界、Provider 回滚 CAS/已知 secret 集合脱敏/实时登出、borrowed 会话与重叠激活/迟到句柄所有权、workspace attach 后台化、水合分块让出、Windows 回收 fail-closed、平台锁/隔离区、打包动态白名单与 CI 门禁。
 
 ## 手工验收清单
 
@@ -278,7 +278,7 @@ npm run arch:check
 npm run pack:check
 ```
 
-架构不变量与自动检查的逐项映射见 [`架构不变量检查清单.md`](docs/03-设计决策/架构不变量检查清单.md)；当前架构摘要见 [`当前架构摘要.md`](docs/03-设计决策/当前架构摘要.md)，历史审计与重构路线见 [`项目架构建议与改善.md`](docs/03-设计决策/项目架构建议与改善.md)，专项审查与修复记录见 [`架构验证Review.md`](docs/02-技术验证/架构验证Review.md) 与 [`架构审查修复验证.md`](docs/02-技术验证/架构审查修复验证.md)。
+项目总览、完整行为基线与架构摘要见 [`功能目录.md`](docs/功能目录.md)，视觉样式规范见 [`视觉样式规范.md`](docs/视觉样式规范.md)。
 
 `npm run clean` 清空 `dist`；`npm run prepack` 在打包前自动 clean+build；`npm run pack:check` 校验 `dist` 外部 import 分类、tarball 文件列表与陈旧产物，并解包 tarball 在最小依赖环境中解析全部运行时 import。`npm test` 默认离线且拒绝未预期的运行时告警（listener 泄漏、YAML 解析告警等）。
 
@@ -299,7 +299,7 @@ DSH_TUI_PTY_SMOKE=1 npm run test:smoke
 DSH_TUI_PROVIDER_LIVE=1 DEEPSEEK_API_KEY=... npm run test:live
 ```
 
-`test:contract`/`test:smoke` 未开启对应环境变量时显式跳过、不联网、不启动真实终端或 profile；开启后缺少前置工具会明确失败。升级 DSH/pi-tui 的步骤与已验证 Node/DSH/pi-tui 组合见 [`升级与兼容检查清单.md`](docs/03-设计决策/升级与兼容检查清单.md)。
+`test:contract`/`test:smoke` 未开启对应环境变量时显式跳过、不联网、不启动真实终端或 profile；开启后缺少前置工具会明确失败。已验证 Node/DSH/pi-tui 组合与升级核对项见 [`功能目录.md`](docs/功能目录.md) §15.4。
 
 ### 清理历史空会话
 

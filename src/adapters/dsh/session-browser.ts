@@ -32,8 +32,8 @@ export interface SessionBrowserOptions {
  * The browser keeps every workspace; the caller projects the rows it wants
  * (the resume picker uses the in-memory visit order). Rows are ordered by
  * creation time: `lastPromptAt` would need the `sessionListMetadata`
- * projection, which only the web session controller registers (see
- * `docs/04-问题记录/缺陷记录.md` BUG-009).
+ * projection, which only the web session controller registers, so jing-tui
+ * falls back to `createdAt` for ordering and row timestamps.
  */
 export class SessionBrowser {
   private readonly options: SessionBrowserOptions
