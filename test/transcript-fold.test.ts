@@ -427,6 +427,29 @@ test('folds todo/write snapshots last-write-wins', () => {
   ])
 })
 
+test('ignores malformed todo snapshots without corrupting the current list', () => {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, userMessage('go'))
+  state = applySessionEvent(state, turnStart(1_000))
+  state = applySessionEvent(state, todoWrite([{ content: 'keep', status: 'pending' }]))
+  const malformed = [
+    { todos: 'nope' },
+    { todos: [null] },
+    { todos: [{ content: 42, status: 'pending' }] },
+    { todos: [{ content: '   ', status: 'pending' }] },
+    { todos: [{ content: 'ok', status: 'odd' }] },
+    { todos: [{ content: 'ok', status: 'pending' }, { content: 'bad', status: 'nope' }] },
+  ]
+  for (const data of malformed) {
+    state = applySessionEvent(state, event('todo/write', data))
+    assert.deepEqual(state.todos, [{ content: 'keep', status: 'pending' }])
+    assert.equal(state.entries.filter((entry) => entry.kind === 'todo').length, 1)
+  }
+  state = applySessionEvent(state, todoWrite([{ content: 'next', status: 'completed' }]))
+  assert.deepEqual(state.todos, [{ content: 'next', status: 'completed' }])
+})
+
 test('local notices after a todo row do not duplicate or strand the checklist', () => {
   const withLocalNotice = (state: TranscriptState): TranscriptState => {
     const key = 'local-notice:1'

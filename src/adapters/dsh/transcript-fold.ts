@@ -416,7 +416,15 @@ function parseTodoSnapshot(data: unknown): readonly TodoItem[] | undefined {
   if (typeof data !== 'object' || data === null) return undefined
   const todos = (data as { todos?: unknown }).todos
   if (!Array.isArray(todos)) return undefined
-  return todos as TodoItem[]
+  const snapshot: TodoItem[] = []
+  for (const candidate of todos) {
+    if (typeof candidate !== 'object' || candidate === null) return undefined
+    const item = candidate as { content?: unknown; status?: unknown }
+    if (typeof item.content !== 'string' || item.content.trim().length === 0) return undefined
+    if (item.status !== 'pending' && item.status !== 'in_progress' && item.status !== 'completed') return undefined
+    snapshot.push({ content: item.content, status: item.status })
+  }
+  return snapshot
 }
 
 interface ParsedPresented {
