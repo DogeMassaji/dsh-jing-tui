@@ -28,7 +28,7 @@ import {
 } from '../core/attachment/types.js'
 import { applyModelSelection, currentSelection } from '../core/provider/model-catalog.js'
 import type { JobLike } from '../core/ports/services.js'
-import { orderByVisit, type SessionRow } from '../core/session/catalog.js'
+import { orderResumeRows, type SessionRow } from '../core/session/catalog.js'
 import { validateSessionTitle } from '../core/session/title.js'
 import { dockWorkspaceName } from '../core/session/workspaces.js'
 import type { I18n } from '../i18n/index.js'
@@ -1602,7 +1602,9 @@ export class TuiApp {
     let unsubscribe = (): void => {}
     let modal: ResumeModal | undefined
     const resumeRows = (rows: readonly SessionRow[]): readonly SessionRow[] =>
-      orderByVisit(rows, this.visitedSessionIds, this.coordinator.currentSessionId)
+      orderResumeRows(rows, this.visitedSessionIds, this.coordinator.currentSessionId, {
+        workspaceTitleOf: (cwd) => this.workspaceNameOf(cwd),
+      })
     const opened = this.dialogs.open<SessionRow | undefined>({
       id: 'resume',
       priority: 'picker',

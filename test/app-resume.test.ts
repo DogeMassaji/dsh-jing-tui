@@ -380,14 +380,13 @@ test('/model applies a selection, /rename calls the title service, /resume switc
   assert.equal(query.titleReads.length, readsBefore.titles)
   assert.equal(query.inspections.length, readsBefore.inspections)
   assert.equal(query.observations.length, readsBefore.observations)
-  terminal.input('\u001b[B') // the current session is first; move to older
-  terminal.input('\r')
+  terminal.input('\r') // fixed order starts on the older session in this workspace
   await tick(50)
   assert.deepEqual(registry.resumed, ['older', 'session-test', 'older'])
   await app.quit(0)
 })
 
-test('resume lists only visited sessions across workspaces in MRU order', async () => {
+test('resume lists only visited sessions across workspaces in fixed order', async () => {
   const { app, terminal, tui, screen } = await harness(
     120,
     40,
@@ -412,8 +411,8 @@ test('resume lists only visited sessions across workspaces in MRU order', async 
   const currentLine = lines.findIndex((line) => line.includes('[current]'))
   const otherLine = lines.findIndex((line) => line.includes('title other-ws'))
   assert.ok(currentLine >= 0, 'the current session is listed')
-  assert.ok(otherLine > currentLine, `MRU puts the current session first: ${lines.join('|')}`)
-  assert.match(lines[currentLine] ?? '', /title session-test/u)
+  assert.ok(otherLine < currentLine, `fixed order puts the other workspace first: ${lines.join('|')}`)
+  assert.match(lines[currentLine] ?? '', /title session-test.*\[current\]/u)
   const otherHeading = lines.findIndex((line) => line.includes('/tmp/other'))
   assert.ok(otherHeading >= 0 && otherHeading < otherLine, `workspace heading precedes its session: ${lines.join('|')}`)
   assert.match(lines[otherHeading] ?? '', /other · \/tmp\/other/u)
@@ -464,23 +463,28 @@ test('resume headings prefer the registry title, fall back to the path tail, and
   const blankHeading = lines.findIndex((line) => line.includes('blank · /tmp/blank'))
   const otherHeading = lines.findIndex((line) => line.includes('other · /tmp/other'))
   assert.ok(projectHeading >= 0, lines.join('|'))
-  assert.ok(blankHeading > projectHeading && otherHeading > blankHeading, lines.join('|'))
+  assert.ok(blankHeading >= 0 && otherHeading > blankHeading && projectHeading > otherHeading, lines.join('|'))
   const currentLine = lines.findIndex((line) => line.includes('title session-test'))
   const olderLine = lines.findIndex((line) => line.includes('title older'))
   const blankLine = lines.findIndex((line) => line.includes('title blank-ws'))
   const otherLine = lines.findIndex((line) => line.includes('title other-ws'))
-  assert.ok(projectHeading < currentLine && currentLine < olderLine && olderLine < blankHeading)
   assert.ok(blankHeading < blankLine && blankLine < otherHeading && otherHeading < otherLine)
+  assert.ok(otherLine < projectHeading && projectHeading < olderLine && olderLine < currentLine)
 
-  terminal.input('\u001b[B') // current -> older
-  await tick(10)
-  tui.renderNow(true)
   let selected = screen()
     .split('\n')
     .find((line) => line.includes('❯'))
-  assert.match(selected ?? '', /title older/u)
+  assert.match(selected ?? '', /title blank-ws/u)
 
-  terminal.input('\u001b[B') // older -> blank-ws, skipping the blank heading
+  terminal.input('\u001b[B') // blank-ws -> other-ws, skipping the workspace heading
+  await tick(10)
+  tui.renderNow(true)
+  selected = screen()
+    .split('\n')
+    .find((line) => line.includes('❯'))
+  assert.match(selected ?? '', /title other-ws/u)
+
+  terminal.input('\u001b[A') // other-ws -> blank-ws, back across the heading
   await tick(10)
   tui.renderNow(true)
   selected = screen()
@@ -522,7 +526,7 @@ test('resume falls back to the path tail when the workspace registry listing thr
   await app.quit(0)
 })
 
-test('resume visit history survives a restart and keeps the MRU order', async () => {
+test('resume visit history survives a restart and keeps the fixed display order', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'jing-resume-'))
   try {
     const path = join(dir, 'defaults.json')
@@ -562,8 +566,8 @@ test('resume visit history survives a restart and keeps the MRU order', async ()
     const current = lines.findIndex((line) => line.includes('[current]'))
     const other = lines.findIndex((line) => line.includes('title other-ws'))
     assert.ok(current >= 0, 'the startup session is listed')
-    assert.ok(other > current, `persisted order puts the current session first: ${lines.join('|')}`)
-    assert.match(lines[current] ?? '', /title session-test/u)
+    assert.ok(other < current, `fixed order puts the other workspace first: ${lines.join('|')}`)
+    assert.match(lines[current] ?? '', /title session-test.*\[current\]/u)
     await second.app.quit(0)
     assert.deepEqual(
       new DefaultsStore({ path }).resumeHistory(),
@@ -599,8 +603,8 @@ test('d removes one entry from disk and a later visit records it again', async (
     first.terminal.input('\r')
     await tick(50)
     first.tui.renderNow(true)
-    first.terminal.input('\u001b[B') // other-ws, second row
-    first.terminal.input('d')
+    first.terminal.input('d') // fixed order starts on other-ws
+
     await tick(10)
     first.tui.renderNow(true)
     assert.doesNotMatch(first.screen(), /title other-ws/)
@@ -673,6 +677,7 @@ test('current-row Delete is inert and Ctrl+X keeps only the current session', as
     first.terminal.input('\r')
     await tick(50)
     first.tui.renderNow(true)
+    first.terminal.input('\u001b[B') // other-ws -> current project session
     first.terminal.input('\u001b[3~') // Delete on the current row
     await tick(10)
     first.tui.renderNow(true)
@@ -771,8 +776,8 @@ test('removing a resume entry clears its dock session status', async () => {
   terminal.input('\r')
   await tick(50)
   tui.renderNow(true)
-  terminal.input('\u001b[B') // the current row is first; move to other-ws
-  terminal.input('d')
+  terminal.input('d') // fixed order starts on other-ws
+
   await tick(10)
   tui.renderNow(true)
   assert.doesNotMatch(screen(), /title other-ws/)
