@@ -41,13 +41,20 @@ export class SlashCommandProvider implements AutocompleteProvider {
   applyCompletion(
     lines: string[],
     cursorLine: number,
-    _cursorCol: number,
+    cursorCol: number,
     item: AutocompleteItem,
-    _prefix: string,
+    prefix: string,
   ): { lines: string[]; cursorLine: number; cursorCol: number } {
+    const line = lines[cursorLine] ?? ''
+    const col = Math.max(0, Math.min(cursorCol, line.length))
+    const start = Math.max(0, col - prefix.length)
+    const afterCursor = line.slice(col)
+    // Keep whatever follows the typed prefix. Separate it with one space when
+    // it is not already whitespace; replace only the command-name prefix.
+    const separator = afterCursor === '' || !/^\s/u.test(afterCursor) ? ' ' : ''
     const next = [...lines]
-    next[cursorLine] = `/${item.value} `
-    return { lines: next, cursorLine, cursorCol: next[cursorLine]?.length ?? 0 }
+    next[cursorLine] = `${line.slice(0, start)}/${item.value}${separator}${afterCursor}`
+    return { lines: next, cursorLine, cursorCol: start + item.value.length + 2 }
   }
 
   shouldTriggerFileCompletion(): boolean {

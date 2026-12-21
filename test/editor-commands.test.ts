@@ -295,6 +295,7 @@ test('slash provider only suggests commands', async () => {
   const provider = new SlashCommandProvider(() => [
     { name: 'resume', description: 'Resume' },
     { name: 'new', description: 'New' },
+    { name: 'plan', description: 'Plan' },
   ])
   const suggestions = await provider.getSuggestions(['/re'], 0, 3, { signal: new AbortController().signal })
   assert.deepEqual(
@@ -303,8 +304,43 @@ test('slash provider only suggests commands', async () => {
   )
   const applied = provider.applyCompletion(['/re'], 0, 3, { value: 'resume', label: '/resume' }, '/re')
   assert.deepEqual(applied.lines, ['/resume '])
+  const midToken = provider.applyCompletion(['/plarename abc'], 0, 4, { value: 'plan', label: '/plan' }, '/pla')
+  assert.deepEqual(midToken.lines, ['/plan rename abc'])
+  assert.equal(midToken.cursorCol, 6)
+  const spaced = provider.applyCompletion(['/pla abc'], 0, 4, { value: 'plan', label: '/plan' }, '/pla')
+  assert.deepEqual(spaced.lines, ['/plan abc'])
+  assert.equal(spaced.cursorCol, 6)
   assert.equal(await provider.getSuggestions(['hello'], 0, 5, { signal: new AbortController().signal }), null)
   assert.equal(await provider.getSuggestions(['/resume now'], 0, 9, { signal: new AbortController().signal }), null)
+})
+
+test('editor keeps trailing text when completing a slash command in place', async () => {
+  const tui = {
+    requestRender: () => {},
+    terminal: { columns: 80, rows: 24 },
+    setFocus: () => {},
+  } as unknown as TUI
+  const pane = new EditorPane({
+    tui,
+    i18n,
+    theme,
+    commands: () => [
+      { name: 'rename', description: 'Rename', inputHint: '<new title>' },
+      { name: 'plan', description: 'Plan' },
+    ],
+    onSubmit: async () => {},
+  })
+
+  pane.setText('/rename abc')
+  pane.editor.handleInput('\u0001')
+  pane.editor.handleInput('\u001b[C')
+  pane.editor.handleInput('pla')
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  pane.editor.handleInput('\t')
+  await new Promise((resolve) => setTimeout(resolve, 10))
+
+  assert.equal(pane.text, '/plan rename abc')
+  assert.deepEqual(pane.editor.getCursor(), { line: 0, col: 6 })
 })
 
 test('slash provider refreshes the skill catalog only for slash input', async () => {

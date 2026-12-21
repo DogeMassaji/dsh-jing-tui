@@ -170,6 +170,19 @@ test('ranks basename prefixes and applies file or directory completions', async 
   const directory = completion.applyCompletion(['@sr'], 0, 3, { value: 'src/', label: 'src/' }, '@sr')
   assert.equal(directory.lines[0], '@src/')
   assert.equal(directory.cursorCol, 5)
+
+  // Editing an existing token prefix keeps everything after the cursor.
+  const midToken = completion.applyCompletion(['@plarename abc'], 0, 4, { value: 'plan', label: 'plan' }, '@pla')
+  assert.equal(midToken.lines[0], '@plan rename abc')
+  assert.equal(midToken.cursorCol, 6)
+  const midProse = completion.applyCompletion(
+    ['look @sr tail'],
+    0,
+    8,
+    { value: 'src/main.ts', label: 'src/main.ts' },
+    '@sr',
+  )
+  assert.equal(midProse.lines[0], 'look @src/main.ts tail')
 })
 
 test('finds only an @ token at a token boundary and keeps spaces in the query', () => {
