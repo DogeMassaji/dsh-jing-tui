@@ -1575,6 +1575,15 @@ export class TuiApp {
     }
   }
 
+  /** Archived session ids hidden from `/resume`; degrade to empty when the registry is unavailable. */
+  private archivedSessionIds(): ReadonlySet<string> {
+    try {
+      return new Set((this.options.runtime.workspaceRegistry?.archivedSessionIds ?? []).map(String))
+    } catch {
+      return new Set()
+    }
+  }
+
   private async showResume(): Promise<void> {
     const browser = this.ensureSessionBrowser()
     if (browser === undefined) {
@@ -1586,8 +1595,13 @@ export class TuiApp {
     let finished = false
     let unsubscribe = (): void => {}
     let modal: ResumeModal | undefined
-    const resumeRows = (rows: readonly SessionRow[]): readonly SessionRow[] =>
-      orderByVisit(rows, this.visitedSessionIds, this.coordinator.currentSessionId)
+    const resumeRows = (rows: readonly SessionRow[]): readonly SessionRow[] => {
+      const current = this.coordinator.currentSessionId
+      const archived = this.archivedSessionIds()
+      return orderByVisit(rows, this.visitedSessionIds, current).filter(
+        (row) => row.id === current || !archived.has(row.id),
+      )
+    }
     const opened = this.dialogs.open<SessionRow | undefined>({
       id: 'resume',
       priority: 'picker',

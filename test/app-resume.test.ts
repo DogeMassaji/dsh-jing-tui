@@ -21,6 +21,7 @@ import { I18n } from '../src/i18n/index.js'
 import { App } from '../src/app/tui-app.js'
 import { createTheme } from '../src/ui/theme.js'
 import { FakeAgent } from './fake-dsh.js'
+import { fakeWorkspaceRegistry } from './harness/app-harness.js'
 import { FakeTerminal } from './fake-terminal.js'
 import { turnEnd, turnStart, userMessage } from './fixtures/events.js'
 
@@ -426,6 +427,47 @@ test('resume lists only visited sessions across workspaces in MRU order', async 
   assert.match(screen(), /title other-ws/)
   assert.match(screen(), /title session-test/, 'typed text does not filter the picker')
 
+  terminal.input('\u001b')
+  await app.quit(0)
+})
+
+test('resume hides archived sessions and restores them after unarchive', async () => {
+  const workspaces = fakeWorkspaceRegistry({
+    workspaces: [{ id: 'w1', path: '/tmp/project', title: 'Project A', sessionIds: ['older', 'session-test'] }],
+  })
+  const { app, terminal, tui, screen } = await harness(
+    120,
+    40,
+    0,
+    {},
+    {
+      workspaceRegistry: workspaces.registry,
+      sessions: [
+        { id: 'session-test', createdAt: 1, cwd: '/tmp/project' },
+        { id: 'older', createdAt: 2, cwd: '/tmp/project' },
+      ],
+    },
+  )
+  await switchTo(app, 'older')
+  await switchTo(app, 'session-test')
+  await workspaces.registry.archiveSession('older')
+
+  terminal.input('/resume')
+  terminal.input('\r')
+  await tick(50)
+  tui.renderNow(true)
+  assert.match(screen(), /title session-test/u)
+  assert.doesNotMatch(screen(), /title older/u, 'archived sessions stay out of resume')
+  terminal.input('\u001b')
+  await tick(20)
+
+  await workspaces.registry.unarchiveSession('older')
+  terminal.input('/resume')
+  terminal.input('\r')
+  await tick(50)
+  tui.renderNow(true)
+  assert.match(screen(), /title session-test/u)
+  assert.match(screen(), /title older/u, 'unarchiving restores the visited session')
   terminal.input('\u001b')
   await app.quit(0)
 })
