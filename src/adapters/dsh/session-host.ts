@@ -1076,8 +1076,15 @@ export class DshSessionHost implements TuiSessionHost {
             ...(subagent.readOnly
               ? {}
               : {
-                  prompt: (text: string, delivery: 'queue' | 'steer') =>
-                    this.continueSubagent(subagent.sessionId, text, delivery),
+                  prompt: async (text: string, delivery: 'queue' | 'steer') => {
+                    await this.continueSubagent(subagent.sessionId, text, delivery)
+                    // A settled activation is disposed by the host; the next
+                    // prompt resumes a fresh live Agent, so the UI must rebind
+                    // its event subscription instead of watching the old one.
+                    if (this.agents.get(subagent.sessionId as SessionId) !== prepared.agent) {
+                      options.onSubagentContinued?.()
+                    }
+                  },
                   interrupt: () => this.interruptSubagent(subagent.sessionId),
                 }),
           }

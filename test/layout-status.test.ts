@@ -646,9 +646,14 @@ test('working label shows subagent identity, read-only marker and ctrl+q hint wi
     label.setIndicator(indicator)
     for (const width of [40, 80, 120]) {
       const line = label.render(width)[0] ?? ''
+      const rendered = plain(line)
       assert.ok(visibleWidth(line) <= width, `${indicator} with subagent context at ${width}`)
-      if (width >= 80) assert.match(plain(line), /↳/u)
-      if (width >= 120) assert.match(plain(line), /reviewer\//u)
+      assert.match(rendered, /ctrl\+q/u, `${indicator} keeps the parent shortcut at ${width}`)
+      if (width >= 80) {
+        assert.match(rendered, /ctrl\+q parent · \/parent/u, `${indicator} hint at ${width}`)
+        assert.match(rendered, /↳/u)
+      }
+      if (width >= 120) assert.match(rendered, /reviewer\//u)
     }
   }
   label.setIndicator('idle')

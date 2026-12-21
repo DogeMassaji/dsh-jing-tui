@@ -69,7 +69,11 @@ export class WorkingLabel implements Component {
       const paint = compacting ? this.theme.accent : this.theme.success
       const text = this.i18n.t(compacting ? 'status.compacting' : 'status.working')
       const label = truncateToWidth(text, width - 1, '…')
-      const hint = this.theme.muted(this.i18n.t('status.workingHints'))
+      const hintText =
+        context === undefined
+          ? this.i18n.t('status.workingHints')
+          : `${this.i18n.t('status.subagent.hint')} · ${this.i18n.t('status.workingHints')}`
+      const hint = this.theme.muted(hintText)
       const left =
         context === undefined
           ? ` ${paint(spinnerFrame(this.clock()))} ${paint(label)}`

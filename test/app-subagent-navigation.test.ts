@@ -14,7 +14,7 @@ import { I18n } from '../src/i18n/index.js'
 import { createTheme } from '../src/ui/theme.js'
 import { FakeAgent } from './fake-dsh.js'
 import { FakeTerminal } from './fake-terminal.js'
-import { resetFixtureSeq, userMessage } from './fixtures/events.js'
+import { assistantMessage, resetFixtureSeq, userMessage } from './fixtures/events.js'
 
 const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
 
@@ -393,6 +393,46 @@ test('a cold continuable subagent accepts a prompt through the subagent route an
   assert.match(continued, /↳ cold/u)
   assert.equal(h.registry.resumed.includes('c-cold'), false)
   assert.equal(h.registry.created.includes('c-cold'), false)
+  await h.app.quit(0)
+})
+
+test('a live continuable subagent rebinds when a continuation resumes a fresh agent', async () => {
+  const h = await harness()
+  const history: SessionEvent[] = [userMessage('initial hello')]
+  const first = h.registry.liveAgent('c-live', { parentSession: 'root' })
+  for (const item of history) first.log.push(item)
+  h.roster.set('root', [
+    { kind: 'child', id: 'c-live', parentId: 'root', path: 'live', mode: 'continuable', activity: 'running' },
+  ])
+  let resumed = 0
+  h.setPromptHandler((request) => {
+    const text = request.content.map((part) => part.text).join('')
+    // DSH disposes the settled activation and cold-resumes a fresh Agent on
+    // the next prompt; the old adapter's event subscription cannot see it.
+    const next = h.registry.liveAgent('c-live', { parentSession: 'root' })
+    for (const item of history) next.log.push(item)
+    const sent = userMessage(`sent ${text}`)
+    const reply = assistantMessage(`reply ${text}`)
+    next.log.push(sent, reply)
+    history.push(sent, reply)
+    resumed += 1
+  })
+
+  await h.openSubagents()
+  h.terminal.input('\r')
+  await h.settle()
+  assert.equal(h.app.currentSessionId, 'c-live')
+  assert.match(h.screen(), /initial hello/u)
+
+  for (const text of ['turn 3', 'turn 4']) {
+    h.terminal.input(text)
+    h.terminal.input('\r')
+    await h.settle(16)
+    const screen = h.screen()
+    assert.match(screen, new RegExp(`sent ${text}`, 'u'))
+    assert.match(screen, new RegExp(`reply ${text}`, 'u'))
+  }
+  assert.equal(resumed, 2)
   await h.app.quit(0)
 })
 
