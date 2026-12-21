@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { getNativeClipboard, type NativeClipboard } from '@earendil-works/pi-tui'
 import { convertImageBytesToPng } from './image-codec.js'
 import type { ClipboardImage, ClipboardPaste, ClipboardPasteSource } from '../../core/ports/platform.js'
@@ -45,6 +46,52 @@ export async function writeClipboardImage(image: ClipboardImage, directory: stri
 interface RawClipboardImage {
   bytes: Uint8Array
   mimeType: string
+}
+
+const FILE_LIST_MIME_TYPES: readonly string[] = ['text/uri-list', 'x-special/gnome-copied-files']
+
+/** Per-read cache shared by the Linux clipboard backends so targets are listed once. */
+interface LinuxClipboardReadContext {
+  waylandTypes?: Promise<readonly string[] | undefined>
+  xclipTargets?: Promise<readonly string[] | undefined>
+}
+
+function splitMimeTypeList(data: Buffer): readonly string[] {
+  return data.toString('utf8').split(/\r?\n/u)
+}
+
+function selectFileListMimeType(types: readonly string[]): string | null {
+  const normalized = types
+    .map((type) => type.trim())
+    .filter((type) => type !== '')
+    .map((type) => ({ raw: type, base: baseMimeType(type) }))
+  for (const preferred of FILE_LIST_MIME_TYPES) {
+    const match = normalized.find((type) => type.base === preferred)
+    if (match !== undefined) return match.raw
+  }
+  return null
+}
+
+/**
+ * Parse a `text/uri-list` or `x-special/gnome-copied-files` payload into local
+ * paths. Comments, blank lines, the GNOME copy/cut verb and non-local URIs are
+ * skipped; malformed percent escapes are ignored with the offending line.
+ */
+export function parseFileUriList(value: string): string[] {
+  const paths: string[] = []
+  const lines = value.split(/\r?\n/u)
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index]?.trim() ?? ''
+    if (line === '' || line.startsWith('#')) continue
+    if (index === 0 && (line === 'copy' || line === 'cut')) continue
+    if (!/^file:/iu.test(line)) continue
+    try {
+      paths.push(fileURLToPath(line))
+    } catch {
+      // Ignore malformed or non-local file URIs.
+    }
+  }
+  return paths
 }
 
 const LIST_TIMEOUT_MS = 1_000
@@ -158,10 +205,40 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
   })
 }
 
-async function readWlPasteImage(run: CommandRun, signal?: AbortSignal): Promise<RawClipboardImage | null | undefined> {
-  const list = await run('wl-paste', ['--list-types'], { kind: 'list', signal })
-  if (list === undefined) return undefined
-  const selected = selectPreferredImageMimeType(list.toString('utf8').split(/\r?\n/))
+async function readWaylandTypes(
+  run: CommandRun,
+  signal: AbortSignal | undefined,
+  context: LinuxClipboardReadContext,
+): Promise<readonly string[] | undefined> {
+  context.waylandTypes ??= (async () => {
+    const list = await run('wl-paste', ['--list-types'], { kind: 'list', signal })
+    if (list === undefined) return undefined
+    return splitMimeTypeList(list)
+  })()
+  return context.waylandTypes
+}
+
+async function readXclipTargets(
+  run: CommandRun,
+  signal: AbortSignal | undefined,
+  context: LinuxClipboardReadContext,
+): Promise<readonly string[] | undefined> {
+  context.xclipTargets ??= (async () => {
+    const targets = await run('xclip', ['-selection', 'clipboard', '-t', 'TARGETS', '-o'], { kind: 'list', signal })
+    if (targets === undefined) return undefined
+    return splitMimeTypeList(targets)
+  })()
+  return context.xclipTargets
+}
+
+async function readWlPasteImage(
+  run: CommandRun,
+  signal: AbortSignal | undefined,
+  context: LinuxClipboardReadContext,
+): Promise<RawClipboardImage | null | undefined> {
+  const types = await readWaylandTypes(run, signal, context)
+  if (types === undefined) return undefined
+  const selected = selectPreferredImageMimeType(types)
   if (selected === null) return null
   const data = await run('wl-paste', ['--type', selected, '--no-newline'], { kind: 'data', signal })
   if (data === undefined) return undefined
@@ -169,15 +246,51 @@ async function readWlPasteImage(run: CommandRun, signal?: AbortSignal): Promise<
   return { bytes: new Uint8Array(data), mimeType: baseMimeType(selected) }
 }
 
-async function readXclipImage(run: CommandRun, signal?: AbortSignal): Promise<RawClipboardImage | null | undefined> {
-  const targets = await run('xclip', ['-selection', 'clipboard', '-t', 'TARGETS', '-o'], { kind: 'list', signal })
+async function readXclipImage(
+  run: CommandRun,
+  signal: AbortSignal | undefined,
+  context: LinuxClipboardReadContext,
+): Promise<RawClipboardImage | null | undefined> {
+  const targets = await readXclipTargets(run, signal, context)
   if (targets === undefined) return undefined
-  const selected = selectPreferredImageMimeType(targets.toString('utf8').split(/\r?\n/))
+  const selected = selectPreferredImageMimeType(targets)
   if (selected === null) return null
   const data = await run('xclip', ['-selection', 'clipboard', '-t', selected, '-o'], { kind: 'data', signal })
   if (data === undefined) return undefined
   if (data.length === 0) return null
   return { bytes: new Uint8Array(data), mimeType: baseMimeType(selected) }
+}
+
+async function readWlPasteFilePaths(
+  run: CommandRun,
+  signal: AbortSignal | undefined,
+  context: LinuxClipboardReadContext,
+): Promise<readonly string[] | null | undefined> {
+  const types = await readWaylandTypes(run, signal, context)
+  if (types === undefined) return undefined
+  const selected = selectFileListMimeType(types)
+  if (selected === null) return null
+  const data = await run('wl-paste', ['--type', selected, '--no-newline'], { kind: 'data', signal })
+  if (data === undefined) return undefined
+  if (data.length === 0) return null
+  const paths = parseFileUriList(data.toString('utf8'))
+  return paths.length === 0 ? null : paths
+}
+
+async function readXclipFilePaths(
+  run: CommandRun,
+  signal: AbortSignal | undefined,
+  context: LinuxClipboardReadContext,
+): Promise<readonly string[] | null | undefined> {
+  const targets = await readXclipTargets(run, signal, context)
+  if (targets === undefined) return undefined
+  const selected = selectFileListMimeType(targets)
+  if (selected === null) return null
+  const data = await run('xclip', ['-selection', 'clipboard', '-t', selected, '-o'], { kind: 'data', signal })
+  if (data === undefined) return undefined
+  if (data.length === 0) return null
+  const paths = parseFileUriList(data.toString('utf8'))
+  return paths.length === 0 ? null : paths
 }
 
 async function readWlPasteText(run: CommandRun, signal?: AbortSignal): Promise<string | null | undefined> {
@@ -290,7 +403,16 @@ export class SystemClipboardPaste implements ClipboardPasteSource {
       return { kind: 'files', paths }
     }
 
-    const image = await this.readImage(signal, native)
+    const linux: LinuxClipboardReadContext = {}
+    if (this.platform === 'linux') {
+      const commandPaths = await this.readCommandFilePaths(signal, linux)
+      if (isAborted(signal)) return null
+      if (commandPaths !== null && commandPaths !== undefined && commandPaths.length > 0) {
+        return { kind: 'files', paths: commandPaths }
+      }
+    }
+
+    const image = await this.readImage(signal, native, linux)
     if (isAborted(signal)) return null
     if (image !== null) return { kind: 'image', image }
 
@@ -300,15 +422,30 @@ export class SystemClipboardPaste implements ClipboardPasteSource {
     return null
   }
 
+  private async readCommandFilePaths(
+    signal: AbortSignal | undefined,
+    context: LinuxClipboardReadContext,
+  ): Promise<readonly string[] | null> {
+    if (isWayland(this.env) || isWsl(this.env)) {
+      const paths = await readWlPasteFilePaths(this.runCommand, signal, context)
+      if (isAborted(signal)) return null
+      if (paths !== undefined) return paths
+    }
+    const paths = await readXclipFilePaths(this.runCommand, signal, context)
+    if (isAborted(signal)) return null
+    return paths ?? null
+  }
+
   private async readImage(
     signal: AbortSignal | undefined,
     native: NativeClipboard | undefined,
+    context: LinuxClipboardReadContext,
   ): Promise<ClipboardImage | null> {
     let raw: RawClipboardImage | null | undefined
     if (this.platform === 'linux') {
-      raw = isWayland(this.env) || isWsl(this.env) ? await readWlPasteImage(this.runCommand, signal) : undefined
+      raw = isWayland(this.env) || isWsl(this.env) ? await readWlPasteImage(this.runCommand, signal, context) : undefined
       if (isAborted(signal)) return null
-      if (raw === undefined) raw = await readXclipImage(this.runCommand, signal)
+      if (raw === undefined) raw = await readXclipImage(this.runCommand, signal, context)
       if (isAborted(signal)) return null
       if (raw === undefined) raw = await readNativeImage(native, this.timeouts.nativeMs)
       if (isAborted(signal)) return null

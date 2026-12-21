@@ -4,6 +4,7 @@ import type { NativeClipboard } from '@earendil-works/pi-tui'
 import {
   type ClipboardCommandOptions,
   type ClipboardCommandRunner,
+  parseFileUriList,
   SystemClipboardPaste,
 } from '../src/adapters/platform/clipboard.js'
 
@@ -52,6 +53,106 @@ function nativeClipboard(overrides: Partial<NativeClipboard> = {}): NativeClipbo
     ...overrides,
   }
 }
+
+test('parses file URI lists into local paths', () => {
+  assert.deepEqual(parseFileUriList('file:///tmp/a.png\r\n# comment\n\nfile:///tmp/b%20c.jpg\r\n'), [
+    '/tmp/a.png',
+    '/tmp/b c.jpg',
+  ])
+  assert.deepEqual(parseFileUriList('copy\nfile:///tmp/a.png\nfile:///tmp/b.webp\n'), ['/tmp/a.png', '/tmp/b.webp'])
+  assert.deepEqual(parseFileUriList('cut\nfile:///tmp/a.png'), ['/tmp/a.png'])
+  assert.deepEqual(parseFileUriList('https://example.com/a.png\nfile:///tmp/bad%ZZ\n'), [])
+})
+
+test('wayland text/uri-list paste returns local file paths before images and text', async () => {
+  const { exec, calls } = runner(async (command, args) => {
+    if (command !== 'wl-paste') return undefined
+    if (args[0] === '--list-types') return Buffer.from('text/uri-list\nimage/png\ntext/plain\n')
+    if (args[0] === '--type' && args[1] === 'text/uri-list') {
+      return Buffer.from('file:///tmp/a.png\r\nfile:///tmp/b%20c.jpg\r\n')
+    }
+    return undefined
+  })
+  const paste = new SystemClipboardPaste({
+    platform: 'linux',
+    env: { WAYLAND_DISPLAY: 'wayland-0' },
+    exec,
+    native: () => undefined,
+  })
+  assert.deepEqual(await paste.read(), { kind: 'files', paths: ['/tmp/a.png', '/tmp/b c.jpg'] })
+  assert.deepEqual(
+    calls.map((call) => [call.command, ...call.args]),
+    [
+      ['wl-paste', '--list-types'],
+      ['wl-paste', '--type', 'text/uri-list', '--no-newline'],
+    ],
+  )
+})
+
+test('wayland falls back to the GNOME copied-files target when text/uri-list is absent', async () => {
+  const { exec, calls } = runner(async (command, args) => {
+    if (command !== 'wl-paste') return undefined
+    if (args[0] === '--list-types') return Buffer.from('text/plain\nx-special/gnome-copied-files\n')
+    if (args[0] === '--type' && args[1] === 'x-special/gnome-copied-files') {
+      return Buffer.from('copy\nfile:///tmp/a.png\n')
+    }
+    return undefined
+  })
+  const paste = new SystemClipboardPaste({
+    platform: 'linux',
+    env: { WAYLAND_DISPLAY: 'wayland-0' },
+    exec,
+    native: () => undefined,
+  })
+  assert.deepEqual(await paste.read(), { kind: 'files', paths: ['/tmp/a.png'] })
+  assert.deepEqual(
+    calls.map((call) => [call.command, ...call.args]),
+    [
+      ['wl-paste', '--list-types'],
+      ['wl-paste', '--type', 'x-special/gnome-copied-files', '--no-newline'],
+    ],
+  )
+})
+
+test('x11 text/uri-list paste returns local file paths', async () => {
+  const { exec, calls } = runner(async (command, args) => {
+    if (command !== 'xclip') return undefined
+    if (args.includes('TARGETS')) return Buffer.from('text/plain\ntext/uri-list\n')
+    if (args.includes('text/uri-list')) return Buffer.from('file:///tmp/a.png\n')
+    return undefined
+  })
+  const paste = new SystemClipboardPaste({
+    platform: 'linux',
+    env: {},
+    exec,
+    native: () => undefined,
+  })
+  assert.deepEqual(await paste.read(), { kind: 'files', paths: ['/tmp/a.png'] })
+  assert.deepEqual(
+    calls.map((call) => [call.command, ...call.args]),
+    [
+      ['xclip', '-selection', 'clipboard', '-t', 'TARGETS', '-o'],
+      ['xclip', '-selection', 'clipboard', '-t', 'text/uri-list', '-o'],
+    ],
+  )
+})
+
+test('an unusable uri-list target falls through to image and text reads', async () => {
+  const { exec } = runner(async (command, args) => {
+    if (command !== 'wl-paste') return undefined
+    if (args[0] === '--list-types') return Buffer.from('text/uri-list\ntext/plain\n')
+    if (args[0] === '--type' && args[1] === 'text/uri-list') return Buffer.from('https://example.com/a.png\n')
+    if (args[0] === '--no-newline') return Buffer.from('fallback text')
+    return undefined
+  })
+  const paste = new SystemClipboardPaste({
+    platform: 'linux',
+    env: { WAYLAND_DISPLAY: 'wayland-0' },
+    exec,
+    native: () => undefined,
+  })
+  assert.deepEqual(await paste.read(), { kind: 'text', text: 'fallback text' })
+})
 
 test('wayland wl-paste selects the preferred image format and reads its bytes', async () => {
   const { exec, calls } = runner(async (command, args) => {
