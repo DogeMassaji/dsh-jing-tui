@@ -27,7 +27,12 @@ import type {
 } from '../core/ports/services.js'
 import { validateSessionTitle } from '../core/session/title.js'
 import { type WorkspaceRow, type WorkspaceSessionRow, workspaceKey } from '../core/session/workspaces.js'
-import type { BackgroundJobActions, BackgroundSubagentActions, BackgroundWorkspaceActions } from './background-modal.js'
+import type {
+  BackgroundJobActions,
+  BackgroundSubagentActions,
+  BackgroundSubagentOpenActions,
+  BackgroundWorkspaceActions,
+} from './background-modal.js'
 import { BackgroundModal } from './background-modal.js'
 import type { PromptService } from '../app/prompt-service.js'
 import type { Theme } from '../ui/theme.js'
@@ -90,6 +95,8 @@ export interface BackgroundControllerOptions {
   readonly lastActivity?: (ids: readonly string[]) => Promise<ReadonlyMap<string, number>>
   /** Called after a workspace registry mutation so the shell can refresh its title cache. */
   readonly onWorkspaceRegistryChanged?: () => void
+  /** Enter one subagent child from the loaded catalog; independent of stop controls. */
+  readonly enterSubagent?: (row: SubagentSummary, rows: readonly SubagentSummary[]) => Promise<void> | void
   readonly session?: {
     readonly switchSession: (sessionId?: string, cwd?: string) => Promise<void> | void
     readonly renameSession: (title: string) => Promise<void> | void
@@ -441,6 +448,14 @@ export class BackgroundController {
     return {
       killJob: (row) => this.killBackgroundJob(row),
       killAllJobs: (rows) => this.killAllBackgroundJobs(rows),
+    }
+  }
+
+  subagentOpenActions(): BackgroundSubagentOpenActions | undefined {
+    const enterSubagent = this.options.enterSubagent
+    if (enterSubagent === undefined) return undefined
+    return {
+      openSubagent: (row, rows) => enterSubagent(row, rows),
     }
   }
 

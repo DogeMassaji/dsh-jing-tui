@@ -575,6 +575,10 @@ export const en = {
   'modal.bg.subagents.unavailable': 'The subagent service is not available.',
   'modal.bg.subagents.noSession': 'No live session yet.',
   'modal.bg.subagents.hint': 'tab/shift+tab switch · ↑/↓ scroll · k kill · ctrl+x kill all · esc close',
+  'modal.bg.subagents.hintOpen':
+    'enter open · tab/shift+tab switch · ↑/↓ scroll · k kill · ctrl+x kill all · esc close',
+  'modal.bg.subagents.hintOpenDegraded':
+    'enter open · read-only · subagent stop unavailable · tab/shift+tab switch · esc close',
   'modal.bg.subagents.degradedHint': 'Read-only · subagent stop unavailable · tab/shift+tab switch · esc close',
   'modal.bg.jobStatus.running': 'running',
   'modal.bg.jobStatus.stopping': 'stopping',
@@ -603,6 +607,8 @@ export const en = {
   'command.bg.onlyRunningSubagent': 'Only running subagents can be stopped.',
   'command.bg.noRunningSubagents': 'No running subagents to stop.',
   'command.bg.subagentControlUnavailable': 'Stopping subagents is unavailable in this profile.',
+  'command.bg.subagentNavigationUnavailable': 'Subagent navigation is unavailable in this profile.',
+  'command.bg.cannotEnterSubagent': 'Only readable subagent sessions can be opened.',
   'command.bg.killAllSubagentsTitle': 'Stop all running subagents?',
   'command.bg.killAllSubagentsHint': 'Stops all running subagents in this tab. enter confirm · esc cancel',
   'command.bg.interruptSubagentFailed': 'Could not stop subagent: {reason}',

@@ -134,6 +134,7 @@ interface SubagentModalHarness {
   calls: BackgroundTab[]
   signals: Array<AbortSignal | undefined>
   subagentActions: Array<{ kind: 'kill' | 'killAll'; ids: string[] }>
+  opened: Array<{ id: string; rows: string[] }>
   notices: MessageKey[]
   color: boolean
 }
@@ -166,6 +167,7 @@ function subagentModalHarness(
     data?: BackgroundData
     load?: (tab: BackgroundTab, signal?: AbortSignal) => Promise<BackgroundData>
     subagentActions?: BackgroundSubagentActions | null
+    withOpen?: boolean
     color?: boolean
     maxRows?: () => number
     maxVisible?: number
@@ -174,6 +176,7 @@ function subagentModalHarness(
   const calls: BackgroundTab[] = []
   const signals: Array<AbortSignal | undefined> = []
   const actionCalls: Array<{ kind: 'kill' | 'killAll'; ids: string[] }> = []
+  const opened: Array<{ id: string; rows: string[] }> = []
   const notices: MessageKey[] = []
   const data =
     options.data ?? subagentsData([child('c1', 'running'), child('c2', 'inactive', { outcome: 'completed' })])
@@ -193,6 +196,7 @@ function subagentModalHarness(
     calls,
     signals,
     subagentActions: actionCalls,
+    opened,
     notices,
     color: options.color !== false,
   }
@@ -213,6 +217,15 @@ function subagentModalHarness(
       notices.push(key)
     },
     ...(subagentActions === undefined ? {} : { subagentActions }),
+    ...(options.withOpen === true
+      ? {
+          subagentOpenActions: {
+            openSubagent: (row, rows) => {
+              opened.push({ id: row.id, rows: rows.map((item) => item.id) })
+            },
+          },
+        }
+      : {}),
     onCancel: () => {},
   })
   return harness
@@ -1377,4 +1390,72 @@ test('App single-kill failures report sanitized notices for jobs and subagents a
   await settle()
   assert.match(appScreen(subagentApp.tui), /Could not stop subagent: down/u)
   await subagentApp.app.quit(0)
+})
+
+test('subagents modal Enter opens the selected child with the loaded rows and refuses diagnostics', async () => {
+  const h = subagentModalHarness({
+    withOpen: true,
+    data: subagentsData([
+      child('c1', 'inactive', { parentId: 'root', path: 'reviewer' }),
+      child('c2', 'inactive', { parentId: 'c1', path: 'reviewer/checker' }),
+      diagnostic('d-bad'),
+    ]),
+  })
+  await tick()
+  h.modal.handleInput('\r')
+  await settle()
+  assert.deepEqual(h.opened, [{ id: 'c1', rows: ['c1', 'c2', 'd-bad'] }])
+  assert.equal(h.calls.length, 1, 'opening does not reload the modal tab')
+
+  h.modal.handleInput('\u001b[B')
+  h.modal.handleInput('\r')
+  await settle()
+  assert.deepEqual(h.opened.at(-1), { id: 'c2', rows: ['c1', 'c2', 'd-bad'] })
+
+  h.modal.handleInput('\u001b[B')
+  h.modal.handleInput('\r')
+  await settle()
+  assert.equal(h.opened.length, 2, 'diagnostic rows are never opened')
+  assert.deepEqual(h.notices, ['command.bg.cannotEnterSubagent'])
+})
+
+test('subagent open hints stay available without stop controls and fit narrow widths', async () => {
+  const h = subagentModalHarness({
+    withOpen: true,
+    subagentActions: null,
+    data: subagentsData([child('c1', 'running', { parentId: 'root', path: 'reviewer' })]),
+  })
+  await tick()
+  for (const width of [80, 120]) {
+    const text = modalScreen(h.modal, width)
+    assert.match(text, /enter open/u)
+    assert.match(text, /subagent stop unavailable/u)
+    assert.doesNotMatch(text, / k kill/u)
+    assert.doesNotMatch(text, /ctrl\+x/u)
+    for (const line of h.modal.render(width)) {
+      assert.ok(visibleWidth(stripTerminalSequences(line)) <= width, `line exceeds ${width}`)
+    }
+  }
+  h.modal.handleInput('\r')
+  await settle()
+  assert.deepEqual(h.opened, [{ id: 'c1', rows: ['c1'] }])
+})
+
+test('subagent open hints include enter and stop keys when both controls exist', async () => {
+  const h = subagentModalHarness({
+    withOpen: true,
+    data: subagentsData([child('c1', 'running', { parentId: 'root', path: 'reviewer' })]),
+  })
+  await tick()
+  for (const width of [80, 120]) {
+    const text = modalScreen(h.modal, width)
+    assert.match(text, /enter open/u)
+    assert.match(text, / k kill/u)
+    assert.match(text, /ctrl\+x kill all/u)
+    assert.match(text, /tab\/shift\+tab switch/u)
+    assert.match(text, /esc close/u)
+    for (const line of h.modal.render(width)) {
+      assert.ok(visibleWidth(stripTerminalSequences(line)) <= width, `line exceeds ${width}`)
+    }
+  }
 })

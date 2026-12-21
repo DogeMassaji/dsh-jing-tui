@@ -6,7 +6,11 @@ import type { SessionStatusSource } from '../src/adapters/dsh/session-status.js'
 import { SessionStatusStore } from '../src/adapters/dsh/session-status.js'
 import { en } from '../src/i18n/en.js'
 import { I18n } from '../src/i18n/index.js'
-import { BackgroundModal, type BackgroundWorkspaceActions } from '../src/app/background-modal.js'
+import {
+  BackgroundModal,
+  type BackgroundSubagentOpenActions,
+  type BackgroundWorkspaceActions,
+} from '../src/app/background-modal.js'
 import { createTheme } from '../src/ui/theme.js'
 
 const i18n = new I18n(en)
@@ -96,6 +100,7 @@ function harness(
     data?: Partial<Fixture>
     load?: (tab: BackgroundTab, signal?: AbortSignal) => Promise<BackgroundData>
     actions?: Partial<BackgroundWorkspaceActions>
+    subagentOpenActions?: BackgroundSubagentOpenActions
     maxRows?: () => number
     maxVisible?: number
     status?: SessionStatusSource
@@ -179,6 +184,7 @@ function harness(
       },
       ...options.actions,
     },
+    ...(options.subagentOpenActions === undefined ? {} : { subagentOpenActions: options.subagentOpenActions }),
     onCancel: () => {
       state.cancels += 1
     },
@@ -1870,4 +1876,25 @@ test('workspace rows strip forged pi-tui cursor markers from external titles', a
   const text = screen(h.modal)
   assert.match(text, /projectspoofhost/u)
   assert.match(text, /session/u)
+})
+
+test('subagents tab Enter opens a readable child row with the loaded catalog rows', async () => {
+  const opened: Array<{ id: string; rows: string[] }> = []
+  const h = harness({
+    tab: 'subagents',
+    subagentOpenActions: {
+      openSubagent: (row, rows) => {
+        opened.push({ id: row.id, rows: rows.map((item) => item.id) })
+      },
+    },
+  })
+  await tick()
+  h.modal.handleInput('\r')
+  await tick()
+  assert.deepEqual(opened, [{ id: 'c1', rows: ['c1', 'c2'] }])
+  h.modal.handleInput('\u001b[B')
+  h.modal.handleInput('\r')
+  await tick()
+  assert.equal(opened.length, 1)
+  assert.deepEqual(h.notices, ['command.bg.cannotEnterSubagent'])
 })
