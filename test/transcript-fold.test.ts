@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { applySessionEvent, applySessionEvents, emptyTranscriptState } from '../src/adapters/dsh/transcript-fold.js'
 import { mergeLocalEntries } from '../src/core/transcript/overlay.js'
-import type { ToolCardData, TranscriptEntry } from '../src/core/transcript/types.js'
+import type { ToolCardData, TranscriptEntry, TranscriptState } from '../src/core/transcript/types.js'
 import {
   assistantMessage,
   compactCheckpoint,
@@ -425,6 +425,54 @@ test('folds todo/write snapshots last-write-wins', () => {
     { content: 'a', status: 'completed' },
     { content: 'b', status: 'in_progress' },
   ])
+})
+
+test('local notices after a todo row do not duplicate or strand the checklist', () => {
+  const withLocalNotice = (state: TranscriptState): TranscriptState => {
+    const key = 'local-notice:1'
+    const turnIndexByKey = new Map(state.turnIndexByKey)
+    if (state.turnCount > 0) turnIndexByKey.set(key, state.turnCount)
+    return {
+      ...state,
+      entries: [
+        ...state.entries,
+        { kind: 'notice', key, seq: -1, level: 'error', messageKey: 'error.agent' },
+      ],
+      turnIndexByKey,
+    }
+  }
+  resetFixtureSeq()
+  let base = emptyTranscriptState()
+  base = applySessionEvent(base, userMessage('go'))
+  base = applySessionEvent(base, turnStart(1_000))
+  base = applySessionEvent(base, toolCall('call-local', 'bash', '{"command":"true"}'))
+  base = applySessionEvent(base, todoWrite([{ content: 'task', status: 'pending' }]))
+
+  let ended = applySessionEvent(withLocalNotice(base), turnEnd('error', 2_000))
+  assert.equal(ended.entries.filter((entry) => entry.kind === 'todo').length, 1)
+  assert.equal(ended.entries.at(-1)?.kind, 'turn')
+  const endedTodo = ended.entries.find((entry) => entry.kind === 'todo')
+  if (endedTodo?.kind === 'todo') assert.deepEqual(endedTodo.todos, [{ content: 'task', status: 'pending' }])
+
+  let emptied = applySessionEvent(withLocalNotice(base), todoWrite([]))
+  assert.deepEqual(emptied.todos, [])
+  assert.equal(emptied.entries.some((entry) => entry.kind === 'todo'), false)
+
+  let updated = applySessionEvent(withLocalNotice(base), toolResult('call-local', 'ok'))
+  const moved = updated.entries.at(-1)
+  assert.equal(moved?.kind, 'todo')
+  if (moved?.kind === 'todo') assert.ok(moved.seq > 0)
+  assert.equal(updated.entries.some((entry) => entry.key === 'local-notice:1'), true)
+
+  let replaced = applySessionEvent(
+    withLocalNotice(base),
+    todoWrite([{ content: 'task-2', status: 'in_progress' }]),
+  )
+  const rows = replaced.entries.filter((entry) => entry.kind === 'todo')
+  assert.equal(rows.length, 1)
+  const only = rows[0]
+  if (only?.kind === 'todo') assert.deepEqual(only.todos, [{ content: 'task-2', status: 'in_progress' }])
+  assert.equal(replaced.entries.at(-1)?.kind, 'todo')
 })
 
 /** Stable label for one entry, used to assert transcript order. */

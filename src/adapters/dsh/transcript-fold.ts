@@ -452,37 +452,17 @@ function mergePresentedFiles(existing: readonly PresentedFile[], incoming: reado
 }
 
 /**
- * Remove the current turn's derived todo row. During a running turn it is the
- * last entry; after turn/end it sits in the closing tail block before the footer.
+ * Remove the derived todo row(s). There is at most one live todo row, but
+ * local notices appended by the adapter may sit after it and historical states
+ * can carry a stale duplicate, so remove every todo row instead of only the
+ * last entry.
  */
-function removeLatestTodo(entries: TranscriptEntry[], turnIndexByKey: Map<string, number>, turnOpen: boolean): void {
-  const removeAt = (index: number): void => {
-    const [removed] = entries.splice(index, 1)
-    if (removed !== undefined) turnIndexByKey.delete(removed.key)
-  }
-  const last = entries[entries.length - 1]
-  if (last?.kind === 'todo') {
-    removeAt(entries.length - 1)
-    return
-  }
-  if (turnOpen) return
+function removeTodoEntries(entries: TranscriptEntry[], turnIndexByKey: Map<string, number>): void {
   for (let index = entries.length - 1; index >= 0; index -= 1) {
     const entry = entries[index]
-    if (entry === undefined) continue
-    if (entry.kind === 'turn') {
-      for (let cursor = index - 1; cursor >= 0; cursor -= 1) {
-        const candidate = entries[cursor]
-        if (candidate === undefined) break
-        if (candidate.kind === 'todo') {
-          removeAt(cursor)
-          return
-        }
-        if (candidate.kind === 'presented') continue
-        if (candidate.kind === 'notice' && candidate.messageKey === 'notice.turnError') continue
-        return
-      }
-      return
-    }
+    if (entry?.kind !== 'todo') continue
+    entries.splice(index, 1)
+    turnIndexByKey.delete(entry.key)
   }
 }
 
@@ -490,11 +470,11 @@ function removeLatestTodo(entries: TranscriptEntry[], turnIndexByKey: Map<string
 function moveTodoToTail(entries: TranscriptEntry[]): void {
   const last = entries[entries.length - 1]
   if (last === undefined || last.kind === 'todo') return
-  for (let index = entries.length - 2; index >= 0; index -= 1) {
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
     const entry = entries[index]
     if (entry?.kind !== 'todo') continue
     entries.splice(index, 1)
-    entries.push({ ...entry, seq: last.seq })
+    entries.push({ ...entry, seq: Math.max(entry.seq, last.seq) })
     return
   }
 }
@@ -517,7 +497,7 @@ function foldOne(state: TranscriptState, event: SessionEvent, resolvers: ToolRes
   let presentedByTurn = state.presentedByTurn
   const ensureTurn = (): number => {
     if (!turnOpen) {
-      if (todos !== undefined && todos.length > 0) removeLatestTodo(entries, turnIndexByKey, false)
+      if (todos !== undefined) removeTodoEntries(entries, turnIndexByKey)
       todos = undefined
       todosUpdatedAt = undefined
       turnCount += 1
@@ -534,12 +514,12 @@ function foldOne(state: TranscriptState, event: SessionEvent, resolvers: ToolRes
     const snapshot = parseTodoSnapshot((event as unknown as { data?: unknown }).data)
     if (snapshot !== undefined) {
       if (snapshot.length === 0) {
-        if (todos !== undefined && todos.length > 0) removeLatestTodo(entries, turnIndexByKey, turnOpen)
+        removeTodoEntries(entries, turnIndexByKey)
         todos = []
         todosUpdatedAt = event.time
       } else {
         ensureTurn()
-        if (todos !== undefined && todos.length > 0) removeLatestTodo(entries, turnIndexByKey, turnOpen)
+        removeTodoEntries(entries, turnIndexByKey)
         todos = [...snapshot]
         todosUpdatedAt = event.time
         const entry: TranscriptEntry = {
@@ -730,7 +710,7 @@ function foldOne(state: TranscriptState, event: SessionEvent, resolvers: ToolRes
           removeAttemptNotices(state, (turn) => turn === undefined || turn === turnCount)
         }
         const turn = turnCount
-        if (todos !== undefined && todos.length > 0) removeLatestTodo(entries, turnIndexByKey, turnOpen)
+        removeTodoEntries(entries, turnIndexByKey)
         const presentedFiles = presentedByTurn?.get(turn)
         if (presentedFiles !== undefined && presentedFiles.length > 0) {
           const presentedEntry: TranscriptEntry = {
