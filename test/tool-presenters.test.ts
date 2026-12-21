@@ -619,7 +619,7 @@ test('tool card headers use bold text, output stays muted, errors use error, and
   const header = rows[0] ?? ''
   assert.ok(header.includes(theme.bold(theme.text('Run the tests'))), 'header combines bold and text')
   assert.ok(header.includes('\u001b[1m'), 'header is bold')
-  assert.ok(header.includes('\u001b[38;5;231m'), 'header uses the white text colour')
+  assert.ok(header.includes('\u001b[38;5;153m'), 'header uses the theme text colour')
   const output = rows.find((row) => stripTerminalSequences(row).includes('line one'))
   assert.ok(output !== undefined)
   assert.ok(output.includes(theme.muted('line one')), 'output body is muted')

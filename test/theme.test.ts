@@ -77,11 +77,11 @@ test("thinking uses pi's thinkingText colour", () => {
   assert.equal(createTheme('truecolor').thinking('reasoning'), expected)
 })
 
-test('text is pure white (256-colour index 231) and colourless mode leaves it unchanged', () => {
+test('text keeps the light blue #c0caf5 (256-colour index 153) and colourless mode leaves it unchanged', () => {
   const truecolor = createTheme('truecolor')
-  assert.equal(truecolor.text('x'), styleText('x', { fg: parseColor('#ffffff') }, 'truecolor'))
+  assert.equal(truecolor.text('x'), styleText('x', { fg: parseColor('#c0caf5') }, 'truecolor'))
   const palette256 = createTheme('256color')
-  assert.equal(palette256.text('x'), '\u001b[38;5;231mx\u001b[39m')
+  assert.equal(palette256.text('x'), '\u001b[38;5;153mx\u001b[39m')
   assert.equal(createTheme('256color', false).text('x'), 'x')
 })
 

@@ -188,6 +188,6 @@ test('blurred editor rows drop fake cursor markers but keep the text colour when
   editor.setText('/rename ')
   const lines = editor.editor.render(80)
   assert.equal(lines.join('\n').includes('\x1b_pi:fc\x07'), false)
-  assert.equal(lines.join('\n').includes('\u001b[38;5;231m'), true)
+  assert.equal(lines.join('\n').includes('\u001b[38;5;153m'), true)
   for (const line of lines) assert.ok(visibleWidth(line) <= 80)
 })

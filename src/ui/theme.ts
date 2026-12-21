@@ -47,7 +47,7 @@ export interface Theme {
 }
 
 const palette = {
-  text: parseColor('#ffffff'),
+  text: parseColor('#c0caf5'),
   muted: parseColor('#737aa2'),
   accent: parseColor('#7aa2f7'),
   success: parseColor('#9ece6a'),

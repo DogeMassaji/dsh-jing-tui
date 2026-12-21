@@ -182,7 +182,7 @@ test('separates a pending You header from the block above with one blank row', (
   assert.equal(lines[header + 2], ' hold on')
 })
 
-test('assistant body renders with theme.text pure white at 80 and 120 columns', () => {
+test('assistant body renders with theme.text at 80 and 120 columns', () => {
   resetFixtureSeq()
   let state = emptyTranscriptState()
   state = applySessionEvent(state, assistantMessage('plain answer'))
@@ -193,7 +193,7 @@ test('assistant body renders with theme.text pure white at 80 and 120 columns', 
     const body = lines.find((line) => plainText(line).trim() === 'plain answer')
     assert.ok(body !== undefined, `assistant body is rendered at ${width}`)
     assert.ok(body.includes(theme.text('plain answer')), `assistant body uses theme.text at ${width}`)
-    assert.ok(body.includes('\u001b[38;5;231m'), `assistant body uses the 256-colour white at ${width}`)
+    assert.ok(body.includes('\u001b[38;5;153m'), `assistant body uses the theme text colour at ${width}`)
     assert.doesNotMatch(body, /\u001b\[48;/, 'assistant body has no background band')
     for (const line of lines) assert.ok(visibleWidth(line) <= width, `${visibleWidth(line)} > ${width}`)
   }
