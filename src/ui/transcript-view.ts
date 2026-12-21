@@ -216,7 +216,8 @@ export class TranscriptView implements Component {
   private planSignature = ''
   private previousPlan: StepPlan | undefined
   private firstEntryTurn = new Map<string, number>()
-  private firstUserTurn = new Map<string, number>()
+  /** Entry that renders the top step-summary row: first user prompt, else the turn's first entry. */
+  private firstSummaryTurn = new Map<string, number>()
   private startupBanner: StartupBannerData | undefined
   private bannerCache: { width: number; lines: readonly string[] } | undefined
   private readonly markdownCache = new Map<string, CachedMarkdown>()
@@ -353,6 +354,36 @@ export class TranscriptView implements Component {
     const latest = [...plan.summaries.values()].find((summary) => summary.latest)
     if (latest === undefined) return false
     return this.toggleTurnSteps(latest.turn)
+  }
+
+  /**
+   * Reveal the newest settled turn's collapsed step group when it contains a
+   * step of the toggled kind, so ctrl+o / ctrl+t still show content while the
+   * whole group is folded. Returns true when the group was revealed.
+   */
+  revealLatestCollapsedSteps(kind: 'thinking' | 'tool'): boolean {
+    if (this.state?.turnOpen === true) return false
+    const plan = this.stepPlan()
+    const latest = [...plan.summaries.values()].find((summary) => summary.latest)
+    if (latest === undefined || latest.expanded) return false
+    if (!this.turnHasStepKind(latest.turn, kind)) return false
+    this.revealedTurns.add(latest.turn)
+    this.planCache = undefined
+    this.onExpandChange?.()
+    return true
+  }
+
+  /** True when a settled turn owns at least one step of the requested kind. */
+  private turnHasStepKind(turn: number, kind: 'thinking' | 'tool'): boolean {
+    const state = this.state
+    if (state === undefined) return false
+    for (const entry of state.entries) {
+      if (state.turnIndexByKey.get(entry.key) !== turn) continue
+      if (kind === 'tool' ? entry.kind === 'tool' : entry.kind === 'assistant' && entry.thinking.trim() !== '') {
+        return true
+      }
+    }
+    return false
   }
 
   /** Toggle a settled turn's step group (any turn, not only the latest). */
@@ -539,7 +570,7 @@ export class TranscriptView implements Component {
       }
       const entry = block.source
       const turn = this.state?.turnIndexByKey.get(entry.key) ?? 0
-      if (entry.kind === 'user' && block.stepSummaryOffset !== undefined && turn !== 0) {
+      if (block.stepSummaryOffset !== undefined && turn !== 0) {
         regions.push({
           y: block.start + block.stepSummaryOffset,
           xStart: 0,
@@ -839,7 +870,7 @@ export class TranscriptView implements Component {
     this.planSignature = ''
     this.previousPlan = undefined
     this.firstEntryTurn.clear()
-    this.firstUserTurn.clear()
+    this.firstSummaryTurn.clear()
     this.cancelHoverClear()
     this.hoveredLabelId = undefined
     this.assistantLabelCache = undefined
@@ -859,7 +890,7 @@ export class TranscriptView implements Component {
     this.toolOverrides.clear()
     this.collapsedTodoKeys.clear()
     this.firstEntryTurn.clear()
-    this.firstUserTurn.clear()
+    this.firstSummaryTurn.clear()
     this.planCache = undefined
     this.assistantLabelCache = undefined
     this.invalidate()
@@ -1116,22 +1147,24 @@ export class TranscriptView implements Component {
 
   private rebuildFirstEntryTurns(): void {
     this.firstEntryTurn.clear()
-    this.firstUserTurn.clear()
-    const seen = new Set<number>()
-    const seenUserTurns = new Set<number>()
+    this.firstSummaryTurn.clear()
+    const firstEntry = new Map<number, string>()
+    const firstUser = new Map<number, string>()
     for (const entry of this.state?.entries ?? []) {
       const turn = this.state?.turnIndexByKey.get(entry.key)
       if (turn === undefined) continue
-      if (!seen.has(turn)) {
-        seen.add(turn)
-        this.firstEntryTurn.set(entry.key, turn)
-      }
+      if (!firstEntry.has(turn)) firstEntry.set(turn, entry.key)
       // The turn summary renders under the first user prompt of its turn, even
       // when a turn/start-first sequence put a tool/assistant row above it.
-      if (entry.kind === 'user' && !seenUserTurns.has(turn)) {
-        seenUserTurns.add(turn)
-        this.firstUserTurn.set(entry.key, turn)
-      }
+      if (entry.kind === 'user' && !firstUser.has(turn)) firstUser.set(turn, entry.key)
+    }
+    for (const [turn, firstKey] of firstEntry) {
+      this.firstEntryTurn.set(firstKey, turn)
+      // A turn with no user input (for example a synthetic or resumed turn)
+      // still anchors its summary at the first entry so collapsed steps remain
+      // discoverable and clickable.
+      const summaryKey = firstUser.get(turn) ?? firstKey
+      this.firstSummaryTurn.set(summaryKey, turn)
     }
   }
 
@@ -1294,26 +1327,37 @@ export class TranscriptView implements Component {
       turn !== undefined && this.firstEntryTurn.has(entry.key)
         ? renderTurnDivider(turn, width, this.i18n, this.theme)
         : []
+    const turnSummary = turn === undefined ? undefined : plan.summaries.get(turn)
+    const summary = turn !== undefined && this.firstSummaryTurn.get(entry.key) === turn ? turnSummary : undefined
+    const footerSummary = entry.kind === 'turn' && turnSummary?.expanded === true ? turnSummary : undefined
 
     if (entry.kind === 'tool' && plan.hiddenTools.has(entry.key)) {
-      return { source: entry, lines: this.sanitizeLines(divider), reused: false }
+      const summaryLines =
+        summary === undefined
+          ? []
+          : renderStepSummary({
+              count: summary.count,
+              expanded: summary.expanded,
+              hint: summary.latest,
+              width,
+              i18n: this.i18n,
+              theme: this.theme,
+            })
+      return {
+        source: entry,
+        lines: this.sanitizeLines([...divider, ...summaryLines]),
+        reused: false,
+        ...(summaryLines.length === 0 ? {} : { stepSummaryOffset: divider.length }),
+      }
     }
     const forcedCollapsed = this.isForcedCollapsed(entry.key)
     const thinkingExpanded = forcedCollapsed ? false : this.effectiveThinkingExpanded(entry.key)
     const toolsExpanded = forcedCollapsed ? false : this.effectiveToolsExpanded(entry.key)
     const showThinking = entry.kind !== 'assistant' || !plan.hiddenThinking.has(entry.key)
-    const turnSummary = turn === undefined ? undefined : plan.summaries.get(turn)
-    const summary =
-      entry.kind === 'user' && turn !== undefined && this.firstUserTurn.get(entry.key) === turn
-        ? turnSummary
-        : undefined
-    const footerSummary = entry.kind === 'turn' && turnSummary?.expanded === true ? turnSummary : undefined
     const todoCollapsed = entry.kind === 'todo' && this.collapsedTodoKeys.has(entry.key)
-    const planKey =
+    const basePlanKey =
       entry.kind === 'user'
-        ? summary === undefined
-          ? 'user'
-          : `summary:${summary.count}:${summary.expanded ? 1 : 0}:${summary.latest ? 1 : 0}`
+        ? 'user'
         : entry.kind === 'assistant'
           ? `assistant:${showThinking ? 1 : 0}:${plan.assistantContinuations.has(entry.key) ? 0 : 1}`
           : entry.kind === 'todo'
@@ -1323,6 +1367,10 @@ export class TranscriptView implements Component {
                 ? 'turn'
                 : `turn:${turnSummary.expanded ? 1 : 0}:${turnSummary.count}:${turnSummary.latest ? 1 : 0}`
               : entry.kind
+    const planKey =
+      summary === undefined
+        ? basePlanKey
+        : `${basePlanKey}|summary:${summary.count}:${summary.expanded ? 1 : 0}:${summary.latest ? 1 : 0}`
     const copyShown =
       (entry.kind === 'user' || entry.kind === 'assistant') &&
       entry.text.trim() !== '' &&
@@ -1495,6 +1543,32 @@ export class TranscriptView implements Component {
       }
     } else if (entry.kind === 'notice') {
       lines = [...divider, ...renderNoticeEntry(entry, width, this.i18n, this.theme)]
+    }
+    if (summary !== undefined && entry.kind !== 'user') {
+      const summaryLines = renderStepSummary({
+        count: summary.count,
+        expanded: summary.expanded,
+        hint: summary.latest,
+        width,
+        i18n: this.i18n,
+        theme: this.theme,
+      })
+      const insertAt = divider.length
+      const content = lines.slice(insertAt)
+      const delta = summaryLines.length + (content.length > 0 ? 1 : 0)
+      lines = [...lines.slice(0, insertAt), ...summaryLines, ...(content.length > 0 ? [''] : []), ...content]
+      stepSummaryOffset = insertAt
+      const shift = (offset: number): number => (offset >= insertAt ? offset + delta : offset)
+      if (thinkingOffset !== undefined) thinkingOffset = shift(thinkingOffset)
+      if (textOffset !== undefined) textOffset = shift(textOffset)
+      if (toolTitleOffset !== undefined) toolTitleOffset = shift(toolTitleOffset)
+      if (todoHeaderOffset !== undefined) todoHeaderOffset = shift(todoHeaderOffset)
+      if (stepFooterOffset !== undefined) stepFooterOffset = shift(stepFooterOffset)
+      if (labelOffset !== undefined) labelOffset = shift(labelOffset)
+      if (copyButton !== undefined) copyButton = { ...copyButton, offset: shift(copyButton.offset) }
+      if (presentedRows !== undefined) {
+        presentedRows = presentedRows.map((row) => ({ ...row, offset: shift(row.offset) }))
+      }
     }
     // Never let a block emit cursor-moving bytes: a stray newline or escape
     // writes into the rows below, which the frame diff skips when unchanged.

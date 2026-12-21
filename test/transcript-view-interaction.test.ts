@@ -108,6 +108,40 @@ test('global setting changes and reset clear temporary overrides', () => {
   assert.doesNotMatch(plain(view.render(100)), /output one/)
 })
 
+test('revealing a collapsed step group for a content toggle targets the newest settled turn', () => {
+  const state = twoSettledTurns()
+  const view = new TranscriptView(i18n, theme)
+  view.setState(state, undefined)
+  const initial = plain(view.render(100))
+  assert.doesNotMatch(initial, /second reasoning|output two/u)
+  assert.match(initial, /Show steps \(2\)/u)
+
+  assert.equal(view.revealLatestCollapsedSteps('thinking'), true)
+  const revealed = plain(view.render(100))
+  assert.match(revealed, /Hide steps \(2\)/u)
+  assert.match(revealed, /Thinking… · ctrl\+t/u)
+  assert.match(revealed, /Show steps \(2\)/u, 'earlier collapsed turns stay folded')
+  assert.doesNotMatch(revealed, /first reasoning|output two/u)
+  assert.equal(view.revealLatestCollapsedSteps('thinking'), false, 'already-expanded latest turn is a no-op')
+
+  const toolOnlyState = (() => {
+    resetFixtureSeq()
+    let value = emptyTranscriptState()
+    value = applySessionEvent(value, userMessage('do it'))
+    value = applySessionEvent(value, turnStart(1_000))
+    value = applySessionEvent(value, toolCall('call-only', 'bash', '{"command":"echo only"}'))
+    value = applySessionEvent(value, toolResult('call-only', 'only output'))
+    value = applySessionEvent(value, turnEnd('completed', 2_000))
+    return value
+  })()
+  const toolOnly = new TranscriptView(i18n, theme)
+  toolOnly.setState(toolOnlyState, undefined)
+  assert.equal(toolOnly.revealLatestCollapsedSteps('thinking'), false, 'no thinking step to reveal')
+  assert.match(plain(toolOnly.render(100)), /Show steps \(1\)/u)
+  assert.equal(toolOnly.revealLatestCollapsedSteps('tool'), true)
+  assert.match(plain(toolOnly.render(100)), /Hide steps \(1\)/u)
+})
+
 test('any settled turn step group can be toggled and the cache reuses unaffected turns', () => {
   const state = twoSettledTurns()
   const view = new TranscriptView(i18n, theme)

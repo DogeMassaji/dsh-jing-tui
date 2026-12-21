@@ -267,6 +267,55 @@ test('Ctrl+O expands tool output and collapses it again', async () => {
   await app.quit(0)
 })
 
+test('ctrl+t and ctrl+o reveal the matching content of a fully collapsed settled turn', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  terminal.columns = 120
+  terminal.rows = 40
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const registry = new Registry()
+  const runtime = new DshRuntime({ agents: registry, sessionQuery: fakeQuery(), cwd: '/tmp/project' })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+  })
+  const screen = (): string => stripTerminalSequences(tui.getScreenLines().join('\n'))
+
+  await app.start()
+  const agent = await startLive(terminal, registry)
+  agent.emitSession(userMessage('run tests'))
+  agent.emitSession(turnStart(1_000))
+  agent.emitSession(assistantMessage('', 'visible reasoning'))
+  agent.emitSession(toolCall('call-r', 'bash', '{"command":"npm test"}'))
+  agent.emitSession(toolResult('call-r', 'command output'))
+  agent.emitSession(assistantMessage('done'))
+  agent.emitSession(turnEnd('completed', 3_000))
+  tui.renderNow(true)
+  assert.match(screen(), /Show steps \(2\) · ctrl\+e/u)
+  assert.doesNotMatch(screen(), /visible reasoning|command output/u)
+
+  terminal.input('\u0014')
+  tui.renderNow(true)
+  assert.match(screen(), /▾ Hide steps \(2\) · ctrl\+e/u)
+  assert.match(screen(), /visible reasoning/u)
+  assert.doesNotMatch(screen(), /command output/u, 'tools stayed folded while thinking expanded')
+
+  terminal.input('\u0005')
+  tui.renderNow(true)
+  assert.match(screen(), /Show steps \(2\) · ctrl\+e/u)
+  assert.doesNotMatch(screen(), /visible reasoning|command output/u)
+
+  terminal.input('\u000f')
+  tui.renderNow(true)
+  assert.match(screen(), /▾ Hide steps \(2\) · ctrl\+e/u)
+  assert.match(screen(), /command output/u)
+  await app.quit(0)
+})
+
 test('turn end moves the completion clock to the Assistant label and appends the footer line', async () => {
   resetFixtureSeq()
   const terminal = new FakeTerminal()

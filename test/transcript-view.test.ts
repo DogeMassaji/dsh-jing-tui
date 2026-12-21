@@ -1022,6 +1022,48 @@ test('renders a centered turn divider with the turn number', () => {
   assert.ok((stripTerminalSequences(line[0] ?? '').indexOf('turn 3') ?? 0) > 5)
 })
 
+test('a settled turn without user input still renders its collapsed step summary', () => {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, turnStart(1_000))
+  state = applySessionEvent(state, assistantMessage('', 'hidden reasoning'))
+  state = applySessionEvent(state, toolCall('call-nu', 'bash', '{"command":"npm test"}'))
+  state = applySessionEvent(state, toolResult('call-nu', 'hidden output'))
+  state = applySessionEvent(state, assistantMessage('done'))
+  state = applySessionEvent(state, turnEnd('completed', 3_000))
+  const view = new TranscriptView(i18n, theme)
+  view.setThinkingExpanded(true)
+  view.setToolsExpanded(true)
+  view.setState(state, undefined)
+
+  const collapsed = plain(view.render(80)).join('\n')
+  assert.match(collapsed, /Show steps \(2\) · ctrl\+e/u)
+  assert.doesNotMatch(collapsed, /hidden reasoning|hidden output|npm test/u)
+  assert.ok(collapsed.indexOf('Show steps') < collapsed.indexOf('done'), 'summary sits before the answer')
+
+  assert.equal(view.toggleLatestSteps(), true)
+  const expanded = plain(view.render(80)).join('\n')
+  assert.match(expanded, /▾ Hide steps \(2\) · ctrl\+e/u)
+  assert.match(expanded, /hidden reasoning/u)
+  assert.match(expanded, /▴ Hide steps \(2\) · ctrl\+e/u)
+})
+
+test('a no-user turn whose first entry is a hidden tool still renders its summary row', () => {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, turnStart(1_000))
+  state = applySessionEvent(state, toolCall('call-first', 'bash', '{"command":"echo first"}'))
+  state = applySessionEvent(state, toolResult('call-first', 'first output'))
+  state = applySessionEvent(state, assistantMessage('done'))
+  state = applySessionEvent(state, turnEnd('completed', 3_000))
+  const view = new TranscriptView(i18n, theme)
+  view.setState(state, undefined)
+  const text = plain(view.render(80)).join('\n')
+  assert.match(text, /Show steps \(1\) · ctrl\+e/u)
+  assert.doesNotMatch(text, /first output/u)
+  assert.ok(text.indexOf('Show steps') < text.indexOf('done'))
+})
+
 test('renders collapsed and expanded step summaries with the latest-turn hint', () => {
   const collapsed = stripTerminalSequences(
     renderStepSummary({ count: 3, expanded: false, hint: true, width: 80, i18n, theme })[0] ?? '',

@@ -94,6 +94,26 @@ test('clicking a step summary row toggles that settled turn; other mouse events 
   assert.match(plain(lines), /Hide steps \(2\)/u)
 })
 
+test('clicking a no-user turn summary row reveals its collapsed steps', () => {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, turnStart(1_000))
+  state = applySessionEvent(state, toolCall('call-nu', 'bash', '{"command":"echo nu"}'))
+  state = applySessionEvent(state, toolResult('call-nu', 'no user output'))
+  state = applySessionEvent(state, assistantMessage('done'))
+  state = applySessionEvent(state, turnEnd('completed', 2_000))
+  const view = new TranscriptView(i18n, theme)
+  view.setToolsExpanded(true)
+  view.setState(state, undefined)
+  const lines = view.render(100)
+  const summaryRow = rowOf(lines, 'Show steps (1)')
+  assert.doesNotMatch(plain(lines), /no user output/u)
+  assert.deepEqual(view.handleMouse(mouse('click', 2, summaryRow)), { handled: true })
+  const opened = view.render(100)
+  assert.match(plain(opened), /Hide steps \(1\)/u)
+  assert.match(plain(opened), /no user output/u)
+})
+
 test('clicking the bottom hide-steps row collapses the expanded turn', () => {
   const view = new TranscriptView(i18n, theme)
   view.setThinkingExpanded(true)
