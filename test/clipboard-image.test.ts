@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import {
   extensionForImageMimeType,
   hasUnsafePathCharacters,
+  readClipboardImageFile,
   selectPreferredImageMimeType,
   sniffImageMimeType,
   writeClipboardImage,
@@ -37,6 +38,25 @@ test('maps supported media types to file extensions', () => {
   assert.equal(extensionForImageMimeType('image/webp'), 'webp')
   assert.equal(extensionForImageMimeType('image/gif'), 'gif')
   assert.equal(extensionForImageMimeType('image/svg+xml'), null)
+})
+
+test('reads a local image file and ignores non-image or missing paths', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'jing-clipboard-file-'))
+  try {
+    const imagePath = join(directory, 'private-photo.png')
+    const textPath = join(directory, 'notes.txt')
+    writeFileSync(imagePath, PNG)
+    writeFileSync(textPath, 'not an image')
+    const image = await readClipboardImageFile(imagePath)
+    assert.ok(image !== null)
+    assert.equal(image.mediaType, 'image/png')
+    assert.deepEqual(image.data, new Uint8Array(PNG))
+    assert.equal(await readClipboardImageFile(textPath), null)
+    assert.equal(await readClipboardImageFile(join(directory, 'missing.png')), null)
+    assert.equal(await readClipboardImageFile(directory), null)
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
 })
 
 test('writes the image bytes to a unique owner-only temp path', async () => {

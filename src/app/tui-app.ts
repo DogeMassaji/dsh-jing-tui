@@ -95,6 +95,8 @@ export interface AppOptions {
   pasteDirectory?: string
   /** Platform image writer injected by the composition root. */
   writeClipboardImage?: (image: ClipboardImage, directory: string) => Promise<string>
+  /** Test seam: resolve a pasted local file path as an image; null means non-image. */
+  readClipboardImageFile?: (path: string) => Promise<ClipboardImage | null>
   /** Git branch lookup injected by the composition root. */
   readGitBranch?: (cwd: string) => string | undefined
   /** Marker codec bound to a per-process nonce; injected by the composition root. */
@@ -1048,10 +1050,35 @@ export class TuiApp {
     this.setPendingImages(images)
   }
 
+  /** Append images up to the pending cap, warning once when the cap is reached. */
+  private appendPendingImages(images: readonly ClipboardImage[]): void {
+    if (images.length === 0) return
+    const next = [...this.pendingImages]
+    let limited = false
+    for (const image of images) {
+      if (next.length >= MAX_PENDING_IMAGES) {
+        limited = true
+        break
+      }
+      const extension = extensionForImageMimeType(image.mediaType) ?? 'png'
+      this.imageCounter += 1
+      next.push({
+        data: image.data,
+        mediaType: image.mediaType,
+        name: `image-${this.imageCounter}.${extension}`,
+      })
+    }
+    if (limited) this.pushNotice('warn', 'error.imageLimit', { count: MAX_PENDING_IMAGES })
+    if (next.length !== this.pendingImages.length) this.setPendingImages(next)
+  }
+
   /**
    * ctrl+v: clipboard files and text remain editor text; an image becomes a
-   * pending attachment that is admitted with the next message. When the
-   * profile has no attachment store, fall back to pi's temp-file path so the
+   * pending attachment that is admitted with the next message. Image files
+   * copied from a file manager never expose their original path: they become
+   * pending attachments when the profile has an attachment store, otherwise
+   * they are copied to an anonymized temp path. When the profile has no
+   * attachment store, pasted images fall back to pi's temp-file path so the
    * model can still read the image with `read_image`.
    */
   private async pasteFromClipboard(): Promise<void> {
@@ -1066,28 +1093,51 @@ export class TuiApp {
       if (paste === null) return
       if (this.dialogs.hasOpen || !this.editor.editor.focused) return
       if (paste.kind === 'image' && this.options.runtime.attachments !== undefined) {
-        if (this.pendingImages.length >= MAX_PENDING_IMAGES) {
-          this.pushNotice('warn', 'error.imageLimit', { count: MAX_PENDING_IMAGES })
-          return
-        }
-        const extension = extensionForImageMimeType(paste.image.mediaType) ?? 'png'
-        this.imageCounter += 1
-        this.setPendingImages([
-          ...this.pendingImages,
-          {
-            data: paste.image.data,
-            mediaType: paste.image.mediaType,
-            name: `image-${this.imageCounter}.${extension}`,
-          },
-        ])
+        this.appendPendingImages([paste.image])
         return
       }
-      let text: string
       if (paste.kind === 'files') {
         const paths = paste.paths.filter((path) => !hasUnsafePathCharacters(path))
         if (paths.length === 0) throw new Error('clipboard paths contain control characters')
-        text = sanitizeClipboardText(paths.join('\n'))
-      } else if (paste.kind === 'image') {
+        const readImageFile = this.options.readClipboardImageFile
+        const hasAttachments = this.options.runtime.attachments !== undefined
+        const remaining: string[] = []
+        const pending: ClipboardImage[] = []
+        for (const path of paths) {
+          const image = readImageFile === undefined ? null : await readImageFile(path)
+          if (generation !== this.pasteGeneration || this.quitting || this.coordinator.busy) return
+          if (image === null) {
+            remaining.push(path)
+            continue
+          }
+          if (hasAttachments) {
+            pending.push(image)
+            continue
+          }
+          const writeImage = this.options.writeClipboardImage
+          if (writeImage === undefined) throw new Error('clipboard image writer is unavailable')
+          remaining.push(await writeImage(image, this.pasteDirectory))
+          if (generation !== this.pasteGeneration || this.quitting || this.coordinator.busy) return
+        }
+        if (
+          generation !== this.pasteGeneration ||
+          this.quitting ||
+          this.coordinator.busy ||
+          this.dialogs.hasOpen ||
+          !this.editor.editor.focused
+        )
+          return
+        if (pending.length > 0) this.appendPendingImages(pending)
+        if (remaining.length === 0) {
+          this.tui.requestRender()
+          return
+        }
+        this.editor.insertText(sanitizeClipboardText(remaining.join('\n')))
+        this.tui.requestRender()
+        return
+      }
+      let text: string
+      if (paste.kind === 'image') {
         const writeImage = this.options.writeClipboardImage
         if (writeImage === undefined) throw new Error('clipboard image writer is unavailable')
         text = sanitizeClipboardText(await writeImage(paste.image, this.pasteDirectory))

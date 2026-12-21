@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -11,7 +11,7 @@ import {
   TuiAltScreen,
 } from '@earendil-works/pi-tui'
 import { DshRuntime } from '../src/adapters/dsh/session-host.js'
-import { writeClipboardImage } from '../src/adapters/platform/clipboard.js'
+import { readClipboardImageFile, writeClipboardImage } from '../src/adapters/platform/clipboard.js'
 import { App } from '../src/app/tui-app.js'
 import type { AdmittedPromptContentPartLike, WorkspaceFilesLike } from '../src/core/ports/services.js'
 import { en } from '../src/i18n/en.js'
@@ -252,6 +252,141 @@ test('Ctrl+V attaches an image to the next message instead of inserting a path',
     assert.doesNotMatch(stripTerminalSequences(tui.getScreenLines().join('\n')), /🖼 1 image/u)
   } finally {
     await app.quit(0)
+  }
+})
+
+test('Ctrl+V turns a copied image file into a pending attachment without exposing its path', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const registry = new Registry()
+  const directory = mkdtempSync(join(tmpdir(), 'jing-paste-file-'))
+  const imageBytes = new Uint8Array(readFileSync(LOGO_URL))
+  const imagePath = join(directory, 'private-holiday-photo.png')
+  writeFileSync(imagePath, imageBytes)
+  const runtime = new DshRuntime({
+    agents: registry,
+    sessionQuery: fakeQuery(),
+    cwd: '/tmp',
+    attachments: {
+      readImage: async (ref) => ({ ref, data: imageBytes }),
+      admitPromptContent: async (parts) =>
+        parts.map((part, index): AdmittedPromptContentPartLike => {
+          if (part.type !== 'image' || 'attachment' in part) return part
+          return {
+            type: 'image',
+            attachment: {
+              attachmentId: `image-${index}` as never,
+              mediaType: part.mediaType,
+              bytes: imageBytes.length,
+              width: 16,
+              height: 16,
+              ...(part.name === undefined ? {} : { name: part.name }),
+            },
+          }
+        }),
+    },
+  })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+    clipboard: {
+      read: async () => ({ kind: 'files', paths: [imagePath] }),
+    },
+    readClipboardImageFile,
+  })
+  try {
+    await app.start()
+    tui.renderNow(true)
+    terminal.input('\u0016')
+    for (let step = 0; step < 10; step += 1) await tick()
+    tui.renderNow(true)
+    const screen = stripTerminalSequences(tui.getScreenLines().join('\n'))
+    assert.match(screen, /🖼 1 image/u)
+    assert.equal(screen.includes('private-holiday-photo'), false, 'the original image path is not rendered')
+    assert.equal(screen.includes(directory), false, 'the original directory is not rendered')
+    assert.equal(app.editorText, '')
+
+    terminal.input('\r')
+    for (let step = 0; step < 10; step += 1) await tick()
+    const message = registry.agent?.followups[0]
+    assert.ok(message !== undefined)
+    const text = message.content
+      .filter((block) => block.type === 'text')
+      .map((block) => block.text)
+      .join('')
+    assert.equal(text, '', 'no original path or editor text is submitted')
+    assert.equal(message.content[0]?.type, 'image')
+    if (message.content[0]?.type === 'image') {
+      assert.equal(message.content[0].attachment.name, 'image-1.png')
+      assert.equal(message.content[0].attachment.mediaType, 'image/png')
+    }
+  } finally {
+    await app.quit(0)
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+test('Ctrl+V copies a pasted image file to an anonymized temp path when no attachment store exists', async () => {
+  resetFixtureSeq()
+  const registry = new Registry()
+  const runtime = new DshRuntime({ agents: registry, sessionQuery: fakeQuery(), cwd: '/tmp' })
+  const directory = mkdtempSync(join(tmpdir(), 'jing-paste-file-'))
+  const pasteDirectory = mkdtempSync(join(tmpdir(), 'jing-paste-temp-'))
+  const imageBytes = new Uint8Array(readFileSync(LOGO_URL))
+  const imagePath = join(directory, 'private-holiday-photo.png')
+  const textPath = join(directory, 'notes.txt')
+  writeFileSync(imagePath, imageBytes)
+  writeFileSync(textPath, 'notes')
+  const h = createAppHarness({
+    runtime,
+    registry,
+    app: {
+      clipboard: {
+        read: async () => ({ kind: 'files', paths: [imagePath, textPath] }),
+      },
+      pasteDirectory,
+      writeClipboardImage,
+      readClipboardImageFile,
+    },
+  })
+  const { terminal, tui, app } = h
+  try {
+    await app.start()
+    tui.renderNow(true)
+    terminal.input('\u0016')
+    const pasted = await waitUntil(() => {
+      tui.renderNow(true)
+      return stripTerminalSequences(tui.getScreenLines().join('\n')).includes('jing-clipboard-')
+    })
+    assert.ok(pasted, 'the anonymized temp path reaches the editor')
+    const screen = stripTerminalSequences(tui.getScreenLines().join('\n'))
+    assert.equal(screen.includes('private-holiday-photo'), false, 'the original image path is not rendered')
+    assert.match(screen, /notes\.txt/u)
+
+    terminal.input('\r')
+    const submitted = await waitUntil(() => (registry.agent?.followups.length ?? 0) === 1)
+    assert.ok(submitted, 'the pasted paths submit as a message')
+    const message = registry.agent?.followups[0]
+    assert.ok(message !== undefined)
+    const text = message.content
+      .filter((block) => block.type === 'text')
+      .map((block) => block.text)
+      .join('')
+    assert.equal(text.includes('private-holiday-photo'), false)
+    const lines = text.split('\n')
+    assert.equal(lines.length, 2)
+    assert.match(lines[0] ?? '', /jing-clipboard-[0-9a-f-]+\.png$/u)
+    assert.equal(lines[1], textPath)
+    assert.deepEqual(new Uint8Array(readFileSync(lines[0] ?? '')), imageBytes)
+  } finally {
+    await app.quit(0)
+    rmSync(directory, { recursive: true, force: true })
+    rmSync(pasteDirectory, { recursive: true, force: true })
   }
 })
 

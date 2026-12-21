@@ -8,7 +8,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Terminal, TuiAltScreen } from '@earendil-works/pi-tui'
 import type { SessionStatusStore } from '../adapters/dsh/session-status.js'
 import { DshSessionHost } from '../adapters/dsh/session-host.js'
-import { createSystemClipboardPaste, writeClipboardImage } from '../adapters/platform/clipboard.js'
+import { createSystemClipboardPaste, readClipboardImageFile, writeClipboardImage } from '../adapters/platform/clipboard.js'
 import { readGitBranch } from '../adapters/platform/git.js'
 import { createImageCodec } from '../adapters/platform/image-codec.js'
 import { createSystemNonce } from '../adapters/platform/nonce.js'
@@ -74,6 +74,7 @@ export function composeTui(options: ComposeTuiOptions): ComposedTui {
     clipboard: createSystemClipboardPaste(),
     pasteDirectory: tmpdir(),
     writeClipboardImage,
+    readClipboardImageFile,
     readGitBranch,
     imageCodec: createImageCodec(),
     imageLineCodec: createImageLineCodec(createSystemNonce().next()),

@@ -122,7 +122,7 @@ fullscreen 期间宿主写入 stderr 的日志会改道到 `$DSH_HOME/logs/dsh-j
 | `pgup` / `pgdn` | 滚动 transcript |
 | `alt+h` | `@` 补全时切换隐藏 / ignored 文件 |
 
-`ctrl+v` 把剪贴板图片放进 editor 上方的待发送附件条（最多 4 张）；enter 时经 `ctx.attachments` 准入，作为 `ImageBlock` 直接随用户消息发送，模型不需要再调用 `read_image`。附件条每张图一行编号；按 `shift+tab` 进入附件条后可用 `↑` / `↓` 选择、`backspace` / `delete` 删除，`shift+tab` / `esc` 返回编辑器。Kitty 终端在附件条聚焦时显示每张图最大 20 列 × 3 行的缩略图，其他终端和图片读取失败时回退为编号文字列表。图片在支持 Kitty graphics 的终端（Ghostty、Kitty、WezTerm 等）内联显示，用户消息和工具结果都适用。`pi-tui` 在全屏模式下会主动关闭 iTerm2 图片，iTerm2、tmux、screen 与不支持内联图的终端回退为 `[Image: …]` 文本。
+`ctrl+v` 把剪贴板图片放进 editor 上方的待发送附件条（最多 4 张）；enter 时经 `ctx.attachments` 准入，作为 `ImageBlock` 直接随用户消息发送，模型不需要再调用 `read_image`。从文件管理器复制的图片文件也按同样方式处理，不会把原始路径写入编辑器；没有附件存储时复制到匿名临时路径 `jing-clipboard-<uuid>.<ext>`，非图片文件仍按每行一个路径插入。附件条每张图一行编号；按 `shift+tab` 进入附件条后可用 `↑` / `↓` 选择、`backspace` / `delete` 删除，`shift+tab` / `esc` 返回编辑器。Kitty 终端在附件条聚焦时显示每张图最大 20 列 × 3 行的缩略图，其他终端和图片读取失败时回退为编号文字列表。图片在支持 Kitty graphics 的终端（Ghostty、Kitty、WezTerm 等）内联显示，用户消息和工具结果都适用。`pi-tui` 在全屏模式下会主动关闭 iTerm2 图片，iTerm2、tmux、screen 与不支持内联图的终端回退为 `[Image: …]` 文本。
 
 `ctrl+end` 显示在 transcript 下方的整条 `You` 样式徽标里，与 `Jump to latest` 共用同一标签背景；超宽时在徽标内部截断并保留 `…` 的背景，颜色关闭时退化为普通文本。
 

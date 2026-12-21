@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { writeFile } from 'node:fs/promises'
+import { open, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -344,6 +344,37 @@ async function prepareImage(raw: RawClipboardImage): Promise<ClipboardImage | nu
   const png = await convertImageBytesToPng(raw.bytes)
   if (png === undefined) return null
   return { data: png, mediaType: 'image/png' }
+}
+
+/**
+ * Resolve one local clipboard file path as an image when its leading bytes
+ * carry a supported raster signature. Non-image files, directories, missing
+ * files and oversize files return null; BMP/TIFF and other decodable rasters
+ * are normalized to PNG the same way clipboard bitmaps are.
+ */
+export async function readClipboardImageFile(path: string): Promise<ClipboardImage | null> {
+  let handle: Awaited<ReturnType<typeof open>> | undefined
+  let mimeType: string | null = null
+  try {
+    handle = await open(path, 'r')
+    const info = await handle.stat()
+    if (!info.isFile() || info.size < 2 || info.size > MAX_CLIPBOARD_BYTES) return null
+    const head = Buffer.alloc(32)
+    const { bytesRead } = await handle.read(head, 0, head.length, 0)
+    mimeType = sniffImageMimeType(head.subarray(0, bytesRead))
+  } catch {
+    return null
+  } finally {
+    await handle?.close()
+  }
+  if (mimeType === null) return null
+  try {
+    const bytes = await readFile(path)
+    if (bytes.length > MAX_CLIPBOARD_BYTES) return null
+    return await prepareImage({ bytes: new Uint8Array(bytes), mimeType })
+  } catch {
+    return null
+  }
 }
 
 type CommandRun = (
