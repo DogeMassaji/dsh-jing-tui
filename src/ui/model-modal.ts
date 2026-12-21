@@ -165,7 +165,10 @@ export class ModelModal implements Component, Focusable {
     let hints: string[]
     if (Number.isFinite(maxRows)) {
       const room = Math.max(0, Math.floor(maxRows) - fixedRows)
-      const hintCap = Math.max(0, room - (hasList ? 1 : 0) - (this.filtered.length > 1 ? 1 : 0))
+      // Always reserve one state/list row plus an optional pager row; hints get
+      // whatever remains (keys inside fitHintBlock outrank the description).
+      const pagerReserve = hasList && this.filtered.length > 1 ? 1 : 0
+      const hintCap = Math.max(0, room - 1 - pagerReserve)
       hints = this.modelHintLines(inner, hintCap)
       const remaining = Math.max(0, room - hints.length)
       if (hasList) {

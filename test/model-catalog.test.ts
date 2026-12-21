@@ -489,6 +489,18 @@ test('model modal budgets wrapped hints under maxRows and uses its own no-match 
       .join('\n'),
     /No matching models\./u,
   )
+
+  const errorModal = new ModelModal({
+    rows: [],
+    i18n,
+    theme,
+    maxRows: () => 10,
+    onApply: () => {},
+    onCancel: () => {},
+  })
+  errorModal.setError('The model catalog is unavailable because a very long reason keeps wrapping here.')
+  const errorRows = errorModal.render(40)
+  assert.ok(errorRows.length <= 10, `error state exceeds budget: ${errorRows.length}`)
 })
 
 test('an invalidated in-flight request cannot write or return stale rows over a newer cache', async () => {
