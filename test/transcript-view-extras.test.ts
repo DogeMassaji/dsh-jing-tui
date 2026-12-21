@@ -361,7 +361,7 @@ test('clicking a presented file row copies the full path regardless of column, a
   }
   assert.deepEqual(copied, [])
 
-  assert.deepEqual(view.handleMouse(mouse('click', 0, firstFileRow)), { handled: true })
+  assert.deepEqual(view.handleMouse(mouse('click', 2, firstFileRow)), { handled: true }, 'the dash prefix is clickable')
   assert.deepEqual(view.handleMouse(mouse('click', 99, secondFileRow)), { handled: true })
   assert.deepEqual(copied, ['/home/me/out/report.md', '/tmp/plain.txt'])
   assert.match(plain(view.render(100)).join('\n'), /report\.md · ~\/out\/report\.md/u)

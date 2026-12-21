@@ -32,7 +32,7 @@ test('renders the todo header and all three status glyphs with semantic colours'
     [' ▾ Todo · 1/3 done · ctrl+l', '  ✓ done task', '  ● active task', '  ○ waiting task'],
   )
   assert.ok(lines[0]?.includes(colorTheme.muted('▾')))
-  assert.ok(lines[0]?.includes(colorTheme.bold(colorTheme.text('Todo'))))
+  assert.ok(lines[0]?.includes(colorTheme.bold(colorTheme.warning('Todo'))))
   assert.ok(lines[0]?.includes(colorTheme.muted('·')))
   assert.ok(lines[0]?.includes(colorTheme.muted('1/3 done')))
   assert.ok(lines[0]?.includes(colorTheme.muted('ctrl+l')))
@@ -108,16 +108,17 @@ test('renders presented file rows with shortened home paths, optional descriptio
     plain(lines).map((line) => line.trimEnd()),
     [
       ' ◆ Presented files (4) · click to copy',
-      '  report.md · ~/project/report.md — Final report',
-      '  notes.txt · ~/notes.txt',
-      '  a b.txt · /tmp/a b.txt',
-      '  me · ~ — home itself',
+      '  - report.md · ~/project/report.md — Final report',
+      '  - notes.txt · ~/notes.txt',
+      '  - a b.txt · /tmp/a b.txt',
+      '  - me · ~ — home itself',
     ],
   )
-  assert.ok(lines[0]?.includes(colorTheme.accent('◆')))
-  assert.equal(lines[0]?.includes(colorTheme.bold(colorTheme.text('Presented files'))), true)
+  assert.ok(lines[0]?.includes(colorTheme.success('◆')))
+  assert.equal(lines[0]?.includes(colorTheme.bold(colorTheme.success('Presented files'))), true)
   assert.equal(lines[0]?.includes(colorTheme.muted('(4)')), true)
   assert.ok(lines[0]?.includes(colorTheme.muted('· click to copy')))
+  assert.ok(lines[1]?.includes(colorTheme.muted('-')))
   assert.ok(lines[1]?.includes(colorTheme.accent('report.md')))
   assert.ok(lines[1]?.includes(colorTheme.muted('~/project/report.md')))
   assert.ok(lines[1]?.includes(colorTheme.muted('— Final report')))
@@ -197,7 +198,7 @@ test('colourless presented output strips external escapes and sanitizes copy pat
   assert.doesNotMatch(joined, /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/u)
   assert.deepEqual(plain(lines), [
     ' ◆ Presented files (1) · click to copy',
-    '  file name.txt · ~/red/file name.txt — note second line',
+    '  - file name.txt · ~/red/file name.txt — note second line',
   ])
   assert.deepEqual(fileRows, [{ offset: 1, path: '/home/me/red/file name.txt' }])
 })
