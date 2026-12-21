@@ -439,7 +439,12 @@ test('ignores malformed todo snapshots without corrupting the current list', () 
     { todos: [{ content: 42, status: 'pending' }] },
     { todos: [{ content: '   ', status: 'pending' }] },
     { todos: [{ content: 'ok', status: 'odd' }] },
-    { todos: [{ content: 'ok', status: 'pending' }, { content: 'bad', status: 'nope' }] },
+    {
+      todos: [
+        { content: 'ok', status: 'pending' },
+        { content: 'bad', status: 'nope' },
+      ],
+    },
   ]
   for (const data of malformed) {
     state = applySessionEvent(state, event('todo/write', data))
@@ -457,10 +462,7 @@ test('local notices after a todo row do not duplicate or strand the checklist', 
     if (state.turnCount > 0) turnIndexByKey.set(key, state.turnCount)
     return {
       ...state,
-      entries: [
-        ...state.entries,
-        { kind: 'notice', key, seq: -1, level: 'error', messageKey: 'error.agent' },
-      ],
+      entries: [...state.entries, { kind: 'notice', key, seq: -1, level: 'error', messageKey: 'error.agent' }],
       turnIndexByKey,
     }
   }
@@ -471,26 +473,29 @@ test('local notices after a todo row do not duplicate or strand the checklist', 
   base = applySessionEvent(base, toolCall('call-local', 'bash', '{"command":"true"}'))
   base = applySessionEvent(base, todoWrite([{ content: 'task', status: 'pending' }]))
 
-  let ended = applySessionEvent(withLocalNotice(base), turnEnd('error', 2_000))
+  const ended = applySessionEvent(withLocalNotice(base), turnEnd('error', 2_000))
   assert.equal(ended.entries.filter((entry) => entry.kind === 'todo').length, 1)
   assert.equal(ended.entries.at(-1)?.kind, 'turn')
   const endedTodo = ended.entries.find((entry) => entry.kind === 'todo')
   if (endedTodo?.kind === 'todo') assert.deepEqual(endedTodo.todos, [{ content: 'task', status: 'pending' }])
 
-  let emptied = applySessionEvent(withLocalNotice(base), todoWrite([]))
+  const emptied = applySessionEvent(withLocalNotice(base), todoWrite([]))
   assert.deepEqual(emptied.todos, [])
-  assert.equal(emptied.entries.some((entry) => entry.kind === 'todo'), false)
+  assert.equal(
+    emptied.entries.some((entry) => entry.kind === 'todo'),
+    false,
+  )
 
-  let updated = applySessionEvent(withLocalNotice(base), toolResult('call-local', 'ok'))
+  const updated = applySessionEvent(withLocalNotice(base), toolResult('call-local', 'ok'))
   const moved = updated.entries.at(-1)
   assert.equal(moved?.kind, 'todo')
   if (moved?.kind === 'todo') assert.ok(moved.seq > 0)
-  assert.equal(updated.entries.some((entry) => entry.key === 'local-notice:1'), true)
-
-  let replaced = applySessionEvent(
-    withLocalNotice(base),
-    todoWrite([{ content: 'task-2', status: 'in_progress' }]),
+  assert.equal(
+    updated.entries.some((entry) => entry.key === 'local-notice:1'),
+    true,
   )
+
+  const replaced = applySessionEvent(withLocalNotice(base), todoWrite([{ content: 'task-2', status: 'in_progress' }]))
   const rows = replaced.entries.filter((entry) => entry.kind === 'todo')
   assert.equal(rows.length, 1)
   const only = rows[0]
