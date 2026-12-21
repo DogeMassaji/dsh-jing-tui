@@ -586,7 +586,7 @@ export const en = {
   'modal.bg.subagents.hintOpen':
     'enter open · tab/shift+tab switch · ↑/↓ scroll · k kill · ctrl+x kill all · esc close',
   'modal.bg.subagents.hintOpenDegraded':
-    'enter open · Read-only · subagent stop unavailable · tab/shift+tab switch · esc close',
+    'enter open · read-only · subagent stop unavailable · tab/shift+tab switch · esc close',
   'modal.bg.subagents.degradedHint': 'Read-only · subagent stop unavailable · tab/shift+tab switch · esc close',
   'modal.bg.jobStatus.running': 'running',
   'modal.bg.jobStatus.stopping': 'stopping',

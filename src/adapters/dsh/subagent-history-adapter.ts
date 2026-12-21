@@ -53,8 +53,8 @@ export interface SubagentHistoryAdapterOptions {
 export class SubagentHistoryAdapter {
   readonly agent: LiveAgentLike
   readonly sessionId: string
-  private readonly options: SubagentHistoryAdapterOptions
-  private readonly events: readonly SessionEvent[]
+  private readonly options: Omit<SubagentHistoryAdapterOptions, 'events'>
+  private events: readonly SessionEvent[]
   private readonly clock: () => number
   private readonly loadChunkSize: number
   private readonly emitHydrationFrames: boolean
@@ -69,10 +69,11 @@ export class SubagentHistoryAdapter {
   private sendChain: Promise<void> = Promise.resolve()
 
   constructor(options: SubagentHistoryAdapterOptions) {
-    this.options = options
+    const { events, ...rest } = options
+    this.options = rest
     this.agent = options.agent
     this.sessionId = options.sessionId
-    this.events = (options.events as readonly SessionEvent[]) ?? []
+    this.events = events as readonly SessionEvent[]
     this.clock = options.clock ?? Date.now
     this.loadChunkSize = Math.max(1, options.loadChunkSize ?? 200)
     this.emitHydrationFrames = options.emitHydrationFrames ?? true
@@ -126,6 +127,7 @@ export class SubagentHistoryAdapter {
       }
     }
     if (this.stopped) return
+    this.events = []
     this.hydrated = true
     this.contentSeen = this.transcript.entries.some((entry) => entry.kind !== 'notice')
     this.emit()
@@ -171,6 +173,7 @@ export class SubagentHistoryAdapter {
   detach(): void {
     if (this.stopped) return
     this.stopped = true
+    this.events = []
     this.interactions?.close()
   }
 
