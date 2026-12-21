@@ -49,8 +49,10 @@ export const en = {
   'transcript.turnFailed': 'Failed',
   'transcript.todo.title': 'Todo',
   'transcript.todo.progress': '{done}/{total} done',
+  'transcript.todo.toggleKey': 'ctrl+l',
   'transcript.presented.title': 'Presented files',
   'transcript.presented.count': '({count})',
+  'transcript.presented.copyHint': 'click to copy',
 
   'notice.attempt': 'Assistant attempt ended without a visible message.',
   'notice.compaction': 'Session compacted.',

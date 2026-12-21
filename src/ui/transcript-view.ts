@@ -382,6 +382,16 @@ export class TranscriptView implements Component {
     return true
   }
 
+  /** Toggle the displayed todo block (the latest snapshot) fold state. */
+  toggleTodo(): boolean {
+    const entries = this.state?.entries ?? []
+    for (let index = entries.length - 1; index >= 0; index -= 1) {
+      const entry = entries[index]
+      if (entry?.kind === 'todo') return this.toggleTodoEntry(entry.key)
+    }
+    return false
+  }
+
   /** Toggle one todo block's temporary fold state. */
   toggleTodoEntry(entryKey: string): boolean {
     if (this.state?.entries.some((entry) => entry.kind === 'todo' && entry.key === entryKey) !== true) return false

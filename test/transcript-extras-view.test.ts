@@ -29,12 +29,13 @@ test('renders the todo header and all three status glyphs with semantic colours'
   const lines = renderTodoBlock({ todos, width: 80, i18n, theme: colorTheme, home: '/home/me' })
   assert.deepEqual(
     plain(lines).map((line) => line.trimEnd()),
-    [' ▾ Todo · 1/3 done', '  ✓ done task', '  ● active task', '  ○ waiting task'],
+    [' ▾ Todo · 1/3 done · ctrl+l', '  ✓ done task', '  ● active task', '  ○ waiting task'],
   )
   assert.ok(lines[0]?.includes(colorTheme.muted('▾')))
   assert.ok(lines[0]?.includes(colorTheme.bold(colorTheme.text('Todo'))))
   assert.ok(lines[0]?.includes(colorTheme.muted('·')))
   assert.ok(lines[0]?.includes(colorTheme.muted('1/3 done')))
+  assert.ok(lines[0]?.includes(colorTheme.muted('ctrl+l')))
   assert.ok(lines[1]?.includes(colorTheme.success('✓')))
   assert.ok(lines[1]?.includes(colorTheme.text('done task')))
   assert.ok(lines[2]?.includes(colorTheme.warning('●')))
@@ -44,7 +45,7 @@ test('renders the todo header and all three status glyphs with semantic colours'
   assertNoChrome(lines)
 
   const collapsed = renderTodoBlock({ todos, collapsed: true, width: 80, i18n, theme: colorTheme })
-  assert.deepEqual(plain(collapsed), [' ▸ Todo · 1/3 done'])
+  assert.deepEqual(plain(collapsed), [' ▸ Todo · 1/3 done · ctrl+l'])
   assert.ok(collapsed[0]?.includes(colorTheme.muted('▸')))
   assertNoChrome(collapsed)
 
@@ -63,7 +64,7 @@ test('wraps long todo content without overflowing 80, 120 or very narrow widths'
       assert.doesNotMatch(line, /[\r\n]/u)
     }
     const text = plain(lines)
-    if (width >= 40) assert.ok(text[0]?.trimEnd().endsWith('done'))
+    if (width >= 40) assert.ok(text[0]?.includes('done') && text[0]?.includes('ctrl+l'))
     if (width < 20) {
       assert.ok(text[0]?.includes('…'), 'narrow header truncates with an ellipsis')
     }
@@ -86,7 +87,7 @@ test('colourless todo output keeps status glyphs and strips external escapes and
   const joined = lines.join('\n')
   assert.equal(joined.includes('\u001b'), false, 'colourless output has no ANSI escapes')
   assert.doesNotMatch(joined, /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/u)
-  assert.deepEqual(plain(lines), [' ▾ Todo · 1/2 done', '  ✓ red line', '  ○ plain'])
+  assert.deepEqual(plain(lines), [' ▾ Todo · 1/2 done · ctrl+l', '  ✓ red line', '  ○ plain'])
 })
 
 test('renders presented file rows with shortened home paths, optional descriptions and copy metadata', () => {
@@ -106,16 +107,18 @@ test('renders presented file rows with shortened home paths, optional descriptio
   assert.deepEqual(
     plain(lines).map((line) => line.trimEnd()),
     [
-      ' Presented files (4)',
+      ' ◆ Presented files (4) · click to copy',
       '  report.md · ~/project/report.md — Final report',
       '  notes.txt · ~/notes.txt',
       '  a b.txt · /tmp/a b.txt',
       '  me · ~ — home itself',
     ],
   )
+  assert.ok(lines[0]?.includes(colorTheme.accent('◆')))
   assert.equal(lines[0]?.includes(colorTheme.bold(colorTheme.text('Presented files'))), true)
   assert.equal(lines[0]?.includes(colorTheme.muted('(4)')), true)
-  assert.ok(lines[1]?.includes(colorTheme.text('report.md')))
+  assert.ok(lines[0]?.includes(colorTheme.muted('· click to copy')))
+  assert.ok(lines[1]?.includes(colorTheme.accent('report.md')))
   assert.ok(lines[1]?.includes(colorTheme.muted('~/project/report.md')))
   assert.ok(lines[1]?.includes(colorTheme.muted('— Final report')))
   assert.ok(!lines[2]?.includes('—'))
@@ -192,7 +195,10 @@ test('colourless presented output strips external escapes and sanitizes copy pat
   const joined = lines.join('\n')
   assert.equal(joined.includes('\u001b'), false, 'colourless output has no ANSI escapes')
   assert.doesNotMatch(joined, /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/u)
-  assert.deepEqual(plain(lines), [' Presented files (1)', '  file name.txt · ~/red/file name.txt — note second line'])
+  assert.deepEqual(plain(lines), [
+    ' ◆ Presented files (1) · click to copy',
+    '  file name.txt · ~/red/file name.txt — note second line',
+  ])
   assert.deepEqual(fileRows, [{ offset: 1, path: '/home/me/red/file name.txt' }])
 })
 
@@ -202,8 +208,10 @@ test('header and block labels come from the i18n catalog', () => {
     ...en,
     'transcript.todo.title': 'Tasks',
     'transcript.todo.progress': '{done} of {total}',
+    'transcript.todo.toggleKey': 'ctrl+k',
     'transcript.presented.title': 'Delivered',
     'transcript.presented.count': '[{count}]',
+    'transcript.presented.copyHint': 'tap to copy',
   })
   const todo = renderTodoBlock({
     todos: [{ content: 'x', status: 'pending' }],
@@ -211,16 +219,18 @@ test('header and block labels come from the i18n catalog', () => {
     i18n: local,
     theme: plainTheme,
   })
-  assert.equal(stripTerminalSequences(todo[0] ?? '').trim(), '▾ Tasks · 0 of 1')
+  assert.equal(stripTerminalSequences(todo[0] ?? '').trim(), '▾ Tasks · 0 of 1 · ctrl+k')
   const presented = renderPresentedBlock({
     files: [{ path: '/tmp/x' }],
     width: 80,
     i18n: local,
     theme: plainTheme,
   })
-  assert.equal(stripTerminalSequences(presented.lines[0] ?? '').trim(), 'Delivered [1]')
+  assert.equal(stripTerminalSequences(presented.lines[0] ?? '').trim(), '◆ Delivered [1] · tap to copy')
   assert.equal(en['transcript.todo.title'], 'Todo')
   assert.equal(en['transcript.todo.progress'], '{done}/{total} done')
+  assert.equal(en['transcript.todo.toggleKey'], 'ctrl+l')
   assert.equal(en['transcript.presented.title'], 'Presented files')
   assert.equal(en['transcript.presented.count'], '({count})')
+  assert.equal(en['transcript.presented.copyHint'], 'click to copy')
 })

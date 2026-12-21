@@ -297,6 +297,23 @@ test('clicks toggle the todo header row, re-render only that block, and keep the
   assert.match(plain(lines).join('\n'), /fresh task/u)
 })
 
+test('toggleTodo toggles the displayed todo block and returns false without one', () => {
+  const view = new TranscriptView(i18n, theme)
+  assert.equal(view.toggleTodo(), false)
+  view.setState(runningTodoState(), undefined)
+  assert.equal(view.toggleTodo(), true)
+  let lines = view.render(100)
+  const collapsed = plain(lines).join('\n')
+  assert.match(collapsed, /▸ Todo · 1\/2 done · ctrl\+l/u)
+  assert.doesNotMatch(collapsed, /first task/u)
+
+  assert.equal(view.toggleTodo(), true)
+  lines = view.render(100)
+  const expanded = plain(lines).join('\n')
+  assert.match(expanded, /▾ Todo · 1\/2 done · ctrl\+l/u)
+  assert.match(expanded, /✓ first task/u)
+})
+
 test('reset and dispose clear the temporary todo fold state', () => {
   const view = new TranscriptView(i18n, theme)
   const state = runningTodoState()

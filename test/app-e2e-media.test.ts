@@ -23,6 +23,7 @@ import {
   resetFixtureSeq,
   toolCall,
   toolResult,
+  todoWrite,
   turnEnd,
   turnStart,
   userMessage,
@@ -401,6 +402,55 @@ test('ctrl+e toggles the latest settled step group only on an empty editor', asy
   terminal.input('\u0005')
   tui.renderNow(true)
   assert.match(screen(), /Show steps \(1\)/u, 'ctrl+e keeps end-of-line while the editor has text')
+  await app.quit(0)
+})
+
+test('ctrl+l toggles the todo list only on an empty editor', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const registry = new Registry()
+  const runtime = new DshRuntime({ agents: registry, sessionQuery: fakeQuery(), cwd: '/tmp/project' })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+  })
+  const screen = (): string => stripTerminalSequences(tui.getScreenLines().join('\n'))
+
+  await app.start()
+  const agent = await startLive(terminal, registry)
+  agent.emitSession(userMessage('track todos'))
+  agent.emitSession(turnStart(1_000))
+  agent.emitSession(
+    todoWrite([
+      { content: 'done item', status: 'completed' },
+      { content: 'next item', status: 'pending' },
+    ]),
+  )
+  tui.renderNow(true)
+  assert.match(screen(), /▾ Todo · 1\/2 done · ctrl\+l/u)
+  assert.match(screen(), /✓ done item/u)
+
+  terminal.input('\u000c')
+  tui.renderNow(true)
+  assert.match(screen(), /▸ Todo · 1\/2 done · ctrl\+l/u)
+  assert.doesNotMatch(screen(), /done item/u)
+
+  terminal.input('\u000c')
+  tui.renderNow(true)
+  assert.match(screen(), /▾ Todo · 1\/2 done · ctrl\+l/u)
+  assert.match(screen(), /done item/u)
+
+  terminal.input('typing')
+  terminal.input('\u000c')
+  tui.renderNow(true)
+  assert.match(screen(), /▾ Todo · 1\/2 done · ctrl\+l/u)
+  assert.match(screen(), /done item/u, 'ctrl+l leaves the editor alone while the prompt has text')
+  assert.equal(app.editorText, 'typing')
   await app.quit(0)
 })
 

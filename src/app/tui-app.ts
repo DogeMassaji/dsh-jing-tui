@@ -1184,6 +1184,14 @@ export class TuiApp {
       }
       return undefined
     }
+    if (matchesKey(data, 'ctrl+l')) {
+      if (this.editor.text !== '') return undefined
+      if (this.transcriptView.toggleTodo()) {
+        this.tui.requestRender()
+        return { consume: true }
+      }
+      return undefined
+    }
     if (matchesKey(data, 'ctrl+t')) {
       const expanded = !this.transcriptView.isThinkingExpanded
       this.preferencesController.setViewSetting('thinkingView', expanded)

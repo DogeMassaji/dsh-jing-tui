@@ -61,7 +61,12 @@ export function renderTodoBlock(options: TodoBlockOptions): string[] {
   const marker = theme.muted(collapsed ? '▸' : '▾')
   const title = theme.bold(theme.text(i18n.t('transcript.todo.title')))
   const progress = theme.muted(i18n.t('transcript.todo.progress', { done, total: todos.length }))
-  const header = truncateToWidth(` ${marker} ${title} ${theme.muted('·')} ${progress}`, width, '…')
+  const toggleKey = theme.muted(i18n.t('transcript.todo.toggleKey'))
+  const header = truncateToWidth(
+    ` ${marker} ${title} ${theme.muted('·')} ${progress} ${theme.muted('·')} ${toggleKey}`,
+    width,
+    '…',
+  )
   if (collapsed) return [header]
 
   const lines = [header]
@@ -93,9 +98,11 @@ function fileName(path: string): string {
 export function renderPresentedBlock(options: PresentedBlockOptions): PresentedBlockRender {
   const { files, width, home, i18n, theme } = options
   if (files.length === 0 || width <= 0) return { lines: [], fileRows: [] }
+  const marker = theme.accent('◆')
   const title = theme.bold(theme.text(i18n.t('transcript.presented.title')))
   const count = theme.muted(i18n.t('transcript.presented.count', { count: files.length }))
-  const lines = [truncateToWidth(` ${title} ${count}`, width, '…')]
+  const hint = theme.muted(`· ${i18n.t('transcript.presented.copyHint')}`)
+  const lines = [truncateToWidth(` ${marker} ${title} ${count} ${hint}`, width, '…')]
   const fileRows: PresentedFileRow[] = []
   for (const file of files) {
     const fullPath = sanitizeCopyText(file.path)
@@ -104,7 +111,7 @@ export function renderPresentedBlock(options: PresentedBlockOptions): PresentedB
     const name = fileName(safePath) || safePath
     const description = file.description === undefined ? '' : cleanExternalText(file.description).trim()
     const suffix = description === '' ? '' : `— ${description}`
-    const line = `  ${theme.text(name)} ${theme.muted('·')} ${theme.muted(displayPath)}${suffix === '' ? '' : ` ${theme.muted(suffix)}`}`
+    const line = `  ${theme.accent(name)} ${theme.muted('·')} ${theme.muted(displayPath)}${suffix === '' ? '' : ` ${theme.muted(suffix)}`}`
     fileRows.push({ offset: lines.length, path: fullPath })
     lines.push(truncateToWidth(line, width, '…'))
   }
