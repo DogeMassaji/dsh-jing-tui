@@ -382,6 +382,10 @@ test('catalog add uses env credentials, omits full catalog models and writes onl
   assert.equal(modelsPrompt.kind, 'multiSelect')
   if (modelsPrompt.kind === 'multiSelect') {
     assert.deepEqual(modelsPrompt.selected, ['gpt-4o', 'gpt-4.1'])
+    assert.ok(
+      modelsPrompt.items.every((item) => item.descriptionKey === undefined),
+      'discovered model descriptions do not repeat the label name',
+    )
   }
   assert.equal(wizard.submit(['gpt-4o']).ok, true)
   const review = await promptOf(wizard, host)

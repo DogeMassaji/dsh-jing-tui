@@ -1,7 +1,7 @@
-import { type Component, type Focusable, Input, matchesKey, truncateToWidth } from '@earendil-works/pi-tui'
+import { type Component, type Focusable, Input, matchesKey } from '@earendil-works/pi-tui'
 import type { I18n } from '../i18n/index.js'
 import { modalRows } from './modal.js'
-import { sanitizeExternalText, wrapHintLines } from './modal-primitives.js'
+import { fitHintBlock, renderInputRow, sanitizeExternalText } from './modal-primitives.js'
 import type { Theme } from './theme.js'
 
 export interface TextPromptModalOptions {
@@ -32,6 +32,7 @@ export class TextPromptModal implements Component, Focusable {
 
   constructor(private readonly options: TextPromptModalOptions) {
     this.input = new Input({
+      prompt: options.theme.muted('> '),
       ...(options.placeholder === undefined ? {} : { placeholder: options.placeholder }),
       placeholderStyle: options.theme.muted,
     })
@@ -76,10 +77,10 @@ export class TextPromptModal implements Component, Focusable {
     const body = [
       // The input carries pi-tui's APC cursor markers; sanitizing it would
       // strip the marker the terminal uses to place the cursor.
-      this.input.render(inner).join(' '),
+      renderInputRow(this.input, inner, this.options.theme),
       '',
-      ...this.hintLines(inner),
-    ].map((line) => this.fit(line, inner))
+      ...this.hintLines(inner).map((line) => this.options.theme.muted(line)),
+    ]
     return modalRows(this.options.title, body, width, this.options.theme)
   }
 
@@ -88,10 +89,10 @@ export class TextPromptModal implements Component, Focusable {
     const maxRows = this.options.maxRows?.() ?? Number.POSITIVE_INFINITY
     const allowed = Number.isFinite(maxRows) ? Math.max(0, maxRows - 5) : 2
     if (allowed <= 0) return []
-    return wrapHintLines(this.options.hint, inner, { maxLines: Math.min(2, allowed) })
-  }
-
-  private fit(value: string, inner: number): string {
-    return truncateToWidth(value, Math.max(1, inner), '…')
+    return fitHintBlock({
+      keys: this.options.hint,
+      width: inner,
+      maxLines: Math.min(2, allowed),
+    })
   }
 }

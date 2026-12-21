@@ -1542,7 +1542,7 @@ test('text prompt strips control bytes from a prefilled value', () => {
   const submitted: string[] = []
   const modal = new TextPromptModal({
     title: 'Rename',
-    hint: 'Enter save · Esc cancel',
+    hint: 'enter save · esc cancel',
     value: 'A\nB\u001b[2JC',
     i18n,
     theme,
@@ -1556,6 +1556,57 @@ test('text prompt strips control bytes from a prefilled value', () => {
   modal.handleInput('!')
   modal.handleInput('\r')
   assert.deepEqual(submitted, ['A BC!'])
+})
+
+test('text prompt input row, hint and colourless output follow the style rules', () => {
+  const modal = new TextPromptModal({
+    title: i18n.t('modal.prompt.renameWorkspace.title'),
+    hint: i18n.t('modal.prompt.renameWorkspace.hint'),
+    placeholder: 'Type a title',
+    i18n,
+    theme,
+    onSubmit: () => {},
+    onCancel: () => {},
+  })
+  const rows = modal.render(80)
+  const inputRow = rows.find((line) => stripTerminalSequences(line).trimStart().startsWith('> ')) ?? ''
+  assert.ok(inputRow.startsWith(` ${theme.muted('> ')}`), 'prompt is muted')
+  assert.ok(
+    inputRow.includes(theme.muted('T')) && inputRow.includes(theme.muted('ype a title')),
+    'placeholder is muted',
+  )
+  assert.ok(inputRow.startsWith(` ${theme.muted('> ')}${theme.text('x').split('x')[0]}`), 'row content uses theme.text')
+  assert.ok(
+    rows.join('\n').includes(theme.muted('Type the display title · enter save · esc cancel')),
+    'hint is muted and uses lowercase keys',
+  )
+
+  for (const char of 'Old title') modal.handleInput(char)
+  const typedRows = modal.render(80)
+  const typedRow = typedRows.find((line) => stripTerminalSequences(line).trimStart().startsWith('> ')) ?? ''
+  assert.match(stripTerminalSequences(typedRow), /^ > Old title\s*$/u)
+  assert.ok(typedRow.startsWith(` ${theme.muted('> ')}${theme.text('x').split('x')[0]}`))
+  assert.ok(typedRow.includes(theme.text('Old title')) || stripTerminalSequences(typedRow).includes('Old title'))
+
+  const plainModal = new TextPromptModal({
+    title: 'Rename',
+    hint: i18n.t('modal.prompt.renameWorkspace.hint'),
+    placeholder: 'Type a title',
+    i18n,
+    theme: createTheme('256color', false),
+    onSubmit: () => {},
+    onCancel: () => {},
+  })
+  plainModal.focused = false
+  for (const width of [20, 80, 120]) {
+    for (const line of plainModal.render(width)) {
+      assert.equal(line.includes('\u001b'), false, `text prompt colourless at ${width}`)
+      assert.ok(visibleWidth(line) <= width, `text prompt width ${width}: ${visibleWidth(line)}`)
+    }
+    for (const line of modal.render(width)) {
+      assert.ok(visibleWidth(line) <= width, `text prompt width ${width}: ${visibleWidth(line)}`)
+    }
+  }
 })
 
 test('text prompt stays inside 80/120 columns and the dock row budget', () => {

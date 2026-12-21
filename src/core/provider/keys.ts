@@ -167,7 +167,6 @@ export type ProviderMessageKey =
   | 'provider.wizard.mode.title'
   | 'provider.wizard.models.hint'
   | 'provider.wizard.models.item'
-  | 'provider.wizard.models.itemDescription'
   | 'provider.wizard.models.manualHint'
   | 'provider.wizard.models.manualPlaceholder'
   | 'provider.wizard.models.manualTitle'

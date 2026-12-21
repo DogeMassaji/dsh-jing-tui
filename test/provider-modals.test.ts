@@ -135,7 +135,7 @@ function multiModal(overrides: Partial<ConstructorParameters<typeof MultiSelectM
   let cancelled = 0
   const modal = new MultiSelectModal({
     title: 'Select models',
-    hint: 'Space toggle · Enter confirm · Esc cancel',
+    hint: 'space toggle · enter confirm · esc cancel',
     items: [
       { id: 'a', label: 'Model A', description: 'first' },
       { id: 'b', label: 'Model B' },
@@ -152,6 +152,57 @@ function multiModal(overrides: Partial<ConstructorParameters<typeof MultiSelectM
   })
   return { modal, confirmed, cancelled: () => cancelled }
 }
+
+test('multi-select search row, row roles, selected span, pager and hints follow the style rules', () => {
+  const { modal } = multiModal()
+  const rows = modal.render(80)
+  const searchRow = rows.find((line) => stripTerminalSequences(line).startsWith(' > ')) ?? ''
+  assert.ok(searchRow.startsWith(` ${theme.muted('> ')}`), 'search prompt is muted')
+  assert.ok(searchRow.includes(theme.muted('Search choices')), 'placeholder is muted')
+
+  const selectedRow = rows.find((line) => stripTerminalSequences(line).includes('[x] Model A')) ?? ''
+  const selectedPlain = stripTerminalSequences(selectedRow).slice(1)
+  assert.ok(selectedRow.includes(theme.selected(selectedPlain)), 'selected row is one selected span')
+  assert.match(selectedPlain, /^❯ \[x\] Model A — first$/u)
+  assert.equal(selectedRow.includes('\u001b[7m'), false)
+  assert.equal(selectedRow.includes('\u001b[48;'), false)
+
+  const unselectedRow = rows.find((line) => stripTerminalSequences(line).includes('Model C')) ?? ''
+  assert.ok(unselectedRow.includes(theme.muted('[ ] ')), 'checkbox is muted')
+  assert.ok(unselectedRow.includes(theme.text('Model C')), 'label uses normal text')
+  assert.ok(unselectedRow.includes(theme.muted(' — third')), 'description uses muted text')
+  assert.equal(unselectedRow.includes('\u001b[1m'), false)
+  assert.ok(rows.join('\n').includes(theme.muted('space toggle · enter confirm · esc cancel')))
+
+  modal.handleInput('model')
+  const typedRows = modal.render(80)
+  const typedSearch = typedRows.find((line) => stripTerminalSequences(line).startsWith(' > ')) ?? ''
+  assert.match(stripTerminalSequences(typedSearch), /^ > model$/u)
+  assert.ok(typedSearch.startsWith(` ${theme.muted('> ')}${theme.text('x').split('x')[0]}`))
+
+  const many = multiModal({
+    items: Array.from({ length: 20 }, (_, index) => ({ id: `m${index}`, label: `Model ${index}` })),
+    maxVisible: 4,
+    selected: [],
+  })
+  for (let step = 0; step < 10; step += 1) many.modal.handleInput('\u001b[B')
+  const pagerRows = many.modal.render(80)
+  const pagerPlain = pagerRows.map((line) => stripTerminalSequences(line)).join('\n')
+  assert.match(pagerPlain, /\(11\/20\)/u)
+  const pagerRow = pagerRows.find((line) => stripTerminalSequences(line).includes('(11/20)')) ?? ''
+  assert.ok(pagerRow.includes(theme.muted('  (11/20)')), 'pager row is muted')
+
+  const plainModal = multiModal({ theme: plainTheme }).modal
+  for (const width of [20, 80, 120]) {
+    for (const line of plainModal.render(width)) {
+      assert.equal(line.includes('\u001b'), false, `multi-select colourless at ${width}`)
+      assert.ok(visibleWidth(line) <= width, `multi-select width ${width}: ${visibleWidth(line)}`)
+    }
+    for (const line of modal.render(width)) {
+      assert.ok(visibleWidth(line) <= width, `multi-select width ${width}: ${visibleWidth(line)}`)
+    }
+  }
+})
 
 test('multi-select toggles with Space, confirms in item order and cancels', () => {
   const { modal, confirmed, cancelled } = multiModal()

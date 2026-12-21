@@ -1,15 +1,18 @@
-import { type Component, type Focusable, matchesKey, truncateToWidth, wrapTextWithAnsi } from '@earendil-works/pi-tui'
+import { type Component, type Focusable, matchesKey, truncateToWidth } from '@earendil-works/pi-tui'
 import type { I18n } from '../i18n/index.js'
 import { modalRows } from './modal.js'
 import {
   BracketedPasteParser,
   type PasteSegment,
-  capLines,
+  fitHintBlock,
   isPrintableInput,
   listWindow,
+  pagerLine,
+  renderSearchRow,
   resolveRowBudget,
   resolveRowWindow,
   sanitizeExternalText,
+  truncatePlain,
 } from './modal-primitives.js'
 import type { Theme } from './theme.js'
 
@@ -169,11 +172,7 @@ export class MultiSelectModal implements Component, Focusable {
     const inner = Math.max(1, width - 2)
     const { theme, i18n } = this.options
     const body: string[] = []
-    const search =
-      this.query === ''
-        ? theme.muted(truncateToWidth(i18n.t('modal.choice.search'), inner, '…'))
-        : sanitizeExternalText(this.query)
-    body.push(truncateToWidth(`> ${search}`, inner, '…'))
+    body.push(renderSearchRow(this.query, i18n.t('modal.choice.search'), inner, theme))
     body.push('')
 
     const maxRows = this.rowBudget()
@@ -181,7 +180,7 @@ export class MultiSelectModal implements Component, Focusable {
     const hints = this.hintLines(inner, hintBudget)
     if (this.filtered.length === 0) {
       const empty = this.options.emptyText ?? i18n.t('modal.choice.noMatch')
-      body.push(theme.muted(truncateToWidth(sanitizeExternalText(empty), inner, '…')))
+      body.push(theme.muted(truncatePlain(sanitizeExternalText(empty), inner)))
       body.push('')
       for (const line of hints) body.push(theme.muted(line))
       const fitted = Number.isFinite(maxRows) ? body.slice(0, Math.max(1, maxRows - 3)) : body
@@ -204,11 +203,18 @@ export class MultiSelectModal implements Component, Focusable {
       const checkbox = this.selected.has(item.id) ? '[x] ' : '[ ] '
       const label = sanitizeExternalText(item.label)
       const description = item.description === undefined ? '' : ` — ${sanitizeExternalText(item.description)}`
-      const line = fit(`${pointer}${checkbox}${label}${description}`, inner)
-      body.push(active ? theme.selected(line) : line)
+      if (active) {
+        const line = truncatePlain(`${pointer}${checkbox}${label}${description}`, inner)
+        body.push(theme.selected(line))
+      } else {
+        const line = `${pointer}${theme.muted(checkbox)}${theme.text(label)}${
+          description === '' ? '' : theme.muted(description)
+        }`
+        body.push(fit(line, inner))
+      }
     }
     if (start > 0 || end < this.filtered.length) {
-      body.push(theme.muted(`  (${this.cursor + 1}/${this.filtered.length})`))
+      body.push(pagerLine(this.cursor + 1, this.filtered.length, theme))
     }
     body.push('')
     for (const line of hints) body.push(theme.muted(line))
@@ -223,11 +229,7 @@ export class MultiSelectModal implements Component, Focusable {
 
   private hintLines(inner: number, allowed: number): string[] {
     if (allowed <= 0) return []
-    return capLines(
-      wrapTextWithAnsi(this.options.hint, inner).map((line) => line.replace(/\s+$/u, '')),
-      allowed,
-      inner,
-    )
+    return fitHintBlock({ keys: this.options.hint, width: inner, maxLines: allowed })
   }
 }
 

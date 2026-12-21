@@ -696,9 +696,6 @@ export class ProviderWizard {
               name: model.name ?? model.id,
               ...(model.contextWindow === undefined ? {} : { context: model.contextWindow }),
             },
-            ...(model.name === undefined || model.name === model.id
-              ? {}
-              : { descriptionKey: 'provider.wizard.models.itemDescription', descriptionParams: { name: model.name } }),
           })),
           selected: (this.draft.discovered ?? []).map((model) => model.id),
         }
@@ -1385,9 +1382,6 @@ export class ProviderEditWizard {
         name: model.name ?? model.id,
         ...(model.contextWindow === undefined ? {} : { context: model.contextWindow }),
       },
-      ...(model.name === undefined || model.name === model.id
-        ? {}
-        : { descriptionKey: 'provider.wizard.models.itemDescription', descriptionParams: { name: model.name } }),
     }))
     for (const id of this.existingModelIds()) {
       if (seen.has(id)) continue
