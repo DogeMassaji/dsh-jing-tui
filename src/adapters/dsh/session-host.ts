@@ -479,10 +479,24 @@ export class DshSessionHost implements TuiSessionHost {
           contextCwd: this.resumeContextCwd(live),
         }
       }
-      if (await this.isSubagentSessionId(sessionId)) {
+      let resumeSnapshot: SessionPersistenceSnapshotLike | undefined
+      let statChecked = false
+      const stat = this.sessionPersistence?.stat
+      if (stat !== undefined) {
+        statChecked = true
+        try {
+          resumeSnapshot = await stat.call(this.sessionPersistence, sessionId)
+        } catch {
+          resumeSnapshot = undefined
+        }
+      }
+      if (resumeSnapshot?.header.origin === 'subagent') {
         throw new Error('subagent sessions must be opened through subagent navigation')
       }
-      const cachedPreset = await this.cachedPreset(sessionId)
+      const cachedPreset = await this.cachedPreset(
+        sessionId,
+        statChecked ? { snapshot: resumeSnapshot } : undefined,
+      )
       if (this.disposed) throw new Error('session host is disposed')
       const setup =
         cachedPreset !== undefined
@@ -610,18 +624,6 @@ export class DshSessionHost implements TuiSessionHost {
       }
     } finally {
       observation[Symbol.dispose]()
-    }
-  }
-
-  /** Whether a persisted session header marks a subagent child. */
-  private async isSubagentSessionId(sessionId: string): Promise<boolean> {
-    const persistence = this.sessionPersistence
-    if (persistence?.stat === undefined) return false
-    try {
-      const snapshot = await persistence.stat(sessionId)
-      return snapshot?.header.origin === 'subagent'
-    } catch {
-      return false
     }
   }
 
@@ -1540,14 +1542,21 @@ export class DshSessionHost implements TuiSessionHost {
    * runs. The creation-time header preset is never used as an answer because
    * later `agent-preset/selected` events can change it.
    */
-  private async cachedPreset(sessionId: string): Promise<string | undefined> {
-    const persistence = this.sessionPersistence
-    if (persistence?.stat === undefined) return undefined
+  private async cachedPreset(
+    sessionId: string,
+    preloaded?: { readonly snapshot: SessionPersistenceSnapshotLike | undefined },
+  ): Promise<string | undefined> {
     let snapshot: SessionPersistenceSnapshotLike | undefined
-    try {
-      snapshot = await persistence.stat(sessionId)
-    } catch {
-      return undefined
+    if (preloaded !== undefined) {
+      snapshot = preloaded.snapshot
+    } else {
+      const persistence = this.sessionPersistence
+      if (persistence?.stat === undefined) return undefined
+      try {
+        snapshot = await persistence.stat(sessionId)
+      } catch {
+        return undefined
+      }
     }
     if (snapshot === undefined) return undefined
     const eventCount = snapshot.eventCount

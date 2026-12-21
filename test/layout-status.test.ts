@@ -578,3 +578,33 @@ test('idle and transient rows do not request animation frames', () => {
   label.setTransient('DSH started.', 'success')
   assert.equal(label.needsAnimationTick, false)
 })
+
+test('working label shows subagent identity, read-only marker and ctrl+q hint within width', () => {
+  const label = new WorkingLabel(i18n, theme, () => 0)
+  label.setContext({ path: 'reviewer/checker', readOnly: false })
+  const idle = plain(label.render(120)[0] ?? '')
+  assert.match(idle, /↳ reviewer\/checker/u)
+  assert.match(idle, /ctrl\+q parent · \/parent/u)
+  assert.doesNotMatch(idle, /read-only/u)
+
+  label.setContext({ path: 'reviewer/\u001b[2Jone\u001b]0;shot\u0007', readOnly: true })
+  const readOnly = plain(label.render(120)[0] ?? '')
+  assert.match(readOnly, /reviewer\/one/u)
+  assert.match(readOnly, /read-only/u)
+  assert.doesNotMatch(readOnly, /\[2J|\]0;/u)
+  assert.ok(visibleWidth(label.render(120)[0] ?? '') <= 120)
+
+  for (const indicator of ['working', 'compacting', 'interrupted'] as const) {
+    label.setIndicator(indicator)
+    for (const width of [40, 80, 120]) {
+      const line = label.render(width)[0] ?? ''
+      assert.ok(visibleWidth(line) <= width, `${indicator} with subagent context at ${width}`)
+      if (width >= 80) assert.match(plain(line), /↳/u)
+      if (width >= 120) assert.match(plain(line), /reviewer\//u)
+    }
+  }
+  label.setIndicator('idle')
+  label.setContext(undefined)
+  assert.match(plain(label.render(80)[0] ?? ''), /ctrl\+d quit/u)
+  assert.doesNotMatch(plain(label.render(80)[0] ?? ''), /↳|ctrl\+q parent/u)
+})
