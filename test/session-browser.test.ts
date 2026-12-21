@@ -3,7 +3,7 @@ import test from 'node:test'
 import type { SessionHeader } from '@deepseek-ai/dsh-session'
 import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import type { ProjectionSnapshotLike, SessionProjectionCacheLike } from '../src/core/ports/services.js'
-import { filterSessionRows, orderByVisit, SessionBrowser, workspaceLabel } from '../src/adapters/dsh/session-browser.js'
+import { filterSessionRows, SessionBrowser, workspaceLabel } from '../src/adapters/dsh/session-browser.js'
 
 interface RecordShape {
   header: SessionHeader
@@ -320,32 +320,6 @@ test('filters by workspace, title and path', () => {
   assert.deepEqual(
     filterSessionRows(rows, { cwd: '/w/a', query: 'w/a' }).map((row) => row.id),
     ['1', '3'],
-  )
-})
-
-test('projects rows into visit order with the current session first', () => {
-  const rows = [
-    { id: 'a', cwd: '/w/a', createdAt: 1, live: false },
-    { id: 'b', cwd: '/w/b', createdAt: 2, live: false },
-    { id: 'c', cwd: '/w/a', createdAt: 3, live: false },
-  ]
-  assert.deepEqual(
-    orderByVisit(rows, ['c', 'a', 'b'], 'c').map((row) => row.id),
-    ['c', 'a', 'b'],
-  )
-  assert.deepEqual(
-    orderByVisit(rows, ['a', 'b'], 'c').map((row) => row.id),
-    ['c', 'a', 'b'],
-    'the current session is prepended even when it is absent from the visit list',
-  )
-  assert.deepEqual(
-    orderByVisit(rows, ['missing', 'b', 'b'], 'b').map((row) => row.id),
-    ['b'],
-    'unknown ids are skipped and the current id is not duplicated',
-  )
-  assert.deepEqual(
-    orderByVisit(rows, []).map((row) => row.id),
-    [],
   )
 })
 

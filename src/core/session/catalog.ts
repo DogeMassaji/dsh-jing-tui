@@ -24,27 +24,6 @@ export function compareSessionRows(left: SessionRow, right: SessionRow): number 
   return left.id < right.id ? -1 : left.id > right.id ? 1 : 0
 }
 
-/** Project rows into the caller's visit order, with the current session first. */
-export function orderByVisit(
-  rows: readonly SessionRow[],
-  visited: readonly string[],
-  currentSessionId?: string,
-): SessionRow[] {
-  const byId = new Map(rows.map((row) => [row.id, row]))
-  const ordered: SessionRow[] = []
-  const seen = new Set<string>()
-  const push = (id: string | undefined): void => {
-    if (id === undefined || seen.has(id)) return
-    const row = byId.get(id)
-    if (row === undefined) return
-    seen.add(id)
-    ordered.push(row)
-  }
-  push(currentSessionId)
-  for (const id of visited) push(id)
-  return ordered
-}
-
 export interface ResumeOrderOptions {
   /** Workspace heading resolver; absent or blank falls back to the path tail. */
   readonly workspaceTitleOf?: (cwd: string) => string | undefined

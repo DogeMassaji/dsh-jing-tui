@@ -3,7 +3,7 @@ import type { SessionQueryEngineLike } from '../../core/ports/session.js'
 import { compareSessionRows, type SessionRow } from '../../core/session/catalog.js'
 
 export type { SessionFilter, SessionRow } from '../../core/session/catalog.js'
-export { filterSessionRows, orderByVisit, sessionLabel, workspaceLabel } from '../../core/session/catalog.js'
+export { filterSessionRows, sessionLabel, workspaceLabel } from '../../core/session/catalog.js'
 
 /** Default bound for rename-title overrides cached between corpus loads. */
 export const DEFAULT_MAX_CACHED_TITLES = 512
