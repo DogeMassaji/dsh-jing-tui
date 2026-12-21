@@ -356,36 +356,6 @@ export class TranscriptView implements Component {
     return this.toggleTurnSteps(latest.turn)
   }
 
-  /**
-   * Reveal the newest settled turn's collapsed step group when it contains a
-   * step of the toggled kind, so ctrl+o / ctrl+t still show content while the
-   * whole group is folded. Returns true when the group was revealed.
-   */
-  revealLatestCollapsedSteps(kind: 'thinking' | 'tool'): boolean {
-    if (this.state?.turnOpen === true) return false
-    const plan = this.stepPlan()
-    const latest = [...plan.summaries.values()].find((summary) => summary.latest)
-    if (latest === undefined || latest.expanded) return false
-    if (!this.turnHasStepKind(latest.turn, kind)) return false
-    this.revealedTurns.add(latest.turn)
-    this.planCache = undefined
-    this.onExpandChange?.()
-    return true
-  }
-
-  /** True when a settled turn owns at least one step of the requested kind. */
-  private turnHasStepKind(turn: number, kind: 'thinking' | 'tool'): boolean {
-    const state = this.state
-    if (state === undefined) return false
-    for (const entry of state.entries) {
-      if (state.turnIndexByKey.get(entry.key) !== turn) continue
-      if (kind === 'tool' ? entry.kind === 'tool' : entry.kind === 'assistant' && entry.thinking.trim() !== '') {
-        return true
-      }
-    }
-    return false
-  }
-
   /** Toggle a settled turn's step group (any turn, not only the latest). */
   toggleTurnSteps(turn: number): boolean {
     if (!this.stepPlan().summaries.has(turn)) return false

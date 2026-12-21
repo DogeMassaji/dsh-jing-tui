@@ -1275,11 +1275,15 @@ export class TuiApp {
       return undefined
     }
     if (matchesKey(data, 'ctrl+t')) {
-      this.toggleContentView('thinking')
+      const expanded = !this.transcriptView.isThinkingExpanded
+      this.preferencesController.setViewSetting('thinkingView', expanded)
+      this.tui.requestRender()
       return { consume: true }
     }
     if (matchesKey(data, 'ctrl+o')) {
-      this.toggleContentView('tool')
+      const expanded = !this.transcriptView.isToolsExpanded
+      this.preferencesController.setViewSetting('toolsView', expanded)
+      this.tui.requestRender()
       return { consume: true }
     }
     if (matchesKey(data, 'ctrl+c')) {
@@ -1322,23 +1326,6 @@ export class TuiApp {
       return { consume: true }
     }
     return undefined
-  }
-
-  /**
-   * Toggle a content view. When the newest settled step group is fully
-   * collapsed, reveal it first so ctrl+o / ctrl+t also expose the matching
-   * content instead of only flipping the persisted setting.
-   */
-  private toggleContentView(kind: 'thinking' | 'tool'): void {
-    const thinking = kind === 'thinking'
-    const setting = thinking ? 'thinkingView' : 'toolsView'
-    const expanded = thinking ? this.transcriptView.isThinkingExpanded : this.transcriptView.isToolsExpanded
-    if (this.transcriptView.revealLatestCollapsedSteps(kind)) {
-      if (!expanded) this.preferencesController.setViewSetting(setting, true)
-    } else {
-      this.preferencesController.setViewSetting(setting, !expanded)
-    }
-    this.tui.requestRender()
   }
 
   private renderDialogs(): void {
