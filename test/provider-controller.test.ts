@@ -275,6 +275,29 @@ test('showModel applies a model and effort and persists the default selection', 
   assert.equal(h.statusChanges > 0, true)
 })
 
+test('model picker retries when a host event invalidates the catalog during loading', async () => {
+  let controller: ProviderController | undefined
+  let calls = 0
+  const llm: LlmLike = {
+    listProviders: () => [{ id: 'fake', name: 'Fake' }],
+    listModels: async (provider) => {
+      calls += 1
+      if (calls === 1) controller?.onHostEvent('llm')
+      return [{ provider, id: calls === 1 ? 'stale' : 'm1', name: 'Model 1' }]
+    },
+    resolveModelInfo: async (provider, model) => ({ provider, id: model, name: 'Model 1' }),
+  }
+  const h = harness({ llm })
+  controller = h.controller
+  const pending = h.controller.showModel()
+  await waitFor(() => topText(h.host).includes('m1'))
+  assert.doesNotMatch(topText(h.host), /No models in the catalog/u)
+  assert.equal(calls, 2)
+  h.host.top?.view.handleInput('\u001b')
+  await pending
+  assert.equal(h.host.size, 0)
+})
+
 test('resolveEffectiveEffort reads the model default and refreshes status', async () => {
   const h = harness()
   h.controller.resolveEffectiveEffort()

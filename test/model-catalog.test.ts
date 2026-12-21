@@ -503,7 +503,7 @@ test('model modal budgets wrapped hints under maxRows and uses its own no-match 
   assert.ok(errorRows.length <= 10, `error state exceeds budget: ${errorRows.length}`)
 })
 
-test('an invalidated in-flight request cannot write or return stale rows over a newer cache', async () => {
+test('an invalidated in-flight request retries and never writes stale rows over a newer cache', async () => {
   let releaseOld: ((models: readonly { provider: string; id: string; name: string }[]) => void) | undefined
   let calls = 0
   const llm: LlmLike = {
@@ -530,7 +530,11 @@ test('an invalidated in-flight request cannot write or return stale rows over a 
     ['new-model'],
   )
   releaseOld?.([{ provider: 'p1', id: 'old-model', name: 'Old model' }])
-  assert.deepEqual(await stale, [])
+  assert.deepEqual(
+    (await stale).map((row) => row.model),
+    ['new-model'],
+    'the invalidated request retries and reads the fresh cache',
+  )
   now += 1_000
   const cached = await catalog.list()
   assert.deepEqual(
@@ -542,11 +546,36 @@ test('an invalidated in-flight request cannot write or return stale rows over a 
   catalog.invalidate()
   const invalidatedOnly = catalog.list()
   catalog.invalidate()
-  releaseOld?.([{ provider: 'p1', id: 'ignored-model', name: 'Ignored model' }])
-  assert.deepEqual(await invalidatedOnly, [])
-  const afterInvalidate = await catalog.list()
   assert.deepEqual(
-    afterInvalidate.map((row) => row.model),
+    (await invalidatedOnly).map((row) => row.model),
     ['new-model'],
+    'invalidation without a newer caller still retries instead of returning an empty catalog',
+  )
+  assert.equal(calls, 4)
+})
+
+test('an invalidation during the first listing retries instead of returning an empty catalog', async () => {
+  let catalog: ModelCatalog | undefined
+  let calls = 0
+  const llm: LlmLike = {
+    listProviders: () => [{ id: 'p1', name: 'Provider one' }],
+    listModels: async (provider) => {
+      calls += 1
+      if (calls === 1) catalog?.invalidate()
+      return [{ provider, id: calls === 1 ? 'stale-model' : 'fresh-model', name: 'Model' }]
+    },
+    resolveModelInfo: async (provider, model) => ({ provider, id: model, name: model }),
+  }
+  catalog = new ModelCatalog({ llm, now: () => 1_000, ttlMs: 300_000 })
+  const rows = await catalog.list()
+  assert.deepEqual(
+    rows.map((row) => row.model),
+    ['fresh-model'],
+  )
+  assert.equal(calls, 2)
+  assert.deepEqual(
+    (await catalog.list()).map((row) => row.model),
+    ['fresh-model'],
+    'the retried rows are cached',
   )
 })

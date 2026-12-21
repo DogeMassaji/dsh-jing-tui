@@ -72,76 +72,85 @@ export class ModelCatalog {
   }
 
   async list(signal?: AbortSignal): Promise<readonly ModelChoice[]> {
-    const generation = this.generation
-    const now = this.options.now()
-    if (this.cached !== undefined && now - this.cached.at < (this.options.ttlMs ?? 30_000)) {
-      return this.cached.rows
-    }
-    const llm = this.options.llm
-    if (llm === undefined) return []
+    const aborted = (): boolean => signal?.aborted === true
+    while (true) {
+      if (aborted()) return []
+      const generation = this.generation
+      const now = this.options.now()
+      if (this.cached !== undefined && now - this.cached.at < (this.options.ttlMs ?? 30_000)) {
+        return this.cached.rows
+      }
+      const llm = this.options.llm
+      if (llm === undefined) return []
 
-    let providers: readonly LlmProviderLike[]
-    try {
-      providers = llm.listProviders()
-    } catch {
-      return []
-    }
+      let providers: readonly LlmProviderLike[]
+      try {
+        providers = llm.listProviders()
+      } catch {
+        return []
+      }
 
-    const groups = await Promise.all(
-      providers.map(async (provider) => {
-        try {
-          return {
-            provider: provider.id,
-            providerName: provider.name,
-            models: await llm.listModels(provider.id),
+      const groups = await Promise.all(
+        providers.map(async (provider) => {
+          try {
+            return {
+              provider: provider.id,
+              providerName: provider.name,
+              models: await llm.listModels(provider.id),
+            }
+          } catch {
+            // One broken provider must not hide the rest of the catalog.
+            return { provider: provider.id, providerName: provider.name, models: [] as readonly LlmModelLike[] }
           }
-        } catch {
-          // One broken provider must not hide the rest of the catalog.
-          return { provider: provider.id, providerName: provider.name, models: [] as readonly LlmModelLike[] }
-        }
-      }),
-    )
-    const stale = (): boolean => signal?.aborted === true || generation !== this.generation
-    if (stale()) return []
+        }),
+      )
+      // Invalidation means the host catalog changed while this read was in
+      // flight (for example the first deepseek model listing). Retry against
+      // the latest generation instead of reporting an empty catalog.
+      if (aborted()) return []
+      if (generation !== this.generation) continue
+      const stale = (): boolean => aborted() || generation !== this.generation
 
-    const pairs = groups.flatMap((group) => group.models.map((model) => ({ group, model })))
-    const rows = new Array<ModelChoice>(pairs.length)
-    let cursor = 0
-    const worker = async (): Promise<void> => {
-      while (true) {
-        if (stale()) return
-        const index = cursor
-        cursor += 1
-        const pair = pairs[index]
-        if (pair === undefined) return
-        let resolved: LlmResolvedModelLike | undefined
-        try {
-          resolved = await llm.resolveModelInfo(pair.group.provider, pair.model.id)
-        } catch {
-          resolved = undefined
-        }
-        const { group, model } = pair
-        rows[index] = {
-          provider: group.provider,
-          providerName: group.providerName,
-          model: model.id,
-          name: model.name,
-          ...(model.description === undefined ? {} : { description: model.description }),
-          ...(resolved?.context === undefined ? {} : { contextWindow: resolved.context.contextWindow }),
-          efforts: resolved?.reasoning?.efforts ?? [],
-          ...(resolved?.reasoning?.defaultEffort === undefined
-            ? {}
-            : { defaultEffort: resolved.reasoning.defaultEffort }),
+      const pairs = groups.flatMap((group) => group.models.map((model) => ({ group, model })))
+      const rows = new Array<ModelChoice>(pairs.length)
+      let cursor = 0
+      const worker = async (): Promise<void> => {
+        while (true) {
+          if (stale()) return
+          const index = cursor
+          cursor += 1
+          const pair = pairs[index]
+          if (pair === undefined) return
+          let resolved: LlmResolvedModelLike | undefined
+          try {
+            resolved = await llm.resolveModelInfo(pair.group.provider, pair.model.id)
+          } catch {
+            resolved = undefined
+          }
+          const { group, model } = pair
+          rows[index] = {
+            provider: group.provider,
+            providerName: group.providerName,
+            model: model.id,
+            name: model.name,
+            ...(model.description === undefined ? {} : { description: model.description }),
+            ...(resolved?.context === undefined ? {} : { contextWindow: resolved.context.contextWindow }),
+            efforts: resolved?.reasoning?.efforts ?? [],
+            ...(resolved?.reasoning?.defaultEffort === undefined
+              ? {}
+              : { defaultEffort: resolved.reasoning.defaultEffort }),
+          }
         }
       }
-    }
-    const concurrency = Math.max(1, Math.floor(this.options.concurrency ?? 4))
-    await Promise.all(Array.from({ length: Math.min(concurrency, pairs.length) }, () => worker()))
-    if (stale()) return []
+      const concurrency = Math.max(1, Math.floor(this.options.concurrency ?? 4))
+      await Promise.all(Array.from({ length: Math.min(concurrency, pairs.length) }, () => worker()))
+      if (aborted()) return []
+      if (generation !== this.generation) continue
 
-    const complete = rows.filter((row): row is ModelChoice => row !== undefined)
-    this.cached = { at: now, rows: complete }
-    return complete
+      const complete = rows.filter((row): row is ModelChoice => row !== undefined)
+      this.cached = { at: now, rows: complete }
+      return complete
+    }
   }
 }
 
