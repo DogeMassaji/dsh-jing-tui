@@ -10,6 +10,26 @@ import {
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x01, 0x02, 0x03])
 const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x01])
 
+/** Minimal valid 1x1 24-bit BMP, used for mislabeled-clipboard tests. */
+function bmp1x1(): Buffer {
+  const bytes = Buffer.alloc(58)
+  bytes.write('BM', 0, 'ascii')
+  bytes.writeUInt32LE(58, 2)
+  bytes.writeUInt32LE(54, 10)
+  bytes.writeUInt32LE(40, 14)
+  bytes.writeInt32LE(1, 18)
+  bytes.writeInt32LE(1, 22)
+  bytes.writeUInt16LE(1, 26)
+  bytes.writeUInt16LE(24, 28)
+  bytes.writeUInt32LE(4, 34)
+  bytes.set([0, 0, 255, 0], 54)
+  return bytes
+}
+
+function isPng(bytes: Uint8Array): boolean {
+  return bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47
+}
+
 type Call = { command: string; args: readonly string[]; options: ClipboardCommandOptions }
 
 function runner(
@@ -61,6 +81,49 @@ test('wayland wl-paste selects the preferred image format and reads its bytes', 
   )
   assert.equal(calls[0]?.options.timeoutMs, 1_000)
   assert.equal(calls[1]?.options.timeoutMs, 5_000)
+})
+
+test('a clipboard claiming image/png but serving BMP converts the actual bytes to PNG', async () => {
+  const bmp = bmp1x1()
+  const { exec } = runner(async (command, args) => {
+    if (command !== 'wl-paste') return undefined
+    if (args[0] === '--list-types') return Buffer.from('text/plain\nimage/png\n')
+    if (args[0] === '--type' && args[1] === 'image/png') return bmp
+    return undefined
+  })
+  const paste = new SystemClipboardPaste({
+    platform: 'linux',
+    env: { WAYLAND_DISPLAY: 'wayland-0' },
+    exec,
+    native: () => undefined,
+  })
+  const result = await paste.read()
+  assert.equal(result?.kind, 'image')
+  if (result?.kind === 'image') {
+    assert.equal(result.image.mediaType, 'image/png')
+    assert.equal(isPng(result.image.data), true)
+    assert.notDeepEqual(result.image.data, new Uint8Array(bmp))
+  }
+})
+
+test('a clipboard claiming image/png but serving JPEG uses the sniffed media type', async () => {
+  const { exec } = runner(async (command, args) => {
+    if (command !== 'wl-paste') return undefined
+    if (args[0] === '--list-types') return Buffer.from('image/png\n')
+    if (args[0] === '--type' && args[1] === 'image/png') return JPEG
+    return undefined
+  })
+  const paste = new SystemClipboardPaste({
+    platform: 'linux',
+    env: { WAYLAND_DISPLAY: 'wayland-0' },
+    exec,
+    native: () => undefined,
+  })
+  const result = await paste.read()
+  assert.deepEqual(result, {
+    kind: 'image',
+    image: { data: new Uint8Array(JPEG), mediaType: 'image/jpeg' },
+  })
 })
 
 test('an empty wayland clipboard does not fall through to stale X11 contents', async () => {

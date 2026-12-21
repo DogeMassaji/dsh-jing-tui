@@ -220,8 +220,13 @@ async function readNativeFilePaths(
 
 /** Convert a raw clipboard raster into one of the four formats `read_image` accepts. */
 async function prepareImage(raw: RawClipboardImage): Promise<ClipboardImage | null> {
-  if (isSupportedImageMimeType(raw.mimeType)) {
-    return { data: raw.bytes, mediaType: raw.mimeType }
+  // Some clipboard owners advertise one MIME type but serve another format
+  // (for example image/png carrying a BMP bitmap). Trust the magic bytes so a
+  // mislabeled PNG/JPEG/GIF/WebP keeps its real type and other rasters still
+  // go through PNG conversion.
+  const mimeType = sniffImageMimeType(raw.bytes) ?? raw.mimeType
+  if (isSupportedImageMimeType(mimeType)) {
+    return { data: raw.bytes, mediaType: mimeType }
   }
   const png = await convertImageBytesToPng(raw.bytes)
   if (png === undefined) return null
