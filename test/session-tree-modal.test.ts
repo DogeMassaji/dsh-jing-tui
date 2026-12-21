@@ -312,6 +312,75 @@ test('empty state and narrow widths stay bounded', () => {
   }
 })
 
+test('tree row roles, selected whole-row style, pager and hints follow the style rules', () => {
+  const modal = create()
+  modal.handleInput('\u001b[C')
+  const rawRows = modal.render(80)
+  const selected = rawRows.find((line) => stripTerminalSequences(line).includes('run tests')) ?? ''
+  const selectedPlain = stripTerminalSequences(selected).slice(1)
+  assert.match(selectedPlain, /^❯ ▾ user +run tests$/u)
+  assert.ok(selected.includes(theme.selected(selectedPlain)), 'the selected tree row is one selected span')
+  assert.equal(selected.includes('\u001b[7m'), false)
+  assert.equal(selected.includes('\u001b[48;'), false)
+
+  const assistant = rawRows.find((line) => stripTerminalSequences(line).includes('assistant')) ?? ''
+  assert.ok(assistant.includes(theme.muted('assistant ')), 'the label column is muted')
+  assert.ok(assistant.includes(theme.text('done')), 'unselected assistant content uses theme.text')
+  const thinking = rawRows.find((line) => stripTerminalSequences(line).includes('thinking')) ?? ''
+  const thinkingPlain = stripTerminalSequences(thinking).slice(1)
+  assert.ok(thinking.includes(theme.muted(thinkingPlain)), 'thinking rows are muted as a whole')
+
+  for (let step = 0; step < 4; step += 1) modal.handleInput('\u001b[B')
+  const afterMove = modal.render(80)
+  const userUnselected = afterMove.find((line) => stripTerminalSequences(line).includes('run tests')) ?? ''
+  assert.ok(userUnselected.includes(theme.text('run tests')), 'unselected user content uses theme.text')
+  const assistantSelected = afterMove.find((line) => stripTerminalSequences(line).includes('assistant')) ?? ''
+  assert.ok(
+    assistantSelected.includes(theme.selected(stripTerminalSequences(assistantSelected).slice(1))),
+    'the selected assistant row is one selected span',
+  )
+
+  const treeText = plain(modal.render(80))
+  assert.match(treeText, /↑\/↓ move · → expand · ← collapse · enter jump · esc close/u)
+
+  // Windowed tree pager uses the shared weak two-space format.
+  const windowed = new SessionTreeModal({
+    state: settledTurn(),
+    i18n,
+    theme,
+    maxRows: () => 8,
+    onJump: () => {},
+    onCancel: () => {},
+  })
+  windowed.handleInput('\u001b[C')
+  const pagerLine = windowed.render(80).find((line) => stripTerminalSequences(line).includes('(')) ?? ''
+  const pagerPlain = stripTerminalSequences(pagerLine).slice(1)
+  assert.match(pagerPlain, /^  \(\d+\/\d+\)$/u)
+  assert.ok(pagerLine.includes(theme.muted(pagerPlain)), 'tree pager is muted')
+
+  const branch = createBranch(settledTurn(), () => {})
+  assert.match(plain(branch.render(80)), /↑\/↓ move · enter branch · esc close/u)
+
+  // Narrow widths keep the selected span and stay bounded with colours off.
+  for (const width of [20, 80, 120]) {
+    for (const line of modal.render(width)) assert.ok(visibleWidth(line) <= width, `tree width ${width}`)
+  }
+  const colourless = new SessionTreeModal({
+    state: settledTurn(),
+    i18n,
+    theme: createTheme('256color', false),
+    maxRows: () => 16,
+    onJump: () => {},
+    onCancel: () => {},
+  })
+  for (const width of [20, 80, 120]) {
+    for (const line of colourless.render(width)) {
+      assert.equal(line.includes('\u001b'), false, `tree colourless at ${width}`)
+      assert.ok(visibleWidth(line) <= width)
+    }
+  }
+})
+
 test('focus and cancel are wired', () => {
   let cancelled = 0
   const modal = new SessionTreeModal({
@@ -385,7 +454,7 @@ test('branch mode renders the flat user and assistant list and branches on Enter
   assert.match(text, /Branch session/u)
   assert.match(text, /user\s+run tests/u)
   assert.match(text, /assistant\s+done/u)
-  assert.match(text, /Enter branch/u)
+  assert.match(text, /enter branch · esc close/u)
   assert.doesNotMatch(text, /▸|▾/u, 'no fold markers')
   assert.doesNotMatch(text, /thinking|bash|notice/u)
 

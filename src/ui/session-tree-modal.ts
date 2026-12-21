@@ -1,8 +1,8 @@
-import { type Component, type Focusable, matchesKey, truncateToWidth } from '@earendil-works/pi-tui'
+import { type Component, type Focusable, matchesKey } from '@earendil-works/pi-tui'
 import type { TranscriptState } from '../core/transcript/types.js'
 import type { I18n, MessageKey } from '../i18n/index.js'
 import { MODAL_CHROME_ROWS, modalRows } from './modal.js'
-import { listWindow, resolveRowBudget, wrapHintLines } from './modal-primitives.js'
+import { fitHintBlock, listWindow, pagerLine, resolveRowBudget, truncatePlain } from './modal-primitives.js'
 import { buildBranchRows, buildSessionTree, type TreeRow, type TreeTarget } from './session-tree.js'
 import { formatTreeRow, treeLabelWidth } from './session-tree-layout.js'
 import type { Theme } from './theme.js'
@@ -117,12 +117,12 @@ export class SessionTreeModal implements Component, Focusable {
     const branch = this.mode === 'branch'
     const titleKey: MessageKey = branch ? 'modal.branch.title' : 'modal.tree.title'
     const hintKey: MessageKey = branch ? 'modal.branch.hint' : 'modal.tree.hint'
-    const hint = wrapHintLines(i18n.t(hintKey), inner).slice(0, 2)
+    const hint = fitHintBlock({ keys: i18n.t(hintKey), width: inner, maxLines: 2 })
     if (this.rows.length === 0) {
       return modalRows(
         i18n.t(titleKey),
         [
-          theme.muted(truncateToWidth(i18n.t(branch ? 'modal.branch.empty' : 'modal.tree.empty'), inner, '…')),
+          theme.muted(truncatePlain(i18n.t(branch ? 'modal.branch.empty' : 'modal.tree.empty'), inner)),
           '',
           ...hint.map((line) => theme.muted(line)),
         ],
@@ -148,9 +148,7 @@ export class SessionTreeModal implements Component, Focusable {
       body.push(this.rowLine(row, index === this.index(), inner, labelWidth))
     }
     if (windowed) {
-      body.push(
-        theme.muted(`  ${i18n.t('modal.tree.position', { current: this.index() + 1, total: this.rows.length })}`),
-      )
+      body.push(pagerLine(this.index() + 1, this.rows.length, theme))
     }
     body.push('')
     if (this.message !== undefined) body.push(theme.muted(this.message))
@@ -164,11 +162,7 @@ export class SessionTreeModal implements Component, Focusable {
     if (selected) return theme.selected(layout.plain)
     if (row.muted) return theme.muted(layout.plain)
     return layout.segments
-      .map((segment) => {
-        if (segment.role === 'muted') return theme.muted(segment.text)
-        if (segment.role === 'user') return theme.text(segment.text)
-        return segment.text
-      })
+      .map((segment) => (segment.role === 'muted' ? theme.muted(segment.text) : theme.text(segment.text)))
       .join('')
   }
 

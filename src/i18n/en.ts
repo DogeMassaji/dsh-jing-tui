@@ -172,7 +172,7 @@ export const en = {
   'modal.settings.expand': 'expand',
   'modal.tree.title': 'Session tree',
   'modal.tree.empty': 'No messages in this session.',
-  'modal.tree.hint': '↑/↓ move · → expand · ← collapse · Enter jump · Esc close',
+  'modal.tree.hint': '↑/↓ move · → expand · ← collapse · enter jump · esc close',
   'modal.tree.user': 'user',
   'modal.tree.assistant': 'assistant',
   'modal.tree.thinking': 'thinking',
@@ -181,7 +181,7 @@ export const en = {
 
   'modal.branch.title': 'Branch session',
   'modal.branch.empty': 'No user or assistant messages to branch from.',
-  'modal.branch.hint': '↑/↓ move · Enter branch · Esc close',
+  'modal.branch.hint': '↑/↓ move · enter branch · esc close',
   'modal.branch.noSeq': 'This row has no branch point.',
   'modal.tree.image': '[image]',
   'modal.tree.position': '({current}/{total})',
