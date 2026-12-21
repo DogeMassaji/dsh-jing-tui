@@ -465,6 +465,9 @@ test('/preset opens a picker with ids, default marker, broken and diagnostic row
   const choice = host.choices[0]
   assert.ok(choice !== undefined)
   assert.equal(choice.title, 'Agent preset')
+  assert.equal(choice.hint, en['modal.preset.hint'])
+  assert.match(choice.hint ?? '', /enter apply/u)
+  assert.doesNotMatch(choice.hint ?? '', /\b(?:Enter|Esc|Shift)\+?/u)
   assert.deepEqual(
     choice.items.map((item) => item.label),
     ['standard — Standard mode', 'ptc — PTC mode', 'skipped: broken'],
@@ -539,7 +542,7 @@ test('/preset keeps the roster usable for defaults but refuses Enter once starte
   const choice = host.choices[0]
   assert.ok(choice !== undefined)
   assert.match(choice.hint, /Already started/u)
-  assert.match(choice.hint, /Shift\+Enter default/u)
+  assert.match(choice.hint, /shift\+enter default/u)
   assert.deepEqual(
     choice.items.map((item) => item.disabled),
     [undefined, undefined],

@@ -111,6 +111,9 @@ test('/permission opens a picker that lists the catalog and marks the current pr
   const choice = testHost.choices[0]
   assert.ok(choice !== undefined)
   assert.equal(choice.title, 'Permission preset')
+  assert.equal(choice.hint, en['modal.permission.hint'])
+  assert.match(choice.hint ?? '', /enter apply/u)
+  assert.doesNotMatch(choice.hint ?? '', /\b(?:Enter|Esc|Shift)\+?/u)
   assert.deepEqual(
     choice.items.map((item) => item.label),
     ['workspace-write — Workspace Write', 'danger-full-access — Full access'],

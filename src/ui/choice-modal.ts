@@ -5,11 +5,18 @@ import {
   matchesKey,
   truncateToWidth,
   visibleWidth,
-  wrapTextWithAnsi,
 } from '@earendil-works/pi-tui'
 import type { I18n } from '../i18n/index.js'
 import { modalRows } from './modal.js'
-import { capLines, listWindow, resolveRowBudget, resolveRowWindow, sanitizeExternalText } from './modal-primitives.js'
+import {
+  fitHintBlock,
+  listWindow,
+  pagerLine,
+  renderInputRow,
+  resolveRowBudget,
+  resolveRowWindow,
+  sanitizeExternalText,
+} from './modal-primitives.js'
 import type { Theme } from './theme.js'
 
 /** Rule + title + blank, search, blank, blank and the pager row. */
@@ -22,7 +29,7 @@ export interface ChoiceItem {
   description?: string
   /** Rendered muted and not confirmable; the cursor may still rest on it. */
   disabled?: boolean
-  /** Marks the value currently in effect; renders a leading `·`. */
+  /** Marks the value currently in effect; renders `[current]` after the label. */
   active?: boolean
   /** Marks the persisted default for future sessions; renders `(default)`. */
   default?: boolean
@@ -86,6 +93,7 @@ export class ChoiceModal implements Component, Focusable {
     this.searchable = options.searchable ?? true
     this.defaultId = this.items.find((item) => item.default === true)?.id
     this.input = new Input({
+      prompt: theme.muted('> '),
       placeholder: i18n.t('modal.choice.search'),
       placeholderStyle: theme.muted,
     })
@@ -176,7 +184,7 @@ export class ChoiceModal implements Component, Focusable {
 
     const body: string[] = []
     if (this.searchable) {
-      body.push(this.theme.muted(truncateToWidth(this.input.render(inner).join(' '), inner, '…')))
+      body.push(renderInputRow(this.input, inner, this.theme))
       body.push('')
     }
 
@@ -200,17 +208,17 @@ export class ChoiceModal implements Component, Focusable {
       const item = this.filtered[index]
       if (item === undefined) continue
       const cursor = index === this.selected
-      const current = item.active === true ? '· ' : ''
       const isDefault = item.id === this.defaultId
-      const suffix = isDefault ? ` (${this.i18n.t('modal.choice.default')})` : ''
+      const current = item.active === true ? ` ${this.i18n.t('modal.choice.current')}` : ''
+      const suffix = isDefault ? ` ${this.i18n.t('modal.choice.default')}` : ''
       const prefix = cursor ? '❯ ' : '  '
-      const label = truncateToWidth(`${prefix}${current}${item.label}${suffix}`, inner, '…')
+      const label = truncateToWidth(`${prefix}${item.label}${current}${suffix}`, inner, '…')
       if (cursor) body.push(this.theme.selected(label))
       else if (item.disabled === true) body.push(this.theme.muted(label))
-      else body.push(label)
+      else body.push(this.theme.text(label))
     }
     if (start > 0 || end < this.filtered.length) {
-      body.push(this.theme.muted(`  (${this.selected + 1}/${this.filtered.length})`))
+      body.push(pagerLine(this.selected + 1, this.filtered.length, this.theme))
     }
     body.push('')
     for (const line of hints) body.push(this.theme.muted(line))
@@ -225,17 +233,13 @@ export class ChoiceModal implements Component, Focusable {
    */
   private hintRows(inner: number, maxLines = this.maxHintLines): string[] {
     if (maxLines <= 0) return []
-    const guidance = wrapTextWithAnsi(this.hint, inner)
-      .map((line) => line.replace(/\s+$/u, ''))
-      .slice(0, maxLines)
-    const budget = maxLines - guidance.length
     const focused = this.filtered[this.selected]
-    const description =
-      focused?.description === undefined
-        ? []
-        : wrapTextWithAnsi(focused.description, inner).map((line) => line.replace(/\s+$/u, ''))
-    if (budget <= 0) return guidance
-    return [...capLines(description, budget, inner), ...guidance]
+    return fitHintBlock({
+      ...(focused?.description === undefined ? {} : { description: focused.description }),
+      keys: this.hint,
+      width: inner,
+      maxLines,
+    })
   }
 
   /** Hints allowed by the dock budget; one row is always kept for the list. */

@@ -444,14 +444,14 @@ test('choice modal keeps disabled rows focusable but unconfirmable', () => {
   const first = plain()
   assert.match(first, /❯ Read Only/u)
   assert.match(first, /Sandboxed read access/u, 'the focused disabled row explains itself in the hint bar')
-  assert.match(first, /· Workspace Write/u)
+  assert.match(first, /Workspace Write \[current\]/u)
 
   // Enter on a disabled row is a no-op, not a selection.
   modal.handleInput('\r')
   assert.deepEqual(selected, [])
 
   modal.handleInput('\u001b[B')
-  assert.match(plain(), /❯ · Workspace Write/u)
+  assert.match(plain(), /❯ Workspace Write \[current\]/u)
   assert.doesNotMatch(plain(), /Sandboxed read access/u)
   modal.handleInput('\r')
   assert.deepEqual(selected, ['workspace-write'])
@@ -462,7 +462,7 @@ test('choice modal keeps disabled rows focusable but unconfirmable', () => {
   assert.deepEqual(selected, ['workspace-write'])
 })
 
-test('choice modal marks current with a dot and default with a suffix, and Shift+Enter updates it', () => {
+test('choice modal renders [current] before (default) and Shift+Enter updates the default', () => {
   const defaults: string[] = []
   const modal = new ChoiceModal(
     i18n,
@@ -488,15 +488,89 @@ test('choice modal marks current with a dot and default with a suffix, and Shift
       .map((line) => line.replace(/\u001b\[[0-9;]*m/gu, ''))
       .join('\n')
 
-  assert.match(plain(), /❯ · standard \(default\)/u)
+  assert.match(plain(), /❯ standard \[current\] \(default\)/u)
+  assert.match(plain(), /  ptc/u)
   assert.doesNotMatch(plain(), /· ptc/u)
+  assert.doesNotMatch(plain(), /· standard/u)
 
   modal.handleInput('\u001b[B')
   assert.match(plain(), /❯ ptc/u)
   modal.handleInput('\n')
   assert.deepEqual(defaults, ['ptc'])
   assert.match(plain(), /❯ ptc \(default\)/u)
+  assert.match(plain(), /  standard \[current\]$/mu)
   assert.doesNotMatch(plain(), /standard \(default\)/u)
+})
+
+test('choice modal search rows, option roles, tags and colourless output follow the style rules', () => {
+  const make = (plainTheme = theme): ChoiceModal =>
+    new ChoiceModal(
+      i18n,
+      plainTheme,
+      'Agent preset',
+      [
+        { id: 'a', label: 'Alpha', active: true, default: true, description: 'first preset' },
+        { id: 'b', label: 'Beta', disabled: true },
+        { id: 'c', label: 'Gamma' },
+      ],
+      '↑/↓ select · enter apply · shift+enter default · esc cancel',
+      () => {},
+      () => {},
+      { maxVisible: 6 },
+    )
+  const modal = make()
+  const rawRows = modal.render(80)
+  const raw = rawRows.join('\n')
+  const plain = plainText(rawRows)
+  const searchRow = rawRows.find((line) => plainText([line]).startsWith(' > ')) ?? ''
+  assert.ok(searchRow.startsWith(` ${theme.muted('> ')}`), 'search prompt is muted')
+  assert.ok(searchRow.includes(theme.muted('S')), 'search placeholder is muted')
+  const selected = rawRows.find((line) => plainText([line]).includes('Alpha')) ?? ''
+  assert.ok(selected.includes(theme.selected('❯ Alpha [current] (default)')), 'selected row is one accent-bold span')
+  assert.ok(raw.includes(theme.muted('first preset')), 'focused description sits in the muted hint')
+  const disabled = rawRows.find((line) => plainText([line]).includes('Beta')) ?? ''
+  assert.ok(disabled.includes(theme.muted('  Beta')), 'disabled row is muted')
+  assert.equal(disabled.includes('\u001b[1m'), false)
+  const normal = rawRows.find((line) => plainText([line]).includes('Gamma')) ?? ''
+  assert.ok(normal.includes(theme.text('  Gamma')), 'unselected enabled row uses theme.text')
+  assert.equal(normal.includes('\u001b[1m'), false)
+  assert.match(plain, /↑\/↓ select · enter apply · shift\+enter default · esc cancel/u)
+
+  modal.handleInput('abc')
+  const filteredRows = modal.render(80)
+  const typedSearch = filteredRows.find((line) => plainText([line]).startsWith(' > ')) ?? ''
+  assert.match(plainText([typedSearch]), /^ > abc/u)
+  assert.ok(
+    typedSearch.startsWith(` ${theme.muted('> ')}${theme.text('x').split('x')[0]}`),
+    'typed query after the prompt uses theme.text',
+  )
+  assert.match(plainText(filteredRows), /No matching choices\./u)
+
+  const noColor = createTheme('256color', false)
+  const colourless = new ChoiceModal(
+    i18n,
+    noColor,
+    'Agent preset',
+    [
+      { id: 'a', label: 'Alpha', active: true, default: true, description: 'first preset' },
+      { id: 'b', label: 'Beta', disabled: true },
+    ],
+    '↑/↓ select · enter apply · shift+enter default · esc cancel',
+    () => {},
+    () => {},
+    { searchable: false },
+  )
+  for (const width of [20, 80, 120]) {
+    const rows = colourless.render(width)
+    for (const line of rows) {
+      assert.equal(line.includes('\u001b'), false, `choice colourless at ${width}`)
+      assert.ok(visibleWidth(line) <= width)
+    }
+  }
+  for (const width of [20, 80, 120]) {
+    const rows = make().render(width)
+    for (const line of rows) assert.ok(visibleWidth(line) <= width, `choice width ${width}: ${visibleWidth(line)}`)
+  }
 })
 
 test('choice modal accepts the ESC CR shift+enter variant', () => {
@@ -664,7 +738,7 @@ test('choice modal starts on the requested item and applies it', () => {
       .render(60)
       .map((line) => line.replace(/\u001b\[[0-9;]*m/gu, ''))
       .join('\n')
-  assert.match(plain(), /❯ · high — High/u)
+  assert.match(plain(), /❯ high — High \[current\]/u)
   assert.match(plain(), /  low — Low/u)
   modal.handleInput('\u001b[A')
   assert.match(plain(), /❯ low — Low/u)

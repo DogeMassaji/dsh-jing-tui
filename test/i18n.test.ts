@@ -315,4 +315,6 @@ test('english catalog contains the full v0.1.0-dev.1 UI surface', () => {
   for (const key of required) assert.ok(key in en, `missing ${key}`)
   assert.equal(en['transcript.userLabel'], 'You')
   assert.equal(en['transcript.assistantLabel'], 'Assistant')
+  assert.equal(en['modal.choice.current'], '[current]')
+  assert.equal(en['modal.choice.default'], '(default)')
 })
