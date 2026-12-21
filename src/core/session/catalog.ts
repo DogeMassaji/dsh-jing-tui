@@ -1,4 +1,6 @@
 /** Pure session picker DTOs, ordering, filtering and labels. */
+import { sanitizeLine } from '../text/sanitize.js'
+import { workspaceName } from './workspaces.js'
 
 export interface SessionRow {
   id: string
@@ -41,6 +43,96 @@ export function orderByVisit(
   push(currentSessionId)
   for (const id of visited) push(id)
   return ordered
+}
+
+export interface ResumeOrderOptions {
+  /** Workspace heading resolver; absent or blank falls back to the path tail. */
+  readonly workspaceTitleOf?: (cwd: string) => string | undefined
+}
+
+/**
+ * Fixed `/resume` order: workspace groups sorted by their displayed title
+ * (case-insensitive, ties by exact cwd), sessions inside one workspace newest
+ * first then by id. Membership is the visited history plus the current session;
+ * unknown/duplicate ids are ignored.
+ */
+export function orderResumeRows(
+  rows: readonly SessionRow[],
+  visited: readonly string[],
+  currentSessionId?: string,
+  options: ResumeOrderOptions = {},
+): SessionRow[] {
+  const allowed = new Set<string>(visited)
+  if (currentSessionId !== undefined) allowed.add(currentSessionId)
+  const unique = new Map<string, SessionRow>()
+  for (const row of rows) {
+    if (!allowed.has(row.id) || unique.has(row.id)) continue
+    unique.set(row.id, row)
+  }
+  const titleOf = (cwd: string): string => {
+    let supplied: string | undefined
+    try {
+      supplied = options.workspaceTitleOf?.(cwd)
+    } catch {
+      supplied = undefined
+    }
+    if (supplied !== undefined) {
+      const cleaned = sanitizeLine(supplied).trim()
+      if (cleaned !== '') return cleaned
+    }
+    return sanitizeLine(workspaceName(cwd)).trim()
+  }
+  const groups = new Map<string, { cwd: string; title: string; rows: SessionRow[] }>()
+  for (const row of unique.values()) {
+    const existing = groups.get(row.cwd)
+    if (existing === undefined) groups.set(row.cwd, { cwd: row.cwd, title: titleOf(row.cwd), rows: [row] })
+    else existing.rows.push(row)
+  }
+  return [...groups.values()]
+    .sort((left, right) => {
+      const titleOrder = compareText(left.title, right.title)
+      return titleOrder !== 0 ? titleOrder : compareText(left.cwd, right.cwd)
+    })
+    .flatMap((group) =>
+      group.rows.sort((left, right) => {
+        if (left.createdAt !== right.createdAt) return right.createdAt - left.createdAt
+        return left.id < right.id ? -1 : left.id > right.id ? 1 : 0
+      }),
+    )
+}
+
+function compareText(left: string, right: string): number {
+  const loweredLeft = left.toLowerCase()
+  const loweredRight = right.toLowerCase()
+  if (loweredLeft < loweredRight) return -1
+  if (loweredLeft > loweredRight) return 1
+  if (left < right) return -1
+  if (left > right) return 1
+  return 0
+}
+
+/**
+ * Next session in the fixed `/resume` order: skips the current session and
+ * wraps at both ends. Returns undefined when there is no other session.
+ */
+export function nextResumeSession(
+  sessions: readonly SessionRow[],
+  currentSessionId: string | undefined,
+  direction: 1 | -1,
+): SessionRow | undefined {
+  const length = sessions.length
+  if (length === 0) return undefined
+  const currentIndex = currentSessionId === undefined ? -1 : sessions.findIndex((row) => row.id === currentSessionId)
+  if (currentIndex < 0) {
+    const candidate = direction > 0 ? sessions[0] : sessions[length - 1]
+    return candidate?.id === currentSessionId ? undefined : candidate
+  }
+  for (let step = 1; step <= length; step += 1) {
+    const index = (((currentIndex + direction * step) % length) + length) % length
+    const candidate = sessions[index]
+    if (candidate !== undefined && candidate.id !== currentSessionId) return candidate
+  }
+  return undefined
 }
 
 /** Filter rows for a picker: an optional workspace, then the search text. */

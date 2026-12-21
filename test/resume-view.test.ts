@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { SessionRow } from '../src/adapters/dsh/session-browser.js'
+import { orderResumeRows } from '../src/core/session/catalog.js'
 import { flattenResumeGroups, groupResumeRows, resumeActivityAt, resumeSessionRows } from '../src/ui/resume-view.js'
 
 function row(id: string, cwd: string): SessionRow {
@@ -71,4 +72,32 @@ test('activity falls back from observed time to persisted time to createdAt', ()
   assert.equal(resumeActivityAt(Number.NaN, Infinity, 1), 1)
   assert.equal(resumeActivityAt(Number.NaN, Infinity, Number.NaN), undefined)
   assert.equal(resumeActivityAt(0, 800, 1), 0, 'a finite epoch is a real clock')
+})
+
+test('fixed resume row order flattens to a stable group and tab cycle order', () => {
+  const rows: SessionRow[] = [
+    { id: 'z-old', cwd: '/w/zeta', createdAt: 1, live: false },
+    { id: 'a-new', cwd: '/w/alpha', createdAt: 9, live: false },
+    { id: 'z-new', cwd: '/w/zeta', createdAt: 8, live: false },
+    { id: 'a-old', cwd: '/w/alpha', createdAt: 2, live: false },
+  ]
+  const ordered = orderResumeRows(rows, ['z-old', 'a-new', 'z-new', 'a-old'], 'a-old', {
+    workspaceTitleOf: (cwd) => (cwd === '/w/alpha' ? 'Alpha' : 'Zeta'),
+  })
+  const groups = groupResumeRows(ordered)
+  assert.deepEqual(
+    groups.map((group) => [group.cwd, group.sessions.map((session) => session.id)]),
+    [
+      ['/w/alpha', ['a-new', 'a-old']],
+      ['/w/zeta', ['z-new', 'z-old']],
+    ],
+  )
+  assert.deepEqual(
+    resumeSessionRows(groups).map((session) => session.id),
+    ['a-new', 'a-old', 'z-new', 'z-old'],
+  )
+  assert.deepEqual(
+    flattenResumeGroups(groups).map((entry) => (entry.kind === 'group' ? entry.cwd : entry.row.id)),
+    ['/w/alpha', 'a-new', 'a-old', '/w/zeta', 'z-new', 'z-old'],
+  )
 })

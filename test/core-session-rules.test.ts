@@ -26,7 +26,13 @@ import {
   taskRunState,
 } from '../src/core/session/background.js'
 import { isLiveJobStatus, mergeJobRows } from '../src/core/session/jobs.js'
-import { filterSessionRows, orderByVisit, sessionLabel, workspaceLabel } from '../src/core/session/catalog.js'
+import {
+  filterSessionRows,
+  nextResumeSession,
+  orderResumeRows,
+  sessionLabel,
+  workspaceLabel,
+} from '../src/core/session/catalog.js'
 import { dockWorkspaceName, workspaceKey, workspaceName } from '../src/core/session/workspaces.js'
 import { emptyTranscriptState } from '../src/adapters/dsh/transcript-fold.js'
 import { DEFAULT_SETTINGS, normalizeResumeHistory, readSettings, requireId } from '../src/core/preferences/settings.js'
@@ -155,21 +161,89 @@ test('file completion tokens, ranking and insertion are pure and quoted correctl
   assert.equal(file.lines[0], '@src/main.ts ')
 })
 
-test('session catalog ordering, filtering and labels stay pure', () => {
+test('session catalog filtering and labels stay pure', () => {
   const rows = [
     { id: 'b', cwd: '/w', createdAt: 1, live: false, title: 'Beta' },
     { id: 'a', cwd: '/w', createdAt: 2, live: true },
   ]
-  assert.deepEqual(
-    orderByVisit(rows, ['a'], 'b').map((row) => row.id),
-    ['b', 'a'],
-  )
   assert.deepEqual(
     filterSessionRows(rows, { cwd: '/w', query: 'beta' }).map((row) => row.id),
     ['b'],
   )
   assert.equal(workspaceLabel('/home/me/p', '/home/me'), '~/p')
   assert.equal(sessionLabel({ ...rows[0]!, title: ' \u001b[31mClean\u001b[0m\n title ' }), 'Clean title')
+})
+
+test('resume ordering groups by displayed workspace title then fixes session order', () => {
+  const rows = [
+    { id: 'z-new', cwd: '/w/z/repo', createdAt: 10, live: false },
+    { id: 'a-old', cwd: '/w/a/repo', createdAt: 1, live: false },
+    { id: 'z-old', cwd: '/w/z/repo', createdAt: 2, live: false },
+    { id: 'a-new', cwd: '/w/a/repo', createdAt: 9, live: false },
+    { id: 'a-tie-b', cwd: '/w/a/repo', createdAt: 9, live: false },
+    { id: 'm1', cwd: '/w/m/other', createdAt: 5, live: false },
+    { id: 'unvisited', cwd: '/w/a/repo', createdAt: 100, live: false },
+    { id: 'a-old', cwd: '/w/a/repo', createdAt: 1, live: false },
+  ]
+  const titles: Record<string, string> = {
+    '/w/a/repo': 'Alpha',
+    '/w/m/other': 'Alpha',
+    '/w/z/repo': 'Zeta',
+  }
+  const ordered = orderResumeRows(
+    rows,
+    ['z-new', 'a-old', 'z-old', 'a-tie-b', 'm1', 'missing'],
+    'a-new',
+    { workspaceTitleOf: (cwd) => titles[cwd] },
+  )
+  assert.deepEqual(
+    ordered.map((row) => row.id),
+    ['a-new', 'a-tie-b', 'a-old', 'm1', 'z-new', 'z-old'],
+  )
+  assert.deepEqual(
+    orderResumeRows(rows, ['z-new'], undefined, { workspaceTitleOf: () => '   ' }).map((row) => row.id),
+    ['z-new'],
+  )
+  assert.deepEqual(
+    orderResumeRows(rows, [], undefined, { workspaceTitleOf: () => undefined }).map((row) => row.id),
+    [],
+  )
+})
+
+test('workspace title fallback and blank titles sort deterministically', () => {
+  const rows = [
+    { id: 'repo-b', cwd: '/w/b/repo', createdAt: 1, live: false },
+    { id: 'repo-a', cwd: '/w/a/repo', createdAt: 1, live: false },
+    { id: 'throwing', cwd: '/w/c/repo', createdAt: 1, live: false },
+  ]
+  const ordered = orderResumeRows(rows, ['repo-b', 'repo-a', 'throwing'], undefined, {
+    workspaceTitleOf: (cwd) => {
+      if (cwd === '/w/c/repo') throw new Error('broken registry')
+      if (cwd === '/w/b/repo') return ' \n '
+      return 'Repo'
+    },
+  })
+  assert.deepEqual(
+    ordered.map((row) => row.id),
+    ['repo-a', 'repo-b', 'throwing'],
+  )
+})
+
+test('nextResumeSession skips the current session and wraps in both directions', () => {
+  const rows = [
+    { id: 'a', cwd: '/w', createdAt: 1, live: false },
+    { id: 'b', cwd: '/w', createdAt: 2, live: false },
+    { id: 'c', cwd: '/w', createdAt: 3, live: false },
+  ]
+  assert.equal(nextResumeSession(rows, 'b', 1)?.id, 'c')
+  assert.equal(nextResumeSession(rows, 'b', -1)?.id, 'a')
+  assert.equal(nextResumeSession(rows, 'c', 1)?.id, 'a')
+  assert.equal(nextResumeSession(rows, 'a', -1)?.id, 'c')
+  assert.equal(nextResumeSession([rows[1]!], 'b', 1), undefined)
+  assert.equal(nextResumeSession(rows, 'missing', 1)?.id, 'a')
+  assert.equal(nextResumeSession(rows, 'missing', -1)?.id, 'c')
+  assert.equal(nextResumeSession([rows[0]!], 'missing', 1)?.id, 'a')
+  assert.equal(nextResumeSession([], 'a', 1), undefined)
 })
 
 test('workspace naming and dock labels remain stable', () => {
