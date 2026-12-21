@@ -186,6 +186,165 @@ test('question options window inside the row budget and keep the selection visib
   assert.match(plainText(custom), /Option 20/)
 })
 
+test('approval modal uses muted reason lines and lowercase key hints', () => {
+  const modal = new ApprovalModal({ toolName: 'bash', reason: 'clean build artifacts' }, i18n, theme, () => {})
+  const lines = modal.render(80)
+  const raw = lines.join('\n')
+  const plain = plainText(lines)
+  assert.match(plain, /Confirmation needed/u)
+  assert.match(plain, /Tool: bash/u)
+  assert.match(plain, /Reason: clean build artifacts/u)
+  assert.match(plain, /←\/→ select · enter confirm · esc cancel/u)
+  assert.equal(plain.includes('Enter confirm'), false)
+  assert.ok(raw.includes(theme.muted('Tool: bash')), 'tool line is muted')
+  assert.ok(raw.includes(theme.muted('Reason: clean build artifacts')), 'reason line is muted')
+  assert.ok(raw.includes(theme.selected(' Allow once ')), 'selected option is accent bold without a pointer')
+  assert.equal(plain.includes('❯'), false, 'approval uses the pointer-less horizontal option exception')
+  const reasonRow = lines.find((line) => plainText([line]).includes('Reason:'))
+  assert.ok(reasonRow !== undefined && !reasonRow.includes('\u001b[7m'))
+})
+
+test('question modal styles body text, option roles and the custom input helper', () => {
+  const request = {
+    questions: [
+      {
+        id: 'q1',
+        header: 'Color',
+        question: 'Pick a color',
+        detail: 'One choice only.',
+        options: [
+          { label: 'Red', description: 'warm' },
+          { label: 'Blue', description: 'cool' },
+        ],
+      },
+      {
+        id: 'q2',
+        question: 'Pick many',
+        multiSelect: true,
+        options: [{ label: 'A' }, { label: 'B' }],
+      },
+    ],
+  } as unknown as AskUserQuestionRequest
+  const modal = new QuestionModal(
+    request,
+    i18n,
+    theme,
+    () => {},
+    () => {},
+  )
+  modal.focused = true
+  const firstRows = modal.render(80)
+  const firstRaw = firstRows.join('\n')
+  const firstPlain = plainText(firstRows)
+  assert.match(firstPlain, /Color/u)
+  assert.match(firstPlain, /Pick a color/u)
+  assert.match(firstPlain, /One choice only\./u)
+  assert.match(firstPlain, /↑\/↓ select · enter next/u)
+  assert.ok(firstRaw.includes(theme.muted('Color')), 'header is muted')
+  assert.ok(firstRaw.includes(theme.text('Pick a color')), 'question body is normal text')
+  assert.ok(firstRaw.includes(theme.muted('One choice only.')), 'detail is muted')
+  const selectedRow = firstRows.find((line) => plainText([line]).includes('Red')) ?? ''
+  assert.ok(selectedRow.includes(theme.selected('❯ Red — warm')), 'selected option is one selected span')
+  assert.equal(selectedRow.includes('\u001b[7m'), false)
+  const unselectedRow = firstRows.find((line) => plainText([line]).includes('Blue')) ?? ''
+  assert.ok(unselectedRow.includes(theme.text('Blue')), 'unselected label uses normal text')
+  assert.ok(unselectedRow.includes(theme.muted(' — cool')), 'unselected description and separator are muted')
+
+  modal.handleInput('\u001b[B')
+  modal.handleInput('\r')
+  const multiRows = modal.render(80)
+  const multiPlain = plainText(multiRows)
+  assert.match(multiPlain, /space toggle · enter next/u)
+  assert.equal(multiPlain.includes('Space toggle'), false)
+  const activeMulti = multiRows.find((line) => plainText([line]).includes('A')) ?? ''
+  assert.ok(
+    activeMulti.includes(theme.selected('❯ [ ] A')),
+    'selected multi row includes the checkbox in the selected span',
+  )
+  const inactiveMulti = multiRows.find((line) => plainText([line]).includes('B')) ?? ''
+  assert.ok(inactiveMulti.includes(theme.muted('[ ] ')), 'unselected checkbox is muted')
+  assert.ok(inactiveMulti.includes(theme.text('B')), 'unselected label is normal text')
+
+  // Return to a single question and enter custom mode.
+  const customModal = new QuestionModal(
+    {
+      questions: [{ id: 'q', question: 'Pick', options: [{ label: 'A' }] }],
+    } as AskUserQuestionRequest,
+    i18n,
+    theme,
+    () => {},
+    () => {},
+  )
+  customModal.focused = true
+  customModal.handleInput('\u001b[B')
+  customModal.handleInput('\r')
+  const customRows = customModal.render(80)
+  const inputRow = customRows.find((line) => plainText([line]).startsWith(' > ')) ?? ''
+  assert.ok(inputRow.startsWith(` ${theme.muted('> ')}`), 'custom input row uses the helper prompt')
+  assert.match(plainText(customRows), /Type a custom answer · enter next/u)
+  customModal.handleInput('x')
+  const typedRows = customModal.render(80)
+  const typedRow = typedRows.find((line) => plainText([line]).startsWith(' > ')) ?? ''
+  assert.match(plainText([typedRow]), /^ > x/u)
+  assert.ok(
+    typedRow.startsWith(` ${theme.muted('> ')}${theme.text('x').split('x')[0]}`),
+    'custom input text uses normal text',
+  )
+})
+
+test('approval and question modals stay width-bounded and colourless output has no ANSI', () => {
+  const plainTheme = createTheme('256color', false)
+  const request = {
+    questions: [
+      {
+        id: 'q',
+        question: 'Pick a color with a long sentence '.repeat(4),
+        options: [{ label: 'Red', description: 'warm '.repeat(20) }, { label: 'Blue' }],
+      },
+    ],
+  } as unknown as AskUserQuestionRequest
+  for (const width of [20, 80, 120]) {
+    const approval = new ApprovalModal(
+      { toolName: 'bash', reason: 'clean build artifacts '.repeat(8) },
+      i18n,
+      theme,
+      () => {},
+    )
+    approval.setMaxRows(() => 12)
+    for (const line of approval.render(width)) {
+      assert.ok(visibleWidth(line) <= width, `approval ${width}: ${visibleWidth(line)}`)
+    }
+    const question = new QuestionModal(
+      request,
+      i18n,
+      theme,
+      () => {},
+      () => {},
+    )
+    question.setMaxRows(() => 12)
+    for (const line of question.render(width)) {
+      assert.ok(visibleWidth(line) <= width, `question ${width}: ${visibleWidth(line)}`)
+    }
+    for (const line of new ApprovalModal(
+      { toolName: 'bash', reason: 'x'.repeat(100) },
+      i18n,
+      plainTheme,
+      () => {},
+    ).render(width)) {
+      assert.equal(line.includes('\u001b'), false, `approval colourless ${width}`)
+    }
+    for (const line of new QuestionModal(
+      request,
+      i18n,
+      plainTheme,
+      () => {},
+      () => {},
+    ).render(width)) {
+      assert.equal(line.includes('\u001b'), false, `question colourless ${width}`)
+    }
+  }
+})
+
 test('question modal cancels on escape', () => {
   let cancelled = 0
   const modal = new QuestionModal(
@@ -785,7 +944,7 @@ test('long question and approval content stay inside the row budget', () => {
   const approvalLines = approval.render(80)
   assert.ok(approvalLines.length <= 12, `approval is ${approvalLines.length} rows`)
   assert.match(plainText(approvalLines), /Allow once/)
-  assert.match(plainText(approvalLines), /Esc cancel/)
+  assert.match(plainText(approvalLines), /esc cancel/)
 
   const modal = new QuestionModal(
     {

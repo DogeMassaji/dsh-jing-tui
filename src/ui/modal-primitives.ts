@@ -1,7 +1,14 @@
-import { stripTerminalSequences, truncateToWidth, wrapTextWithAnsi } from '@earendil-works/pi-tui'
+import {
+  type Input,
+  stripTerminalSequences,
+  truncateToWidth,
+  visibleWidth,
+  wrapTextWithAnsi,
+} from '@earendil-works/pi-tui'
 import { redactSecretText } from '../core/security/redact.js'
 import { sanitizeLine } from '../core/text/sanitize.js'
 import { sanitizePreservingCursorMarkers, stripCursorMarkers } from './runtime/pi-tui-compat.js'
+import type { Theme } from './theme.js'
 
 /**
  * Sanitize and redact untrusted external text before it enters a view model.
@@ -144,6 +151,125 @@ export function resolveRowWindow(maxVisible: number | (() => number) | undefined
 export function resolveRowBudget(maxRows: (() => number) | undefined): number {
   const value = maxRows?.() ?? Number.POSITIVE_INFINITY
   return Number.isFinite(value) ? Math.max(1, Math.floor(value)) : Number.POSITIVE_INFINITY
+}
+
+/**
+ * One hand-written modal search row: a weak `> ` prompt, a weak placeholder
+ * when empty, and normal text for the entered query. The query is truncated
+ * (with an ellipsis) before painting, so the prompt always stays visible.
+ */
+export function renderSearchRow(value: string, placeholder: string, width: number, theme: Theme): string {
+  const max = Math.max(0, Math.floor(width))
+  if (max <= 0) return ''
+  if (max === 1) return theme.muted('>')
+  const prefix = theme.muted('> ')
+  const contentWidth = max - 2
+  const safeValue = sanitizeExternalText(value)
+  if (safeValue !== '') {
+    const truncated = contentWidth > 0 ? truncateToWidth(safeValue, contentWidth, '…') : ''
+    return truncated === '' ? prefix : `${prefix}${theme.text(truncated)}`
+  }
+  const truncatedPlaceholder =
+    contentWidth > 0 ? truncateToWidth(sanitizeExternalText(placeholder), contentWidth, '…') : ''
+  return truncatedPlaceholder === '' ? prefix : `${prefix}${theme.muted(truncatedPlaceholder)}`
+}
+
+/**
+ * One pi-tui Input row: the caller constructs the Input with
+ * `prompt: theme.muted('> ')` and `placeholderStyle: theme.muted`. The prompt
+ * stays weak, while everything after it is wrapped in `theme.text`; inner
+ * placeholder painting and trusted cursor markers remain intact.
+ */
+export function renderInputRow(input: Input, width: number, theme: Theme): string {
+  const max = Math.max(0, Math.floor(width))
+  if (max <= 0) return ''
+  const prompt = (input as unknown as { prompt?: string }).prompt ?? '> '
+  const promptWidth = visibleWidth(prompt)
+  if (max < promptWidth) return truncateToWidth(prompt, max, '')
+  const raw = input.render(max)[0] ?? ''
+  if (prompt !== '' && raw.startsWith(prompt)) {
+    const rest = raw.slice(prompt.length)
+    return rest === '' ? prompt : `${prompt}${theme.text(rest)}`
+  }
+  return raw.startsWith(prompt) || raw === '' ? raw : theme.text(raw)
+}
+
+/** Shared weak pager row: `  (current/total)`, indented two columns. */
+export function pagerLine(current: number, total: number, theme: Theme): string {
+  return theme.muted(`  (${current}/${total})`)
+}
+
+export interface HintBlockOptions {
+  /** Explanation shown before the keys; truncated first when rows are scarce. */
+  readonly description?: string | readonly string[]
+  /** Key guidance; wrapped at ` · ` boundaries and kept ahead of the description. */
+  readonly keys?: string | readonly string[]
+  readonly width: number
+  readonly maxLines?: number
+}
+
+function hintInputLines(value: string | readonly string[] | undefined): string[] {
+  if (value === undefined) return []
+  const values = typeof value === 'string' ? [value] : value
+  return values.filter((entry) => entry.trim() !== '')
+}
+
+function wrapDescriptionLines(value: string | readonly string[] | undefined, width: number): string[] {
+  return hintInputLines(value).flatMap((entry) =>
+    wrapTextWithAnsi(entry, width).map((line) => line.replace(/\s+$/u, '')),
+  )
+}
+
+function wrapKeyHintLines(value: string | readonly string[] | undefined, width: number): string[] {
+  const segments = hintInputLines(value).flatMap((entry) =>
+    entry
+      .split(' · ')
+      .map((segment) => segment.trim())
+      .filter((segment) => segment !== ''),
+  )
+  const lines: string[] = []
+  let current = ''
+  const flush = (): void => {
+    if (current !== '') {
+      lines.push(current)
+      current = ''
+    }
+  }
+  for (const segment of segments) {
+    const candidate = current === '' ? segment : `${current} · ${segment}`
+    if (visibleWidth(candidate) <= width) {
+      current = candidate
+      continue
+    }
+    flush()
+    if (visibleWidth(segment) <= width) {
+      current = segment
+      continue
+    }
+    const wrapped = wrapTextWithAnsi(segment, width).map((line) => line.replace(/\s+$/u, ''))
+    for (const line of wrapped.slice(0, -1)) lines.push(line)
+    current = wrapped[wrapped.length - 1] ?? ''
+  }
+  flush()
+  return lines
+}
+
+/**
+ * Fit one modal hint block into `maxLines`: explanations wrap and may be cut
+ * with an ellipsis, while key guidance wraps only between ` · ` segments and
+ * gets the row budget first. Description lines always precede key lines.
+ */
+export function fitHintBlock(options: HintBlockOptions): string[] {
+  const width = Math.max(1, Math.floor(options.width))
+  const description = wrapDescriptionLines(options.description, width)
+  const keys = wrapKeyHintLines(options.keys, width)
+  if (options.maxLines === undefined || !Number.isFinite(options.maxLines)) return [...description, ...keys]
+  const max = Math.max(0, Math.floor(options.maxLines))
+  if (max === 0) return []
+  const keptKeys = keys.slice(0, max)
+  const room = max - keptKeys.length
+  const keptDescription = room <= 0 ? [] : capLines(description, room, width)
+  return [...keptDescription, ...keptKeys]
 }
 
 export interface ListWindow {

@@ -15,7 +15,7 @@ import type {
   AskUserQuestionRequest,
 } from '../core/interaction/types.js'
 import type { I18n } from '../i18n/index.js'
-import { sanitizeExternalText, sanitizeModalLine } from './modal-primitives.js'
+import { fitHintBlock, renderInputRow, sanitizeExternalText, sanitizeModalLine } from './modal-primitives.js'
 import { sanitizeLine } from '../core/text/sanitize.js'
 import type { Theme } from './theme.js'
 
@@ -55,10 +55,14 @@ export function modalRows(
   if (width < 8) return [rule, theme.bold(fit(safeTitle, width))]
   const inner = width - 2
   const titleLine = titleRow(safeTitle, safeAside, inner, theme)
-  return [
+  const rows = [
     rule,
     ...[titleLine, '', ...body.map((line) => fit(sanitizeModalLine(line), inner))].map((line) => ` ${line}`),
   ]
+  // truncateToWidth emits reset codes when it adds an ellipsis even though the
+  // theme is colourless; strip SGR so disabled colours never leak ANSI while
+  // leaving trusted cursor markers intact.
+  return theme.color ? rows : rows.map((line) => line.replace(/\u001b\[[0-9;]*m/gu, ''))
 }
 
 /** Title, a vertical separator and the aside, clipped to `width` columns. */
@@ -116,6 +120,7 @@ export class ApprovalModal implements Component, Focusable {
   }
 
   render(width: number): readonly string[] {
+    const inner = Math.max(1, width - 2)
     const options = [this.i18n.t('modal.approval.allowOnce'), this.i18n.t('modal.approval.deny')]
     const optionLine = options
       .map((label, index) =>
@@ -128,15 +133,20 @@ export class ApprovalModal implements Component, Focusable {
         : wrap(
             this.i18n.t('modal.approval.reason', { reason: sanitizeLine(this.prompt.reason) }),
             Math.max(1, width - 4),
-          )
-    // tool line + blank + options + hint are fixed; the reason absorbs the rest.
-    const reasonBudget = this.maxRows === undefined ? reasonLines.length : this.maxRows() - MODAL_CHROME_ROWS - 4
+          ).map((line) => this.theme.muted(line))
+    const hintLines = fitHintBlock({
+      keys: this.i18n.t('modal.approval.hint'),
+      width: inner,
+    }).map((line) => this.theme.muted(line))
+    // tool line + blank + options + hints are fixed; the reason absorbs the rest.
+    const reasonBudget =
+      this.maxRows === undefined ? reasonLines.length : this.maxRows() - MODAL_CHROME_ROWS - 3 - hintLines.length
     const body = [
       this.theme.muted(this.i18n.t('modal.approval.tool', { tool: sanitizeLine(this.prompt.toolName) })),
       ...clampLines(reasonLines, reasonBudget),
       '',
       optionLine,
-      this.theme.muted(fit(this.i18n.t('modal.approval.hint'), Math.max(1, width - 2))),
+      ...hintLines,
     ]
     return modalRows(this.i18n.t('modal.approval.title'), body, width, this.theme)
   }
@@ -167,7 +177,11 @@ export class QuestionModal implements Component, Focusable {
     private readonly onAnswer: (answer: AskUserQuestionAnswer) => void,
     private readonly onCancel: () => void,
   ) {
-    this.input = new Input({ placeholder: i18n.t('modal.question.customPlaceholder'), placeholderStyle: theme.muted })
+    this.input = new Input({
+      prompt: theme.muted('> '),
+      placeholder: i18n.t('modal.question.customPlaceholder'),
+      placeholderStyle: theme.muted,
+    })
     this.input.onSubmit = (value) => this.commitCustom(value)
     this.input.onEscape = () => {
       this.customMode = false
@@ -258,24 +272,22 @@ export class QuestionModal implements Component, Focusable {
 
     const header: string[] = []
     if (question.header !== undefined) header.push(this.theme.muted(sanitizeLine(question.header)))
-    header.push(...wrap(sanitizeLine(question.question), inner))
+    header.push(...wrap(sanitizeLine(question.question), inner).map((line) => this.theme.text(line)))
     if (question.detail !== undefined)
       header.push(...wrap(sanitizeLine(question.detail), inner).map((line) => this.theme.muted(line)))
     if (options.length === 0) header.push(this.theme.muted(this.i18n.t('modal.question.noOptions')))
 
     const hintLines = this.customMode
       ? [
-          ...this.input.render(inner).map((line) => fit(line, inner)),
-          this.theme.muted(fit(this.i18n.t('modal.question.customHint'), inner)),
-        ]
-      : [
-          this.theme.muted(
-            fit(
-              this.i18n.t(question.multiSelect === true ? 'modal.question.multiHint' : 'modal.question.singleHint'),
-              inner,
-            ),
+          renderInputRow(this.input, inner, this.theme),
+          ...fitHintBlock({ keys: this.i18n.t('modal.question.customHint'), width: inner }).map((line) =>
+            this.theme.muted(line),
           ),
         ]
+      : fitHintBlock({
+          keys: this.i18n.t(question.multiSelect === true ? 'modal.question.multiHint' : 'modal.question.singleHint'),
+          width: inner,
+        }).map((line) => this.theme.muted(line))
     const maxRows = this.rowBudget()
     // Rows outside the option window: title + blank, two spacers, the custom
     // row and the hint block; one option row is always reserved.
@@ -301,8 +313,17 @@ export class QuestionModal implements Component, Focusable {
       const checkbox = question.multiSelect === true ? `${chosen.has(option.label) ? '[x]' : '[ ]'} ` : ''
       const label = sanitizeLine(option.label)
       const description = option.description === undefined ? undefined : sanitizeLine(option.description)
-      const line = `${pointer}${checkbox}${label}${description === undefined ? '' : ` — ${description}`}`
-      body.push(active ? this.theme.selected(fit(line, inner)) : fit(line, inner))
+      const plainLine = `${pointer}${checkbox}${label}${description === undefined ? '' : ` — ${description}`}`
+      if (active) {
+        body.push(this.theme.selected(fit(plainLine, inner)))
+      } else {
+        const mutedCheckbox = checkbox === '' ? '' : this.theme.muted(checkbox)
+        const mutedPointer = pointer.trim() === '' ? pointer : this.theme.muted(pointer)
+        const coloured = `${mutedPointer}${mutedCheckbox}${this.theme.text(label)}${
+          description === undefined ? '' : this.theme.muted(` — ${description}`)
+        }`
+        body.push(fit(coloured, inner))
+      }
     }
 
     const custom = sanitizeLine(this.customs.get(this.index) ?? '')

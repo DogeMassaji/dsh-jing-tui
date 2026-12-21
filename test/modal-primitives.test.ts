@@ -1,17 +1,22 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { stripTerminalSequences, visibleWidth } from '@earendil-works/pi-tui'
+import { Input, stripTerminalSequences, visibleWidth } from '@earendil-works/pi-tui'
 import {
   BracketedPasteParser,
   capLines,
+  fitHintBlock,
   isPrintableInput,
   listWindow,
+  pagerLine,
+  renderInputRow,
+  renderSearchRow,
   resolveRowBudget,
   resolveRowWindow,
   sanitizeExternalText,
   sanitizeModalLine,
   wrapHintLines,
 } from '../src/ui/modal-primitives.js'
+import { createTheme } from '../src/ui/theme.js'
 
 test('sanitizeModalLine strips hostile bytes and keeps the line printable', () => {
   const sanitized = sanitizeModalLine('\u001b[2Jline\n\ttext\u001b]0;title\u0007')
@@ -144,4 +149,109 @@ test('external text sanitization never preserves pi-tui private cursor markers',
     assert.equal(cleaned.includes('\u0007'), false)
     assert.match(cleaned, /beforeafter/u)
   }
+})
+const theme = createTheme('256color')
+const fgStart = (painted: string): string => painted.slice(0, painted.indexOf('x'))
+
+test('renderSearchRow paints the prompt and placeholder muted and the query in normal text', () => {
+  const empty = renderSearchRow('', 'Search choices', 40, theme)
+  assert.equal(empty, `${theme.muted('> ')}${theme.muted('Search choices')}`)
+  const typed = renderSearchRow('/mod', 'Search choices', 40, theme)
+  assert.equal(typed, `${theme.muted('> ')}${theme.text('/mod')}`)
+  assert.ok(typed.includes(theme.text('/mod')))
+  assert.equal(typed.includes(theme.muted('/mod')), false, 'the query is not wrapped in muted')
+
+  const narrow = renderSearchRow('/'.repeat(40), 'Search choices', 12, theme)
+  assert.ok(visibleWidth(narrow) <= 12)
+  assert.equal(stripTerminalSequences(narrow).startsWith('> '), true, 'truncation keeps the prompt')
+  assert.match(stripTerminalSequences(narrow), /…$/u)
+  for (const width of [1, 2, 3, 4]) {
+    const line = renderSearchRow('long query', 'Search choices', width, theme)
+    assert.ok(visibleWidth(line) <= width, `${width}: ${visibleWidth(line)}`)
+  }
+
+  const noColorTheme = createTheme('256color', false)
+  assert.equal(renderSearchRow('', 'Search choices', 40, noColorTheme), '> Search choices')
+  assert.equal(renderSearchRow('/mod', 'Search choices', 40, noColorTheme), '> /mod')
+  assert.equal(renderSearchRow('/mod', 'Search choices', 40, noColorTheme).includes('\u001b'), false)
+})
+
+test('renderInputRow keeps the muted prompt, normal input text, placeholder style and cursor markers', () => {
+  const input = new Input({
+    prompt: theme.muted('> '),
+    placeholder: 'Search choices',
+    placeholderStyle: theme.muted,
+  })
+  const placeholderRow = renderInputRow(input, 40, theme)
+  assert.ok(placeholderRow.startsWith(theme.muted('> ')), 'prompt is muted')
+  assert.match(stripTerminalSequences(placeholderRow), /^> Search choices/u)
+  assert.ok(placeholderRow.includes(theme.muted('S')), 'placeholder keeps its muted style')
+  assert.ok(placeholderRow.includes('\x1b_pi:fc\x07'), 'fake cursor markers are preserved')
+  assert.ok(visibleWidth(placeholderRow) <= 40)
+
+  input.setValue('abc')
+  input.handleInput('\u0005')
+  const typedRow = renderInputRow(input, 40, theme)
+  assert.ok(typedRow.startsWith(`${theme.muted('> ')}${fgStart(theme.text('x'))}`), 'typed text starts with theme.text')
+  assert.match(stripTerminalSequences(typedRow), /^> abc/u)
+  assert.ok(typedRow.includes('\x1b_pi:fc\x07'), 'typed rows keep cursor markers')
+  for (const width of [1, 2, 3, 5]) {
+    const row = renderInputRow(input, width, theme)
+    assert.ok(visibleWidth(row) <= width, `${width}: ${visibleWidth(row)}`)
+  }
+
+  const noColorTheme = createTheme('256color', false)
+  const plainInput = new Input({
+    prompt: noColorTheme.muted('> '),
+    placeholder: 'Search choices',
+    placeholderStyle: noColorTheme.muted,
+  })
+  plainInput.setValue('abc')
+  const plainRow = renderInputRow(plainInput, 40, noColorTheme)
+  assert.equal(stripTerminalSequences(plainRow).trimEnd(), '> abc')
+  assert.doesNotMatch(plainRow, /\u001b\[/u, 'colourless input row has no SGR ANSI')
+})
+
+test('pagerLine renders the shared weak two-space pager', () => {
+  assert.equal(pagerLine(2, 5, theme), theme.muted('  (2/5)'))
+  assert.match(stripTerminalSequences(pagerLine(1, 3, theme)), /^ {2}\(1\/3\)$/u)
+  const noColorTheme = createTheme('256color', false)
+  assert.equal(pagerLine(1, 3, noColorTheme), '  (1/3)')
+})
+
+test('fitHintBlock wraps keys at separators, truncates descriptions first and preserves key hints', () => {
+  const basic = fitHintBlock({
+    description: 'Write inside the workspace',
+    keys: '↑/↓ select · enter apply · shift+enter default · esc cancel',
+    width: 100,
+  })
+  assert.deepEqual(basic, ['Write inside the workspace', '↑/↓ select · enter apply · shift+enter default · esc cancel'])
+
+  const narrow = fitHintBlock({
+    keys: '↑/↓ select · enter apply · shift+enter default · esc cancel',
+    width: 24,
+  })
+  assert.ok(narrow.length > 1)
+  for (const line of narrow) {
+    assert.ok(visibleWidth(line) <= 24, `${visibleWidth(line)} > 24`)
+  }
+  const joined = narrow.join('\n')
+  for (const segment of ['↑/↓ select', 'enter apply', 'shift+enter default', 'esc cancel']) {
+    assert.ok(joined.includes(segment), `${segment} is not split across lines`)
+  }
+
+  const description = 'A very long explanation that wraps over several rows and must be cut before any key hint.'
+  const capped = fitHintBlock({
+    description,
+    keys: '↑/↓ select · enter apply · esc cancel',
+    width: 40,
+    maxLines: 2,
+  })
+  assert.equal(capped.length, 2)
+  assert.match(capped[0] ?? '', /…$/u)
+  assert.equal(capped[1], '↑/↓ select · enter apply · esc cancel')
+  assert.equal(capped.join('\n').includes('several rows'), false)
+  assert.deepEqual(fitHintBlock({ description, keys: 'esc cancel', width: 40, maxLines: 1 }), ['esc cancel'])
+  assert.deepEqual(fitHintBlock({ description, keys: 'esc cancel', width: 40, maxLines: 0 }), [])
+  assert.deepEqual(fitHintBlock({ width: 20 }), [])
 })
