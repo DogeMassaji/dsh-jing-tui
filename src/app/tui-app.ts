@@ -1262,6 +1262,7 @@ export class TuiApp {
 
     if (matchesKey(data, 'escape') && this.started && this.editor.editor.focused) {
       if (!this.quitting && !this.coordinator.busy && this.isCurrentAgentBusy()) {
+        this.branchController.clearEscape()
         this.interruptCurrentAgent()
         return { consume: true }
       }

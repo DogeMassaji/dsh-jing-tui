@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { SessionStatusStore } from '../src/adapters/dsh/session-status.js'
 import { EXIT_CONFIRM_MS } from '../src/app/tui-app.js'
-import { compactionEnd, compactionStart, resetFixtureSeq, turnStart } from './fixtures/events.js'
+import { compactionEnd, compactionStart, resetFixtureSeq, turnEnd, turnStart } from './fixtures/events.js'
 import { tick } from './harness/app-harness.js'
 import { createAppHarness } from './harness/app-harness.js'
 import { FakeScheduler } from './fake-scheduler.js'
@@ -227,4 +227,31 @@ test('an agent working in another workspace arming exit, while background jobs d
   await tick()
   await tick()
   assert.equal(jobsExit, 0)
+})
+
+test('esc interrupt clears a pending idle double-esc timestamp', async () => {
+  resetFixtureSeq()
+  const scheduler = new FakeScheduler(10_000)
+  const h = createAppHarness({ columns: 120, rows: 40, app: { scheduler, startupHintMs: 0 } })
+  await h.start()
+  scheduler.advance(1)
+  const agent = await h.live()
+
+  h.input('\u001b')
+  await tick()
+  agent.emitStatus('running')
+  agent.emitSession(turnStart(1_000))
+  await tick()
+  h.input('\u001b')
+  await tick()
+  assert.equal(agent.cancels.length, 1)
+
+  agent.emitSession(turnEnd('aborted', 2_000))
+  agent.emitStatus('idle')
+  await tick()
+  h.input('\u001b')
+  await tick()
+  h.render()
+  assert.doesNotMatch(h.screen(), /Branch session/u)
+  await h.quit(0)
 })
