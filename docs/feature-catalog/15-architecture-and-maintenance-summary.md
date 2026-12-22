@@ -14,10 +14,11 @@ src/
 ├─ app/                     controllers, session coordination, overlay host, presentation state store
 ├─ core/                    pure TypeScript: DTOs, rules, narrow ports
 ├─ ui/                      pi-tui components, rendering primitives, pi-tui compat layer, theme
-└─ i18n/                    typed message catalog
+├─ i18n/                    typed message catalog
+└─ cli/                     `jing-tui` launcher: profile bootstrap and DSH argument/exit-code forwarding
 ```
 
-Dependency direction is statically enforced by `npm run arch:check`: `core` has no I/O or third-party dependencies; `ui` does not depend on DSH/Cordis/Node I/O/app/adapters; `adapters/dsh` does not depend on ui/i18n/pi-tui; `app` does not directly touch DSH/Cordis/Node I/O; the real terminal and stderr wrapper exist only in `plugin/terminal-host.ts`. Adapter factory entry points may accept a Cordis `Context`, but must immediately narrow it to a minimal service-source interface.
+Dependency direction is statically enforced by `npm run arch:check`: `core` has no I/O or third-party dependencies; `ui` does not depend on DSH/Cordis/Node I/O/app/adapters; `adapters/dsh` does not depend on ui/i18n/pi-tui; `app` does not directly touch DSH/Cordis/Node I/O; `cli` only depends on Node builtins, its own files, and version metadata, and spawns DSH instead of importing it; the real terminal and stderr wrapper exist only in `plugin/terminal-host.ts`. Adapter factory entry points may accept a Cordis `Context`, but must immediately narrow it to a minimal service-source interface.
 
 ## 15.2 Key Ownership
 

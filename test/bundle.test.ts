@@ -11,6 +11,7 @@ test('package exposes a DSH bundle and pi-tui runtime dependency', async () => {
     unknown
   >
   assert.equal(manifest.name, 'dsh-jing-tui')
+  assert.deepEqual(manifest.bin, { 'jing-tui': './dist/cli/jing-tui.js' })
   assert.deepEqual(manifest.dsh, { bundle: { patch: './cordis.patch.yml' } })
   assert.deepEqual(manifest.exports, {
     '.': { types: './dist/index.d.ts', default: './dist/index.js' },

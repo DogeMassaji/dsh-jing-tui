@@ -5,6 +5,7 @@
 ## 1.1 Integration
 
 - Integrates into a profile as a DSH bundle / Cordis plugin and starts through DSH; using a dedicated `dsh-jing-tui` profile alongside DSH Web or other TUIs is recommended.
+- Ships a global `jing-tui` command (`package.json` `bin`) equivalent to `dsh --profile dsh-jing-tui`; every argument other than the launcher's own `--help` / `--version` is forwarded to `dsh --profile dsh-jing-tui`. On first run, a missing or incomplete dedicated profile is initialized through `dsh plugin --profile dsh-jing-tui add dsh-jing-tui@<version>` (requires `pnpm`), then booted; `--help` / `--version` only describe the launcher and do not initialize or boot anything.
 - Model routing, session storage, credentials, and workspace data all come from the DSH profile; the TUI itself only stores a small number of UI preferences and preset/permission defaults.
 - All UI copy is in English, and every visible string comes from the i18n message catalog.
 - Startup requires an interactive TTY; in non-TTY environments it reports an error and exits directly instead of entering a blank UI.
@@ -22,6 +23,7 @@
 ## 1.3 Startup Session and Startup Parameters
 
 - Immediately creates and enters a real session after startup; the initial session's `cwd` defaults to the directory where startup occurred, or `cwd` can be specified by configuration.
+- `jing-tui` forwards all application arguments to `dsh --profile dsh-jing-tui` unchanged, so profile launch parameters and configuration semantics are the same as booting the profile with `dsh` directly.
 - When configuration provides `sessionId`, startup attaches to that running session or resumes that session from disk.
 - The initial session's status bar, Agent preset, skill catalog, and `@` file completion are all based on this real session; there is no "draft page without a created session".
 - Newly created or started sessions are registered to the registered workspace corresponding to their `cwd` whenever possible; if the workspace service arrives late, registration is retried; registration failure only displays a warning notice and does not affect session usability.

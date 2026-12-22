@@ -2,7 +2,7 @@
 
 [← Back to index](README.md)
 
-> Compiled: 2026-12-16; Updated: 2026-12-21
+> Compiled: 2026-12-16; Updated: 2026-12-22
 >
 > Note: This document is the project overview and current behavior baseline, describing implemented, user-visible features and behavior details, with an architecture and maintenance summary; it does not record phased implementation plans or historical defects, nor does it list capabilities that are not yet implemented or merely planned. Visual style guidelines are documented separately in [`Visual Style Guide`](../visual-style-guide/README.md).
 
@@ -12,7 +12,7 @@ dsh-jing-tui is a full-screen terminal frontend for DSH. It brings DSH Agent con
 
 | Capability Area | Main Contents |
 |---|---|
-| Runtime and integration | Starts as a DSH bundle in a dedicated profile; fullscreen alternate screen; startup health checks; terminal restoration; startup banner |
+| Runtime and integration | Ships the `jing-tui` launcher (equivalent to `dsh --profile dsh-jing-tui`); starts as a DSH bundle in a dedicated profile; fullscreen alternate screen; startup health checks; terminal restoration; startup banner |
 | Conversation viewing | Turn dividers, user/assistant messages, thinking blocks, tool cards, PTC child calls, turn footer, notice, Markdown, code highlighting, diff, inline images |
 | Todos and deliverables | Per-turn Todo checklist blocks persist for every turn that called `todo/write` (updated in place at the current turn's footer, expanded by default, click a block's title to collapse it, `Ctrl+L` collapses/expands all); after a turn ends, Present file delivery blocks (placed before Todo, title includes a copy hint, click the whole row to copy the full path) |
 | Reading controls | Three-mode step visibility, `Ctrl+E`, `Ctrl+L`, `Ctrl+T`, `Ctrl+O`, mouse-click folding, scroll following, Jump to latest, scrollbar, copy buttons |

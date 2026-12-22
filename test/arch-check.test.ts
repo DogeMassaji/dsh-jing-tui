@@ -30,6 +30,7 @@ test('layer detection maps the target source directories', () => {
   assert.equal(layerOf('src/plugin/compose.ts'), 'plugin')
   assert.equal(layerOf('src/version.ts'), 'version')
   assert.equal(layerOf('src/index.ts'), 'entry')
+  assert.equal(layerOf('src/cli/launcher.ts'), 'cli')
   assert.equal(layerOf('test/foo.test.ts'), 'other')
 })
 
@@ -175,6 +176,12 @@ test('entry and version files have narrow import rules', () => {
   assert.equal(violationKind('src/version.ts', 'node:fs'), undefined)
   assert.equal(violationKind('src/version.ts', '@deepseek-ai/cordis'), 'version-foreign')
   assert.equal(violationKind('src/version.ts', './app/tui-app.js'), 'version-layer')
+
+  assert.equal(violationKind('src/cli/launcher.ts', 'node:child_process'), undefined)
+  assert.equal(violationKind('src/cli/launcher.ts', './jing-tui.js'), undefined)
+  assert.equal(violationKind('src/cli/launcher.ts', '../version.js'), undefined)
+  assert.equal(violationKind('src/cli/launcher.ts', '@deepseek-ai/cordis'), 'cli-foreign')
+  assert.equal(violationKind('src/cli/launcher.ts', '../app/tui-app.js'), 'cli-layer')
 })
 
 test('zero-baseline scan reports violations and has no tolerated baseline', () => {

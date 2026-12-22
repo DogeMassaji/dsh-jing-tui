@@ -9,7 +9,8 @@ export interface SourceFile {
   readonly text: string
 }
 
-export type Layer = 'core' | 'dsh' | 'platform' | 'app' | 'ui' | 'i18n' | 'plugin' | 'version' | 'entry' | 'other'
+export type Layer =
+  'core' | 'dsh' | 'platform' | 'app' | 'ui' | 'i18n' | 'plugin' | 'version' | 'entry' | 'cli' | 'other'
 
 function normalizedPath(path: string): string {
   const slashed = path.split(sep).join('/').replace(/\\/gu, '/').replace(/^\.\//u, '')
@@ -27,6 +28,7 @@ export function layerOf(path: string): Layer {
   if (normalized.startsWith('plugin/')) return 'plugin'
   if (normalized === 'version.ts' || normalized === 'version.js') return 'version'
   if (normalized === 'index.ts' || normalized === 'index.js') return 'entry'
+  if (normalized.startsWith('cli/')) return 'cli'
   return 'other'
 }
 
@@ -173,6 +175,12 @@ export function violationKind(path: string, specifier: string): string | undefin
     if (relativeSpecifier) return target === 'plugin' ? undefined : 'entry-layer'
     if (isCordis(specifier)) return undefined
     return 'entry-foreign'
+  }
+
+  if (layer === 'cli') {
+    if (relativeSpecifier) return target === 'cli' || target === 'version' ? undefined : 'cli-layer'
+    if (isNodeIo(specifier)) return undefined
+    return 'cli-foreign'
   }
 
   return undefined

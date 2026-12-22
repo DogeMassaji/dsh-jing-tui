@@ -29,6 +29,7 @@ test('every test import resolves into the target layered source tree', () => {
     'src/ui/',
     'src/i18n/',
     'src/plugin/',
+    'src/cli/',
   ]
   for (const file of testSources()) {
     const baseDir = posix.dirname(file.path.split(sep).join('/'))

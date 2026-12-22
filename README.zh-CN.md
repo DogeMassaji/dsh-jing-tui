@@ -33,7 +33,20 @@ npm test
 
 ## 安装到独立 profile
 
-推荐使用独立的 `dsh-jing-tui` profile，与 web 或现有 TUI 并行运行。先创建 profile 目录：
+推荐使用独立的 `dsh-jing-tui` profile，与 web 或现有 TUI 并行运行。
+
+### 全局命令（推荐）
+
+```sh
+npm install -g @deepseek-ai/dsh dsh-jing-tui
+jing-tui
+```
+
+`jing-tui` 启动独立 profile，并把所有参数原样转发给 `dsh --profile dsh-jing-tui`。首次运行若 profile 缺失或已安装的 bundle 不可读，会先通过 `dsh plugin --profile dsh-jing-tui add dsh-jing-tui@<version>` 初始化 profile（首次安装需要 `pnpm`）。`jing-tui --help` 与 `jing-tui --version` 只描述启动器本身；其余选项和参数全部转发。
+
+### 手动安装 profile
+
+如需显式把 bundle 安装到 profile，先创建 profile 目录：
 
 ```sh
 mkdir -p ~/.dsh/profiles/dsh-jing-tui
@@ -94,10 +107,10 @@ TUI 不写死 provider / model。模型路由由 profile 决定；例如：
 ## 启动
 
 ```sh
-dsh --profile dsh-jing-tui
+jing-tui
 ```
 
-进入项目目录后启动，启动创建的新会话 `cwd` 取启动时所在目录或配置的 `cwd`；之后 `/new` 继承当前会话 `cwd`（从其他工作区 resume 后仍留在该工作区），`/bg` 的 `ctrl+n` 使用显式选中的工作区，fork/resume 使用各自会话记录。
+`jing-tui` 等价于 `dsh --profile dsh-jing-tui`，两者启动同一个 profile。进入项目目录后启动，启动创建的新会话 `cwd` 取启动时所在目录或配置的 `cwd`；之后 `/new` 继承当前会话 `cwd`（从其他工作区 resume 后仍留在该工作区），`/bg` 的 `ctrl+n` 使用显式选中的工作区，fork/resume 使用各自会话记录。
 
 启动先进入 fullscreen 画出外壳（`DSH starting…`）再等待 `agents`/`agentLoop`，整个启动只有一个从进入插件起算的 10 秒预算；核心能力超时会清理资源、恢复终端与 stderr 后列出缺失项并以非零退出。启动未就绪时键入内容保留在编辑器作为预输入，但不会发送消息或执行命令，App 级快捷键也不生效；启动失败时状态行显示 `DSH failed to start`（不显示空闲快捷键），重试时重新显示 `DSH starting…`。
 
@@ -240,7 +253,7 @@ fenced code block 按语言高亮：TypeScript / JavaScript / JSON / Python / Go
 
 ## 卸载
 
-从 profile 的依赖里移除 `dsh-jing-tui`，并从 `dsh.profile.bundles` 删除同名条目，然后删除该 profile 的 lock / `node_modules` 中对应包。TUI 不修改 DSH 源码，不留下 patch。
+从 profile 的依赖里移除 `dsh-jing-tui`，并从 `dsh.profile.bundles` 删除同名条目，然后删除该 profile 的 lock / `node_modules` 中对应包。若安装过全局启动命令，另用 `npm uninstall -g dsh-jing-tui` 卸载。TUI 不修改 DSH 源码，不留下 patch。
 
 ## 边界
 

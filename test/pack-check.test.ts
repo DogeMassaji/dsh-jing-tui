@@ -15,6 +15,7 @@ import {
   validateDistImports,
   validateHostDependencies,
   validateIconBytes,
+  validateLauncherBin,
   validateLocaleMetadata,
   validatePackFiles,
   validatePatchDependencies,
@@ -162,6 +163,7 @@ test('pack file validation rejects stale, development and unexpected files', () 
     'locale/en.json',
     'dist/index.js',
     'dist/index.d.ts',
+    'dist/cli/jing-tui.js',
     'dist/plugin/preset-host/host.js',
     ...['standard', 'ptc', 'minimal', 'cordis'].flatMap((id) => [
       `presets/${id}/preset.yml`,
@@ -187,6 +189,25 @@ test('pack file validation rejects stale, development and unexpected files', () 
       error.includes('unexpected path locale/readme.txt'),
     ),
   )
+})
+
+test('launcher bin declaration, tarball target and shebang are validated', () => {
+  const files = ['dist/cli/jing-tui.js']
+  const manifestWithBin: PackageManifest = { name: 'dsh-jing-tui', bin: { 'jing-tui': './dist/cli/jing-tui.js' } }
+  assert.deepEqual(validateLauncherBin(manifestWithBin, files, '#!/usr/bin/env node\n'), [])
+  assert.ok(
+    validateLauncherBin({ name: 'dsh-jing-tui' }, files, '#!/usr/bin/env node\n').some((error) =>
+      error.includes('bin["jing-tui"]'),
+    ),
+  )
+  assert.ok(
+    validateLauncherBin(
+      { name: 'dsh-jing-tui', bin: { 'jing-tui': './dist/cli/missing.js' } },
+      files,
+      '#!/usr/bin/env node\n',
+    ).some((error) => error.includes('missing bin target')),
+  )
+  assert.ok(validateLauncherBin(manifestWithBin, files, 'console.log(1)\n').some((error) => error.includes('shebang')))
 })
 
 test('packaged icon and locale metadata validators reject malformed assets', () => {

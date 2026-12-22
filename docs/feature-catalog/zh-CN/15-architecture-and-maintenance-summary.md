@@ -14,10 +14,11 @@ src/
 ├─ app/                     控制器、会话协调、弹层宿主、展示状态库
 ├─ core/                    纯 TypeScript：DTO、规则、窄端口
 ├─ ui/                      pi-tui 组件、渲染原语、pi-tui 兼容层、主题
-└─ i18n/                    类型化消息目录
+├─ i18n/                    类型化消息目录
+└─ cli/                     `jing-tui` 启动器：profile 初始化与 DSH 参数/退出码转发
 ```
 
-依赖方向由 `npm run arch:check` 静态强制：`core` 无 I/O 与第三方依赖；`ui` 不依赖 DSH/Cordis/Node I/O/app/adapters；`adapters/dsh` 不依赖 ui/i18n/pi-tui；`app` 不直接接触 DSH/Cordis/Node I/O；真实终端与 stderr wrapper 只存在于 `plugin/terminal-host.ts`。适配工厂入口可以接收 Cordis `Context`，但必须立即收窄为最小服务源接口。
+依赖方向由 `npm run arch:check` 静态强制：`core` 无 I/O 与第三方依赖；`ui` 不依赖 DSH/Cordis/Node I/O/app/adapters；`adapters/dsh` 不依赖 ui/i18n/pi-tui；`app` 不直接接触 DSH/Cordis/Node I/O；`cli` 只依赖 Node 内置模块、本层文件与版本元数据，通过 spawn 调用 DSH 而非 import 它；真实终端与 stderr wrapper 只存在于 `plugin/terminal-host.ts`。适配工厂入口可以接收 Cordis `Context`，但必须立即收窄为最小服务源接口。
 
 ## 15.2 关键所有权
 

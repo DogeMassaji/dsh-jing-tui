@@ -33,7 +33,20 @@ npm test
 
 ## Install into a Dedicated Profile
 
-Using a dedicated `dsh-jing-tui` profile is recommended, running in parallel with web or an existing TUI. First create the profile directory:
+Using a dedicated `dsh-jing-tui` profile is recommended, running in parallel with web or an existing TUI.
+
+### Global command (recommended)
+
+```sh
+npm install -g @deepseek-ai/dsh dsh-jing-tui
+jing-tui
+```
+
+`jing-tui` boots the dedicated profile and forwards every argument to `dsh --profile dsh-jing-tui`. On first run, when the profile is missing or its installed bundle is unreadable, it initializes the profile through `dsh plugin --profile dsh-jing-tui add dsh-jing-tui@<version>` (first-run setup needs `pnpm`). `jing-tui --help` and `jing-tui --version` describe the launcher itself; all other flags and arguments are forwarded.
+
+### Manual profile installation
+
+To install the bundle into the profile explicitly, first create the profile directory:
 
 ```sh
 mkdir -p ~/.dsh/profiles/dsh-jing-tui
@@ -94,10 +107,10 @@ The only hard startup gates are `agents` and `agentLoop`; all other services (`c
 ## Launch
 
 ```sh
-dsh --profile dsh-jing-tui
+jing-tui
 ```
 
-Start after entering the project directory. The new session created at startup takes its `cwd` from the directory where startup occurred or from the configured `cwd`; afterward `/new` inherits the current session's `cwd` (remaining in that workspace after resuming from another workspace), `/bg`'s `ctrl+n` uses the explicitly selected workspace, and fork/resume use their respective session records.
+`jing-tui` is equivalent to `dsh --profile dsh-jing-tui`; both boot the same profile. Start after entering the project directory. The new session created at startup takes its `cwd` from the directory where startup occurred or from the configured `cwd`; afterward `/new` inherits the current session's `cwd` (remaining in that workspace after resuming from another workspace), `/bg`'s `ctrl+n` uses the explicitly selected workspace, and fork/resume use their respective session records.
 
 Startup first enters fullscreen and renders the shell (`DSH starting…`), then waits for `agents`/`agentLoop`; the entire startup has a single 10-second budget counted from plugin entry. If core capabilities time out, resources are cleaned up, the terminal and stderr are restored, missing items are listed, and the process exits non-zero. Before startup is ready, typed content is retained in the editor as typeahead but does not send messages or execute commands, and App-level shortcuts do not take effect; on startup failure the status line shows `DSH failed to start` (idle shortcuts are not shown), and on retry `DSH starting…` is shown again.
 
@@ -240,7 +253,7 @@ Fenced code blocks are highlighted by language: TypeScript / JavaScript / JSON /
 
 ## Uninstall
 
-Remove `dsh-jing-tui` from the profile's dependencies and delete the same-named entry from `dsh.profile.bundles`, then remove the package from that profile's lock / `node_modules`. The TUI does not modify DSH source and leaves no patches behind.
+Remove `dsh-jing-tui` from the profile's dependencies and delete the same-named entry from `dsh.profile.bundles`, then remove the package from that profile's lock / `node_modules`. If the global launcher was installed, remove it separately with `npm uninstall -g dsh-jing-tui`. The TUI does not modify DSH source and leaves no patches behind.
 
 ## Boundaries
 

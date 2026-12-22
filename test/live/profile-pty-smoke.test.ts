@@ -22,6 +22,7 @@ test('a real DSH profile boots the TUI in a PTY and restores the terminal on qui
   timeout: 45_000,
 }, async (t) => {
   assert.ok(existsSync(join(repoRoot, 'dist', 'index.js')), 'run npm run build first')
+  assert.ok(existsSync(join(repoRoot, 'dist', 'cli', 'jing-tui.js')), 'run npm run build first')
   assert.ok(existsSync(join(repoRoot, 'dist', 'plugin', 'preset-host', 'host.js')), 'run npm run build first')
   const dsh = run('dsh', ['--version'])
   assert.equal(dsh.status, 0, `dsh is required: ${dsh.error?.message ?? dsh.stderr}`)
@@ -46,7 +47,7 @@ test('a real DSH profile boots the TUI in a PTY and restores the terminal on qui
     return predicate()
   }
   try {
-    const profileName = 'jing-smoke'
+    const profileName = 'dsh-jing-tui'
     const profileDir = join(home, 'profiles', profileName)
     mkdirSync(join(profileDir, 'node_modules'), { recursive: true })
     symlinkSync(repoRoot, join(profileDir, 'node_modules', 'dsh-jing-tui'), 'dir')
@@ -54,7 +55,7 @@ test('a real DSH profile boots the TUI in a PTY and restores the terminal on qui
       join(profileDir, 'package.json'),
       JSON.stringify(
         {
-          name: 'dsh-profile-jing-smoke',
+          name: 'dsh-profile-dsh-jing-tui',
           private: true,
           dependencies: { 'dsh-jing-tui': `link:${repoRoot}` },
           dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', 'dsh-jing-tui'] } },
@@ -64,11 +65,12 @@ test('a real DSH profile boots the TUI in a PTY and restores the terminal on qui
       ),
     )
     const launcher = join(home, 'launch-smoke.sh')
+    const cli = join(repoRoot, 'dist', 'cli', 'jing-tui.js')
     writeFileSync(
       launcher,
       [
         '#!/bin/sh',
-        `DSH_HOME=${shellQuote(home)} dsh --profile ${shellQuote(profileName)}`,
+        `DSH_HOME=${shellQuote(home)} ${shellQuote(process.execPath)} ${shellQuote(cli)}`,
         'code=$?',
         `printf '__SMOKE_EXIT__:%s\\n' "$code"`,
         'sleep 30',

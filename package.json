@@ -23,6 +23,9 @@
   ],
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
+  "bin": {
+    "jing-tui": "./dist/cli/jing-tui.js"
+  },
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",

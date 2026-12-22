@@ -19,6 +19,7 @@ import * as ts from 'typescript'
 
 export interface PackageManifest {
   readonly name: string
+  readonly bin?: string | Readonly<Record<string, string>>
   readonly dependencies?: Readonly<Record<string, string>>
   readonly devDependencies?: Readonly<Record<string, string>>
 }
@@ -250,6 +251,28 @@ export function validatePatchDependencies(patchText: string, manifest: PackageMa
   return errors
 }
 
+export function validateLauncherBin(
+  manifest: PackageManifest,
+  files: readonly string[],
+  scriptText?: string,
+): string[] {
+  const errors: string[] = []
+  const bin = manifest.bin
+  const target = typeof bin === 'string' ? undefined : bin?.['jing-tui']
+  if (typeof target !== 'string' || target === '') {
+    errors.push('package.json: bin["jing-tui"] must point to the launcher script')
+    return errors
+  }
+  const normalized = target.replace(/^\.\//u, '').split(sep).join('/')
+  if (!files.map((file) => file.split(sep).join('/')).includes(normalized)) {
+    errors.push(`tarball is missing bin target ${normalized}`)
+  }
+  if (scriptText !== undefined && !scriptText.startsWith('#!')) {
+    errors.push(`${normalized}: launcher script must start with a shebang`)
+  }
+  return errors
+}
+
 export function validatePackFiles(files: readonly string[]): string[] {
   const errors: string[] = []
   const normalized = files.map((file) => file.split(sep).join('/'))
@@ -289,6 +312,7 @@ export function validatePackFiles(files: readonly string[]): string[] {
     'locale/en.json',
     'dist/index.js',
     'dist/index.d.ts',
+    'dist/cli/jing-tui.js',
     'dist/plugin/preset-host/host.js',
     ...['standard', 'ptc', 'minimal', 'cordis'].flatMap((id) => [
       `presets/${id}/preset.yml`,
@@ -502,6 +526,14 @@ function main(): void {
     errors.push(...validateResolvedImports(extractedRoot, imports, manifest))
     errors.push(...validateHostDependencies(manifest))
     errors.push(...validatePatchDependencies(readFileSync('cordis.patch.yml', 'utf8'), manifest))
+    const launcherTarget = join(extractedRoot, 'dist', 'cli', 'jing-tui.js')
+    errors.push(
+      ...validateLauncherBin(
+        manifest,
+        archive.files,
+        existsSync(launcherTarget) ? readFileSync(launcherTarget, 'utf8') : undefined,
+      ),
+    )
     errors.push(...validateIconBytes(readFileSync(join(extractedRoot, 'icon.png'))))
     errors.push(...validateLocaleMetadata(readFileSync(join(extractedRoot, 'locale', 'en.json'), 'utf8')))
   } finally {

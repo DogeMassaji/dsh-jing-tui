@@ -3,7 +3,7 @@
 [← Back to index](README.md)
 
 - **Runtime environment**: Node `>= 24.9.0` (verified environment `v24.22.3`); DSH `0.2.2-rc.5` (verified version; re-check host interfaces and preset data after upgrades); requires an interactive TTY.
-- **Installation isolation**: the TUI is an independent bundle; using a dedicated `dsh-jing-tui` profile is recommended; uninstalling only requires removing it from profile dependencies and `dsh.profile.bundles`, without modifying DSH source or leaving patches behind.
+- **Installation isolation**: the TUI is an independent bundle; using a dedicated `dsh-jing-tui` profile is recommended; uninstalling only requires removing it from profile dependencies and `dsh.profile.bundles`, without modifying DSH source or leaving patches behind. The global `jing-tui` launcher is an independent npm bin removed separately with `npm uninstall -g dsh-jing-tui`; first-run profile initialization only calls DSH's plugin manager.
 - **Shared data**: sessions, workspace registry, and file search services are shared with DSH Web, etc.; `/bg` workspace changes (rename, register, remove, archive, pin) are reflected in the same workspace data.
 - **Persistence**:
   - Preset/permission defaults, four `settings`, and `/resume` visit history (session ids only, up to 20 entries) are stored in `$DSH_HOME/dsh-jing-tui.defaults.json`; cross-process safe read-merge-write preserves unknown top-level/nested fields, and concurrent writes to the same field use last-writer-wins;

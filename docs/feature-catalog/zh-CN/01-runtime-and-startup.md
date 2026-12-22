@@ -5,6 +5,7 @@
 ## 1.1 接入方式
 
 - 以 DSH bundle / Cordis 插件形式接入 profile，通过 DSH 启动；推荐使用独立的 `dsh-jing-tui` profile，与 DSH Web 或其他 TUI 同时使用。
+- 提供全局 `jing-tui` 命令（`package.json` 的 `bin`），等价于 `dsh --profile dsh-jing-tui`；除启动器自身的 `--help` / `--version` 外，所有参数原样转发给 `dsh --profile dsh-jing-tui`。首次运行若专用 profile 缺失或不完整，会先通过 `dsh plugin --profile dsh-jing-tui add dsh-jing-tui@<version>` 初始化（需要 `pnpm`）再启动；`--help` / `--version` 只描述启动器，不初始化也不启动。
 - 模型路由、会话存储、凭据和工作区数据都沿用 DSH profile；TUI 自身只保存少量界面偏好与预设/权限默认值。
 - 界面文案统一为英文，全部可见文案来自 i18n 消息目录。
 - 启动需要可交互 TTY；非 TTY 环境会直接报告错误并退出，而不是进入空白界面。
@@ -22,6 +23,7 @@
 ## 1.3 启动会话与启动参数
 
 - 启动后立即创建并进入一个真实会话；初始会话的 `cwd` 默认取启动时所在目录，也可以由配置指定 `cwd`。
+- `jing-tui` 将全部应用参数原样转发给 `dsh --profile dsh-jing-tui`，因此 profile 启动参数与配置语义和直接用 `dsh` 启动该 profile 相同。
 - 配置提供 `sessionId` 时，启动会接入正在运行的该会话或恢复磁盘上的该会话。
 - 初始会话的状态栏、Agent 预设、技能目录、`@` 文件补全都以这个真实会话为准，不存在“未创建会话的草稿页”。
 - 新建或启动的会话会尽量登记到其 `cwd` 对应的已登记工作区；工作区服务晚到时会补登记；登记失败只显示 warning notice，不影响会话可用。
