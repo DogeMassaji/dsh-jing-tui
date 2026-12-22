@@ -526,6 +526,10 @@ test('working label places running shortcuts after the status label and idle hin
     const line = label.render(width)[0] ?? ''
     const rendered = plain(line)
     assert.equal(rendered, ` ⠋ Working… · ${hint}`, 'hint sits after the status label separated by a middle dot')
+    assert.ok(
+      line.includes(`${theme.success('Working…')}${theme.muted(' · ')}${theme.muted(hint)}`),
+      'the separator between label and hint is muted',
+    )
     assert.equal(visibleWidth(line), width)
   }
 
@@ -626,6 +630,36 @@ test('idle and transient rows do not request animation frames', () => {
   assert.equal(label.needsAnimationTick, false)
   label.setTransient('DSH started.', 'success')
   assert.equal(label.needsAnimationTick, false)
+})
+
+test('working label renders every middle-dot separator muted', () => {
+  const label = new WorkingLabel(i18n, theme, () => 0)
+  label.setIndicator('working')
+  label.setContext({ path: 'reviewer/checker', readOnly: false })
+  const contextText = theme.muted(i18n.t('status.subagent.context', { path: 'reviewer/checker' }))
+  const separator = theme.muted(' · ')
+  const hintText = `${i18n.t('status.subagent.hint')} · ${i18n.t('status.workingHints')}`
+
+  const working = label.render(120)[0] ?? ''
+  assert.ok(working.includes(`${theme.success('Working…')}${separator}${contextText}`))
+  assert.ok(working.includes(`${contextText}${separator}${theme.muted(hintText)}`))
+
+  label.setIndicator('interrupted')
+  const interrupted = label.render(120)[0] ?? ''
+  assert.ok(
+    interrupted.includes(`${theme.warning(i18n.t('status.interrupted'))}${separator}${contextText}`),
+    'interrupted label and context share one muted dot',
+  )
+  assert.ok(interrupted.includes(`${contextText}${separator}${theme.muted(i18n.t('status.subagent.hint'))}`))
+
+  label.setIndicator('idle')
+  const idle = label.render(120)[0] ?? ''
+  assert.ok(
+    idle.includes(
+      `${theme.text(i18n.t('status.subagent.context', { path: 'reviewer/checker' }))}${separator}${theme.muted(i18n.t('status.subagent.hint'))}`,
+    ),
+    'idle subagent context and hint share one muted dot',
+  )
 })
 
 test('working label shows subagent identity, read-only marker and ctrl+q hint within width', () => {

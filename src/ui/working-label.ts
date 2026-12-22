@@ -40,9 +40,9 @@ function exitConfirmMessageKey(
  * a wide-terminal cap on narrow screens so a long subagent path cannot push
  * the shortcut off-screen.
  */
-function layoutHintRow(left: string, hint: string, width: number): string {
-  const separator = ' · '
-  const separatorWidth = visibleWidth(separator)
+function layoutHintRow(left: string, hint: string, width: number, theme: Theme): string {
+  const separator = theme.muted(' · ')
+  const separatorWidth = visibleWidth(' · ')
   const pad = (line: string): string => {
     if (line === '') return ''
     const remaining = width - visibleWidth(line)
@@ -127,34 +127,34 @@ export class WorkingLabel implements Component {
       const left =
         context === undefined
           ? ` ${paint(spinnerFrame(this.clock()))} ${paint(label)}`
-          : ` ${paint(spinnerFrame(this.clock()))} ${paint(label)} · ${this.theme.muted(context)}`
+          : ` ${paint(spinnerFrame(this.clock()))} ${paint(label)}${this.theme.muted(' · ')}${this.theme.muted(context)}`
       // Shortcuts available right now follow the status label on the same row.
-      return [layoutHintRow(left, hint, width)]
+      return [layoutHintRow(left, hint, width, this.theme)]
     }
     if (this.transient !== undefined) {
       const notice = truncateToWidth(this.transient.text, width - 1, '…')
       const paint = this.transient.tone === 'success' ? this.theme.success : this.theme.warning
       const left = ` ${paint(notice)}`
       if (confirm === undefined) return [left]
-      return [layoutHintRow(left, this.theme.muted(confirm), width)]
+      return [layoutHintRow(left, this.theme.muted(confirm), width, this.theme)]
     }
     if (this.indicator === 'interrupted') {
       // The turn is over, so the working shortcut set no longer applies.
       const left =
         context === undefined
           ? ` ${this.theme.warning(this.i18n.t('status.interrupted'))}`
-          : ` ${this.theme.warning(this.i18n.t('status.interrupted'))} · ${this.theme.muted(context)}`
+          : ` ${this.theme.warning(this.i18n.t('status.interrupted'))}${this.theme.muted(' · ')}${this.theme.muted(context)}`
       const hint = confirm ?? this.i18n.t(context === undefined ? 'status.idleHints' : 'status.subagent.hint')
-      return [layoutHintRow(left, this.theme.muted(hint), width)]
+      return [layoutHintRow(left, this.theme.muted(hint), width, this.theme)]
     }
     if (context !== undefined) {
       const hint = confirm ?? this.i18n.t('status.subagent.hint')
-      return [layoutHintRow(` ${this.theme.text(context)}`, this.theme.muted(hint), width)]
+      return [layoutHintRow(` ${this.theme.text(context)}`, this.theme.muted(hint), width, this.theme)]
     }
     // Idle keeps the row so the available shortcuts stay discoverable; there is
     // no `Working…` label, so the idle hint set starts at the left edge.
     const hint = confirm ?? this.i18n.t('status.idleHints')
-    return [layoutHintRow('', this.theme.muted(hint), width)]
+    return [layoutHintRow('', this.theme.muted(hint), width, this.theme)]
   }
 
   private confirmText(): string | undefined {
