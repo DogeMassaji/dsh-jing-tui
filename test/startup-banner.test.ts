@@ -15,7 +15,7 @@ import { createTheme } from '../src/ui/theme.js'
 const i18n = new I18n(en)
 const banner = { version: '1.2.3', dshVersion: '0.2.2-rc.5' }
 const version = 'dsh-jing-tui v1.2.3 · DSH v0.2.2-rc.5'
-const intro = 'A pi-tui frontend for DeepSeek Harness.'
+const intro = 'Terminal UI for DeepSeek Harness.'
 
 function plain(lines: readonly string[]): string[] {
   return lines.map((line) => stripTerminalSequences(line))

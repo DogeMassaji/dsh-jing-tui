@@ -8,8 +8,7 @@ test('bundle exports valid English display metadata and icon assets', () => {
   assert.deepEqual(validateLocaleMetadata(localeText), [])
   const locale = JSON.parse(localeText) as { meta: { title: string; description: string; detail?: string } }
   assert.equal(locale.meta.title, 'Jing TUI')
-  assert.match(locale.meta.description, /pi-tui/u)
-  assert.match(locale.meta.description, /DeepSeek Harness/u)
+  assert.match(locale.meta.description, /Terminal UI for DeepSeek Harness/u)
   assert.equal(locale.meta.detail, undefined)
 
   const icon = readFileSync(new URL('../icon.png', import.meta.url))

@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-DSH 的终端前端：把 DSH Agent 的对话、工具调用、审批与提问收进一个 pi-tui 全屏界面。
+DSH 的终端前端：把 DSH Agent 的对话、工具调用、审批与提问收进一个全屏终端界面。
 
 - 只接 DSH 后端，模型与会话来自 DSH profile
 - fullscreen 备用屏；正常退出与插件卸载时恢复终端（进程信号退出由宿主退出流程负责）

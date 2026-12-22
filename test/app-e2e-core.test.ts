@@ -531,7 +531,7 @@ test('startup banner shows once and survives /new', async () => {
   tui.renderNow(true)
   const boot = stripTerminalSequences(tui.getScreenLines().join('\n'))
   assert.match(boot, /dsh-jing-tui v9\.9\.9 · DSH v0\.2\.2-rc\.5/)
-  assert.match(boot, /A pi-tui frontend for DeepSeek Harness\./)
+  assert.match(boot, /Terminal UI for DeepSeek Harness\./)
   assert.equal((boot.match(/dsh-jing-tui v9\.9\.9/gu) ?? []).length, 1)
 
   terminal.input('/new')

@@ -2,7 +2,7 @@
 
 [中文](README.zh-CN.md)
 
-A terminal frontend for DSH: brings DSH Agent conversations, tool calls, approvals, and questions into a single pi-tui full-screen interface.
+A terminal frontend for DSH: brings DSH Agent conversations, tool calls, approvals, and questions into a single full-screen terminal interface.
 
 - Connects only to the DSH backend; models and sessions come from the DSH profile
 - Fullscreen alternate screen; restores the terminal on normal exit and plugin unload (process-signal exits are handled by the host exit flow)

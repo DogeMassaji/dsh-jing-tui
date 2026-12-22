@@ -742,7 +742,7 @@ test('renders the startup banner once, before every entry', () => {
   view.setState(state, undefined)
 
   const banner = 'dsh-jing-tui v9.9.9 · DSH v0.2.2-rc.5'
-  const intro = 'A pi-tui frontend for DeepSeek Harness.'
+  const intro = 'Terminal UI for DeepSeek Harness.'
   const count = (lines: readonly string[], text: string): number => lines.filter((line) => line.includes(text)).length
 
   const first = plain(view.render(80))
@@ -805,7 +805,7 @@ test('an empty banner view keeps its banner when the first entry arrives', () =>
   const empty = plain(view.render(80))
   assert.equal(empty.length, 3)
   assert.match(empty[0] ?? '', /[▀▄█].*dsh-jing-tui v9\.9\.9 · DSH --/u)
-  assert.match(empty[1] ?? '', /A pi-tui frontend for DeepSeek Harness\./u)
+  assert.match(empty[1] ?? '', /Terminal UI for DeepSeek Harness\./u)
   assert.match(empty[2] ?? '', /^ [▀▄█]/u)
 
   const next = applySessionEvent(emptyTranscriptState(), assistantMessage('first answer'))

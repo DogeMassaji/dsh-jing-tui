@@ -33,7 +33,7 @@
 - 每个进程只在 transcript 顶部显示一次启动 banner，`/new`、`/resume` 和切换会话都不会重复显示。
 - 左侧是 13×3 的双色像素风 Jing logo（只在宽度足够时显示），右侧依次为：
   - `dsh-jing-tui v{本包版本} · DSH v{宿主版本}`（宿主版本读不到时显示 `DSH --`）
-  - `A pi-tui frontend for DeepSeek Harness.`
+  - `Terminal UI for DeepSeek Harness.`
 - 宽度不足以并排显示 logo 时，隐藏 logo，版本与介绍独占整行并按可用宽度折行；banner 不写入会话记录。
 
 ## 1.5 终端呈现基础

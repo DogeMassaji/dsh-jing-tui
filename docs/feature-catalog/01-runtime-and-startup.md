@@ -33,7 +33,7 @@
 - Each process displays the startup banner only once at the top of the transcript; `/new`, `/resume`, and session switches do not display it again.
 - On the left is a 13×3 two-color pixel-style Jing logo (shown only when width is sufficient); on the right, in order:
   - `dsh-jing-tui v{this package's version} · DSH v{host version}` (displays `DSH --` when the host version cannot be read)
-  - `A pi-tui frontend for DeepSeek Harness.`
+  - `Terminal UI for DeepSeek Harness.`
 - When width is insufficient to display the logo side by side, the logo is hidden, and the version and description occupy the full line and wrap to the available width; the banner is not written to session records.
 
 ## 1.5 Terminal Presentation Basics

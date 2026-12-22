@@ -4,7 +4,7 @@ export const en = {
   'app.loading': 'Loading session…',
 
   'startup.version': 'dsh-jing-tui v{version} · DSH {dshVersion}',
-  'startup.intro': 'A pi-tui frontend for DeepSeek Harness.',
+  'startup.intro': 'Terminal UI for DeepSeek Harness.',
 
   'status.unknown': '--',
   'status.contextDetail': 'ctx {percent}% ({tokens}/{window})',

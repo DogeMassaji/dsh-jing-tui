@@ -2,7 +2,7 @@
   "name": "dsh-jing-tui",
   "version": "0.1.0",
   "type": "module",
-  "description": "A pi-tui frontend for DeepSeek Harness.",
+  "description": "Terminal UI for DeepSeek Harness.",
   "license": "MIT",
   "author": "GNimux",
   "repository": {
@@ -16,8 +16,8 @@
   "keywords": [
     "dsh",
     "deepseek-harness",
+    "dsh-plugin",
     "tui",
-    "pi-tui",
     "cordis",
     "terminal"
   ],
