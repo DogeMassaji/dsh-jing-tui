@@ -177,6 +177,14 @@ test('local commands route through the handler map with raw input and signal', a
   assert.equal(h.router.list().at(-1)?.name, 'goal')
 })
 
+test('/resume description includes the quick-switch shortcut hint', () => {
+  const h = harness()
+  const resume = h.router.list().find((item) => item.name === 'resume')
+  assert.ok(resume !== undefined)
+  assert.match(resume.description, /Resume a recently visited session/u)
+  assert.match(resume.description, /tab\/shift\+tab/u)
+})
+
 test('help includes local and remote commands and remote commands map outcomes', async () => {
   const h = harness()
   assert.equal(await h.router.execute('/help', new AbortController().signal), true)

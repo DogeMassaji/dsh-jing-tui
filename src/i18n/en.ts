@@ -124,7 +124,7 @@ export const en = {
   'modal.resume.failed': 'Could not load sessions: {reason}',
 
   'command.new.description': 'Start a new session',
-  'command.resume.description': 'Resume a recently visited session',
+  'command.resume.description': 'Resume a recently visited session · tab/shift+tab switch',
   'command.compact.description': 'Compact the current session',
   'command.help.description': 'Show commands and shortcuts',
   'command.quit.description': 'Exit the TUI',
