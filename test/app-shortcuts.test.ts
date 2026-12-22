@@ -255,3 +255,46 @@ test('esc interrupt clears a pending idle double-esc timestamp', async () => {
   assert.doesNotMatch(h.screen(), /Branch session/u)
   await h.quit(0)
 })
+
+test('ctrl+c exits on the second press even if a paste writes input in between', async () => {
+  resetFixtureSeq()
+  const scheduler = new FakeScheduler(10_000)
+  let exitCode: number | undefined
+  let release!: (value: { kind: 'text'; text: string }) => void
+  const gate = new Promise<{ kind: 'text'; text: string }>((resolve) => {
+    release = resolve
+  })
+  const h = createAppHarness({
+    columns: 120,
+    rows: 40,
+    app: { scheduler, startupHintMs: 0, clipboard: { read: () => gate } },
+    onExit: (code) => {
+      exitCode = code
+    },
+  })
+  await h.start()
+  scheduler.advance(1)
+  const agent = await h.live()
+  agent.emitStatus('running')
+  agent.emitSession(turnStart(1_000))
+  await tick()
+
+  h.input('\u0016')
+  await tick()
+  h.input('\u0003')
+  await tick()
+  h.render()
+  assert.match(h.screen(), /agent working · press ctrl\+c again to quit/u)
+
+  release({ kind: 'text', text: 'late' })
+  await tick()
+  await tick()
+  h.render()
+  assert.equal(h.app.editorText, 'late')
+  assert.match(h.screen(), /agent working · press ctrl\+c again to quit/u)
+
+  h.input('\u0003')
+  await tick()
+  await tick()
+  assert.equal(exitCode, 0)
+})

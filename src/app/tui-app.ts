@@ -1314,6 +1314,11 @@ export class TuiApp {
     if (matchesKey(data, 'ctrl+c')) {
       // A switch/quit in flight owns the session; do not race it with another quit.
       if (this.quitting || this.coordinator.busy) return { consume: true }
+      // A second press after arming must still exit even if an async paste wrote input.
+      if (this.exitConfirm?.key === 'ctrl+c') {
+        this.handleExitKey('ctrl+c', false)
+        return { consume: true }
+      }
       // Idle or running: clear pending input first, never interrupt the agent.
       if (this.editor.text !== '') {
         this.editor.clear()
