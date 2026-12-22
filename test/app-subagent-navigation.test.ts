@@ -14,7 +14,7 @@ import { I18n } from '../src/i18n/index.js'
 import { createTheme } from '../src/ui/theme.js'
 import { FakeAgent } from './fake-dsh.js'
 import { FakeTerminal } from './fake-terminal.js'
-import { assistantMessage, resetFixtureSeq, userMessage } from './fixtures/events.js'
+import { assistantMessage, resetFixtureSeq, turnStart, userMessage } from './fixtures/events.js'
 
 const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
 
@@ -131,6 +131,7 @@ interface AppHarness {
   tui: TuiAltScreen
   terminal: FakeTerminal
   registry: MultiRegistry
+  runtime: DshRuntime
   roster: Map<string, SubagentDescendantLike[]>
   cold: Map<string, ColdSession>
   promptCalls: SubagentPromptInputLike[]
@@ -206,6 +207,7 @@ async function harness(options: { columns?: number; rows?: number } = {}): Promi
     tui,
     terminal,
     registry,
+    runtime,
     roster,
     cold,
     promptCalls,
@@ -606,5 +608,46 @@ test('ctrl+q does not leave a subagent while a modal is open', async () => {
   h.terminal.input('\u0011')
   await h.settle()
   assert.equal(h.app.currentSessionId, 'root')
+  await h.app.quit(0)
+})
+
+test('a running subagent triggers exit confirmation and esc interrupts it while keeping the draft', async () => {
+  const h = await harness()
+  const reviewer = h.registry.liveAgent('c-reviewer', { parentSession: 'root', status: 'running' })
+  reviewer.emitSession(userMessage('reviewer transcript'))
+  reviewer.emitSession(turnStart(1_000))
+  h.roster.set('root', [
+    { kind: 'child', id: 'c-reviewer', parentId: 'root', path: 'reviewer', mode: 'continuable', activity: 'running' },
+  ])
+  // Trigger the debounced dock catalogue refresh so the running child is known.
+  h.runtime.sessionStatus?.set('root', 'completed')
+  await new Promise((resolve) => setTimeout(resolve, 260))
+  await h.settle()
+  assert.match(h.screen(), /ctrl\+d quit/u)
+
+  h.terminal.input('\u0003')
+  await h.settle()
+  assert.match(h.screen(), /agent working · press ctrl\+c again to quit/u)
+  h.terminal.input('x')
+  await h.settle()
+  assert.match(h.screen(), /ctrl\+d quit/u)
+  h.terminal.input('\u0003')
+  await h.settle()
+
+  await h.openSubagents()
+  h.terminal.input('\r')
+  await h.settle()
+  assert.equal(h.app.currentSessionId, 'c-reviewer')
+  const subagentScreen = h.screen()
+  assert.match(subagentScreen, /↳ reviewer/u)
+  assert.match(subagentScreen, /ctrl\+q parent · \/parent · esc interrupt/u)
+
+  h.terminal.input('draft')
+  await h.settle()
+  h.terminal.input('\u001b')
+  await h.settle()
+  assert.equal(h.interruptCalls.length, 1)
+  assert.equal(h.app.editorText, 'draft')
+  assert.match(h.screen(), /draft/u)
   await h.app.quit(0)
 })

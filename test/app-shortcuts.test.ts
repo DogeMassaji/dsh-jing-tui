@@ -1,0 +1,222 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { SessionStatusStore } from '../src/adapters/dsh/session-status.js'
+import { EXIT_CONFIRM_MS } from '../src/app/tui-app.js'
+import { compactionStart, resetFixtureSeq, turnStart } from './fixtures/events.js'
+import { tick } from './harness/app-harness.js'
+import { createAppHarness } from './harness/app-harness.js'
+import { FakeScheduler } from './fake-scheduler.js'
+
+test('esc cancels an idle compaction and the row keeps the interrupt hint', async () => {
+  resetFixtureSeq()
+  const scheduler = new FakeScheduler(10_000)
+  const h = createAppHarness({ columns: 120, rows: 40, app: { scheduler, startupHintMs: 0 } })
+  await h.start()
+  const agent = await h.live()
+  agent.emitSession(compactionStart('c1'))
+  await tick()
+  h.render()
+  assert.match(h.screen(), /Compacting context….*esc interrupt/u)
+
+  h.input('\u001b')
+  await tick()
+  assert.equal(agent.cancels.length, 1)
+  assert.deepEqual(agent.cancels[0], { cause: { kind: 'user' }, options: { keepInbox: true } })
+  assert.match(h.screen(), /Compacting context….*esc interrupt/u)
+  await h.quit(0)
+})
+
+test('ctrl+c clears a running draft without interrupting the agent', async () => {
+  resetFixtureSeq()
+  const scheduler = new FakeScheduler(10_000)
+  let exitCode: number | undefined
+  const h = createAppHarness({
+    columns: 120,
+    rows: 40,
+    app: { scheduler, startupHintMs: 0 },
+    onExit: (code) => {
+      exitCode = code
+    },
+  })
+  await h.start()
+  const agent = await h.live()
+  agent.emitStatus('running')
+  agent.emitSession(turnStart(1_000))
+  await tick()
+  h.input('draft')
+  h.render()
+  assert.match(h.screen(), /Working….*esc interrupt/u)
+
+  h.input('\u0003')
+  await tick()
+  h.render()
+  assert.equal(agent.cancels.length, 0)
+  assert.equal(h.app.editorText, '')
+  assert.equal(exitCode, undefined)
+  assert.match(h.screen(), /Working….*esc interrupt/u)
+  await h.quit(0)
+})
+
+test('ctrl+c on an empty running prompt arms b, resets on timeout or other keys, and exits on the second press', async () => {
+  resetFixtureSeq()
+  const scheduler = new FakeScheduler(10_000)
+  let exitCode: number | undefined
+  const h = createAppHarness({
+    columns: 120,
+    rows: 40,
+    app: { scheduler, startupHintMs: 0 },
+    onExit: (code) => {
+      exitCode = code
+    },
+  })
+  await h.start()
+  const agent = await h.live()
+  agent.emitStatus('running')
+  agent.emitSession(turnStart(1_000))
+  await tick()
+
+  h.input('\u0003')
+  await tick()
+  h.render()
+  assert.equal(exitCode, undefined)
+  assert.match(h.screen(), /agent working · press ctrl\+c again to quit/u)
+
+  scheduler.advance(EXIT_CONFIRM_MS - 1)
+  h.render()
+  assert.match(h.screen(), /agent working · press ctrl\+c again to quit/u)
+  scheduler.advance(1)
+  h.render()
+  assert.doesNotMatch(h.screen(), /agent working · press ctrl\+c again to quit/u)
+  assert.match(h.screen(), /Working….*esc interrupt/u)
+
+  h.input('\u0003')
+  h.input('x')
+  await tick()
+  h.render()
+  assert.equal(exitCode, undefined)
+  assert.equal(h.app.editorText, 'x')
+  assert.doesNotMatch(h.screen(), /agent working · press ctrl\+c again to quit/u)
+
+  h.input('\u0003')
+  await tick()
+  assert.equal(h.app.editorText, '')
+  h.input('\u0003')
+  await tick()
+  scheduler.advance(500)
+  h.input('\u0003')
+  await tick()
+  await tick()
+  assert.equal(exitCode, 0)
+})
+
+test('ctrl+d needs two presses with input, resets on timeout or other keys, and exits once when idle', async () => {
+  resetFixtureSeq()
+  const scheduler = new FakeScheduler(10_000)
+  let exitCode: number | undefined
+  const h = createAppHarness({
+    columns: 120,
+    rows: 40,
+    app: { scheduler, startupHintMs: 0 },
+    onExit: (code) => {
+      exitCode = code
+    },
+  })
+  await h.start()
+  h.input('zebra')
+  h.render()
+  h.input('\u0004')
+  await tick()
+  h.render()
+  assert.equal(exitCode, undefined)
+  assert.equal(h.app.editorText, 'zebra')
+  assert.match(h.screen(), /input present · press ctrl\+d again to quit/u)
+
+  scheduler.advance(EXIT_CONFIRM_MS)
+  h.render()
+  assert.doesNotMatch(h.screen(), /input present · press ctrl\+d again to quit/u)
+  assert.equal(h.app.editorText, 'zebra')
+
+  h.input('\u0004')
+  await tick()
+  h.render()
+  assert.match(h.screen(), /input present · press ctrl\+d again to quit/u)
+  h.input('q')
+  await tick()
+  h.render()
+  assert.equal(h.app.editorText, 'zebraq')
+  assert.doesNotMatch(h.screen(), /input present · press ctrl\+d again to quit/u)
+
+  h.input('\u0004')
+  await tick()
+  h.render()
+  assert.match(h.screen(), /input present · press ctrl\+d again to quit/u)
+  scheduler.advance(500)
+  h.input('\u0004')
+  await tick()
+  await tick()
+  assert.equal(exitCode, 0)
+
+  let idleExit: number | undefined
+  const idle = createAppHarness({
+    columns: 120,
+    rows: 40,
+    app: { scheduler: new FakeScheduler(10_000), startupHintMs: 0 },
+    onExit: (code) => {
+      idleExit = code
+    },
+  })
+  await idle.start()
+  idle.input('\u0004')
+  await tick()
+  await tick()
+  assert.equal(idleExit, 0)
+})
+
+test('an agent working in another workspace arming exit, while background jobs do not', async () => {
+  resetFixtureSeq()
+  const scheduler = new FakeScheduler(10_000)
+  const status = new SessionStatusStore()
+  let exitCode: number | undefined
+  const h = createAppHarness({
+    columns: 120,
+    rows: 40,
+    services: { sessionStatus: status },
+    app: { scheduler, startupHintMs: 0 },
+    onExit: (code) => {
+      exitCode = code
+    },
+  })
+  await h.start()
+  status.set('other-session', 'running')
+  await tick()
+  h.render()
+
+  h.input('\u0003')
+  await tick()
+  h.render()
+  assert.equal(exitCode, undefined)
+  assert.match(h.screen(), /agent working · press ctrl\+c again to quit/u)
+  scheduler.advance(500)
+  h.input('\u0003')
+  await tick()
+  await tick()
+  assert.equal(exitCode, 0)
+
+  let jobsExit: number | undefined
+  const jobs = createAppHarness({
+    columns: 120,
+    rows: 40,
+    services: { jobs: { list: () => [{ id: 'bash-1', label: 'job', status: 'running' }] } },
+    app: { scheduler: new FakeScheduler(10_000), startupHintMs: 0 },
+    onExit: (code) => {
+      jobsExit = code
+    },
+  })
+  await jobs.start()
+  await tick()
+  jobs.render()
+  jobs.input('\u0004')
+  await tick()
+  await tick()
+  assert.equal(jobsExit, 0)
+})

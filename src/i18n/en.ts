@@ -20,7 +20,7 @@ export const en = {
   'status.groups.sessions': 'sessions',
   'status.groups.subagents': 'subagents',
   'status.groups.jobs': 'jobs',
-  'status.workingHints': 'ctrl+c interrupt',
+  'status.workingHints': 'esc interrupt',
   'status.idleHints': 'ctrl+c clear · ctrl+d quit',
   'status.dshFailed': 'DSH failed to start',
   'status.exitConfirm.input': 'input present · press {key} again to quit',

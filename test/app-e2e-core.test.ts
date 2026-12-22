@@ -120,8 +120,8 @@ test('app boots, streams, shows cards, resolves approval, cancels and restores t
   agent.status = 'running'
   tui.renderNow(true)
   const running = stripTerminalSequences(tui.getScreenLines().join('\n'))
-  assert.match(running, /Working…/)
-  terminal.input('\u0003')
+  assert.match(running, /Working….*esc interrupt/u)
+  terminal.input('\u001b')
   assert.equal(agent.cancels.length, 1)
   agent.emitSession(turnEnd('aborted', 3_000))
   agent.status = 'idle'
@@ -823,7 +823,7 @@ test('running sends show pending rows and ctrl+z follows the interjection settin
   }
 })
 
-test('ctrl+c clears an idle draft before quitting and ctrl+d exits only when empty', async () => {
+test('ctrl+c clears an idle draft and ctrl+d needs two presses when input remains', async () => {
   resetFixtureSeq()
   const terminal = new FakeTerminal()
   const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
@@ -857,27 +857,21 @@ test('ctrl+c clears an idle draft before quitting and ctrl+d exits only when emp
   assert.doesNotMatch(screen(), /draft text/u)
   assert.equal(exitCode, undefined)
 
-  // ctrl+d with text stays with the editor: no exit, and the forward-delete
-  // binding still removes the character under the cursor.
+  // ctrl+d with text arms a two-press exit and leaves the draft intact.
   terminal.input('zebra')
-  terminal.input('\u001b[D')
+  tui.renderNow(true)
   terminal.input('\u0004')
   tui.renderNow(true)
   assert.equal(exitCode, undefined)
-  assert.doesNotMatch(screen(), /zebra/u)
-  assert.match(screen(), /zebr/u)
+  assert.match(screen(), /zebra/u)
+  assert.match(screen(), /input present · press ctrl\+d again to quit/u)
 
-  // Idle and empty: ctrl+c clears nothing and exits only on the empty prompt.
-  terminal.input('\u0003')
-  tui.renderNow(true)
-  assert.doesNotMatch(screen(), /zebr/u)
-  assert.equal(exitCode, undefined, 'ctrl+c on a non-empty draft only clears it')
   terminal.input('\u0004')
   await tick()
-  assert.equal(exitCode, 0, 'ctrl+d exits on an idle, empty prompt')
+  assert.equal(exitCode, 0, 'a second ctrl+d within the window exits')
 })
 
-test('ctrl+c interrupts a running turn instead of quitting', async () => {
+test('esc interrupts a running turn even with a draft and keeps the draft', async () => {
   resetFixtureSeq()
   const terminal = new FakeTerminal()
   const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
@@ -903,15 +897,18 @@ test('ctrl+c interrupts a running turn instead of quitting', async () => {
   const agent = await startLive(terminal, registry)
   agent.emitStatus('running')
   agent.emitSession(turnStart())
+  terminal.input('keep me')
   await tick()
   tui.renderNow(true)
   // While working, the dock row carries the shortcuts that are actually usable.
   const workingScreen = stripTerminalSequences(tui.getScreenLines().join('\n'))
-  assert.match(workingScreen, /Working….*ctrl\+c interrupt/u)
+  assert.match(workingScreen, /Working….*esc interrupt/u)
+  assert.match(workingScreen, /keep me/u)
   assert.doesNotMatch(workingScreen, /ctrl\+o tools|ctrl\+t thinking/u)
-  terminal.input('\u0003')
+  terminal.input('\u001b')
   await tick()
   assert.equal(agent.cancels.length, 1)
+  assert.equal(app.editorText, 'keep me')
   assert.equal(exitCode, undefined)
   agent.emitStatus('idle')
   await app.quit(0)

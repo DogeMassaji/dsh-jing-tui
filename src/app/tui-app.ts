@@ -65,7 +65,7 @@ import type { LabelCopyPayload } from '../core/transcript/copy.js'
 import type { NoticeMessageKey } from '../core/transcript/types.js'
 import { renderJumpToLatestHint } from '../ui/transcript-scroll.js'
 import { type CopyButtonMode, TranscriptView } from '../ui/transcript-view.js'
-import { WorkingLabel } from '../ui/working-label.js'
+import { WorkingLabel, type ExitConfirmKey, type WorkingExitConfirm } from '../ui/working-label.js'
 
 export interface AppOptions {
   tui: TuiAltScreen
@@ -116,6 +116,9 @@ export interface AppOptions {
 }
 
 const NO_CLIPBOARD: ClipboardPasteSource = { read: async () => null }
+
+/** Window in which a second ctrl+c / ctrl+d confirms quitting. */
+export const EXIT_CONFIRM_MS = 2_000
 
 /**
  * The interactive terminal frontend. It owns the view state, the current
@@ -192,6 +195,8 @@ export class TuiApp {
   private beginPromise: Promise<void> | undefined
   private quickSwitchBusy = false
   private startupHintTimer: ScheduledTimer | undefined
+  private exitConfirm: WorkingExitConfirm | undefined
+  private exitConfirmTimer: ScheduledTimer | undefined
   private stepsView: StepsViewSetting = DEFAULT_SETTINGS.stepsView
   private sendWhileRunning: SendWhileRunning = DEFAULT_SETTINGS.sendWhileRunning
 
@@ -857,6 +862,7 @@ export class TuiApp {
     this.stopStatusTimer()
     this.stopDockGroups()
     this.clearStartupHint()
+    this.clearExitConfirm(false)
     this.workspaceTitleGeneration += 1
     this.workspaceTitles.clear()
     try {
@@ -1193,6 +1199,17 @@ export class TuiApp {
     // Global listeners run before pi-tui filters Kitty key-release frames, so a
     // release would otherwise toggle shortcuts a second time.
     if (isKeyRelease(data)) return undefined
+    if (this.exitConfirm !== undefined) {
+      const key = this.exitKeyFor(data)
+      const matching =
+        key !== undefined &&
+        key === this.exitConfirm.key &&
+        !this.dialogs.hasOpen &&
+        this.started &&
+        !this.quitting &&
+        !this.coordinator.busy
+      if (!matching) this.clearExitConfirm()
+    }
     if (!matchesKey(data, 'escape')) this.branchController.clearEscape()
 
     if (
@@ -1244,6 +1261,10 @@ export class TuiApp {
     }
 
     if (matchesKey(data, 'escape') && this.started && this.editor.editor.focused) {
+      if (!this.quitting && !this.coordinator.busy && this.isCurrentAgentBusy()) {
+        this.interruptCurrentAgent()
+        return { consume: true }
+      }
       // The first esc keeps its editor meaning. A second one within the window
       // starts a branch, but only when nothing unsent would be overwritten.
       return this.branchController.handleEditorEscape(this.clock()) === 'consume' ? { consume: true } : undefined
@@ -1292,16 +1313,7 @@ export class TuiApp {
     if (matchesKey(data, 'ctrl+c')) {
       // A switch/quit in flight owns the session; do not race it with another quit.
       if (this.quitting || this.coordinator.busy) return { consume: true }
-      if (this.isRunning()) {
-        try {
-          this.coordinator.current?.cancel()
-          this.refreshStatus()
-        } catch (error) {
-          this.pushNotice('error', 'error.interrupt', { reason: errorMessage(error) })
-        }
-        return { consume: true }
-      }
-      // Idle: clear a pending draft first, quit only when there is nothing to lose.
+      // Idle or running: clear pending input first, never interrupt the agent.
       if (this.editor.text !== '') {
         this.editor.clear()
         this.tui.requestRender()
@@ -1311,24 +1323,109 @@ export class TuiApp {
         this.setPendingImages([])
         return { consume: true }
       }
-      void this.quit(0)
+      this.handleExitKey('ctrl+c', false)
       return { consume: true }
     }
     if (matchesKey(data, 'ctrl+d')) {
-      // Leave the key to pi-tui's delete-char whenever the editor owns text or a
-      // turn is running; only an idle, empty prompt turns it into an exit.
-      if (
-        this.isRunning() ||
-        this.coordinator.busy ||
-        this.quitting ||
-        this.editor.text !== '' ||
-        this.pendingImages.length > 0
-      )
-        return undefined
-      void this.quit(0)
+      if (this.quitting || this.coordinator.busy) return undefined
+      this.handleExitKey('ctrl+d', this.editor.text !== '' || this.pendingImages.length > 0)
       return { consume: true }
     }
     return undefined
+  }
+
+  private exitKeyFor(data: string): ExitConfirmKey | undefined {
+    if (matchesKey(data, 'ctrl+c')) return 'ctrl+c'
+    if (matchesKey(data, 'ctrl+d')) return 'ctrl+d'
+    return undefined
+  }
+
+  /** First press arms a two-press confirmation; the matching second press exits. */
+  private handleExitKey(key: ExitConfirmKey, input: boolean): void {
+    if (this.exitConfirm?.key === key) {
+      this.clearExitConfirm(false)
+      void this.quit(0)
+      return
+    }
+    const working = this.hasWorkingAgent()
+    if (!input && !working) {
+      this.clearExitConfirm(false)
+      void this.quit(0)
+      return
+    }
+    this.exitConfirmTimer?.cancel()
+    this.exitConfirm = { key, input, working }
+    this.workingLabel.setExitConfirm(this.exitConfirm)
+    const timer = this.scheduler.setTimeout(() => {
+      this.exitConfirmTimer = undefined
+      this.exitConfirm = undefined
+      this.workingLabel.setExitConfirm(undefined)
+      if (!this.quitting) this.tui.requestRender()
+    }, EXIT_CONFIRM_MS)
+    timer.unref?.()
+    this.exitConfirmTimer = timer
+    this.tui.requestRender()
+  }
+
+  private clearExitConfirm(repaint = true): void {
+    const had = this.exitConfirm !== undefined || this.exitConfirmTimer !== undefined
+    this.exitConfirmTimer?.cancel()
+    this.exitConfirmTimer = undefined
+    this.exitConfirm = undefined
+    if (!had) return
+    this.workingLabel.setExitConfirm(undefined)
+    if (repaint && !this.quitting) this.tui.requestRender()
+  }
+
+  /** Whether the current agent (or entered subagent) has active work to cancel. */
+  private isCurrentAgentBusy(): boolean {
+    return (
+      this.isRunning() ||
+      this.presentation.status?.compacting === true ||
+      this.coordinator.current?.currentStatus.compacting === true
+    )
+  }
+
+  private hasRunningSubagent(): boolean {
+    if ((this.dockGroups?.subagents?.running ?? 0) > 0) return true
+    const adapter = this.coordinator.current
+    const rows = this.dockSubagentsSessionId === adapter?.sessionId ? this.dockSubagents : undefined
+    if (rows === undefined) return false
+    const status = this.options.runtime.sessionStatus
+    return rows.some((row) => {
+      if (row.kind !== 'child') return false
+      const known = status?.get(row.id)
+      return known === 'running' || (known === undefined && row.activity === 'running')
+    })
+  }
+
+  private hasOtherWorkingAgent(): boolean {
+    if ((this.dockGroups?.sessions?.running ?? 0) > 0) return true
+    const status = this.options.runtime.sessionStatus
+    if (status === undefined) return false
+    const currentId = this.coordinator.currentSessionId
+    const subagentIds = new Set(
+      (this.dockSubagents ?? []).filter((row) => row.kind === 'child').map((row) => row.id),
+    )
+    for (const row of status.topLevelSessions()) {
+      if (row.id === currentId || subagentIds.has(row.id)) continue
+      if (row.state === 'running') return true
+    }
+    return false
+  }
+
+  /** Current or other-workspace agent work that makes quitting require confirmation. */
+  private hasWorkingAgent(): boolean {
+    return this.isCurrentAgentBusy() || this.hasRunningSubagent() || this.hasOtherWorkingAgent()
+  }
+
+  private interruptCurrentAgent(): void {
+    try {
+      this.coordinator.current?.cancel()
+      this.refreshStatus()
+    } catch (error) {
+      this.pushNotice('error', 'error.interrupt', { reason: errorMessage(error) })
+    }
   }
 
   private renderDialogs(): void {
