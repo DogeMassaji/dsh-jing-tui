@@ -625,9 +625,9 @@ test('a running subagent triggers exit confirmation and esc interrupts it while 
   await h.settle()
   assert.match(h.screen(), /ctrl\+d quit/u)
 
-  h.terminal.input('\u0003')
+  h.terminal.input('\u0004')
   await h.settle()
-  assert.match(h.screen(), /agent working · press ctrl\+c again to quit/u)
+  assert.match(h.screen(), /agent working · press ctrl\+d again to quit/u)
   h.terminal.input('x')
   await h.settle()
   assert.match(h.screen(), /ctrl\+d quit/u)

@@ -180,7 +180,7 @@ test('ctrl+d needs two presses with input, resets on timeout or other keys, and 
   assert.equal(idleExit, 0)
 })
 
-test('an agent working in another workspace arming exit, while background jobs do not', async () => {
+test('an agent working in another workspace arms both exit keys, while background jobs do not', async () => {
   resetFixtureSeq()
   const scheduler = new FakeScheduler(10_000)
   const status = new SessionStatusStore()
@@ -204,8 +204,21 @@ test('an agent working in another workspace arming exit, while background jobs d
   h.render()
   assert.equal(exitCode, undefined)
   assert.match(h.screen(), /agent working · press ctrl\+c again to quit/u)
-  scheduler.advance(500)
+  h.input('x')
+  await tick()
+  h.render()
+  assert.equal(h.app.editorText, 'x')
   h.input('\u0003')
+  await tick()
+  assert.equal(h.app.editorText, '')
+
+  h.input('\u0004')
+  await tick()
+  h.render()
+  assert.equal(exitCode, undefined)
+  assert.match(h.screen(), /agent working · press ctrl\+d again to quit/u)
+  scheduler.advance(500)
+  h.input('\u0004')
   await tick()
   await tick()
   assert.equal(exitCode, 0)
@@ -294,6 +307,41 @@ test('ctrl+c exits on the second press even if a paste writes input in between',
   assert.match(h.screen(), /agent working · press ctrl\+c again to quit/u)
 
   h.input('\u0003')
+  await tick()
+  await tick()
+  assert.equal(exitCode, 0)
+})
+
+test('ctrl+d shows both reasons when input exists and an agent is working', async () => {
+  resetFixtureSeq()
+  const scheduler = new FakeScheduler(10_000)
+  let exitCode: number | undefined
+  const h = createAppHarness({
+    columns: 120,
+    rows: 40,
+    app: { scheduler, startupHintMs: 0 },
+    onExit: (code) => {
+      exitCode = code
+    },
+  })
+  await h.start()
+  scheduler.advance(1)
+  const agent = await h.live()
+  agent.emitStatus('running')
+  agent.emitSession(turnStart(1_000))
+  await tick()
+  h.input('draft')
+  h.render()
+
+  h.input('\u0004')
+  await tick()
+  h.render()
+  assert.equal(exitCode, undefined)
+  assert.equal(h.app.editorText, 'draft')
+  assert.match(h.screen(), /input present · agent working · press ctrl\+d again to quit/u)
+
+  scheduler.advance(500)
+  h.input('\u0004')
   await tick()
   await tick()
   assert.equal(exitCode, 0)
