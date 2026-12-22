@@ -1,10 +1,26 @@
 {
   "name": "dsh-jing-tui",
-  "version": "0.1.0-dev.1",
-  "private": true,
+  "version": "0.1.0",
   "type": "module",
   "description": "A pi-tui frontend for DeepSeek Harness.",
   "license": "MIT",
+  "author": "GNimux",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/DogeMassaji/dsh-jing-tui.git"
+  },
+  "homepage": "https://github.com/DogeMassaji/dsh-jing-tui#readme",
+  "bugs": {
+    "url": "https://github.com/DogeMassaji/dsh-jing-tui/issues"
+  },
+  "keywords": [
+    "dsh",
+    "deepseek-harness",
+    "tui",
+    "pi-tui",
+    "cordis",
+    "terminal"
+  ],
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": {
@@ -74,6 +90,10 @@
     "bundle": {
       "patch": "./cordis.patch.yml"
     }
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
   },
   "overrides": {
     "undici": "8.14.1"

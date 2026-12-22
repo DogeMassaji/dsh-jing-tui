@@ -46,7 +46,7 @@ mkdir -p ~/.dsh/profiles/dsh-jing-tui
   "name": "dsh-profile-dsh-jing-tui",
   "private": true,
   "dependencies": {
-    "dsh-jing-tui": "link:/absolute/path/to/dsh-jing-tui"
+    "dsh-jing-tui": "0.1.0"
   },
   "dsh": {
     "profile": {
@@ -59,11 +59,17 @@ mkdir -p ~/.dsh/profiles/dsh-jing-tui
 }
 ```
 
-Or run `npm pack` first, then install the tarball with DSH's plugin manager:
+Or install the published package with DSH's plugin manager:
+
+```sh
+dsh plugin --profile dsh-jing-tui add dsh-jing-tui@0.1.0
+```
+
+For local development, use `"dsh-jing-tui": "link:/absolute/path/to/dsh-jing-tui"` in the profile manifest, or install a local tarball:
 
 ```sh
 npm pack
-dsh plugin --profile dsh-jing-tui add ./dsh-jing-tui-0.1.0-dev.1.tgz
+dsh plugin --profile dsh-jing-tui add ./dsh-jing-tui-0.1.0.tgz
 ```
 
 After installation, confirm that `dsh.profile.bundles` lists both `@deepseek-ai/dsh-base` and `dsh-jing-tui`.
@@ -238,7 +244,7 @@ Remove `dsh-jing-tui` from the profile's dependencies and delete the same-named 
 
 ## Boundaries
 
-Does not do regular / inline modes, multiple windows, multiple root sessions in parallel, Mermaid / LaTeX, voice, physical session deletion or moving sessions across workspaces, rewind / export, `!` shell, startup animation, a third-party TUI plugin API, or multi-backend login. See [`docs/feature-catalog/`](docs/feature-catalog/README.md) for the complete behavior baseline and architecture summary, and [`docs/visual-style-guide/`](docs/visual-style-guide/README.md) for the visual style guide.
+Does not do regular / inline modes, multiple windows, multiple root sessions in parallel, Mermaid / LaTeX, voice, physical session deletion or moving sessions across workspaces, rewind / export, `!` shell, startup animation, a third-party TUI plugin API, or multi-backend login. See [`docs/feature-catalog/`](https://github.com/DogeMassaji/dsh-jing-tui/blob/main/docs/feature-catalog/README.md) for the complete behavior baseline and architecture summary, and [`docs/visual-style-guide/`](https://github.com/DogeMassaji/dsh-jing-tui/blob/main/docs/visual-style-guide/README.md) for the visual style guide.
 
 ## Quality Baseline (P0, 2026-12-19)
 
@@ -256,7 +262,7 @@ Does not do regular / inline modes, multiple windows, multiple root sessions in 
 
 - After P5: `npm run typecheck`, `npm run lint`, `npm run format:check`, `npm run arch:check`, and `npm run pack:check` all exit with code 0; `npm test` has 1,491 cases all passing (0 fail / 0 skip / 0 cancel / 0 todo, about 7.4 seconds), with no unexpected warnings. Verification environment Node `v24.22.3`, npm `12.2.3`, DSH `0.2.2-rc.5`, pi-tui `1.6.1`.
 - Test organization: headless e2e is split by domain into `app-e2e-core/models/background/media` (62 journeys total) sharing `test/harness/app-harness.ts`; L6 benchmarks moved to `test/l6/` (`npm run test:bench`), and default tests do not include live/L6/bench, network, real terminals, or local absolute path dependencies.
-- pi-tui private protocols/methods are centralized in `src/ui/runtime/pi-tui-compat.ts` (capability probing + diagnostic degradation) and statically guarded by `npm run arch:check`; see [`Feature Catalog`](docs/feature-catalog/15-architecture-and-maintenance-summary.md) §15 for the architecture and ownership summary.
+- pi-tui private protocols/methods are centralized in `src/ui/runtime/pi-tui-compat.ts` (capability probing + diagnostic degradation) and statically guarded by `npm run arch:check`; see [`Feature Catalog`](https://github.com/DogeMassaji/dsh-jing-tui/blob/main/docs/feature-catalog/15-architecture-and-maintenance-summary.md) §15 for the architecture and ownership summary.
 - Opt-in real runs: `DSH_TUI_REAL_DSH=1 npm run test:contract` and `DSH_TUI_PTY_SMOKE=1 npm run test:smoke` passed locally (isolated `DSH_HOME`, temporary profile, tmux 3.8) and were not run on remote GitHub Actions; Provider live network tests remain opt-in and were not run in this round. `.github/workflows/smoke.yml` runs these two entry points on push/pull_request and manual triggers.
 
 ## Quality Baseline (2026-12-21 Architecture Review Fixes)
@@ -285,7 +291,7 @@ npm run arch:check
 npm run pack:check
 ```
 
-See [`Feature Catalog`](docs/feature-catalog/README.md) for the project overview, complete behavior baseline, and architecture summary, and [`Visual Style Guide`](docs/visual-style-guide/README.md) for the visual style guide.
+See [`Feature Catalog`](https://github.com/DogeMassaji/dsh-jing-tui/blob/main/docs/feature-catalog/README.md) for the project overview, complete behavior baseline, and architecture summary, and [`Visual Style Guide`](https://github.com/DogeMassaji/dsh-jing-tui/blob/main/docs/visual-style-guide/README.md) for the visual style guide.
 
 `npm run clean` empties `dist`; `npm run prepack` automatically runs clean+build before packing; `npm run pack:check` validates `dist` external import classification, the tarball file list, and stale artifacts, and extracts the tarball to resolve all runtime imports in a minimal-dependency environment. `npm test` is offline by default and rejects unexpected runtime warnings (listener leaks, YAML parsing warnings, etc.).
 
@@ -306,7 +312,7 @@ DSH_TUI_PTY_SMOKE=1 npm run test:smoke
 DSH_TUI_PROVIDER_LIVE=1 DEEPSEEK_API_KEY=... npm run test:live
 ```
 
-`test:contract`/`test:smoke` are explicitly skipped when the corresponding environment variables are not set, do not access the network, and do not start real terminals or profiles; when enabled, missing prerequisite tools fail clearly. See [`Feature Catalog`](docs/feature-catalog/15-architecture-and-maintenance-summary.md) §15.4 for verified Node/DSH/pi-tui combinations and upgrade checks.
+`test:contract`/`test:smoke` are explicitly skipped when the corresponding environment variables are not set, do not access the network, and do not start real terminals or profiles; when enabled, missing prerequisite tools fail clearly. See [`Feature Catalog`](https://github.com/DogeMassaji/dsh-jing-tui/blob/main/docs/feature-catalog/15-architecture-and-maintenance-summary.md) §15.4 for verified Node/DSH/pi-tui combinations and upgrade checks.
 
 ### Cleaning Up Historical Empty Sessions
 

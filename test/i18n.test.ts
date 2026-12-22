@@ -236,7 +236,7 @@ function sourceFiles(directory: string): string[] {
   return files
 }
 
-test('english catalog contains the full v0.1.0-dev.1 UI surface', () => {
+test('english catalog contains the full v0.1.0 UI surface', () => {
   const required = [
     'attachment.headingOne',
     'attachment.headingMany',

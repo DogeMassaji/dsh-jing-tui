@@ -17,7 +17,15 @@ test('package exposes a DSH bundle and pi-tui runtime dependency', async () => {
     './locale/*.json': './locale/*.json',
     './icon': './icon.png',
   })
-  assert.deepEqual(manifest.files, ['dist', 'cordis.patch.yml', 'README.md', 'presets', 'locale', 'icon.png'])
+  assert.deepEqual(manifest.files, [
+    'dist',
+    'cordis.patch.yml',
+    'README.md',
+    'README.zh-CN.md',
+    'presets',
+    'locale',
+    'icon.png',
+  ])
   assert.equal((manifest.engines as Record<string, string>).node, '>=24.9.0')
   assert.equal((manifest.dependencies as Record<string, string>)['@earendil-works/pi-tui'], '1.6.1')
   assert.equal((manifest.dependencies as Record<string, string>)['@deepseek-ai/dsh-api-workspace-files'], '0.2.2-rc.5')

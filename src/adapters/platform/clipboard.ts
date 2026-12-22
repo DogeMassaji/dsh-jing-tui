@@ -474,7 +474,8 @@ export class SystemClipboardPaste implements ClipboardPasteSource {
   ): Promise<ClipboardImage | null> {
     let raw: RawClipboardImage | null | undefined
     if (this.platform === 'linux') {
-      raw = isWayland(this.env) || isWsl(this.env) ? await readWlPasteImage(this.runCommand, signal, context) : undefined
+      raw =
+        isWayland(this.env) || isWsl(this.env) ? await readWlPasteImage(this.runCommand, signal, context) : undefined
       if (isAborted(signal)) return null
       if (raw === undefined) raw = await readXclipImage(this.runCommand, signal, context)
       if (isAborted(signal)) return null

@@ -1,0 +1,55 @@
+# Publish to npm from a version tag: push v<version> to trigger a release.
+# Uses npm Trusted Publishing (GitHub OIDC) with provenance; configure the
+# trusted publisher for this workflow on the npm package settings page.
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.3'
+          registry-url: 'https://registry.npmjs.org'
+          cache: npm
+      - name: Verify tag matches package version
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          version="$(node -p "JSON.parse(require('fs').readFileSync('package.json', 'utf8')).version")"
+          if [ "$tag" != "$version" ]; then
+            echo "::error::expected tag v${version}, got ${GITHUB_REF_NAME}"
+            exit 1
+          fi
+      - name: Verify npm CLI supports trusted publishing
+        run: |
+          node -e "const [major, minor] = process.argv[1].split('.').map(Number); if (major < 11 || (major === 11 && minor < 5)) { console.error('npm >= 11.5.1 is required for trusted publishing'); process.exit(1) }" "$(npm --version)"
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run lint
+      - run: npm run format:check
+      - run: npm run arch:check
+      - run: npm run pack:check
+      - name: Check whether version is already published
+        id: published
+        run: |
+          version="$(node -p "JSON.parse(require('fs').readFileSync('package.json', 'utf8')).version")"
+          if npm view "dsh-jing-tui@${version}" version >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.published.outputs.exists == 'false'
+        run: npm publish --provenance --access public

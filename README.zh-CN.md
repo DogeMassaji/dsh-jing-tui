@@ -46,7 +46,7 @@ mkdir -p ~/.dsh/profiles/dsh-jing-tui
   "name": "dsh-profile-dsh-jing-tui",
   "private": true,
   "dependencies": {
-    "dsh-jing-tui": "link:/absolute/path/to/dsh-jing-tui"
+    "dsh-jing-tui": "0.1.0"
   },
   "dsh": {
     "profile": {
@@ -59,11 +59,17 @@ mkdir -p ~/.dsh/profiles/dsh-jing-tui
 }
 ```
 
-或者先 `npm pack`，再用 DSH 的插件管理器安装 tarball：
+或者用 DSH 的插件管理器安装 npm 上发布的包：
+
+```sh
+dsh plugin --profile dsh-jing-tui add dsh-jing-tui@0.1.0
+```
+
+本地开发时可在 profile 清单里使用 `"dsh-jing-tui": "link:/absolute/path/to/dsh-jing-tui"`，或安装本地 tarball：
 
 ```sh
 npm pack
-dsh plugin --profile dsh-jing-tui add ./dsh-jing-tui-0.1.0-dev.1.tgz
+dsh plugin --profile dsh-jing-tui add ./dsh-jing-tui-0.1.0.tgz
 ```
 
 安装后确认 `dsh.profile.bundles` 同时列了 `@deepseek-ai/dsh-base` 与 `dsh-jing-tui`。
@@ -238,7 +244,7 @@ fenced code block 按语言高亮：TypeScript / JavaScript / JSON / Python / Go
 
 ## 边界
 
-不做 regular / inline 模式、多窗口、多根会话并行、Mermaid / LaTeX、语音、物理删除会话与跨工作区移动会话、rewind / export、`!` shell、启动动画、第三方 TUI 插件 API、多后端登录。完整行为基线与架构摘要见 [`docs/feature-catalog/`](docs/feature-catalog/zh-CN/README.md)，视觉样式规范见 [`docs/visual-style-guide/`](docs/visual-style-guide/zh-CN/README.md)。
+不做 regular / inline 模式、多窗口、多根会话并行、Mermaid / LaTeX、语音、物理删除会话与跨工作区移动会话、rewind / export、`!` shell、启动动画、第三方 TUI 插件 API、多后端登录。完整行为基线与架构摘要见 [`docs/feature-catalog/`](https://github.com/DogeMassaji/dsh-jing-tui/blob/main/docs/feature-catalog/zh-CN/README.md)，视觉样式规范见 [`docs/visual-style-guide/`](https://github.com/DogeMassaji/dsh-jing-tui/blob/main/docs/visual-style-guide/zh-CN/README.md)。
 
 ## 质量基线（P0，2026-12-19）
 
@@ -256,7 +262,7 @@ fenced code block 按语言高亮：TypeScript / JavaScript / JSON / Python / Go
 
 - P5 后：`npm run typecheck`、`npm run lint`、`npm run format:check`、`npm run arch:check`、`npm run pack:check` 全部退出码 0；`npm test` 1,491 用例全部通过（0 fail / 0 skip / 0 cancel / 0 todo，约 7.4 秒），无未预期告警。验证环境 Node `v24.22.3`、npm `12.2.3`、DSH `0.2.2-rc.5`、pi-tui `1.6.1`。
 - 测试组织：无头 e2e 按域拆为 `app-e2e-core/models/background/media`（共 62 个旅程）并共享 `test/harness/app-harness.ts`；L6 基准测试移至 `test/l6/`（`npm run test:bench`），默认测试不包含 live/L6/bench、网络、真实终端或本机绝对路径依赖。
-- pi-tui 私有协议/方法集中在 `src/ui/runtime/pi-tui-compat.ts`（能力探测+诊断降级），并由 `npm run arch:check` 静态守卫；架构与所有权摘要见 [`功能目录`](docs/feature-catalog/zh-CN/15-architecture-and-maintenance-summary.md) §15。
+- pi-tui 私有协议/方法集中在 `src/ui/runtime/pi-tui-compat.ts`（能力探测+诊断降级），并由 `npm run arch:check` 静态守卫；架构与所有权摘要见 [`功能目录`](https://github.com/DogeMassaji/dsh-jing-tui/blob/main/docs/feature-catalog/zh-CN/15-architecture-and-maintenance-summary.md) §15。
 - opt-in 实测：`DSH_TUI_REAL_DSH=1 npm run test:contract` 与 `DSH_TUI_PTY_SMOKE=1 npm run test:smoke` 在本机通过（隔离 `DSH_HOME`、临时 profile、tmux 3.8），未在远程 GitHub Actions 执行；Provider live 联网测试保持 opt-in 且本轮未运行。`.github/workflows/smoke.yml` 已在 push/pull_request 与手动触发上执行这两个入口。
 
 ## 质量基线（2026-12-21 架构审查修复）
@@ -285,7 +291,7 @@ npm run arch:check
 npm run pack:check
 ```
 
-项目总览、完整行为基线与架构摘要见 [`功能目录`](docs/feature-catalog/zh-CN/README.md)，视觉样式规范见 [`视觉样式规范`](docs/visual-style-guide/zh-CN/README.md)。
+项目总览、完整行为基线与架构摘要见 [`功能目录`](https://github.com/DogeMassaji/dsh-jing-tui/blob/main/docs/feature-catalog/zh-CN/README.md)，视觉样式规范见 [`视觉样式规范`](https://github.com/DogeMassaji/dsh-jing-tui/blob/main/docs/visual-style-guide/zh-CN/README.md)。
 
 `npm run clean` 清空 `dist`；`npm run prepack` 在打包前自动 clean+build；`npm run pack:check` 校验 `dist` 外部 import 分类、tarball 文件列表与陈旧产物，并解包 tarball 在最小依赖环境中解析全部运行时 import。`npm test` 默认离线且拒绝未预期的运行时告警（listener 泄漏、YAML 解析告警等）。
 
@@ -306,7 +312,7 @@ DSH_TUI_PTY_SMOKE=1 npm run test:smoke
 DSH_TUI_PROVIDER_LIVE=1 DEEPSEEK_API_KEY=... npm run test:live
 ```
 
-`test:contract`/`test:smoke` 未开启对应环境变量时显式跳过、不联网、不启动真实终端或 profile；开启后缺少前置工具会明确失败。已验证 Node/DSH/pi-tui 组合与升级核对项见 [`功能目录`](docs/feature-catalog/zh-CN/15-architecture-and-maintenance-summary.md) §15.4。
+`test:contract`/`test:smoke` 未开启对应环境变量时显式跳过、不联网、不启动真实终端或 profile；开启后缺少前置工具会明确失败。已验证 Node/DSH/pi-tui 组合与升级核对项见 [`功能目录`](https://github.com/DogeMassaji/dsh-jing-tui/blob/main/docs/feature-catalog/zh-CN/15-architecture-and-maintenance-summary.md) §15.4。
 
 ### 清理历史空会话
 
