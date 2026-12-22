@@ -52,7 +52,7 @@ dsh plugin --profile dsh-jing-tui add dsh-jing-tui@0.1.0
 }
 ```
 
-本地开发时可在 profile 依赖里使用 `"dsh-jing-tui": "link:/absolute/path/to/dsh-jing-tui"`。
+本地开发使用独立的链接 profile，见[开发版与发布版 profile](#开发版与发布版-profile)。
 
 ### 模型配置
 
@@ -132,6 +132,15 @@ npm run pack:check
 ```
 
 默认测试离线运行，使用 fake terminal 与 fake DSH 服务。真实 DSH 契约与 PTY 冒烟通过 `npm run test:contract`、`npm run test:smoke` 按需开启。
+
+### 开发版与发布版 profile
+
+在同一个 `$DSH_HOME` 下用两个 profile 隔离发布版与本地开发：
+
+- **发布版**（`dsh-jing-tui`）：`dsh plugin --profile dsh-jing-tui add dsh-jing-tui@0.1.0`；由全局 `jing-tui` 启动。
+- **开发版**（`dsh-jing-tui-dev`）：`dsh plugin --profile dsh-jing-tui-dev add /path/to/dsh-jing-tui`；由 `dsh --profile dsh-jing-tui-dev` 启动（可再包一层 `jing-tui-dev`）。
+
+启动开发版前先运行 `npm run build`。两个 profile 共享 `$DSH_HOME` 下的会话、工作区、凭据与 UI 默认值，各自用独立的 `cordis.patch.yml` 配置模型路由。发布新版本后，用 `dsh plugin --profile dsh-jing-tui add dsh-jing-tui@<version>` 更新发布版 profile。
 
 完整行为基线：[功能目录](https://github.com/DogeMassaji/dsh-jing-tui/blob/main/docs/feature-catalog/zh-CN/README.md) · [视觉样式规范](https://github.com/DogeMassaji/dsh-jing-tui/blob/main/docs/visual-style-guide/zh-CN/README.md) · [English docs](https://github.com/DogeMassaji/dsh-jing-tui/blob/main/docs/feature-catalog/README.md)
 

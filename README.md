@@ -52,7 +52,7 @@ On first use, `dsh plugin` creates the profile with `@deepseek-ai/dsh-base` as i
 }
 ```
 
-For local development, use `"dsh-jing-tui": "link:/absolute/path/to/dsh-jing-tui"` in the profile dependencies.
+For local development, use a separate linked profile; see [Dev and published profiles](#dev-and-published-profiles).
 
 ### Model configuration
 
@@ -132,6 +132,15 @@ npm run pack:check
 ```
 
 Default tests run offline with fake terminals and DSH services. Real DSH contract and PTY smoke tests are opt-in via `npm run test:contract` and `npm run test:smoke`.
+
+### Dev and published profiles
+
+Keep the published package and the local checkout in separate DSH profiles under the same `$DSH_HOME`:
+
+- **Published** (`dsh-jing-tui`): `dsh plugin --profile dsh-jing-tui add dsh-jing-tui@0.1.0`; launched by the global `jing-tui`.
+- **Development** (`dsh-jing-tui-dev`): `dsh plugin --profile dsh-jing-tui-dev add /path/to/dsh-jing-tui`; launched by `dsh --profile dsh-jing-tui-dev` (or a `jing-tui-dev` wrapper).
+
+Run `npm run build` before launching the dev profile. Both profiles share sessions, workspaces, credentials, and UI defaults under `$DSH_HOME`, while each keeps its own `cordis.patch.yml` for model routing. After publishing, update the published profile with `dsh plugin --profile dsh-jing-tui add dsh-jing-tui@<version>`.
 
 Full behavior baseline: [Feature Catalog](https://github.com/DogeMassaji/dsh-jing-tui/blob/main/docs/feature-catalog/README.md) · [Visual Style Guide](https://github.com/DogeMassaji/dsh-jing-tui/blob/main/docs/visual-style-guide/README.md) · [中文文档](https://github.com/DogeMassaji/dsh-jing-tui/blob/main/docs/feature-catalog/zh-CN/README.md)
 
