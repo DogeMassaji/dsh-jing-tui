@@ -17,6 +17,16 @@ export type WorkingIndicator = 'idle' | 'working' | 'compacting' | 'interrupted'
 /** Colour of the transient startup notice; `Working…` is always success. */
 export type WorkingNoticeTone = 'warning' | 'success'
 
+/** Key waiting for a second press to confirm quitting. */
+export type ExitConfirmKey = 'ctrl+c' | 'ctrl+d'
+
+/** Why quitting needs confirmation, and which key arms it. */
+export interface WorkingExitConfirm {
+  readonly key: ExitConfirmKey
+  readonly input: boolean
+  readonly working: boolean
+}
+
 /**
  * One-row label above the composer.
  *
@@ -24,12 +34,13 @@ export type WorkingNoticeTone = 'warning' | 'success'
  * spinner as thinking; `interrupted` remembers that the last turn ended
  * abnormally and stays until the next turn starts or a compaction finishes.
  * The app owns the state and the repaint timer; this component only renders a
- * clock-derived frame.
+ * clock-derived frame, including any armed exit confirmation in the hint slot.
  */
 export class WorkingLabel implements Component {
   private indicator: WorkingIndicator = 'idle'
   private transient: { text: string; tone: WorkingNoticeTone } | undefined
   private context: WorkingLabelContext | undefined
+  private exitConfirm: WorkingExitConfirm | undefined
 
   constructor(
     private readonly i18n: I18n,
@@ -56,6 +67,11 @@ export class WorkingLabel implements Component {
     this.context = context
   }
 
+  /** Replace the right-hand shortcut hint while an exit press awaits confirmation. */
+  setExitConfirm(confirm: WorkingExitConfirm | undefined): void {
+    this.exitConfirm = confirm
+  }
+
   invalidate(): void {
     // Pure render; nothing cached.
   }
@@ -64,15 +80,17 @@ export class WorkingLabel implements Component {
     if (width <= 0) return []
     if (width === 1) return ['…']
     const context = this.context === undefined ? undefined : this.contextText(this.context)
+    const confirm = this.confirmText()
     if (this.indicator === 'working' || this.indicator === 'compacting') {
       const compacting = this.indicator === 'compacting'
       const paint = compacting ? this.theme.accent : this.theme.success
       const text = this.i18n.t(compacting ? 'status.compacting' : 'status.working')
       const label = truncateToWidth(text, width - 1, '…')
       const hintText =
-        context === undefined
+        confirm ??
+        (context === undefined
           ? this.i18n.t('status.workingHints')
-          : `${this.i18n.t('status.subagent.hint')} · ${this.i18n.t('status.workingHints')}`
+          : `${this.i18n.t('status.subagent.hint')} · ${this.i18n.t('status.workingHints')}`)
       const hint = this.theme.muted(hintText)
       const left =
         context === undefined
@@ -85,7 +103,9 @@ export class WorkingLabel implements Component {
     if (this.transient !== undefined) {
       const notice = truncateToWidth(this.transient.text, width - 1, '…')
       const paint = this.transient.tone === 'success' ? this.theme.success : this.theme.warning
-      return [` ${paint(notice)}`]
+      const left = ` ${paint(notice)}`
+      if (confirm === undefined) return [left]
+      return [alignStatusRow(left, this.theme.muted(confirm), width)]
     }
     if (this.indicator === 'interrupted') {
       // The turn is over, so the working shortcut set no longer applies.
@@ -93,22 +113,25 @@ export class WorkingLabel implements Component {
         context === undefined
           ? ` ${this.theme.warning(this.i18n.t('status.interrupted'))}`
           : ` ${this.theme.warning(this.i18n.t('status.interrupted'))} · ${this.theme.muted(context)}`
-      return [
-        alignStatusRow(
-          left,
-          this.theme.muted(this.i18n.t(context === undefined ? 'status.idleHints' : 'status.subagent.hint')),
-          width,
-        ),
-      ]
+      const hint =
+        confirm ?? this.i18n.t(context === undefined ? 'status.idleHints' : 'status.subagent.hint')
+      return [alignStatusRow(left, this.theme.muted(hint), width)]
     }
     if (context !== undefined) {
-      return [
-        alignStatusRow(` ${this.theme.text(context)}`, this.theme.muted(this.i18n.t('status.subagent.hint')), width),
-      ]
+      const hint = confirm ?? this.i18n.t('status.subagent.hint')
+      return [alignStatusRow(` ${this.theme.text(context)}`, this.theme.muted(hint), width)]
     }
     // Idle keeps the row so the available shortcuts stay discoverable; there is
     // no `Working…` label, only the idle hint set, right-aligned.
-    return [alignStatusRow('', this.theme.muted(this.i18n.t('status.idleHints')), width)]
+    const hint = confirm ?? this.i18n.t('status.idleHints')
+    return [alignStatusRow('', this.theme.muted(hint), width)]
+  }
+
+  private confirmText(): string | undefined {
+    const confirm = this.exitConfirm
+    if (confirm === undefined || (!confirm.input && !confirm.working)) return undefined
+    const key = confirm.input && confirm.working ? 'status.exitConfirm.both' : confirm.input ? 'status.exitConfirm.input' : 'status.exitConfirm.working'
+    return this.i18n.t(key, { key: confirm.key })
   }
 
   private contextText(context: WorkingLabelContext): string {
