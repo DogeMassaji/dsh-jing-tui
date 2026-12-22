@@ -156,6 +156,8 @@ test('pack file validation rejects stale, development and unexpected files', () 
     'package.json',
     'cordis.patch.yml',
     'README.md',
+    'README.zh-CN.md',
+    'LICENSE',
     'icon.png',
     'locale/en.json',
     'dist/index.js',
@@ -175,6 +177,11 @@ test('pack file validation rejects stale, development and unexpected files', () 
   const missingMetadata = validatePackFiles(good.filter((file) => file !== 'icon.png' && file !== 'locale/en.json'))
   assert.ok(missingMetadata.some((error) => error.includes('icon.png')))
   assert.ok(missingMetadata.some((error) => error.includes('locale/en.json')))
+  const missingLicense = validatePackFiles(good.filter((file) => file !== 'LICENSE'))
+  assert.ok(missingLicense.some((error) => error.includes('LICENSE')))
+  const missingChineseReadme = validatePackFiles(good.filter((file) => file !== 'README.zh-CN.md'))
+  assert.ok(missingChineseReadme.some((error) => error.includes('README.zh-CN.md')))
+  assert.ok(validatePackFiles(['package.json']).some((error) => error.includes('LICENSE')))
   assert.ok(
     validatePackFiles([...good, 'locale/readme.txt']).some((error) =>
       error.includes('unexpected path locale/readme.txt'),

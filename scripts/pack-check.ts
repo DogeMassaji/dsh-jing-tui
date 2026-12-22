@@ -267,6 +267,8 @@ export function validatePackFiles(files: readonly string[]): string[] {
         file === 'package.json' ||
         file === 'cordis.patch.yml' ||
         file === 'README.md' ||
+        file === 'README.zh-CN.md' ||
+        file === 'LICENSE' ||
         file === 'icon.png' ||
         (file.startsWith('locale/') && file.endsWith('.json')) ||
         file.startsWith('dist/') ||
@@ -281,6 +283,8 @@ export function validatePackFiles(files: readonly string[]): string[] {
     'package.json',
     'cordis.patch.yml',
     'README.md',
+    'README.zh-CN.md',
+    'LICENSE',
     'icon.png',
     'locale/en.json',
     'dist/index.js',
