@@ -1,0 +1,11 @@
+# Template for the development profile's cordis.patch.yml.
+# Copy it from the repository root:
+#   cp examples/dev-profile.cordis.patch.yml \
+#     "${DSH_HOME:-$HOME/.dsh}/profiles/dsh-jing-tui-dev/cordis.patch.yml"
+# Then edit provider/model to match routes available in your DSH environment,
+# and provide the corresponding credentials (for example DEEPSEEK_API_KEY).
+- id: agent-default-model
+  name: "@deepseek-ai/dsh-agent-default-model"
+  config:
+    provider: deepseek-official
+    model: deepseek-flash

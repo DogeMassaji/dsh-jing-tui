@@ -54,11 +54,17 @@ dsh plugin --profile dsh-jing-tui add dsh-jing-tui@0.1.0
 
 本地开发使用独立的链接 profile，见[开发版与发布版 profile](#开发版与发布版-profile)。
 
+### Profile 说明
+
+DSH profile 是 `$DSH_HOME/profiles/<name>/` 下的目录（`$DSH_HOME` 默认为 `~/.dsh`），包含 `package.json`（`dsh.profile.bundles` 及 bundle 依赖）、`node_modules` 与 `cordis.patch.yml`（profile 独立配置）。`dsh --profile <name>` 启动该 profile，`dsh plugin --profile <name> add <package>` 创建或更新它。会话、工作区、凭据与 TUI UI 默认值位于 `$DSH_HOME` 下，由所有 profile 共享；各 profile 的 `cordis.patch.yml` 相互独立。
+
+本项目使用两个 profile：`dsh-jing-tui`（npm 发布版，由 `jing-tui` 启动）与 `dsh-jing-tui-dev`（链接本地 checkout，由 `dsh --profile dsh-jing-tui-dev` 或 `jing-tui-dev` 启动）。
+
 ### 模型配置
 
 `dsh-base` 提供默认模型路由 `deepseek-official / deepseek-flash`，使用 `DEEPSEEK_API_KEY`（环境变量或 `$DSH_HOME/.credentials.yaml` 中的凭据）。安装和启动本身不需要手动编辑模型配置；配置好凭据即可直接使用。
 
-如果要使用 DeepSeek 账号登录（`deepseek-account`）、第三方 provider 或自定义网关，可以进入 TUI 后通过 `/provider` 配置 provider 与凭据，再用 `/model` 选择模型和推理强度；选择会由 DSH 写入当前 profile 的 `~/.dsh/profiles/dsh-jing-tui/cordis.patch.yml`，作为新会话的默认模型。也可以在启动前手动编辑该文件，例如：
+如果要使用 DeepSeek 账号登录（`deepseek-account`）、第三方 provider 或自定义网关，可以进入 TUI 后通过 `/provider` 配置 provider 与凭据，再用 `/model` 选择模型和推理强度；选择会由 DSH 写入当前 profile 的 `$DSH_HOME/profiles/<profile>/cordis.patch.yml`（`dsh-jing-tui` 或 `dsh-jing-tui-dev`），作为新会话的默认模型。也可以在启动前手动编辑该文件，例如：
 
 ```yaml
 - id: agent-default-model
@@ -102,7 +108,7 @@ jing-tui
 
 `/new`、`/resume`、`/model`、`/provider`、`/effort`、`/bg`、`/tree`、`/jobs`、`/team`、`/subagents`、`/parent`、`/permission`、`/preset`、`/settings`、`/rename <title>`、`/compact`、`/help`、`/quit`。
 
-本地未处理的 `/` 命令会转交给 DSH；`/dev`、`/rush` 等技能调用按普通消息发送。`/permission`、`/preset`、`/model`、`/provider`、`/settings` 会打开底部列表，可直接输入过滤，`enter` 应用。
+本地未处理的 `/` 行会转交给 DSH，作为普通消息发送，以 `/技能名` 形式输入的技能调用也一样。`/permission`、`/preset`、`/model`、`/provider`、`/settings` 会打开底部列表，可直接输入过滤，`enter` 应用。
 
 ### 预设、补全与高亮
 
@@ -135,15 +141,51 @@ npm run pack:check
 
 ### 开发版与发布版 profile
 
-在同一个 `$DSH_HOME` 下用两个 profile 隔离发布版与本地开发：
+开发版 profile 可独立配置，不依赖发布版。前置要求：Node `>=24.9.0`，且 `dsh` `0.2.2-rc.5` 与 `pnpm` 在 `PATH` 中（如未安装可执行 `npm install -g @deepseek-ai/dsh@0.2.2-rc.5 pnpm`）。在仓库根目录执行以下命令。
 
-- **发布版**（`dsh-jing-tui`）：`dsh plugin --profile dsh-jing-tui add dsh-jing-tui@0.1.0`；由全局 `jing-tui` 启动。
-- **开发版**（`dsh-jing-tui-dev`）：`dsh plugin --profile dsh-jing-tui-dev add /path/to/dsh-jing-tui`；由 `dsh --profile dsh-jing-tui-dev` 启动（可再包一层 `jing-tui-dev`）。
+#### 开发版 profile
 
-启动开发版前先运行 `npm run build`。两个 profile 共享 `$DSH_HOME` 下的会话、工作区、凭据与 UI 默认值，各自用独立的 `cordis.patch.yml` 配置模型路由。发布新版本后，用 `dsh plugin --profile dsh-jing-tui add dsh-jing-tui@<version>` 更新发布版 profile。
+```sh
+npm ci
+npm run build
+dsh plugin --profile dsh-jing-tui-dev add "$PWD"
+cp examples/dev-profile.cordis.patch.yml "${DSH_HOME:-$HOME/.dsh}/profiles/dsh-jing-tui-dev/cordis.patch.yml"
+```
+
+模板会为新会话设置默认模型路由。按你的 DSH 环境修改复制后的 `cordis.patch.yml`，或在 TUI 内用 `/provider`、`/model` 配置（见[模型配置](#模型配置)）。
+
+直接启动开发版：
+
+```sh
+dsh --profile dsh-jing-tui-dev
+```
+
+或安装一次 `jing-tui-dev` 包装命令（要求 `$HOME/.local/bin` 在 `PATH` 中）：
+
+```sh
+mkdir -p "$HOME/.local/bin"
+cat > "$HOME/.local/bin/jing-tui-dev" <<'EOF'
+#!/bin/sh
+exec dsh --profile dsh-jing-tui-dev "$@"
+EOF
+chmod +x "$HOME/.local/bin/jing-tui-dev"
+jing-tui-dev
+```
+
+修改源码后重新运行 `npm run build`，链接的 profile 会加载 `dist/`。开发版 profile 与其他 profile 共享 `$DSH_HOME` 下的会话、工作区、凭据与 UI 默认值，`cordis.patch.yml` 相互独立。
+
+#### 发布版 profile（可选）
+
+要与开发版并行运行 npm 发布版，执行：
+
+```sh
+dsh plugin --profile dsh-jing-tui add dsh-jing-tui@0.1.0
+```
+
+全局 `jing-tui` 首次运行也会自动初始化该 profile。发布新版本后，用 `dsh plugin --profile dsh-jing-tui add dsh-jing-tui@<version>` 更新。
 
 完整行为基线：[功能目录](https://github.com/DogeMassaji/dsh-jing-tui/blob/main/docs/feature-catalog/zh-CN/README.md) · [视觉样式规范](https://github.com/DogeMassaji/dsh-jing-tui/blob/main/docs/visual-style-guide/zh-CN/README.md) · [English docs](https://github.com/DogeMassaji/dsh-jing-tui/blob/main/docs/feature-catalog/README.md)
 
 ## License
 
-[MIT](LICENSE)
+[MITNC-1.0 (MIT + NO CLAUDE)](LICENSE)

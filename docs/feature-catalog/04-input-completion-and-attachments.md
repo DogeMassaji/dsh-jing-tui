@@ -24,7 +24,7 @@
 - Execution rules:
   - Local commands take precedence;
   - Registered remote commands such as `/compact` are executed by the DSH command service, with result text or failure reason displayed as a notice;
-  - A `/` line that is neither a local command nor a registered remote command is not judged an "unknown command", but is sent to the Agent as a normal message. Users invoking skills via lines like `/dev` and `/rush` rely on exactly this channel.
+  - A `/` line that is neither a local command nor a registered remote command is not judged an "unknown command", but is sent to the Agent as a normal message. Skill invocations typed as `/skill-name` use the same channel.
 - `/help` opens a scrollable keyboard help overlay that lists all keyboard shortcuts by scenario section; it does not list commands, skills, or mouse operations.
 
 ## 4.3 `@` File Completion

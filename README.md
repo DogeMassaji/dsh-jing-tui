@@ -54,11 +54,17 @@ On first use, `dsh plugin` creates the profile with `@deepseek-ai/dsh-base` as i
 
 For local development, use a separate linked profile; see [Dev and published profiles](#dev-and-published-profiles).
 
+### Profiles
+
+A DSH profile is a directory `$DSH_HOME/profiles/<name>/` (`$DSH_HOME` defaults to `~/.dsh`) containing `package.json` (`dsh.profile.bundles` plus bundle dependencies), `node_modules`, and `cordis.patch.yml` (profile-local configuration). `dsh --profile <name>` boots that profile, and `dsh plugin --profile <name> add <package>` creates or updates it. Sessions, workspaces, credentials, and TUI UI defaults live under `$DSH_HOME` and are shared by all profiles; each profile's `cordis.patch.yml` is independent.
+
+This project uses two profiles: `dsh-jing-tui` (published npm package, launched by `jing-tui`) and `dsh-jing-tui-dev` (linked local checkout, launched by `dsh --profile dsh-jing-tui-dev` or `jing-tui-dev`).
+
 ### Model configuration
 
 `dsh-base` supplies the default model route `deepseek-official / deepseek-flash`, which uses `DEEPSEEK_API_KEY` (from the environment or the credential stored in `$DSH_HOME/.credentials.yaml`). Installing and starting the TUI does not require editing model YAML; with credentials configured, it works as-is.
 
-To use a DeepSeek account sign-in (`deepseek-account`), a third-party provider, or a custom gateway, run the TUI and use `/provider` to configure providers and credentials, then `/model` to choose the model and reasoning effort. DSH saves that choice to the current profile's `~/.dsh/profiles/dsh-jing-tui/cordis.patch.yml` as the default for new sessions. You can also edit that file before launch, for example:
+To use a DeepSeek account sign-in (`deepseek-account`), a third-party provider, or a custom gateway, run the TUI and use `/provider` to configure providers and credentials, then `/model` to choose the model and reasoning effort. DSH saves that choice to the current profile's `$DSH_HOME/profiles/<profile>/cordis.patch.yml` (`dsh-jing-tui` or `dsh-jing-tui-dev`) as the default for new sessions. You can also edit that file before launch, for example:
 
 ```yaml
 - id: agent-default-model
@@ -102,7 +108,7 @@ Clicking step headers, thinking/tool titles, Todo headers, and Present file rows
 
 `/new`, `/resume`, `/model`, `/provider`, `/effort`, `/bg`, `/tree`, `/jobs`, `/team`, `/subagents`, `/parent`, `/permission`, `/preset`, `/settings`, `/rename <title>`, `/compact`, `/help`, `/quit`.
 
-`/` authentication and commands not handled locally are forwarded to DSH; skill invocations such as `/dev` or `/rush` work as normal messages. `/permission`, `/preset`, `/model`, `/provider`, and `/settings` open dock lists; type to filter and use `enter` to apply.
+`/` lines not handled locally are forwarded to DSH as ordinary messages, including skill invocations written as `/skill-name`. `/permission`, `/preset`, `/model`, `/provider`, and `/settings` open dock lists; type to filter and use `enter` to apply.
 
 ### Presets, completion, and highlighting
 
@@ -135,15 +141,51 @@ Default tests run offline with fake terminals and DSH services. Real DSH contrac
 
 ### Dev and published profiles
 
-Keep the published package and the local checkout in separate DSH profiles under the same `$DSH_HOME`:
+The development profile is self-contained and does not require the published package. Prerequisites: Node `>=24.9.0`, and `dsh` `0.2.2-rc.5` plus `pnpm` on `PATH` (`npm install -g @deepseek-ai/dsh@0.2.2-rc.5 pnpm` if needed). Run the commands below from the repository root.
 
-- **Published** (`dsh-jing-tui`): `dsh plugin --profile dsh-jing-tui add dsh-jing-tui@0.1.0`; launched by the global `jing-tui`.
-- **Development** (`dsh-jing-tui-dev`): `dsh plugin --profile dsh-jing-tui-dev add /path/to/dsh-jing-tui`; launched by `dsh --profile dsh-jing-tui-dev` (or a `jing-tui-dev` wrapper).
+#### Development profile
 
-Run `npm run build` before launching the dev profile. Both profiles share sessions, workspaces, credentials, and UI defaults under `$DSH_HOME`, while each keeps its own `cordis.patch.yml` for model routing. After publishing, update the published profile with `dsh plugin --profile dsh-jing-tui add dsh-jing-tui@<version>`.
+```sh
+npm ci
+npm run build
+dsh plugin --profile dsh-jing-tui-dev add "$PWD"
+cp examples/dev-profile.cordis.patch.yml "${DSH_HOME:-$HOME/.dsh}/profiles/dsh-jing-tui-dev/cordis.patch.yml"
+```
+
+The template sets the default model route for new sessions. Edit the copied `cordis.patch.yml` to match providers and models available in your DSH environment, or configure them inside the TUI with `/provider` and `/model` (see [Model configuration](#model-configuration)).
+
+Launch the development build directly:
+
+```sh
+dsh --profile dsh-jing-tui-dev
+```
+
+Or create a `jing-tui-dev` wrapper command once (requires `$HOME/.local/bin` on `PATH`):
+
+```sh
+mkdir -p "$HOME/.local/bin"
+cat > "$HOME/.local/bin/jing-tui-dev" <<'EOF'
+#!/bin/sh
+exec dsh --profile dsh-jing-tui-dev "$@"
+EOF
+chmod +x "$HOME/.local/bin/jing-tui-dev"
+jing-tui-dev
+```
+
+Run `npm run build` after source changes; the linked profile loads `dist/`. The development profile shares sessions, workspaces, credentials, and UI defaults under `$DSH_HOME` with other profiles, while its `cordis.patch.yml` is independent.
+
+#### Published profile (optional)
+
+To run the published npm package alongside the development profile:
+
+```sh
+dsh plugin --profile dsh-jing-tui add dsh-jing-tui@0.1.0
+```
+
+The global `jing-tui` launcher also initializes this profile on first run. After publishing a new version, update it with `dsh plugin --profile dsh-jing-tui add dsh-jing-tui@<version>`.
 
 Full behavior baseline: [Feature Catalog](https://github.com/DogeMassaji/dsh-jing-tui/blob/main/docs/feature-catalog/README.md) · [Visual Style Guide](https://github.com/DogeMassaji/dsh-jing-tui/blob/main/docs/visual-style-guide/README.md) · [中文文档](https://github.com/DogeMassaji/dsh-jing-tui/blob/main/docs/feature-catalog/zh-CN/README.md)
 
 ## License
 
-[MIT](LICENSE)
+[MITNC-1.0 (MIT + NO CLAUDE)](LICENSE)
