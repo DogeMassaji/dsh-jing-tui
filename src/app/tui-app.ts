@@ -55,6 +55,7 @@ import { CommandRouter } from './command-router.js'
 import { PreferencesController } from './preferences-controller.js'
 import { PromptService } from './prompt-service.js'
 import { ProviderController } from './provider-controller.js'
+import { HelpModal } from '../ui/help-modal.js'
 import { ResumeModal } from '../ui/resume-modal.js'
 import { groupResumeRows, resumeSessionRows } from '../ui/resume-view.js'
 import type { StartupBannerData } from '../ui/startup-banner.js'
@@ -984,6 +985,7 @@ export class TuiApp {
         tree: () => this.branchController.showTree(),
         fork: () => this.branchController.showBranch(),
         rename: ({ rawInput }) => this.renameSession(rawInput),
+        help: () => this.showHelp(),
         quit: () => {
           void this.quit(0)
         },
@@ -2015,6 +2017,22 @@ export class TuiApp {
     if (!finished && !this.quitting && !browser.hasError) {
       if (this.pruneResumeHistory(browser.currentRows)) modal?.setRows(resumeRows(browser.currentRows))
     }
+  }
+
+  /** `/help`: scrollable keyboard-shortcut reference in the dock. */
+  private showHelp(): void {
+    void this.dialogs.open<undefined>({
+      id: 'help',
+      priority: 'picker',
+      createView: (handlers) =>
+        new HelpModal({
+          i18n: this.i18n,
+          theme: this.theme,
+          maxRows: () => this.modalMaxRows(),
+          onCancel: () => handlers.resolve(undefined),
+        }),
+      cancel: () => ({ ok: true, value: undefined }),
+    })
   }
 
   /**

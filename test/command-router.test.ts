@@ -95,6 +95,7 @@ function harness(
     team: handler('team'),
     subagents: handler('subagents'),
     parent: handler('parent'),
+    help: handler('help'),
     quit: handler('quit'),
   }
   const router = new CommandRouter({ i18n, notice, gateway, handlers })
@@ -185,13 +186,14 @@ test('/resume description includes the quick-switch shortcut hint', () => {
   assert.match(resume.description, /tab\/shift\+tab/u)
 })
 
-test('help includes local and remote commands and remote commands map outcomes', async () => {
+test('/help routes to the local help handler while remote commands map outcomes', async () => {
   const h = harness()
   assert.equal(await h.router.execute('/help', new AbortController().signal), true)
-  const help = h.notices.find((notice) => notice.key === 'command.help.body')
-  assert.ok(help !== undefined)
-  assert.match(String(help.params?.commands), /\/model .*\/permission .*\/goal/u)
-  assert.equal(help.level, 'info')
+  assert.equal(h.calls.at(-1), 'help')
+  assert.equal(
+    h.notices.some((notice) => notice.key === 'command.help.body'),
+    false,
+  )
 
   assert.equal(await h.router.execute('/compact keep context', new AbortController().signal), true)
   assert.deepEqual(h.executed, ['/compact keep context'])
@@ -215,10 +217,6 @@ test('remote feedback description identifies DeepSeek Harness without duplicatin
     already.router.list().find((item) => item.name === 'feedback')?.description,
     'Record feedback about this session (DeepSeek Harness)',
   )
-
-  assert.equal(await h.router.execute('/help', new AbortController().signal), true)
-  const help = h.notices.find((notice) => notice.key === 'command.help.body')
-  assert.match(String(help?.params?.commands), /\/feedback Record feedback about this session \(DeepSeek Harness\)/u)
 })
 
 test('remote failures, unknown executions and missing registrations stay distinct', async () => {

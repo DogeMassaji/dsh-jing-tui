@@ -73,6 +73,7 @@ function routerFor(
     rename: ({ rawInput }) => {
       host.calls.push(`rename:${rawInput}`)
     },
+    help: push('help'),
     quit: push('quit'),
     ...options.handlers,
   }
@@ -182,14 +183,14 @@ test('dispatches local commands and lists remote descriptors', async () => {
     'tree',
     'fork',
     'rename:New title',
+    'help',
     'quit',
   ])
-  const help = host.notices.find((notice) => notice.key === 'command.help.body')
-  assert.ok(help !== undefined)
-  const helpBody = String(help.params?.commands ?? '')
-  assert.match(helpBody, /\/model .*\/effort .*\/provider .*\/login .*\/logout .*\/permission/u)
-  assert.match(helpBody, /\/bg .*\/tree .*\/fork .*\/jobs .*\/team .*\/subagents/u)
-  assert.match(helpBody, /\/goal /u)
+  assert.equal(
+    host.notices.some((notice) => notice.key === 'command.help.body'),
+    false,
+  )
+  assert.equal(controller.list().find((item) => item.name === 'help')?.description, 'Show keyboard shortcuts')
   assert.deepEqual(
     controller.list().map((item) => item.name),
     [
@@ -250,7 +251,7 @@ test('delegates remote commands and lets unknown slash lines fall through as pro
   )
 })
 
-test('the slash menu adds user-invocable skills while /help stays commands-only', async () => {
+test('the slash menu adds user-invocable skills while the command list stays commands-only', async () => {
   const host = createHost()
   const rows = [
     { name: 'dev', description: 'Engineering workflow', invocation: { userInvocable: true } },

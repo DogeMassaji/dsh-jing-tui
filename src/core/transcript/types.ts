@@ -325,7 +325,6 @@ export type NoticeMessageKey =
   | 'command.effort.failed'
   | 'command.effort.noModel'
   | 'command.failed'
-  | 'command.help.body'
   | 'command.permission.autoNotDefault'
   | 'command.permission.defaultFailed'
   | 'command.permission.defaultSet'

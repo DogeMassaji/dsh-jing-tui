@@ -25,7 +25,7 @@ interface LocalCommandDescriptor {
   readonly inputHintKey?: MessageKey
 }
 
-/** Local commands in menu/help order; `/compact` is remote, `/help` is router-owned. */
+/** Local commands in menu/help order; `/compact` is remote, `/help` is provided by the App. */
 const LOCAL_COMMANDS: readonly LocalCommandDescriptor[] = [
   { name: 'new', descriptionKey: 'command.new.description' },
   { name: 'resume', descriptionKey: 'command.resume.description' },
@@ -121,14 +121,6 @@ export class CommandRouter {
   async execute(line: string, signal: AbortSignal): Promise<boolean> {
     const parsed = parseSlashCommand(line)
     if (parsed === undefined) return false
-    if (parsed.name === 'help') {
-      this.notice.info('command.help.body', {
-        commands: this.list()
-          .map((item) => `/${item.name} ${item.description}`)
-          .join(' · '),
-      })
-      return true
-    }
     if (parsed.name === 'compact') return this.runRemote(line, signal)
     const handler = this.handlers.get(parsed.name)
     if (handler !== undefined) {
