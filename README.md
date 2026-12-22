@@ -23,23 +23,26 @@ A full-screen terminal frontend for DSH: chat with agents, review tool calls, ha
 
 ## Install
 
+The verified DSH version is `0.2.2-rc.5`. To avoid accidental DSH upgrades breaking the host interface, pin that version in the install command for now.
+
 ### Global command (recommended)
 
 ```sh
-npm install -g @deepseek-ai/dsh dsh-jing-tui
+npm install -g @deepseek-ai/dsh@0.2.2-rc.5 dsh-jing-tui
 jing-tui
 ```
 
-`jing-tui` boots the dedicated `dsh-jing-tui` profile and forwards every argument to `dsh --profile dsh-jing-tui`. On first run it initializes the profile through the DSH plugin manager (requires `pnpm`). `jing-tui --help` and `jing-tui --version` describe the launcher itself.
+`jing-tui` boots the dedicated `dsh-jing-tui` profile and forwards every argument to `dsh --profile dsh-jing-tui`. On first run it initializes the profile automatically through the DSH plugin manager (`dsh plugin --profile dsh-jing-tui add dsh-jing-tui@<version>`); this requires `dsh` on `PATH` and `pnpm` for the first-run setup. No manual profile creation or manifest editing is needed. `jing-tui --help` and `jing-tui --version` describe the launcher itself.
 
-### Manual profile installation
+### Manual profile installation (optional)
+
+You only need this when launching `dsh --profile dsh-jing-tui` directly without the `jing-tui` launcher, or when automatic first-run setup fails:
 
 ```sh
-mkdir -p ~/.dsh/profiles/dsh-jing-tui
 dsh plugin --profile dsh-jing-tui add dsh-jing-tui@0.1.0
 ```
 
-Make sure the profile manifest includes both bundles:
+On first use, `dsh plugin` creates the profile with `@deepseek-ai/dsh-base` as its initial bundle and appends `dsh-jing-tui` to `dsh.profile.bundles` because the package declares a `dsh.bundle` layer. The resulting profile manifest should contain:
 
 ```json
 "dsh": {
@@ -53,7 +56,9 @@ For local development, use `"dsh-jing-tui": "link:/absolute/path/to/dsh-jing-tui
 
 ### Model configuration
 
-Model routing comes from the profile. For example, in `~/.dsh/profiles/dsh-jing-tui/cordis.patch.yml`:
+`dsh-base` supplies the default model route `deepseek-official / deepseek-flash`, which uses `DEEPSEEK_API_KEY` (from the environment or the credential stored in `$DSH_HOME/.credentials.yaml`). Installing and starting the TUI does not require editing model YAML; with credentials configured, it works as-is.
+
+To use a DeepSeek account sign-in (`deepseek-account`), a third-party provider, or a custom gateway, run the TUI and use `/provider` to configure providers and credentials, then `/model` to choose the model and reasoning effort. DSH saves that choice to the current profile's `~/.dsh/profiles/dsh-jing-tui/cordis.patch.yml` as the default for new sessions. You can also edit that file before launch, for example:
 
 ```yaml
 - id: agent-default-model
@@ -64,13 +69,15 @@ Model routing comes from the profile. For example, in `~/.dsh/profiles/dsh-jing-
 
 Replace provider and model with routes available in your DSH environment. Credentials still use `$DSH_HOME/.credentials.yaml` or environment variables.
 
+`jing-tui` uses a dedicated profile: model, provider, and UI settings from the Web profile are not inherited; `$DSH_HOME/.credentials.yaml`, environment variables, sessions, and workspaces are shared. To share a setting across all profiles, write it to the home-level `$DSH_HOME/cordis.patch.yml`.
+
 ## Usage
 
 ```sh
 jing-tui
 ```
 
-This is equivalent to `dsh --profile dsh-jing-tui`. Start it from the project directory you want to work in. Preset, permission, and UI settings have global defaults stored in `$DSH_HOME/dsh-jing-tui.defaults.json`; the model default uses DSH's global default model setting. `/help` shows the full shortcut reference.
+This is equivalent to `dsh --profile dsh-jing-tui`. Start it from the project directory you want to work in. Preset, permission, and UI settings have global defaults stored in `$DSH_HOME/dsh-jing-tui.defaults.json`; the model default comes from the current profile's DSH default-model setting. `/help` shows the full shortcut reference.
 
 ### Common shortcuts
 

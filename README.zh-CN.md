@@ -23,23 +23,26 @@ DSH 的全屏终端前端：对话、工具调用、审批与提问、会话、P
 
 ## 安装
 
+当前验证的 DSH 版本为 `0.2.2-rc.5`。为避免 DSH 意外升级导致宿主接口不匹配，安装时暂时固定该版本。
+
 ### 全局命令（推荐）
 
 ```sh
-npm install -g @deepseek-ai/dsh dsh-jing-tui
+npm install -g @deepseek-ai/dsh@0.2.2-rc.5 dsh-jing-tui
 jing-tui
 ```
 
-`jing-tui` 启动独立的 `dsh-jing-tui` profile，并把所有参数转发给 `dsh --profile dsh-jing-tui`。首次运行会通过 DSH 插件管理器初始化 profile（需要 `pnpm`）。`jing-tui --help` 和 `jing-tui --version` 只描述启动器本身。
+`jing-tui` 启动独立的 `dsh-jing-tui` profile，并把所有参数转发给 `dsh --profile dsh-jing-tui`。首次运行会自动通过 DSH 插件管理器执行 `dsh plugin --profile dsh-jing-tui add dsh-jing-tui@<version>` 初始化 profile（需要 `dsh` 在 `PATH` 中，首次初始化需要 `pnpm`）；不需要手动创建 profile 或编辑 profile 清单。`jing-tui --help` 和 `jing-tui --version` 只描述启动器本身。
 
-### 手动安装 profile
+### 手动安装 profile（可选）
+
+只有不使用 `jing-tui` 启动器、直接运行 `dsh --profile dsh-jing-tui`，或首次自动初始化失败时，才需要手动安装：
 
 ```sh
-mkdir -p ~/.dsh/profiles/dsh-jing-tui
 dsh plugin --profile dsh-jing-tui add dsh-jing-tui@0.1.0
 ```
 
-确保 profile 清单同时列出两个 bundle：
+`dsh plugin` 首次使用会自动创建 profile，以 `@deepseek-ai/dsh-base` 为初始 bundle，并把声明了 `dsh.bundle` 的 `dsh-jing-tui` 追加到 `dsh.profile.bundles`。完成后 profile 清单应类似：
 
 ```json
 "dsh": {
@@ -53,7 +56,9 @@ dsh plugin --profile dsh-jing-tui add dsh-jing-tui@0.1.0
 
 ### 模型配置
 
-模型路由由 profile 决定。例如在 `~/.dsh/profiles/dsh-jing-tui/cordis.patch.yml` 中：
+`dsh-base` 提供默认模型路由 `deepseek-official / deepseek-flash`，使用 `DEEPSEEK_API_KEY`（环境变量或 `$DSH_HOME/.credentials.yaml` 中的凭据）。安装和启动本身不需要手动编辑模型配置；配置好凭据即可直接使用。
+
+如果要使用 DeepSeek 账号登录（`deepseek-account`）、第三方 provider 或自定义网关，可以进入 TUI 后通过 `/provider` 配置 provider 与凭据，再用 `/model` 选择模型和推理强度；选择会由 DSH 写入当前 profile 的 `~/.dsh/profiles/dsh-jing-tui/cordis.patch.yml`，作为新会话的默认模型。也可以在启动前手动编辑该文件，例如：
 
 ```yaml
 - id: agent-default-model
@@ -64,13 +69,15 @@ dsh plugin --profile dsh-jing-tui add dsh-jing-tui@0.1.0
 
 把 provider 和 model 换成你的 DSH 环境里可用的路由。凭据仍使用 `$DSH_HOME/.credentials.yaml` 或环境变量。
 
+`jing-tui` 使用独立 profile：Web profile 里的模型、provider 和界面设置不会自动继承；`$DSH_HOME/.credentials.yaml`、环境变量、会话与工作区是共享的。需要让所有 profile 共用某项配置时，可以写入 home 级 `$DSH_HOME/cordis.patch.yml`。
+
 ## 使用
 
 ```sh
 jing-tui
 ```
 
-等价于 `dsh --profile dsh-jing-tui`。在要工作的项目目录下启动。预设、权限与界面设置的全局默认值保存在 `$DSH_HOME/dsh-jing-tui.defaults.json`；模型默认值使用 DSH 的全局默认模型设置。完整快捷键参考可运行 `/help`。
+等价于 `dsh --profile dsh-jing-tui`。在要工作的项目目录下启动。预设、权限与界面设置的全局默认值保存在 `$DSH_HOME/dsh-jing-tui.defaults.json`；模型默认值由当前 profile 的 DSH 默认模型设置决定。完整快捷键参考可运行 `/help`。
 
 ### 常用快捷键
 
