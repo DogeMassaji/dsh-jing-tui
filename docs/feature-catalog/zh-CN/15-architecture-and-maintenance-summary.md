@@ -43,6 +43,25 @@ src/
 | pi-tui | `1.6.1`（已验证、固定版本） | 私有协议/方法集中在 `src/ui/runtime/pi-tui-compat.ts` |
 | npm | `12.2.3`（已验证） | `npm ci` 复现依赖 |
 
-- **DSH 升级**：同步 `engines` 与 `devDependencies` 版本并更新 lockfile；按 README「与上游预设数据同步」重新生成 `presets/{standard,ptc,minimal,cordis}/agent.cordis.yml`；核对 `cordis.patch.yml` 的 bundle 行与 `preset-host` 动态解析模块；核对可选能力（含 `presetForSession` 缺失时回退 `observeSession` 精确读取）仍按能力矩阵降级；跑默认门禁与 opt-in 真实契约/PTY 冒烟；只声明实际验证过的版本组合，并同步 README、本文件与 `视觉样式规范.md`（如涉及视觉）。
+- **DSH 升级**：同步 `engines` 与 `devDependencies` 版本并更新 lockfile；按 §15.5 重新生成 `presets/{standard,ptc,minimal,cordis}/agent.cordis.yml`；核对 `cordis.patch.yml` 的 bundle 行与 `preset-host` 动态解析模块；核对可选能力（含 `presetForSession` 缺失时回退 `observeSession` 精确读取）仍按能力矩阵降级；跑默认门禁与 opt-in 真实契约/PTY 冒烟；只声明实际验证过的版本组合，并同步 README、本文件与 `[视觉样式规范](../../visual-style-guide/zh-CN/README.md)`（如涉及视觉）。
 - **pi-tui 升级**：保持精确版本与单一副本，不新增私有子路径 import；私有协议/方法只允许存在于 `src/ui/runtime/pi-tui-compat.ts`；先跑兼容层契约测试与全部门禁，再按失败定位私有 API 变化，上游提供公开 API 时优先替换并删除对应私有依赖。
 - 发布说明、README 与本文件只写**实际验证过**的 Node/DSH/pi-tui 组合；`test:contract`/`test:smoke` 默认显式跳过、不联网、不启动真实终端或 profile，开启后缺前置工具或构建产物会明确失败。
+
+## 15.5 与上游预设数据同步
+
+`presets/<id>/agent.cordis.yml` 逐字提取自本地 DSH 安装的 `dsh-web-app/presets/<id>.patch.yml` 的 `config.plugins`（当前目标 DSH `0.2.2-rc.5`）。升级 DSH 后按以下步骤重新生成并审查差异：
+
+```sh
+INST="$(npm root -g)/@deepseek-ai/dsh" node --input-type=module -e '
+import { readFileSync } from "node:fs"
+import { createRequire } from "node:module"
+const require = createRequire(process.env.INST + "/package.json")
+const yaml = await import(require.resolve("js-yaml"))
+const { entryListSchema } = await import(require.resolve("@deepseek-ai/cordis-plugin-include"))
+const id = process.argv[1]
+const patch = yaml.load(readFileSync(`${process.env.INST}/node_modules/@deepseek-ai/dsh-web-app/presets/${id}.patch.yml`, "utf8"), { schema: entryListSchema })
+process.stdout.write(yaml.dump(patch[0].insert[0].config.plugins, { schema: entryListSchema, noRefs: true, lineWidth: -1 }))
+' standard
+```
+
+把输出写回 `presets/standard/agent.cordis.yml`（保留文件顶部来源注释），然后对 `ptc` / `minimal` / `cordis` 重复上述步骤。`preset.yml` 中的英文名称和描述来自 `dsh-client-ui-agent-preset/src/client/locales.ts` 中的 `presetStandardName` 等条目。验证后运行 `npm run typecheck && npm test`。
