@@ -1519,7 +1519,7 @@ test('quit during startup prevents begin from opening a session', async () => {
   assert.deepEqual(registry.created, [])
 })
 
-test('a failed begin clears the starting hint and stays retryable', async () => {
+test('a failed begin shows the failure hint and a retry restarts the starting hint', async () => {
   const { app, tui, registry, runtime, screen } = await harness(
     120,
     40,
@@ -1532,20 +1532,32 @@ test('a failed begin clears the starting hint and stays retryable', async () => 
   )
   const original = runtime.prepare.bind(runtime)
   let failOnce = true
+  let release!: () => void
+  const retryGate = new Promise<void>((resolve) => {
+    release = resolve
+  })
   runtime.prepare = async (...args) => {
     if (failOnce) {
       failOnce = false
       throw new Error('boom')
     }
+    await retryGate
     return original(...args)
   }
 
   await assert.rejects(app.begin(), /boom/u)
   tui.renderNow(true)
+  assert.match(screen(), /DSH failed to start/u)
   assert.doesNotMatch(screen(), /DSH starting…/u)
+  assert.doesNotMatch(screen(), /ctrl\+c clear · ctrl\+d quit/u)
   assert.deepEqual(registry.created, [])
 
-  await app.begin()
+  const retry = app.begin()
+  tui.renderNow(true)
+  assert.match(screen(), /DSH starting…/u)
+  assert.doesNotMatch(screen(), /DSH failed to start/u)
+  release()
+  await retry
   tui.renderNow(true)
   assert.match(screen(), /DSH started\./u)
   // The retry opens the real session; there is no draft in between.

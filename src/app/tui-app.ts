@@ -659,6 +659,8 @@ export class TuiApp {
   private async runBegin(sessionId?: string): Promise<void> {
     if (!this.mounted) await this.mount()
     if (this.quitting || this.started) return
+    this.workingLabel.setTransient(this.i18n.t('status.dshStarting'), 'warning')
+    this.refreshStatus()
     // Create the picker before the session opens so live title events and
     // `/rename` during the first turn still reach its in-memory title map.
     this.ensureSessionBrowser()
@@ -667,9 +669,10 @@ export class TuiApp {
       const started = await this.coordinator.startSession(sessionId)
       if (!started) return
     } catch (error) {
-      // `started` stays false so a caller can retry; a lingering "starting"
-      // hint would otherwise contradict the enabled editor.
+      // `started` stays false so a caller can retry; show why the attempt failed
+      // instead of falling through to the idle shortcut row.
       this.clearStartupHint()
+      this.workingLabel.setTransient(this.i18n.t('status.dshFailed'), 'warning')
       this.refreshStatus()
       throw error
     } finally {
