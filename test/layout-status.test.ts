@@ -525,7 +525,7 @@ test('working label places running shortcuts after the status label and idle hin
   for (const width of [80, 120]) {
     const line = label.render(width)[0] ?? ''
     const rendered = plain(line)
-    assert.equal(rendered, ` ⠋ Working… ${hint}`, 'hint sits right after the status label')
+    assert.equal(rendered, ` ⠋ Working… · ${hint}`, 'hint sits after the status label separated by a middle dot')
     assert.equal(visibleWidth(line), width)
   }
 
@@ -611,7 +611,7 @@ test('working, compacting and interrupted rows fit 40, 80 and 120 columns', () =
   label.setIndicator('interrupted')
   const narrowinterrupted = plain(label.render(40)[0] ?? '')
   assert.match(narrowinterrupted, /^ interrupted/u)
-  assert.match(narrowinterrupted, /ctrl\+d quit/u)
+  assert.match(narrowinterrupted, /ctrl\+c clear · ctrl\+d/u)
 })
 
 test('idle and transient rows do not request animation frames', () => {

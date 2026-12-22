@@ -41,6 +41,8 @@ function exitConfirmMessageKey(
  * the shortcut off-screen.
  */
 function layoutHintRow(left: string, hint: string, width: number): string {
+  const separator = ' · '
+  const separatorWidth = visibleWidth(separator)
   const pad = (line: string): string => {
     if (line === '') return ''
     const remaining = width - visibleWidth(line)
@@ -49,12 +51,12 @@ function layoutHintRow(left: string, hint: string, width: number): string {
   if (left === '') return pad(truncateToWidth(hint, width, '…'))
   const leftWidth = visibleWidth(left)
   const hintWidth = visibleWidth(hint)
-  if (leftWidth + 1 + hintWidth <= width) return pad(`${left} ${hint}`)
+  if (leftWidth + separatorWidth + hintWidth <= width) return pad(`${left}${separator}${hint}`)
   const hintBudget = Math.min(width, Math.max(4, Math.min(hintWidth, Math.floor(width * 0.55))))
   const fittedHint = truncateToWidth(hint, hintBudget, '…')
-  const leftBudget = width - visibleWidth(fittedHint) - 1
+  const leftBudget = width - visibleWidth(fittedHint) - separatorWidth
   if (leftBudget <= 1) return pad(truncateToWidth(hint, width, '…'))
-  return pad(`${truncateToWidth(left, leftBudget, '…')} ${fittedHint}`)
+  return pad(`${truncateToWidth(left, leftBudget, '…')}${separator}${fittedHint}`)
 }
 
 /**
