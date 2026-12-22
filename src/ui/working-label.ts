@@ -1,7 +1,6 @@
-import { type Component, truncateToWidth } from '@earendil-works/pi-tui'
+import { type Component, truncateToWidth, visibleWidth } from '@earendil-works/pi-tui'
 import type { I18n } from '../i18n/index.js'
 import { sanitizeLine } from '../core/text/sanitize.js'
-import { alignStatusRow } from './status-bar.js'
 import type { Theme } from './theme.js'
 import { spinnerFrame } from './tool-card-view.js'
 
@@ -33,6 +32,29 @@ function exitConfirmMessageKey(
 ): 'status.exitConfirm.both' | 'status.exitConfirm.input' | 'status.exitConfirm.working' {
   if (input && working) return 'status.exitConfirm.both'
   return input ? 'status.exitConfirm.input' : 'status.exitConfirm.working'
+}
+
+/**
+ * Place a shortcut hint immediately after the status label (or at column zero
+ * when there is no label) and pad the row to the dock width. Short hints keep
+ * a wide-terminal cap on narrow screens so a long subagent path cannot push
+ * the shortcut off-screen.
+ */
+function layoutHintRow(left: string, hint: string, width: number): string {
+  const pad = (line: string): string => {
+    if (line === '') return ''
+    const remaining = width - visibleWidth(line)
+    return remaining > 0 ? `${line}${' '.repeat(remaining)}` : line
+  }
+  if (left === '') return pad(truncateToWidth(hint, width, '…'))
+  const leftWidth = visibleWidth(left)
+  const hintWidth = visibleWidth(hint)
+  if (leftWidth + 1 + hintWidth <= width) return pad(`${left} ${hint}`)
+  const hintBudget = Math.min(width, Math.max(4, Math.min(hintWidth, Math.floor(width * 0.55))))
+  const fittedHint = truncateToWidth(hint, hintBudget, '…')
+  const leftBudget = width - visibleWidth(fittedHint) - 1
+  if (leftBudget <= 1) return pad(truncateToWidth(hint, width, '…'))
+  return pad(`${truncateToWidth(left, leftBudget, '…')} ${fittedHint}`)
 }
 
 /**
@@ -75,7 +97,7 @@ export class WorkingLabel implements Component {
     this.context = context
   }
 
-  /** Replace the right-hand shortcut hint while an exit press awaits confirmation. */
+  /** Replace the shortcut hint while an exit press awaits confirmation. */
   setExitConfirm(confirm: WorkingExitConfirm | undefined): void {
     this.exitConfirm = confirm
   }
@@ -104,16 +126,15 @@ export class WorkingLabel implements Component {
         context === undefined
           ? ` ${paint(spinnerFrame(this.clock()))} ${paint(label)}`
           : ` ${paint(spinnerFrame(this.clock()))} ${paint(label)} · ${this.theme.muted(context)}`
-      // Shortcuts available right now sit on the same row, right-aligned; the
-      // shared status-row aligner truncates the hint first on narrow terminals.
-      return [alignStatusRow(left, hint, width)]
+      // Shortcuts available right now follow the status label on the same row.
+      return [layoutHintRow(left, hint, width)]
     }
     if (this.transient !== undefined) {
       const notice = truncateToWidth(this.transient.text, width - 1, '…')
       const paint = this.transient.tone === 'success' ? this.theme.success : this.theme.warning
       const left = ` ${paint(notice)}`
       if (confirm === undefined) return [left]
-      return [alignStatusRow(left, this.theme.muted(confirm), width)]
+      return [layoutHintRow(left, this.theme.muted(confirm), width)]
     }
     if (this.indicator === 'interrupted') {
       // The turn is over, so the working shortcut set no longer applies.
@@ -122,16 +143,16 @@ export class WorkingLabel implements Component {
           ? ` ${this.theme.warning(this.i18n.t('status.interrupted'))}`
           : ` ${this.theme.warning(this.i18n.t('status.interrupted'))} · ${this.theme.muted(context)}`
       const hint = confirm ?? this.i18n.t(context === undefined ? 'status.idleHints' : 'status.subagent.hint')
-      return [alignStatusRow(left, this.theme.muted(hint), width)]
+      return [layoutHintRow(left, this.theme.muted(hint), width)]
     }
     if (context !== undefined) {
       const hint = confirm ?? this.i18n.t('status.subagent.hint')
-      return [alignStatusRow(` ${this.theme.text(context)}`, this.theme.muted(hint), width)]
+      return [layoutHintRow(` ${this.theme.text(context)}`, this.theme.muted(hint), width)]
     }
     // Idle keeps the row so the available shortcuts stay discoverable; there is
-    // no `Working…` label, only the idle hint set, right-aligned.
+    // no `Working…` label, so the idle hint set starts at the left edge.
     const hint = confirm ?? this.i18n.t('status.idleHints')
-    return [alignStatusRow('', this.theme.muted(hint), width)]
+    return [layoutHintRow('', this.theme.muted(hint), width)]
   }
 
   private confirmText(): string | undefined {

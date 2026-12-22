@@ -518,24 +518,25 @@ test('working label shows a transient startup notice and yields to a running tur
   assert.match(plain(label.render(40)[0] ?? ''), /ctrl\+c clear · ctrl\+d quit/u)
 })
 
-test('working label shows the running shortcuts right-aligned within the dock width', () => {
+test('working label places running shortcuts after the status label and idle hints leftmost', () => {
   const label = new WorkingLabel(i18n, theme, () => 0)
   label.setIndicator('working')
   const hint = i18n.t('status.workingHints')
   for (const width of [80, 120]) {
     const line = label.render(width)[0] ?? ''
     const rendered = plain(line)
-    assert.match(rendered, /^ ⠋ Working…/u)
-    assert.ok(rendered.endsWith(hint), 'hint sits at the right edge')
-    assert.equal(rendered.indexOf(hint), width - visibleWidth(hint))
+    assert.equal(rendered, ` ⠋ Working… ${hint}`, 'hint sits right after the status label')
     assert.equal(visibleWidth(line), width)
   }
 
-  // Idle keeps the row but swaps in the idle hint set and drops the label.
+  // Idle keeps the row, drops the label, and starts the hint at the left edge.
   label.setIndicator('idle')
-  const idle = plain(label.render(80)[0] ?? '')
+  const idleLine = label.render(80)[0] ?? ''
+  const idle = plain(idleLine)
   assert.doesNotMatch(idle, /Working…/u)
-  assert.match(idle, /ctrl\+d quit/u)
+  assert.equal(idle, i18n.t('status.idleHints'))
+  assert.ok(idleLine.startsWith(theme.muted(i18n.t('status.idleHints')), 0))
+  assert.equal(visibleWidth(idleLine), 80)
 })
 
 test('working and compacting rows animate with the thinking cadence', () => {
