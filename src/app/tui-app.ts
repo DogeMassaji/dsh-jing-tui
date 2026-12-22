@@ -1335,6 +1335,12 @@ export class TuiApp {
     }
 
     if (matchesKey(data, 'escape') && this.started && this.editor.editor.focused) {
+      // Popup lists and approval/question dialogs own esc first; only when
+      // nothing else consumes it does esc interrupt a running agent.
+      if (this.editor.editor.isShowingAutocomplete()) {
+        this.branchController.clearEscape()
+        return undefined
+      }
       if (!this.quitting && !this.coordinator.busy && this.isCurrentAgentBusy()) {
         this.branchController.clearEscape()
         this.interruptCurrentAgent()

@@ -346,3 +346,80 @@ test('ctrl+d shows both reasons when input exists and an agent is working', asyn
   await tick()
   assert.equal(exitCode, 0)
 })
+
+test('esc closes an open autocomplete list before interrupting a running turn', async () => {
+  resetFixtureSeq()
+  const scheduler = new FakeScheduler(10_000)
+  const h = createAppHarness({ columns: 120, rows: 40, app: { scheduler, startupHintMs: 0 } })
+  await h.start()
+  scheduler.advance(1)
+  const agent = await h.live()
+  agent.emitStatus('running')
+  agent.emitSession(turnStart(1_000))
+  await tick()
+
+  h.input('/')
+  for (let step = 0; step < 8; step += 1) await tick()
+  h.render()
+  const editor = (h.app as unknown as { editor: { editor: { isShowingAutocomplete(): boolean } } }).editor.editor
+  assert.equal(editor.isShowingAutocomplete(), true, 'slash completion is open')
+  assert.match(h.screen(), /\/(help|new|resume|model)/u)
+
+  h.input('\u001b')
+  await tick()
+  h.render()
+  assert.equal(editor.isShowingAutocomplete(), false, 'first esc closes the completion list')
+  assert.equal(agent.cancels.length, 0, 'closing the list does not interrupt the agent')
+  assert.equal(h.app.editorText, '/', 'the typed slash stays in the editor')
+
+  h.input('\u001b')
+  await tick()
+  assert.equal(agent.cancels.length, 1, 'next esc interrupts the running agent')
+  await h.quit(0)
+})
+
+test('approval and question dialogs consume esc before interrupting a running turn', async () => {
+  resetFixtureSeq()
+  const scheduler = new FakeScheduler(10_000)
+  const h = createAppHarness({ columns: 120, rows: 40, app: { scheduler, startupHintMs: 0 } })
+  await h.start()
+  scheduler.advance(1)
+  const agent = await h.live()
+  agent.emitStatus('running')
+  agent.emitSession(turnStart(1_000))
+  await tick()
+
+  const approval = agent.emitApproval({
+    agent: agent.asAgent(),
+    toolName: 'bash',
+    reason: 'run tests',
+  } as never)
+  await tick()
+  h.render()
+  assert.match(h.screen(), /Confirmation needed/u)
+  h.input('\u001b')
+  await tick()
+  assert.equal(await approval, 'cancelled')
+  assert.equal(agent.cancels.length, 0, 'approval esc does not interrupt the turn')
+
+  const question = agent.emitQuestion({
+    agent: agent.asAgent(),
+    questions: [{ id: 'q1', question: 'Pick a color', options: [{ label: 'Red' }] }],
+  } as never)
+  const questionRejected = assert.rejects(
+    question as Promise<unknown>,
+    (error: unknown) => error instanceof Error && error.name === 'AbortError',
+  )
+  await tick()
+  h.render()
+  assert.match(h.screen(), /Question/u)
+  h.input('\u001b')
+  await tick()
+  await questionRejected
+  assert.equal(agent.cancels.length, 0, 'question esc does not interrupt the turn')
+
+  h.input('\u001b')
+  await tick()
+  assert.equal(agent.cancels.length, 1, 'esc interrupts once no dialog or list owns it')
+  await h.quit(0)
+})
