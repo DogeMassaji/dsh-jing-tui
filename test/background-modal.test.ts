@@ -89,7 +89,6 @@ interface Harness {
   signals: Array<AbortSignal | undefined>
   actions: ActionLog
   notices: string[]
-  hints: boolean[]
   cancels: number
   renders: number
 }
@@ -105,7 +104,6 @@ function harness(
     maxVisible?: number
     status?: SessionStatusSource
     now?: () => number
-    hintsVisible?: boolean
     refreshIntervalMs?: number
     color?: boolean
   } = {},
@@ -120,7 +118,6 @@ function harness(
     signals,
     actions,
     notices,
-    hints: [],
     cancels: 0,
     renders: 0,
   }
@@ -134,7 +131,6 @@ function harness(
     theme: options.color === false ? createTheme('256color', false) : theme,
     home: '/home/me',
     now: options.now ?? (() => 3000),
-    ...(options.hintsVisible === undefined ? {} : { hintsVisible: options.hintsVisible }),
     ...(options.refreshIntervalMs === undefined ? {} : { refreshIntervalMs: options.refreshIntervalMs }),
     ...(options.maxRows === undefined ? {} : { maxRows: options.maxRows }),
     ...(options.maxVisible === undefined ? {} : { maxVisible: options.maxVisible }),
@@ -146,9 +142,6 @@ function harness(
     },
     onChange: () => {
       state.renders += 1
-    },
-    onHintsVisibleChange: (visible) => {
-      state.hints.push(visible)
     },
     notify: (key) => {
       notices.push(key)
@@ -1150,7 +1143,7 @@ test('the four tabs sit on the title row in the new order and leave the body alo
   }
 })
 
-test('F1 hides the hint block, gives its rows back and keeps search backspace', async () => {
+test('F1 no longer hides hints and does not pollute the search box', async () => {
   const h = harness()
   await tick()
   const visible = h.modal.render(120)
@@ -1158,63 +1151,29 @@ test('F1 hides the hint block, gives its rows back and keeps search backspace', 
   assert.match(screen(h.modal), /enter open · ctrl\+r rename/u)
 
   h.modal.handleInput('\x1bOP')
-  assert.deepEqual(h.hints, [false])
-  const hidden = h.modal.render(120)
-  assert.doesNotMatch(screen(h.modal), /↑\/↓ move/u)
-  assert.ok(hidden.length < visible.length, 'the hint block returns rows to the list')
-
-  h.modal.handleInput('\x1bOP')
-  assert.deepEqual(h.hints, [false, true])
+  const afterF1 = h.modal.render(120)
   assert.match(screen(h.modal), /↑\/↓ move/u)
+  assert.match(screen(h.modal), /enter open · ctrl\+r rename/u)
+  assert.deepEqual(afterF1, visible, 'F1 leaves the modal unchanged')
 
   h.modal.handleInput('zzz')
-  h.modal.handleInput('\x1bOP')
   h.modal.handleInput('\u007f')
   const search = stripTerminalSequences(h.modal.render(120)[3] ?? '')
   assert.match(search, /zz/u)
-  assert.doesNotMatch(search, /zzz/u, 'F1 never swallows the following Backspace')
+  assert.doesNotMatch(search, /zzz/u)
 })
 
-test('a hidden hint block still fits every width and respects the initial flag', async () => {
-  const h = harness({ hintsVisible: false, maxRows: () => 10, maxVisible: 3 })
+test('hints stay within the row budget at every width', async () => {
+  const h = harness({ maxRows: () => 20, maxVisible: 3 })
   await tick()
-  assert.deepEqual(h.hints, [])
   for (const width of [80, 120]) {
     const lines = h.modal.render(width)
-    assert.ok(lines.length <= 10, `modal fits ${width}`)
-    assert.doesNotMatch(screen(h.modal, width), /↑\/↓ move/u)
+    assert.ok(lines.length <= 20, `modal fits ${width}`)
+    assert.match(screen(h.modal, width), /↑\/↓ move/u)
+    assert.match(screen(h.modal, width), /enter open · ctrl\+r rename/u)
     for (const line of lines) {
       assert.ok(visibleWidth(stripTerminalSequences(line)) <= width)
     }
-  }
-})
-
-test('hiding hints gives the list its rows back instead of only shrinking the modal', async () => {
-  const items = Array.from({ length: 30 }, (_, index) => ({
-    id: `bash-${index}`,
-    label: `job ${index}`,
-    status: 'completed',
-  }))
-  const h = harness({
-    tab: 'jobs',
-    maxRows: () => 12,
-    maxVisible: 3,
-    data: { jobs: { kind: 'jobs', items } },
-  })
-  await tick()
-  const listRows = (): number =>
-    h.modal.render(120).filter((line) => /bash-\d+/u.test(stripTerminalSequences(line))).length
-  const visibleRows = listRows()
-  const visibleHeight = h.modal.render(120).length
-
-  h.modal.handleInput('\x1bOP')
-  const hiddenRows = listRows()
-  const hiddenHeight = h.modal.render(120).length
-  assert.ok(hiddenRows > visibleRows, `list grows: ${visibleRows} -> ${hiddenRows}`)
-  assert.equal(hiddenRows, visibleRows + 2, 'the two hint rows become list rows')
-  assert.equal(hiddenHeight, visibleHeight, 'the modal itself stays the same height')
-  for (const line of h.modal.render(80)) {
-    assert.ok(visibleWidth(stripTerminalSequences(line)) <= 80)
   }
 })
 
@@ -1451,7 +1410,7 @@ test('selecting a workspace keeps its aggregated status dot colour', async () =>
   assertSelectedWithDot(selected, theme.error('●'), 'the selected workspace keeps its red aggregated dot')
 })
 
-test('hiding the two-line workspace hint returns three list rows', async () => {
+test('workspace hints stay rendered and keep the list budget', async () => {
   const sessions = Array.from({ length: 20 }, (_, index) => ({
     id: `s${index}`,
     title: `session ${index}`,
@@ -1487,9 +1446,12 @@ test('hiding the two-line workspace hint returns three list rows', async () => {
   const listRows = (): number =>
     h.modal.render(120).filter((line) => /session \d+/u.test(stripTerminalSequences(line))).length
   const before = listRows()
+  const visible = h.modal.render(120)
+  assert.match(screen(h.modal), /↑\/↓ move/u)
   h.modal.handleInput('\x1bOP')
-  assert.equal(listRows(), before + 3, 'the blank separator and both hint lines return to the list')
-  assert.doesNotMatch(screen(h.modal), /↑\/↓ move/u)
+  assert.equal(listRows(), before, 'F1 leaves the list budget unchanged')
+  assert.deepEqual(h.modal.render(120), visible, 'F1 leaves the modal unchanged')
+  assert.ok(h.modal.render(120).length <= 24)
 })
 
 test('session rows prefer the live store, then the loaded value, then createdAt', async () => {

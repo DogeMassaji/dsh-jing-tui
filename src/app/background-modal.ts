@@ -211,10 +211,6 @@ export interface BackgroundModalOptions {
   status?: SessionStatusSource
   /** Clock for relative timestamps; injectable for tests. */
   now?: () => number
-  /** Whether the hint block starts visible; the App keeps this across reopen. */
-  hintsVisible?: boolean
-  /** Called when `F1` flips the hint block. */
-  onHintsVisibleChange?: (visible: boolean) => void
   /** Re-read a running read-only tab at this cadence; 0 disables the refresh. */
   refreshIntervalMs?: number
   /** Workspace mutations; absent when the composition has no registry. */
@@ -284,8 +280,6 @@ export class BackgroundModal implements Component, Focusable {
         ...(options.scheduler === undefined ? {} : { scheduler: options.scheduler }),
         ...(options.status === undefined ? {} : { status: options.status }),
         ...(options.refreshIntervalMs === undefined ? {} : { refreshIntervalMs: options.refreshIntervalMs }),
-        ...(options.hintsVisible === undefined ? {} : { hintsVisible: options.hintsVisible }),
-        ...(options.onHintsVisibleChange === undefined ? {} : { onHintsVisibleChange: options.onHintsVisibleChange }),
         ...(options.onChange === undefined ? {} : { onChange: options.onChange }),
       })
     this.input = new Input({
@@ -312,10 +306,6 @@ export class BackgroundModal implements Component, Focusable {
 
   private get closed(): boolean {
     return this.controller.closedState
-  }
-
-  private get hintsVisible(): boolean {
-    return this.controller.hintsVisible
   }
 
   private get actions(): BackgroundWorkspaceActions | undefined {
@@ -385,10 +375,6 @@ export class BackgroundModal implements Component, Focusable {
   }
 
   handleInput(data: string): void {
-    if (matchesKey(data, 'f1')) {
-      this.controller.toggleHints()
-      return
-    }
     if (matchesKey(data, 'escape')) {
       this.cancel()
       return
@@ -632,7 +618,7 @@ export class BackgroundModal implements Component, Focusable {
     if (rows.length === 0) {
       return [theme.muted(fit(this.workspaceEmptyText(), inner))]
     }
-    const windowLimit = this.rowWindow() + this.hintBlockReserve(inner)
+    const windowLimit = this.rowWindow()
     const maxRows = this.rowBudget()
     const budget = Number.isFinite(maxRows)
       ? Math.max(1, Math.min(windowLimit, Math.floor(maxRows) - this.fixedRows() - hintRows))
@@ -747,7 +733,6 @@ export class BackgroundModal implements Component, Focusable {
   }
 
   private workspaceHintLines(inner: number): string[] {
-    if (!this.hintsVisible) return []
     const i18n = this.options.i18n
     const nav = fitPlain(i18n.t('modal.bg.workspace.hint.nav'), inner)
     const action = fitPlain(this.workspaceActionHint(), inner)
@@ -1078,7 +1063,7 @@ export class BackgroundModal implements Component, Focusable {
     }
     // One row is held back for the pager: reserving it is cheaper than
     // recomputing the window after the fact, and an unused row is harmless.
-    const windowLimit = this.rowWindow() + this.hintBlockReserve(inner)
+    const windowLimit = this.rowWindow()
     const budget = Number.isFinite(this.rowBudget())
       ? Math.max(1, this.rowBudget() - this.fixedRows() - hintRows - 1)
       : windowLimit
@@ -1146,8 +1131,7 @@ export class BackgroundModal implements Component, Focusable {
    * Hints are cut before the list: the static key guidance keeps priority and
    * one list row always survives the half-screen budget.
    */
-  private hintLines(inner: number, visible = this.hintsVisible): string[] {
-    if (!visible) return []
+  private hintLines(inner: number): string[] {
     const maxRows = this.rowBudget()
     // Hints give way to one list row and one pager row after their blank.
     const allowed = Number.isFinite(maxRows) ? Math.max(0, maxRows - this.fixedRows() - 3) : 2
@@ -1157,19 +1141,6 @@ export class BackgroundModal implements Component, Focusable {
       width: inner,
       maxLines: Math.min(2, allowed),
     })
-  }
-
-  /**
-   * Rows the hidden hint block would occupy, used to widen the list window.
-   * `maxVisible` is a static dock budget that already accounts for the hint
-   * block; without this reserve, hiding hints would only shorten the modal.
-   */
-  private hintBlockReserve(inner: number): number {
-    if (this.hintsVisible) return 0
-    // The workspace hint block is always two lines plus its separator, even
-    // when a short modal would only show one of them while visible.
-    if (this.tab === 'workspace') return 3
-    return hintBlockRows(this.hintLines(inner, true))
   }
 
   private formatRows(data: BackgroundData, now: number): Row[] {

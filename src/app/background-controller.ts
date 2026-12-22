@@ -53,8 +53,6 @@ export interface BackgroundControllerOptions {
   readonly status?: SessionStatusSource
   /** Re-read a running read-only tab at this cadence; 0 disables the refresh. */
   readonly refreshIntervalMs?: number
-  readonly hintsVisible?: boolean
-  readonly onHintsVisibleChange?: (visible: boolean) => void
   /** Called after any controller-visible state change. */
   readonly onChange?: () => void
   /** Called once when the view is closed by the user or host. */
@@ -110,9 +108,9 @@ function errorMessage(error: unknown): string {
 /**
  * Data and lifecycle state for the background view.
  *
- * Owns the four tab states, in-flight cancellation/generation, the running-row
- * refresh timer (through the injected scheduler) and the process-wide hint
- * toggle. The modal is only the view/input mapping over this controller.
+ * Owns the four tab states, in-flight cancellation/generation and the
+ * running-row refresh timer (through the injected scheduler). The modal is
+ * only the view/input mapping over this controller.
  */
 export class BackgroundController {
   private readonly options: BackgroundControllerOptions
@@ -121,7 +119,6 @@ export class BackgroundController {
   private readonly states = new Map<BackgroundTab, BackgroundTabState>()
   private readonly listeners = new Set<() => void>()
   private tab: BackgroundTab
-  private hintsVisibleState: boolean
   private readonly refreshIntervalMs: number
   private generation = 0
   private inflight: AbortController | undefined
@@ -137,7 +134,6 @@ export class BackgroundController {
     this.tab = options.tab
     this.scheduler = options.scheduler ?? fallbackScheduler
     this.status = options.status
-    this.hintsVisibleState = options.hintsVisible ?? true
     this.refreshIntervalMs = options.refreshIntervalMs ?? 1_000
     this.subscribeStatus()
     if (options.autoStart !== false) this.reload(this.tab)
@@ -183,10 +179,6 @@ export class BackgroundController {
     return this.tab
   }
 
-  get hintsVisible(): boolean {
-    return this.hintsVisibleState
-  }
-
   get closedState(): boolean {
     return this.closed
   }
@@ -195,7 +187,7 @@ export class BackgroundController {
     return this.states.get(tab)
   }
 
-  /** Re-open after a close, keeping the process-wide hints state. */
+  /** Re-open after a close. */
   reopen(tab: BackgroundTab): void {
     if (this.closed) {
       this.closed = false
@@ -328,13 +320,6 @@ export class BackgroundController {
       ...(lastActivity === undefined ? {} : { lastActivity }),
       ...(sessionId === undefined ? {} : { currentSessionId: sessionId }),
     })
-  }
-
-  toggleHints(): void {
-    if (this.closed) return
-    this.hintsVisibleState = !this.hintsVisibleState
-    this.options.onHintsVisibleChange?.(this.hintsVisibleState)
-    this.notify()
   }
 
   /** Close from any state: cancel reads/timers/subscriptions, then notify host. */

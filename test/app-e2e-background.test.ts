@@ -1171,7 +1171,7 @@ test('/jobs static running dots do not start the bg repaint timer', async (t) =>
   await app.quit(0)
 })
 
-test('F1 hides bg hints and the App keeps that choice across reopen', async () => {
+test('F1 no longer hides bg hints and they stay visible across reopen', async () => {
   resetFixtureSeq()
   const h = createAppHarness({ columns: 80, rows: 24, app: { startupHintMs: 0 } })
   const { terminal, tui, app, screen, settle } = h
@@ -1184,18 +1184,10 @@ test('F1 hides bg hints and the App keeps that choice across reopen', async () =
   tui.renderNow(true)
   assert.match(screen(), /Read-only/u)
 
-  // A plain semicolon is search text and must not toggle the hints.
-  terminal.input(';')
-  await settle()
-  tui.renderNow(true)
-  assert.match(screen(), /;/u, 'ordinary ; reaches the search box')
-  assert.match(screen(), /Read-only/u, 'ordinary ; does not toggle the hints')
-  terminal.input('\u007f')
-
   terminal.input('\u001bOP')
   await settle()
   tui.renderNow(true)
-  assert.doesNotMatch(screen(), /Read-only/u)
+  assert.match(screen(), /Read-only/u, 'F1 does not toggle the hint block')
 
   terminal.input('\u001b')
   await settle()
@@ -1203,12 +1195,7 @@ test('F1 hides bg hints and the App keeps that choice across reopen', async () =
   terminal.input('\r')
   await settle()
   tui.renderNow(true)
-  assert.doesNotMatch(screen(), /Read-only/u, 'the hidden state survives a reopen')
-
-  terminal.input('\u001bOP')
-  await settle()
-  tui.renderNow(true)
-  assert.match(screen(), /Read-only/u)
+  assert.match(screen(), /Read-only/u, 'hints stay visible after reopening the modal')
 
   // With no modal open, F1 is inert: the editor still reads "ab", not "a;b".
   terminal.input('\u001b')

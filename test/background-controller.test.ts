@@ -198,29 +198,6 @@ test('the view running check pauses and resumes the refresh timer', async () => 
   assert.equal(scheduler.activeCount, 0)
 })
 
-test('toggleHints updates the process state and notifies once', () => {
-  const scheduler = new FakeScheduler()
-  const hints: boolean[] = []
-  let changes = 0
-  const controller = new BackgroundController({
-    tab: 'jobs',
-    load: async () => jobs([]),
-    scheduler,
-    onHintsVisibleChange: (visible) => hints.push(visible),
-    onChange: () => {
-      changes += 1
-    },
-  })
-  changes = 0
-  assert.equal(controller.hintsVisible, true)
-  controller.toggleHints()
-  assert.equal(controller.hintsVisible, false)
-  controller.toggleHints()
-  assert.equal(controller.hintsVisible, true)
-  assert.deepEqual(hints, [false, true])
-  assert.equal(changes, 2)
-})
-
 test('close aborts, unsubscribes, stops timers and invokes onCancel once', async () => {
   const scheduler = new FakeScheduler()
   const status = new SessionStatusStore()
@@ -497,7 +474,7 @@ test('async state changes request a repaint through the injected renderer', asyn
   assert.equal(controller.state('workspace')?.phase, 'ready')
   assert.ok(renders > initial, 'a completed read repaints the dock without another input')
 
-  const beforeToggle = renders
-  controller.toggleHints()
-  assert.ok(renders > beforeToggle, 'toggling hints repaints')
+  const beforeReload = renders
+  controller.reload('workspace')
+  assert.ok(renders > beforeReload, 'a reload repaints the dock')
 })
