@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { SessionStatusStore } from '../src/adapters/dsh/session-status.js'
 import { EXIT_CONFIRM_MS } from '../src/app/tui-app.js'
-import { compactionStart, resetFixtureSeq, turnStart } from './fixtures/events.js'
+import { compactionEnd, compactionStart, resetFixtureSeq, turnStart } from './fixtures/events.js'
 import { tick } from './harness/app-harness.js'
 import { createAppHarness } from './harness/app-harness.js'
 import { FakeScheduler } from './fake-scheduler.js'
@@ -12,6 +12,7 @@ test('esc cancels an idle compaction and the row keeps the interrupt hint', asyn
   const scheduler = new FakeScheduler(10_000)
   const h = createAppHarness({ columns: 120, rows: 40, app: { scheduler, startupHintMs: 0 } })
   await h.start()
+  scheduler.advance(1)
   const agent = await h.live()
   agent.emitSession(compactionStart('c1'))
   await tick()
@@ -23,6 +24,13 @@ test('esc cancels an idle compaction and the row keeps the interrupt hint', asyn
   assert.equal(agent.cancels.length, 1)
   assert.deepEqual(agent.cancels[0], { cause: { kind: 'user' }, options: { keepInbox: true } })
   assert.match(h.screen(), /Compacting context….*esc interrupt/u)
+
+  agent.emitSession(compactionEnd('c1', 'cancelled'))
+  await tick()
+  h.render()
+  assert.match(h.screen(), /ctrl\+c clear · ctrl\+d quit/u)
+  assert.doesNotMatch(h.screen(), /Working…|Compacting context/u)
+  assert.equal(h.app.isRunning(), false)
   await h.quit(0)
 })
 

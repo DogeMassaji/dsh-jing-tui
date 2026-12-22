@@ -475,14 +475,25 @@ export class SessionAdapter {
     if (subagent !== undefined) {
       if (subagent.readOnly) return
       if (subagent.interrupt === undefined) throw new Error('subagent interrupt is unavailable')
-      this.status = markCancelling(markRunning(this.status))
+      this.beginCancellation()
       subagent.interrupt()
       this.emit()
       return
     }
-    this.status = markCancelling(markRunning(this.status))
+    this.beginCancellation()
     this.agent.cancel({ kind: 'user' }, { keepInbox: true })
     this.emit()
+  }
+
+  /**
+   * Mark an active turn as cancelling. An idle manual compaction runs as an
+   * agent maintenance task while `agent.status` stays idle; cancelling it must
+   * not promote the row to working, or `compaction/end` could never settle it.
+   */
+  private beginCancellation(): void {
+    if (this.status.phase === 'running' || this.status.phase === 'cancelling' || this.agent.status === 'running') {
+      this.status = markCancelling(markRunning(this.status))
+    }
   }
 
   /** Reflect a model selection and whether it applies from the next request. */
