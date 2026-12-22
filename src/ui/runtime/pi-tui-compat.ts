@@ -1,4 +1,9 @@
-import { type SelectListLayoutOptions, stripTerminalSequences } from '@earendil-works/pi-tui'
+import {
+  compositeTuiLine,
+  type SelectListLayoutOptions,
+  stripTerminalSequences,
+  visibleWidth,
+} from '@earendil-works/pi-tui'
 
 /**
  * Compatibility shim for pi-tui 1.6.1 private protocols and methods.
@@ -51,6 +56,17 @@ interface EditorPrivateMethods {
 
 interface RenderPrivateMethods {
   doRender?: (...args: unknown[]) => unknown
+}
+
+interface CompositeFlashesPrivateMethods {
+  compositeFlashes?: (screen: string[], width: number, height: number) => string[]
+}
+
+/** One terminal-relative badge composited over a rendered row without clearing the rest of it. */
+export interface AltScreenOverlayBadge {
+  readonly row: number
+  readonly col: number
+  readonly text: string
 }
 
 type CompatReporter = (capability: string, detail: string) => void
@@ -337,6 +353,88 @@ export function tapRender<T extends object>(
       else Reflect.deleteProperty(tui, 'doRender')
     } catch (error) {
       report('TUI.doRender', `render hook could not be restored (${describeError(error)})`)
+    }
+  }
+}
+
+/**
+ * Wrap pi-tui's private flash-compositing hook to paint extra alt-screen
+ * badges over already-rendered lines. Each badge replaces only its own columns
+ * through `compositeTuiLine`, so the rest of the row stays visible.
+ */
+export function installAltScreenOverlayBadges(
+  tui: object,
+  badges: (width: number, height: number) => readonly AltScreenOverlayBadge[],
+  options: CompatDiagnosticOptions = {},
+): () => void {
+  const report = createReporter(options)
+  const internals = tui as unknown as CompositeFlashesPrivateMethods
+  let original: CompositeFlashesPrivateMethods['compositeFlashes']
+  try {
+    original = internals.compositeFlashes
+  } catch (error) {
+    report('TuiAltScreen.compositeFlashes', `could not inspect the flash compositor (${describeError(error)})`)
+    return () => {}
+  }
+  if (typeof original !== 'function') {
+    report('TuiAltScreen.compositeFlashes', 'flash compositor is unavailable; overlay badges are disabled')
+    return () => {}
+  }
+  let ownDescriptor: PropertyDescriptor | undefined
+  try {
+    ownDescriptor = Object.getOwnPropertyDescriptor(tui, 'compositeFlashes')
+  } catch (error) {
+    report('TuiAltScreen.compositeFlashes', `could not inspect the compositor descriptor (${describeError(error)})`)
+    return () => {}
+  }
+  if (ownDescriptor !== undefined && ownDescriptor.configurable !== true) {
+    report('TuiAltScreen.compositeFlashes', 'flash compositor is not configurable; overlay badges are disabled')
+    return () => {}
+  }
+  const wrapped = function (this: unknown, screen: string[], width: number, height: number): string[] {
+    const result = original.call(tui, screen, width, height)
+    let entries: readonly AltScreenOverlayBadge[]
+    try {
+      entries = badges(width, height)
+    } catch (error) {
+      report('TuiAltScreen.overlayBadges', `overlay badge provider failed (${describeError(error)})`)
+      return result
+    }
+    for (const badge of entries) {
+      if (!Number.isInteger(badge.row) || badge.row < 0 || badge.row >= result.length) continue
+      if (!Number.isFinite(badge.col) || badge.col < 0) continue
+      const badgeWidth = visibleWidth(badge.text)
+      if (badgeWidth <= 0) continue
+      result[badge.row] = compositeTuiLine(
+        result[badge.row] ?? '',
+        badge.text,
+        Math.floor(badge.col),
+        badgeWidth,
+        width,
+      )
+    }
+    return result
+  }
+  try {
+    Object.defineProperty(tui, 'compositeFlashes', {
+      configurable: true,
+      writable: true,
+      enumerable: ownDescriptor?.enumerable ?? false,
+      value: wrapped,
+    })
+  } catch (error) {
+    report('TuiAltScreen.compositeFlashes', `flash compositor could not be wrapped (${describeError(error)})`)
+    return () => {}
+  }
+  let active = true
+  return () => {
+    if (!active) return
+    active = false
+    try {
+      if (ownDescriptor !== undefined) Object.defineProperty(tui, 'compositeFlashes', ownDescriptor)
+      else Reflect.deleteProperty(tui, 'compositeFlashes')
+    } catch (error) {
+      report('TuiAltScreen.compositeFlashes', `flash compositor hook could not be restored (${describeError(error)})`)
     }
   }
 }

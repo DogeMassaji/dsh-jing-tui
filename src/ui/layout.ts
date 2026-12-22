@@ -1,17 +1,9 @@
 import { type Component, Container, type TuiMouseEvent, VStack } from '@earendil-works/pi-tui'
 import type { Theme } from './theme.js'
-import { type JumpToLatestHint, JumpToLatestHintRow, TranscriptScrollView } from './transcript-scroll.js'
+import { TranscriptScrollView } from './transcript-scroll.js'
 
 export interface LayoutParts {
   transcript: Component
-  /** Painted one-line hint shown when the transcript leaves the end. */
-  jumpToLatestHint?: JumpToLatestHint
-  /**
-   * Called when the transcript starts or stops following the end. The hint row
-   * changes the transcript viewport height, so the host must request a content
-   * render instead of reusing the previous frame's measured composer height.
-   */
-  onFollowChange?: () => void
   /** Clear a hovered transcript copy label when the pointer is outside it. */
   clearTranscriptHover?: () => void
   /** One-row `Working…` label above the editor; renders nothing while idle. */
@@ -58,20 +50,14 @@ export class AppLayout extends VStack {
   constructor(parts: LayoutParts) {
     const host = new DockModalHost()
     const theme = parts.theme
-    const transcript = new TranscriptScrollView(
-      parts.transcript,
-      {
-        follow: 'end',
-        primary: true,
-        overscroll: 'chain',
-        scrollbar: 'auto',
-        scrollbarTrackStyle: (value) => (theme === undefined ? value : theme.border(value)),
-        scrollbarThumbStyle: (value) => (theme === undefined ? value : theme.muted(value)),
-      },
-      parts.onFollowChange,
-    )
-    const hint = parts.jumpToLatestHint
-    const jumpToLatestHint = hint === undefined || hint.text === '' ? undefined : new JumpToLatestHintRow(hint)
+    const transcript = new TranscriptScrollView(parts.transcript, {
+      follow: 'end',
+      primary: true,
+      overscroll: 'chain',
+      scrollbar: 'auto',
+      scrollbarTrackStyle: (value) => (theme === undefined ? value : theme.border(value)),
+      scrollbarThumbStyle: (value) => (theme === undefined ? value : theme.muted(value)),
+    })
     const composer = new VStack([
       {
         component: host,
@@ -81,19 +67,6 @@ export class AppLayout extends VStack {
         minSize: 0,
         visible: () => host.active !== undefined,
       },
-      ...(jumpToLatestHint === undefined
-        ? []
-        : [
-            {
-              component: jumpToLatestHint,
-              basis: 'auto' as const,
-              grow: 0,
-              shrink: 0,
-              // Showing the row shrinks the transcript viewport by one row, so the
-              // hint never covers a transcript line and never enters its cache.
-              visible: () => host.active === undefined && !transcript.isFollowingEnd,
-            },
-          ]),
       {
         component: parts.working,
         basis: 'auto',
@@ -155,6 +128,11 @@ export class AppLayout extends VStack {
   /** Whether the transcript is pinned to its newest line. */
   get isFollowingEnd(): boolean {
     return this.transcriptScroll.isFollowingEnd
+  }
+
+  /** Rows currently owned by the transcript viewport (overlays anchor to its bottom). */
+  get transcriptViewportHeight(): number {
+    return this.transcriptScroll.viewportHeight
   }
 
   /** Current transcript scroll offset for read-only view diagnostics. */

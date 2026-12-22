@@ -12,6 +12,7 @@ import { sanitizeLine } from '../src/core/text/sanitize.js'
 import { sanitizeExternalText, sanitizeModalLine } from '../src/ui/modal-primitives.js'
 import {
   type CompatAutocompleteList,
+  installAltScreenOverlayBadges,
   installEditorCompat,
   sanitizePreservingCursorMarkers,
   stripFakeCursorMarkers,
@@ -342,4 +343,38 @@ test('forged markers in external fields are stripped before trusted rendered lin
   assert.equal(sanitized.split('\x1b_pi:fc\x07').length - 1, 1, 'only the real fake-cursor start survives')
   assert.equal(sanitized.split('\x1b_pi:/fc\x07').length - 1, 1, 'only the real fake-cursor end survives')
   assert.equal(sanitized, `${trusted}forgedx`)
+})
+
+test('overlay badges composite only their columns and detach cleanly', () => {
+  const terminal = new FakeTerminal()
+  terminal.columns = 20
+  terminal.rows = 4
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  tui.addChild({ render: () => ['0123456789abcdefghij', 'second'], invalidate() {} })
+  const diagnostics: string[] = []
+  const detach = installAltScreenOverlayBadges(tui, () => [{ row: 0, col: 5, text: '\u001b[7mXX\u001b[27m' }], {
+    onDiagnostic: (message) => diagnostics.push(message),
+  })
+  tui.start()
+  try {
+    tui.renderNow(true)
+    assert.equal(stripTerminalSequences(tui.getScreenLines()[0] ?? ''), '01234XX789abcdefghij')
+    detach()
+    tui.renderNow(true)
+    assert.equal(stripTerminalSequences(tui.getScreenLines()[0] ?? ''), '0123456789abcdefghij')
+    assert.deepEqual(diagnostics, [])
+  } finally {
+    tui.stop()
+  }
+})
+
+test('overlay badges degrade to a no-op with one diagnostic when the compositor is missing', () => {
+  const diagnostics: string[] = []
+  const detach = installAltScreenOverlayBadges({}, () => [], {
+    onDiagnostic: (message) => diagnostics.push(message),
+  })
+  assert.equal(typeof detach, 'function')
+  assert.doesNotThrow(() => detach())
+  assert.equal(diagnostics.length, 1)
+  assert.match(diagnostics[0] ?? '', /compositeFlashes/u)
 })

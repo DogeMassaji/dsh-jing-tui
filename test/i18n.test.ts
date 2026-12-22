@@ -136,6 +136,8 @@ const ENGLISH_HARDCODE_WHITELIST = new Set([
   'autocomplete retrigger is unavailable; skipping',
   'render hook is unavailable; render tap is disabled',
   'render hook is not configurable; render tap is disabled',
+  'flash compositor is unavailable; overlay badges are disabled',
+  'flash compositor is not configurable; overlay badges are disabled',
 ])
 
 test('UI/App string literals contain no untranslated English prose outside the internal-error allowlist', () => {

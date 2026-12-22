@@ -112,7 +112,7 @@ fullscreen 期间宿主写入 stderr 的日志会改道到 `$DSH_HOME/logs/dsh-j
 | `ctrl+o` | 展开 / 折叠工具输出（同时写入设置） |
 | `ctrl+e` | 切换最近一轮的步骤收起 / 展开（编辑器为空时；不写入设置） |
 | `ctrl+l` | 切换所有当前显示的 Todo 清单块收起 / 展开（编辑器为空时；不写入设置） |
-| `ctrl+end` | 回到底部并恢复跟随；离开底部时左下角显示整条 `You` 样式的 `↓ Jump to latest · ctrl+end` 跳转徽标 |
+| `ctrl+end` | 回到底部并恢复跟随；离开底部时在 transcript 底部行居中叠加整条 `You` 样式的 `↓ Jump to latest · ctrl+end` 徽标（只覆盖徽标自身列，其余内容保留） |
 | `ctrl+c` | 模态打开时取消；主界面有文本时清空文本，无文本有待发送图片时清空图片；无文本/图片时进入退出流程（存在输入或工作中的 agent 时首次按下提示再按一次，2 秒内再按 `ctrl+c` 才退出） |
 | `ctrl+q` | 主界面无弹层时：从已进入的子代理返回直接父 agent；根会话仅提示 |
 | `ctrl+d` | 退出键；存在输入（文本/待发送图片）或当前/其他工作区有 agent 正在工作（含当前 running 子代理）时首次按下显示提示并需 2 秒内再按一次才退出，否则直接退出 |
@@ -123,13 +123,13 @@ fullscreen 期间宿主写入 stderr 的日志会改道到 `$DSH_HOME/logs/dsh-j
 
 `ctrl+v` 把剪贴板图片放进 editor 上方的待发送附件条（最多 4 张）；enter 时经 `ctx.attachments` 准入，作为 `ImageBlock` 直接随用户消息发送，模型不需要再调用 `read_image`。从文件管理器复制的图片文件也按同样方式处理，不会把原始路径写入编辑器；没有附件存储时复制到匿名临时路径 `jing-clipboard-<uuid>.<ext>`，非图片文件仍按每行一个路径插入。附件条每张图一行编号；按 `shift+tab` 进入附件条后可用 `↑` / `↓` 选择、`backspace` / `delete` 删除，`shift+tab` / `esc` 返回编辑器。Kitty 终端在附件条聚焦时显示每张图最大 20 列 × 3 行的缩略图，其他终端和图片读取失败时回退为编号文字列表。图片在支持 Kitty graphics 的终端（Ghostty、Kitty、WezTerm 等）内联显示，用户消息和工具结果都适用。`pi-tui` 在全屏模式下会主动关闭 iTerm2 图片，iTerm2、tmux、screen 与不支持内联图的终端回退为 `[Image: …]` 文本。
 
-`ctrl+end` 显示在 transcript 下方的整条 `You` 样式徽标里，与 `Jump to latest` 共用同一标签背景；超宽时在徽标内部截断并保留 `…` 的背景，颜色关闭时退化为普通文本。
+`ctrl+end` 的徽标与 `Jump to latest` 共用同一 `You` 标签背景，居中叠加在 transcript 底部行，仅替换徽标自身覆盖的列，行的其余部分继续显示背后的内容；超宽时在徽标内部截断并保留 `…` 的背景，颜色关闭时退化为普通文本。
 
 transcript 区支持以下鼠标左键操作（不抢编辑器焦点，不写入会话 / 默认值）：
 
 - 点击任意已结束轮的 `▸ Show steps (N)` / `▾ Hide steps (N)` 整行，展开 / 收起该轮步骤组（与 `ctrl+e`、`/tree` 共用 per-turn 临时状态，不写 `steps view`）。没有用户输入的轮（例如合成轮或恢复出的轮）同样在轮首显示这行收起行并支持点击。展开后，在展开内容末尾、轮尾行之前还会显示一行可点击的 `▴ Hide steps (N)`（三角形朝上；` · ctrl+e` 提示与顶部行同样只在最近一个已结束轮出现）。
 - 点击思考块标题行或根工具卡标题行，临时切换该条正文的展开 / 收起；标题行尾分别带弱色 ` · ctrl+t` / ` · ctrl+o` 提示，PTC 子调用行不带 `ctrl+o` 提示；`always fold` 下进行中的当前展示步骤因强制只显示标题行而不显示这两个提示（`esc interrupt` 仍可中断）。单条点击 override 优先于全局 `thinking view` / `tools view`，全局 `ctrl+t` / `ctrl+o`、`/settings` 修改或切换会话 / `/new` 时清空。`fold` 模式下进行中的当前步骤仍强制只显示标题，点击不会绕过。
-- 普通终端中，鼠标移入 `You` / `Assistant` 对应的整块文本内容时，标签行才显示 `[copy]` 且在该块内移动不会闪烁；点击 `[copy]` 复制该标签对应的纯文本正文（Assistant 连续正文按空行连接；不含 thinking / 工具输出 / notice / 时间 / 标签，也不复制图片二进制）；成功 / 失败显示 `Copied` / `Copy failed`。鼠标离开文本 / transcript 后保留 2 秒再隐藏；`tmux` / `zellij` / `screen` 没有悬停移动事件，`[copy]` 在这些环境回退为常显。
+- 普通终端中，鼠标移入 `You` / `Assistant` 对应的整块文本内容时，标签行才显示 `[copy]` 且在该块内移动不会闪烁；点击 `[copy]` 复制该标签对应的纯文本正文（Assistant 连续正文按空行连接；不含 thinking / 工具输出 / notice / 时间 / 标签，也不复制图片二进制）；成功 / 失败在 transcript 底部居中显示 `Copied` / `Copy failed` 徽标（仅覆盖徽标自身列；离开底部显示 `Jump to latest` 时位于其上方并隔一个空行）；拖选文字自动复制也使用同一样式并统一显示 `Copied`。鼠标离开文本 / transcript 后保留 2 秒再隐藏；`tmux` / `zellij` / `screen` 没有悬停移动事件，`[copy]` 在这些环境回退为常显。
 - Todo 标题为黄色；点击某个 Todo 清单块标题行整行只切换该块的折叠 / 展开；编辑器为空时按 `ctrl+l` 在全部收起 / 全部展开间切换所有当前显示的 Todo 块。所有块默认展开，折叠状态是当前会话的临时视图状态，不写入设置或会话，切换会话 / `/new` 后恢复默认展开，清单条目本身不可点击。
 - Present 交付块标题显示 `◆ Presented files (N) · click to copy`（`◆` 与标题为绿色、复制提示走 i18n），文件以 `-` 列表显示且文件名为强调色；点击任意文件行整行（含 `-` 前缀），复制该文件的完整绝对路径（不是显示用的 `~` 缩短路径）；成功 / 失败沿用 `Copied` / `Copy failed` 瞬时反馈，不抢编辑器焦点，也不写会话或设置；块标题与其他行不触发复制。
 - 点击正文 / 输出 / 空白处不触发折叠，拖选、双击选词、滚轮和滚动条保持原有行为；终端不支持鼠标时仍可使用 `ctrl+e` / `ctrl+l` / `ctrl+o` / `ctrl+t` 与 `/tree`。

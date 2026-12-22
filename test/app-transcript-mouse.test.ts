@@ -10,6 +10,7 @@ import { App } from '../src/app/tui-app.js'
 import type { ClipboardTextWriter } from '../src/ui/clipboard-text.js'
 import { createTheme } from '../src/ui/theme.js'
 import { FakeAgent } from './fake-dsh.js'
+import { FakeScheduler } from './fake-scheduler.js'
 import { FakeTerminal } from './fake-terminal.js'
 import {
   assistantMessage,
@@ -370,6 +371,85 @@ test('switching sessions clears the temporary todo fold state', async () => {
     const text = screen(tui).join('\n')
     assert.match(text, /▾ Todo · 0\/1 done/u)
     assert.match(text, /fresh task/u)
+  } finally {
+    await app.quit(0)
+  }
+})
+
+test('copy feedback is a centered overlay above the jump badge with one blank row', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  terminal.columns = 80
+  terminal.rows = 24
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: true })
+  const registry = new Registry()
+  const runtime = new DshRuntime({ agents: registry, sessionQuery: fakeQuery(), cwd: '/tmp' })
+  const scheduler = new FakeScheduler(10_000)
+  const clipboardText: ClipboardTextWriter = { write: async () => true }
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color', false),
+    onExit: () => {},
+    clipboardText,
+    copyButtonMode: 'always',
+    scheduler,
+    startupHintMs: 0,
+  })
+  try {
+    await app.start()
+    scheduler.advance(1)
+    const agent = registry.agent
+    assert.ok(agent !== undefined)
+    for (let index = 1; index <= 30; index += 1) {
+      agent.emitSession(userMessage(`question ${index}`))
+      agent.emitSession(turnStart(1_000 * index))
+      agent.emitSession(assistantMessage(`answer ${index}`))
+      agent.emitSession(turnEnd('completed', 1_000 * index + 500))
+    }
+    tui.renderNow(true)
+
+    // While following the end, copy feedback sits on the transcript bottom row.
+    let lines = screen(tui)
+    const labelRow = lines.findIndex((line) => line.includes('ctrl+c clear · ctrl+d quit'))
+    const copyCell = findCell(lines, '[copy]')
+    clickCell(terminal, copyCell.column, copyCell.row)
+    for (let step = 0; step < 6; step += 1) await tick()
+    tui.renderNow(true)
+    lines = screen(tui)
+    const copiedRow = lines.findIndex((line) => line.includes('Copied'))
+    assert.ok(copiedRow >= 0)
+    assert.equal(copiedRow, labelRow - 1, 'copy badge sits on the transcript bottom row when the jump badge is hidden')
+    const copiedLine = lines[copiedRow] ?? ''
+    assert.equal(copiedLine.indexOf('Copied'), Math.floor((80 - 8) / 2) + 1, 'copy badge is centered')
+    assert.ok(copiedLine.includes('Copied'), 'copy feedback replaces the top-right flash')
+
+    // Scrolled away: jump badge sits at the transcript bottom row, copy two rows above.
+    app.scrollTranscriptTo(0)
+    tui.renderNow(true)
+    lines = screen(tui)
+    const jumpRow = lines.findIndex((line) => line.includes('Jump to latest'))
+    assert.ok(jumpRow >= 0)
+    assert.match(lines[jumpRow] ?? '', /↓ Jump to latest · ctrl\+end/u)
+    assert.equal(lines[jumpRow]?.indexOf('↓'), Math.floor((80 - 29) / 2) + 1, 'jump badge is centered')
+
+    // Re-trigger the copy feedback while the jump badge is visible.
+    tui.flash('Copied!', 5_000)
+    for (let step = 0; step < 3; step += 1) await tick()
+    tui.renderNow(true)
+    lines = screen(tui)
+    const scrolledCopyRow = lines.findIndex((line) => line.includes('Copied') && !line.includes('Jump'))
+    assert.equal(scrolledCopyRow, jumpRow - 2, 'copy badge sits two rows above the jump badge')
+    assert.doesNotMatch(lines[jumpRow - 1] ?? '', /Copied|Jump to latest/u, 'one untouched row separates them')
+    assert.equal(lines[scrolledCopyRow]?.indexOf('Copied'), Math.floor((80 - 8) / 2) + 1)
+    assert.doesNotMatch(lines.join('\n'), /Copied!/u, 'selection-copy text uses the localized Copied label')
+
+    // The overlay expires after its duration without touching the transcript.
+    scheduler.advance(5_000)
+    tui.renderNow(true)
+    assert.doesNotMatch(screen(tui).join('\n'), /Copied/u)
   } finally {
     await app.quit(0)
   }

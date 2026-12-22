@@ -8,7 +8,7 @@ import {
 } from '@earendil-works/pi-tui'
 import type { LastActivityIndexLike, SessionBrowserLike, SessionFeed, TuiSessionHost } from '../core/ports/session.js'
 import type { ClipboardImage, ClipboardPasteSource, ImageCodec } from '../core/ports/platform.js'
-import { type ImageLineCodec, sanitizeClipboardText } from '../core/text/sanitize.js'
+import { type ImageLineCodec, sanitizeClipboardText, sanitizeLine } from '../core/text/sanitize.js'
 import { extensionForImageMimeType, hasUnsafePathCharacters } from '../core/attachment/clipboard.js'
 import type { SubagentSummary } from '../core/session/background.js'
 import {
@@ -63,9 +63,10 @@ import type { Theme } from '../ui/theme.js'
 import { SPINNER_FRAME_MS } from '../ui/tool-card-view.js'
 import type { LabelCopyPayload } from '../core/transcript/copy.js'
 import type { NoticeMessageKey } from '../core/transcript/types.js'
-import { renderJumpToLatestHint } from '../ui/transcript-scroll.js'
+import { renderJumpToLatestHint, layoutCenteredBadge, type JumpToLatestHint } from '../ui/transcript-scroll.js'
 import { type CopyButtonMode, TranscriptView } from '../ui/transcript-view.js'
 import { WorkingLabel, type ExitConfirmKey, type WorkingExitConfirm } from '../ui/working-label.js'
+import { type AltScreenOverlayBadge, installAltScreenOverlayBadges } from '../ui/runtime/pi-tui-compat.js'
 
 export interface AppOptions {
   tui: TuiAltScreen
@@ -197,6 +198,11 @@ export class TuiApp {
   private startupHintTimer: ScheduledTimer | undefined
   private exitConfirm: WorkingExitConfirm | undefined
   private exitConfirmTimer: ScheduledTimer | undefined
+  private readonly jumpHint: JumpToLatestHint
+  private notice: string | undefined
+  private noticeTimer: ScheduledTimer | undefined
+  private removeOverlayBadges: (() => void) | undefined
+  private readonly originalFlash: TuiAltScreen['flash']
   private stepsView: StepsViewSetting = DEFAULT_SETTINGS.stepsView
   private sendWhileRunning: SendWhileRunning = DEFAULT_SETTINGS.sendWhileRunning
 
@@ -566,10 +572,9 @@ export class TuiApp {
       onError: (error) => this.reportSubmitError(error),
     })
 
+    this.jumpHint = renderJumpToLatestHint(this.i18n, this.theme)
     this.root = createLayout({
       transcript: this.transcriptView,
-      jumpToLatestHint: renderJumpToLatestHint(this.i18n, this.theme),
-      onFollowChange: () => this.tui.requestRender(),
       clearTranscriptHover: () => {
         if (this.transcriptView.clearHover()) this.tui.requestRender()
       },
@@ -579,6 +584,11 @@ export class TuiApp {
       statusBar: this.statusBar,
       theme: this.theme,
     })
+    this.removeOverlayBadges = installAltScreenOverlayBadges(this.tui, (width, height) =>
+      this.overlayBadges(width, height),
+    )
+    this.originalFlash = this.tui.flash.bind(this.tui)
+    this.tui.flash = (message, durationMs) => this.showNotice(message, durationMs)
     this.branchController = new BranchController({
       dialogs: this.dialogs,
       notices: this.notices,
@@ -863,6 +873,10 @@ export class TuiApp {
     this.stopDockGroups()
     this.clearStartupHint()
     this.clearExitConfirm(false)
+    this.clearNotice(false)
+    this.removeOverlayBadges?.()
+    this.removeOverlayBadges = undefined
+    this.tui.flash = this.originalFlash
     this.workspaceTitleGeneration += 1
     this.workspaceTitles.clear()
     try {
@@ -1193,6 +1207,66 @@ export class TuiApp {
     }
     if (!this.mounted || this.quitting) return
     this.tui.flash(this.i18n.t(result === true ? 'transcript.copy.copied' : 'transcript.copy.failed'))
+  }
+
+  /**
+   * Show a transient centered badge instead of pi-tui's top-right flash. The
+   * copy path and pi-tui's drag-selection copy both go through `tui.flash`.
+   */
+  private showNotice(message: string, durationMs = 1_000): void {
+    if (this.quitting) return
+    this.clearNotice(false)
+    const normalized = message === 'Copied!' ? this.i18n.t('transcript.copy.copied') : message
+    this.notice = sanitizeLine(normalized)
+    const timer = this.scheduler.setTimeout(
+      () => {
+        this.noticeTimer = undefined
+        this.notice = undefined
+        if (!this.quitting) this.tui.requestRender()
+      },
+      Math.max(0, durationMs),
+    )
+    timer.unref?.()
+    this.noticeTimer = timer
+    this.tui.requestRender()
+  }
+
+  private clearNotice(repaint = true): void {
+    if (this.noticeTimer !== undefined) {
+      this.noticeTimer.cancel()
+      this.noticeTimer = undefined
+    }
+    const had = this.notice !== undefined
+    this.notice = undefined
+    if (had && repaint && !this.quitting) this.tui.requestRender()
+  }
+
+  /**
+   * Paint the jump-to-latest badge at the transcript's bottom row and the copy
+   * notice two rows above it when both are visible (one untouched row between).
+   * Only each badge's own columns are composited; the rest of the row remains.
+   */
+  private overlayBadges(width: number, height: number): readonly AltScreenOverlayBadge[] {
+    if (this.quitting || width <= 0 || height <= 0) return []
+    const badges: AltScreenOverlayBadge[] = []
+    const bottomRow = Math.min(height - 1, Math.max(0, this.root.transcriptViewportHeight - 1))
+    const jumpVisible = !this.dialogs.hasOpen && !this.root.isFollowingEnd && this.jumpHint.text !== ''
+    if (jumpVisible) {
+      const placed = layoutCenteredBadge(this.jumpHint, width)
+      if (placed !== undefined) badges.push({ row: bottomRow, col: placed.col, text: placed.text })
+    }
+    if (this.notice !== undefined) {
+      const badge = {
+        text: ` ${this.notice} `,
+        paint: (value: string) => this.theme.userLabel(value),
+      }
+      const placed = layoutCenteredBadge(badge, width)
+      if (placed !== undefined) {
+        const row = jumpVisible ? Math.max(0, bottomRow - 2) : bottomRow
+        badges.push({ row: Math.min(height - 1, row), col: placed.col, text: placed.text })
+      }
+    }
+    return badges
   }
 
   private handleGlobalInput(data: string): TuiInputListenerResult | undefined {

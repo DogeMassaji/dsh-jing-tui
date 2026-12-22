@@ -2,21 +2,22 @@ import {
   type Component,
   ScrollView,
   type ScrollViewOptions,
-  type ScrollViewScrollToOptions,
   truncateToWidth,
   visibleWidth,
 } from '@earendil-works/pi-tui'
 import type { I18n } from '../i18n/index.js'
 import type { Theme } from './theme.js'
 
-/** One-line jump-to-latest label; the whole text shares one badge background. */
-export interface JumpToLatestHint {
+/** One painted badge label; the whole text shares one badge background. */
+export interface OverlayBadge {
   /** Plain label text; truncation happens before painting so the ellipsis keeps the badge. */
   readonly text: string
   readonly paint: (value: string) => string
 }
 
-/** One-line jump-to-latest badge, painted for the hint row. */
+/** One-line jump-to-latest badge, painted for the transcript overlay. */
+export type JumpToLatestHint = OverlayBadge
+
 export function renderJumpToLatestHint(i18n: I18n, theme: Theme): JumpToLatestHint {
   return {
     text: ` ↓ ${i18n.t('transcript.jumpToLatest')} · ${i18n.t('transcript.jumpToLatestKey')} `,
@@ -25,47 +26,33 @@ export function renderJumpToLatestHint(i18n: I18n, theme: Theme): JumpToLatestHi
 }
 
 /**
- * The row below the transcript that carries the jump-to-latest label.
- *
- * It is a real layout row instead of a line composited onto the transcript:
- * pi-tui reuses a scroll view's previous component output for wheel frames, so
- * a hint baked into that output keeps its old content row and drifts through
- * the transcript as the viewport scrolls. A separate row is static while
- * visible; the layout hides it as soon as the scroll view follows the end.
- *
- * The row changes the transcript viewport height, so its owner must ask for a
- * content re-render when follow state flips; see {@link TranscriptScrollView}.
+ * Fit a badge to `width` columns and return its centered overlay placement.
+ * Truncation happens before painting so the ellipsis keeps the badge
+ * background; only the badge's own columns are later composited over the row.
  */
-export class JumpToLatestHintRow implements Component {
-  constructor(private readonly hint: JumpToLatestHint) {}
-
-  render(width: number): readonly string[] {
-    if (width <= 0 || this.hint.text === '') return []
-    const text = visibleWidth(this.hint.text) <= width ? this.hint.text : truncateToWidth(this.hint.text, width, '…')
-    return [this.hint.paint(text)]
-  }
-
-  invalidate(): void {}
+export function layoutCenteredBadge(
+  badge: OverlayBadge,
+  width: number,
+): { readonly text: string; readonly col: number } | undefined {
+  if (width <= 0 || badge.text === '') return undefined
+  const plain = visibleWidth(badge.text) <= width ? badge.text : truncateToWidth(badge.text, width, '…')
+  const text = badge.paint(plain)
+  const badgeWidth = visibleWidth(text)
+  if (badgeWidth <= 0 || badgeWidth > width) return undefined
+  return { text, col: Math.floor((width - badgeWidth) / 2) }
 }
 
 /**
  * The transcript's primary scroll view.
  *
- * Follow state decides whether the jump hint row exists. A pure wheel frame
- * reuses the previous frame's component output, including the composer height
- * measured before the hint appeared, so a flip has to request a full content
- * render; otherwise the hint row could be laid out into a stale spare row and
- * squeeze the status bar. Ordinary scroll frames keep the fast path.
+ * In `auto` scrollbar mode it reserves the rightmost column while content
+ * overflows and keeps the bar visible for as long as that remains true.
  */
 export class TranscriptScrollView extends ScrollView {
-  private lastFollowingEnd: boolean
-  private readonly onFollowChange: (() => void) | undefined
   private overflowing: boolean
 
-  constructor(child: Component, options: ScrollViewOptions = {}, onFollowChange?: () => void) {
+  constructor(child: Component, options: ScrollViewOptions = {}) {
     super(child, options)
-    this.lastFollowingEnd = this.isFollowingEnd
-    this.onFollowChange = onFollowChange
     // Content height is unknown until the first layout pass. Assume overflow
     // for auto so the first frame already reserves the scrollbar column;
     // updateLayout corrects it (and requests a repaint) when the content fits.
@@ -88,27 +75,6 @@ export class TranscriptScrollView extends ScrollView {
     return super.getContentWidth(width)
   }
 
-  override scrollTo(scrollTop: number, options: ScrollViewScrollToOptions = {}): void {
-    super.scrollTo(scrollTop, options)
-    this.syncFollowState()
-  }
-
-  override scrollBy(lines: number): number {
-    const result = super.scrollBy(lines)
-    this.syncFollowState()
-    return result
-  }
-
-  override scrollToStart(): void {
-    super.scrollToStart()
-    this.syncFollowState()
-  }
-
-  override scrollToEnd(): void {
-    super.scrollToEnd()
-    this.syncFollowState()
-  }
-
   override updateLayout(contentHeight: number, viewportHeight: number, requestRender: () => void): void {
     super.updateLayout(contentHeight, viewportHeight, requestRender)
     const overflowing = viewportHeight > 0 && contentHeight > viewportHeight
@@ -116,13 +82,5 @@ export class TranscriptScrollView extends ScrollView {
       this.overflowing = overflowing
       requestRender()
     }
-    this.syncFollowState()
-  }
-
-  private syncFollowState(): void {
-    const following = this.isFollowingEnd
-    if (following === this.lastFollowingEnd) return
-    this.lastFollowingEnd = following
-    this.onFollowChange?.()
   }
 }
