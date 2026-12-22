@@ -244,10 +244,12 @@ test('fold keeps the streaming draft thinking title-only and click cannot expand
   let lines = view.render(80)
   assert.match(plain(lines), /Thinking…/)
   assert.doesNotMatch(plain(lines), /running thought/)
+  assert.doesNotMatch(plain(lines), /ctrl\+t/)
   const titleRow = rowOf(lines, 'Thinking…')
   assert.deepEqual(view.handleMouse(mouse('click', 1, titleRow)), { handled: true })
   lines = view.render(80)
   assert.doesNotMatch(plain(lines), /running thought/)
+  assert.doesNotMatch(plain(lines), /ctrl\+t/)
 })
 
 test('two clicks before the next frame both resolve from the last rendered hit regions', () => {

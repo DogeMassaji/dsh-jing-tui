@@ -232,6 +232,8 @@ export interface AssistantBlockOptions {
   cache: Map<string, CachedMarkdown>
   /** Hide the thinking step entirely while keeping the visible answer text. */
   showThinking?: boolean
+  /** Render the `· ctrl+t` tail hint; false when fold mode forces the title-only row. */
+  showThinkingToggleHint?: boolean
   /** True while the reasoning is still streaming; false once the entry settled. */
   thinkingRunning?: boolean
   /** Spinner frame supplied by the transcript clock. */
@@ -262,6 +264,7 @@ export function renderAssistantBlockDetailed(options: AssistantBlockOptions): As
     thinkingExpanded,
     cache,
     showThinking = true,
+    showThinkingToggleHint = true,
     thinkingRunning = false,
     thinkingFrame = '⠋',
   } = options
@@ -277,7 +280,7 @@ export function renderAssistantBlockDetailed(options: AssistantBlockOptions): As
     separate()
     thinkingOffset = lines.length
     const icon = thinkingRunning ? thinkingFrame : '•'
-    const toggleHint = theme.muted(` · ${i18n.t('transcript.thinkingToggleKey')}`)
+    const toggleHint = showThinkingToggleHint ? theme.muted(` · ${i18n.t('transcript.thinkingToggleKey')}`) : ''
     lines.push(
       truncateToWidth(
         ` ${theme.thinking(icon)} ${theme.italic(theme.thinking(i18n.t('transcript.thinkingCollapsed')))}${toggleHint}`,

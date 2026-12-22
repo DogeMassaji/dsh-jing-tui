@@ -413,6 +413,7 @@ export function renderToolCard(
   depth = 0,
   images?: ImageBlockRenderer,
   frame: string = SPINNER_FRAMES[0],
+  showToggleHint = true,
 ): string[] {
   if (width <= 0) return ['']
   const contentWidth = Math.max(1, width - PADDING_X * 2)
@@ -426,8 +427,9 @@ export function renderToolCard(
   const prefixText = `${prefix} `
   const titleWidth = Math.max(1, contentWidth - visibleWidth(prefixText))
   // Only root tool cards are independently toggled by ctrl+o; PTC children
-  // expand with their parent, so they stay bare.
-  const toggleHint = depth === 0 ? theme.muted(` · ${i18n.t('tool.toggleKey')}`) : ''
+  // expand with their parent, so they stay bare, and fold mode forces the
+  // current title-only step to stay collapsed without advertising the key.
+  const toggleHint = depth === 0 && showToggleHint ? theme.muted(` · ${i18n.t('tool.toggleKey')}`) : ''
   const hintWidth = visibleWidth(toggleHint)
 
   if (width < 8) return [fit(` ${prefixText}${header}${toggleHint}`, width)]

@@ -74,6 +74,8 @@ interface CachedBlock {
   /** Effective expansion state for this block (override > global, or forced fold). */
   thinking: boolean
   tools: boolean
+  /** True while fold mode forces the live step title-only (hides toggle hints). */
+  forced: boolean
   showThinking: boolean
   /** Whether the label row currently paints `[copy]`. */
   copyShown: boolean
@@ -1353,6 +1355,7 @@ export class TranscriptView implements Component {
     if (
       cached !== undefined &&
       cached.width === width &&
+      cached.forced === forcedCollapsed &&
       cached.thinking === thinkingExpanded &&
       cached.tools === toolsExpanded &&
       cached.showThinking === showThinking &&
@@ -1428,6 +1431,7 @@ export class TranscriptView implements Component {
         thinkingExpanded,
         cache: this.markdownCache,
         showThinking,
+        showThinkingToggleHint: !forcedCollapsed,
       })
       const labelText = !plan.assistantContinuations.has(entry.key)
       const insertLabel = detailed.textOffset !== undefined && labelText
@@ -1467,6 +1471,7 @@ export class TranscriptView implements Component {
         0,
         this.images,
         frame,
+        !forcedCollapsed,
       )
       toolTitleOffset = toolLines.length > 0 ? divider.length : undefined
       lines = [...divider, ...toolLines]
@@ -1545,6 +1550,7 @@ export class TranscriptView implements Component {
     const safe = this.sanitizeLines(lines)
     this.blockCache.set(entry, {
       width,
+      forced: forcedCollapsed,
       thinking: thinkingExpanded,
       tools: toolsExpanded,
       showThinking,
@@ -1595,6 +1601,7 @@ export class TranscriptView implements Component {
     if (
       cached !== undefined &&
       cached.width === width &&
+      cached.forced === forcedCollapsed &&
       cached.thinking === thinkingExpanded &&
       cached.showThinking &&
       cached.copyShown === copyShown &&
@@ -1622,6 +1629,7 @@ export class TranscriptView implements Component {
       theme: this.theme,
       thinkingExpanded,
       cache: this.markdownCache,
+      showThinkingToggleHint: !forcedCollapsed,
       thinkingRunning: this.draftThinkingRunning(),
       thinkingFrame: frame,
     })
@@ -1649,6 +1657,7 @@ export class TranscriptView implements Component {
         : undefined
     this.draftBlock = {
       width,
+      forced: forcedCollapsed,
       thinking: thinkingExpanded,
       showThinking: true,
       copyShown,
@@ -1674,9 +1683,11 @@ export class TranscriptView implements Component {
   private draftMatches(): boolean {
     if (this.draftBlock === undefined) return false
     const overrideKey = this.draftOverrideKey()
-    const effective = this.isForcedCollapsed(overrideKey) ? false : this.effectiveThinkingExpanded(overrideKey)
+    const forcedCollapsed = this.isForcedCollapsed(overrideKey)
+    const effective = forcedCollapsed ? false : this.effectiveThinkingExpanded(overrideKey)
     const copyShown = (this.draft?.text.trim() ?? '') !== '' && this.shouldShowCopy(DRAFT_LABEL_ID)
     return (
+      this.draftBlock.forced === forcedCollapsed &&
       this.draftBlock.thinking === effective &&
       this.draftBlock.copyShown === copyShown &&
       this.draftCacheKey === `${this.draft?.text ?? ''}\u0000${this.draft?.thinking ?? ''}`
