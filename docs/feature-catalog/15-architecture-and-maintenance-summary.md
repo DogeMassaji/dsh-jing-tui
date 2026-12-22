@@ -43,6 +43,25 @@ Default gate: `npm run typecheck`, `npm run lint`, `npm run format:check`, `npm 
 | pi-tui | `1.6.1` (verified, pinned version) | Private protocols/methods are centralized in `src/ui/runtime/pi-tui-compat.ts` |
 | npm | `12.2.3` (verified) | `npm ci` reproduces dependencies |
 
-- **DSH upgrade**: sync `engines` and `devDependencies` versions and update the lockfile; regenerate `presets/{standard,ptc,minimal,cordis}/agent.cordis.yml` per README "Sync with upstream preset data"; verify the bundle lines in `cordis.patch.yml` and the `preset-host` dynamic resolution modules; verify optional capabilities (including falling back to `observeSession` exact reads when `presetForSession` is missing) still degrade per the capability matrix; run the default gate and opt-in real contract/PTY smoke tests; only declare version combinations actually verified, and sync the README, this file, and `visual-style-guide/README.md` (if visual changes are involved).
+- **DSH upgrade**: sync `engines` and `devDependencies` versions and update the lockfile; regenerate `presets/{standard,ptc,minimal,cordis}/agent.cordis.yml` per §15.5; verify the bundle lines in `cordis.patch.yml` and the `preset-host` dynamic resolution modules; verify optional capabilities (including falling back to `observeSession` exact reads when `presetForSession` is missing) still degrade per the capability matrix; run the default gate and opt-in real contract/PTY smoke tests; only declare version combinations actually verified, and sync the README, this file, and `visual-style-guide/README.md` (if visual changes are involved).
 - **pi-tui upgrade**: keep an exact version and a single copy, add no private subpath imports; private protocols/methods are allowed only in `src/ui/runtime/pi-tui-compat.ts`; run compat-layer contract tests and the full gate first, then locate private API changes by failures, and when upstream provides public APIs prefer replacing and deleting the corresponding private dependency.
 - Release notes, the README, and this file only state Node/DSH/pi-tui combinations that have been **actually verified**; `test:contract`/`test:smoke` are explicitly skipped by default, do not access the network, and do not start real terminals or profiles, and when enabled fail clearly if prerequisite tools or build artifacts are missing.
+
+## 15.5 Upstream Preset Data Sync
+
+`presets/<id>/agent.cordis.yml` is extracted verbatim from `config.plugins` in `dsh-web-app/presets/<id>.patch.yml` of the local DSH installation (current target DSH `0.2.2-rc.5`). After upgrading DSH, regenerate it and review the diff:
+
+```sh
+INST="$(npm root -g)/@deepseek-ai/dsh" node --input-type=module -e '
+import { readFileSync } from "node:fs"
+import { createRequire } from "node:module"
+const require = createRequire(process.env.INST + "/package.json")
+const yaml = await import(require.resolve("js-yaml"))
+const { entryListSchema } = await import(require.resolve("@deepseek-ai/cordis-plugin-include"))
+const id = process.argv[1]
+const patch = yaml.load(readFileSync(`${process.env.INST}/node_modules/@deepseek-ai/dsh-web-app/presets/${id}.patch.yml`, "utf8"), { schema: entryListSchema })
+process.stdout.write(yaml.dump(patch[0].insert[0].config.plugins, { schema: entryListSchema, noRefs: true, lineWidth: -1 }))
+' standard
+```
+
+Write the output over `presets/standard/agent.cordis.yml` (keeping the source comment at the top), then repeat for `ptc` / `minimal` / `cordis`. English names and descriptions in `preset.yml` come from entries such as `presetStandardName` in `dsh-client-ui-agent-preset/src/client/locales.ts`. After verifying, run `npm run typecheck && npm test`.
