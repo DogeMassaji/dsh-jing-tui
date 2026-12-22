@@ -506,7 +506,7 @@ test('working label shows a transient startup notice and yields to a running tur
   label.setIndicator('working')
   const runningRow = label.render(40)[0] ?? ''
   assert.match(plain(runningRow), /^ ⠋ Working…/u)
-  assert.match(plain(runningRow), /ctrl\+c interrupt/u)
+  assert.match(plain(runningRow), /esc interrupt/u)
   assert.doesNotMatch(plain(runningRow), /ctrl\+o|ctrl\+t/u)
   assert.ok(visibleWidth(runningRow) <= 40)
 
@@ -556,7 +556,7 @@ test('working and compacting rows animate with the thinking cadence', () => {
   const compactingLine = label.render(80)[0] ?? ''
   const compacting = plain(compactingLine)
   assert.match(compacting, /^ ⠹ Compacting context…/u)
-  assert.match(compacting, /ctrl\+c interrupt/u)
+  assert.match(compacting, /esc interrupt/u)
   assert.doesNotMatch(compacting, /ctrl\+o|ctrl\+t/u)
   assert.doesNotMatch(compacting, /Working…/u)
   assert.ok(compactingLine.includes(theme.accent('Compacting context…')))
@@ -605,7 +605,7 @@ test('working, compacting and interrupted rows fit 40, 80 and 120 columns', () =
   label.setIndicator('compacting')
   const narrowCompacting = plain(label.render(40)[0] ?? '')
   assert.match(narrowCompacting, /^ ⠋ Compacting/u)
-  assert.match(narrowCompacting, /ctrl\+c interrupt/u)
+  assert.match(narrowCompacting, /esc interrupt/u)
 
   label.setIndicator('interrupted')
   const narrowinterrupted = plain(label.render(40)[0] ?? '')
@@ -687,7 +687,7 @@ test('working label renders an armed exit confirmation in the hint slot', () => 
   assert.ok(plain(working).endsWith(expect({ key: 'ctrl+c', input: false, working: true })))
 
   label.setExitConfirm(undefined)
-  assert.match(plain(label.render(120)[0] ?? ''), /ctrl\+c interrupt/u)
+  assert.match(plain(label.render(120)[0] ?? ''), /esc interrupt/u)
 
   label.setIndicator('idle')
   label.setContext({ path: 'reviewer/checker', readOnly: false })

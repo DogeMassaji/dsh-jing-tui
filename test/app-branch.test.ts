@@ -201,7 +201,7 @@ test('an unsent draft blocks double Esc and is never overwritten', async () => {
   await h.app.quit(0)
 })
 
-test('a running session refuses both /fork and double Esc', async () => {
+test('a running session refuses /fork and esc interrupts instead of opening a branch', async () => {
   const h = await harness()
   conversation(h.parent)
   h.parent.status = 'running'
@@ -213,7 +213,7 @@ test('a running session refuses both /fork and double Esc', async () => {
   await tick(20)
   h.tui.renderNow(true)
   assert.doesNotMatch(h.screen(), /Branch session/u)
-  assert.match(h.screen(), /Finish or interrupt the current turn/u)
+  assert.ok(h.parent.cancels.length >= 1, 'esc interrupts the running session')
   assert.equal(h.registry.created.length, 0)
 
   await openBranch(h)
