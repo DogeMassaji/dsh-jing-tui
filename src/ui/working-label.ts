@@ -27,6 +27,14 @@ export interface WorkingExitConfirm {
   readonly working: boolean
 }
 
+function exitConfirmMessageKey(
+  input: boolean,
+  working: boolean,
+): 'status.exitConfirm.both' | 'status.exitConfirm.input' | 'status.exitConfirm.working' {
+  if (input && working) return 'status.exitConfirm.both'
+  return input ? 'status.exitConfirm.input' : 'status.exitConfirm.working'
+}
+
 /**
  * One-row label above the composer.
  *
@@ -113,8 +121,7 @@ export class WorkingLabel implements Component {
         context === undefined
           ? ` ${this.theme.warning(this.i18n.t('status.interrupted'))}`
           : ` ${this.theme.warning(this.i18n.t('status.interrupted'))} · ${this.theme.muted(context)}`
-      const hint =
-        confirm ?? this.i18n.t(context === undefined ? 'status.idleHints' : 'status.subagent.hint')
+      const hint = confirm ?? this.i18n.t(context === undefined ? 'status.idleHints' : 'status.subagent.hint')
       return [alignStatusRow(left, this.theme.muted(hint), width)]
     }
     if (context !== undefined) {
@@ -130,8 +137,7 @@ export class WorkingLabel implements Component {
   private confirmText(): string | undefined {
     const confirm = this.exitConfirm
     if (confirm === undefined || (!confirm.input && !confirm.working)) return undefined
-    const key = confirm.input && confirm.working ? 'status.exitConfirm.both' : confirm.input ? 'status.exitConfirm.input' : 'status.exitConfirm.working'
-    return this.i18n.t(key, { key: confirm.key })
+    return this.i18n.t(exitConfirmMessageKey(confirm.input, confirm.working), { key: confirm.key })
   }
 
   private contextText(context: WorkingLabelContext): string {

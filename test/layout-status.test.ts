@@ -664,27 +664,23 @@ test('working label shows subagent identity, read-only marker and ctrl+q hint wi
 
 test('working label renders an armed exit confirmation in the hint slot', () => {
   const label = new WorkingLabel(i18n, theme, () => 0)
-  const expect = (params: { key: 'ctrl+c' | 'ctrl+d'; input: boolean; working: boolean }): string => {
-    const key = params.input && params.working ? 'status.exitConfirm.both' : params.input ? 'status.exitConfirm.input' : 'status.exitConfirm.working'
-    return i18n.t(key, { key: params.key })
-  }
 
   label.setExitConfirm({ key: 'ctrl+d', input: true, working: false })
   for (const width of [40, 80, 120]) {
     const line = label.render(width)[0] ?? ''
     assert.ok(visibleWidth(line) <= width)
     const rendered = plain(line)
-    if (width >= 80) assert.ok(rendered.endsWith(expect({ key: 'ctrl+d', input: true, working: false })))
+    if (width >= 80) assert.ok(rendered.endsWith('input present · press ctrl+d again to quit'))
   }
 
   label.setExitConfirm({ key: 'ctrl+d', input: true, working: true })
-  assert.ok(plain(label.render(120)[0] ?? '').endsWith(expect({ key: 'ctrl+d', input: true, working: true })))
+  assert.ok(plain(label.render(120)[0] ?? '').endsWith('input present · agent working · press ctrl+d again to quit'))
 
   label.setIndicator('working')
   label.setExitConfirm({ key: 'ctrl+c', input: false, working: true })
   const working = label.render(120)[0] ?? ''
   assert.match(plain(working), /^ ⠋ Working…/u)
-  assert.ok(plain(working).endsWith(expect({ key: 'ctrl+c', input: false, working: true })))
+  assert.ok(plain(working).endsWith('agent working · press ctrl+c again to quit'))
 
   label.setExitConfirm(undefined)
   assert.match(plain(label.render(120)[0] ?? ''), /esc interrupt/u)
@@ -695,7 +691,7 @@ test('working label renders an armed exit confirmation in the hint slot', () => 
   const context = label.render(120)[0] ?? ''
   assert.match(plain(context), /↳ reviewer\/checker/u)
   assert.doesNotMatch(plain(context), /ctrl\+q parent/u)
-  assert.ok(plain(context).endsWith(expect({ key: 'ctrl+d', input: false, working: true })))
+  assert.ok(plain(context).endsWith('agent working · press ctrl+d again to quit'))
   label.setExitConfirm(undefined)
   assert.match(plain(label.render(120)[0] ?? ''), /ctrl\+q parent · \/parent/u)
 
@@ -703,5 +699,5 @@ test('working label renders an armed exit confirmation in the hint slot', () => 
   label.setTransient('DSH started.', 'success')
   assert.deepEqual(label.render(40), [` ${theme.success('DSH started.')}`])
   label.setExitConfirm({ key: 'ctrl+d', input: true, working: false })
-  assert.ok(plain(label.render(80)[0] ?? '').endsWith(expect({ key: 'ctrl+d', input: true, working: false })))
+  assert.ok(plain(label.render(80)[0] ?? '').endsWith('input present · press ctrl+d again to quit'))
 })

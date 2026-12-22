@@ -1410,9 +1410,7 @@ export class TuiApp {
     const status = this.options.runtime.sessionStatus
     if (status === undefined) return false
     const currentId = this.coordinator.currentSessionId
-    const subagentIds = new Set(
-      (this.dockSubagents ?? []).filter((row) => row.kind === 'child').map((row) => row.id),
-    )
+    const subagentIds = new Set((this.dockSubagents ?? []).filter((row) => row.kind === 'child').map((row) => row.id))
     for (const row of status.topLevelSessions()) {
       if (row.id === currentId || subagentIds.has(row.id)) continue
       if (row.state === 'running') return true
