@@ -1,23 +1,23 @@
 # AGENTS.md
 
-## 项目
+## Project
 
-本项目 dsh-jing-tui 为一个纯粹适配 DSH 的 TUI 项目。项目唯一的行为目标是遵循 pi-tui 的设计理念，并贯彻 DSH 的插件化理念；不要引入偏离这两个目标的独立产品行为或不必要的功能。
+dsh-jing-tui is a TUI project built purely for DSH. Its sole behavioral goal is to follow DSH's plugin architecture; do not introduce standalone product behavior or unnecessary features that deviate from that goal.
 
-## 期望
+## Expectations
 
-- 完整符合 dsh Cordis 插件范式。
-- 符合 Pi 的 TUI 设计理念。
-- 只接入 dsh 后端，不考虑其他后端，如 Claude Code 或 Codex；但是依然适配调用第三方模型。
-- 做 i18n。
-- jing-tui 为另取 profile 接入 dsh，不污染原有的 profile，并能与其他 tui 和 web 同时工作。
+- Fully conform to the DSH Cordis plugin paradigm.
+- Follow Pi's TUI design philosophy.
+- Integrate only with the DSH backend; do not consider other backends such as Claude Code or Codex, while still supporting third-party models.
+- Provide i18n.
+- `jing-tui` connects to DSH through a separate profile, without polluting existing profiles, and can work concurrently with other TUIs and the web UI.
 
-## 约定
+## Conventions
 
-- 改动前先阅读相关模块
-- 保持与现有代码风格一致
+- Read the relevant modules before making changes.
+- Match the existing code style.
 
-## 测试
+## Testing
 
-- 参考 pi-tui：把 `Terminal`、DSH 服务、时钟等外部依赖做成可注入接口，布局、折行、状态映射保持纯函数或纯渲染，功能必须能在没有真实终端、真实模型与网络的情况下测试。
-- 所有功能都必须可测试，并且必须实际写测试。没有测试的功能视为未完成，不能只靠手工跑一遍验收。
+- Following pi-tui, make external dependencies such as `Terminal`, DSH services, and clocks injectable; keep layout, line wrapping, and status mapping as pure functions or pure rendering. Features must be testable without a real terminal, real model, or network.
+- All features must be testable, and tests must actually be written. A feature without tests is not complete and cannot be accepted by only running it manually once.
