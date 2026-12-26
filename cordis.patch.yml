@@ -20,6 +20,11 @@
     - id: dsh-jing-tui-workspace-files
       name: '@deepseek-ai/dsh-api-workspace-files'
       disabled: !!js "[...ctx.loader.entries()].some(entry => entry.options.id === 'workspace-files' && entry.options.name === '@deepseek-ai/dsh-api-workspace-files' && !entry.disabled)"
+    # Cordis host runner: hosts the TUI's Cordis runtime. A mixed profile that
+    # already mounts the official runner row keeps that one.
+    - id: dsh-jing-tui-cordis-host-runner
+      name: '@deepseek-ai/dsh-cordis-host-runner'
+      disabled: !!js "[...ctx.loader.entries()].some(entry => entry.options.id === 'cordis-host-runner' && entry.options.name === '@deepseek-ai/dsh-cordis-host-runner' && !entry.disabled)"
     - id: preset-host
       name: './dist/plugin/preset-host/host.js'
       config:

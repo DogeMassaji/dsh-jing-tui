@@ -37,6 +37,7 @@ export type DeclarationImportKind = 'internal' | 'builtin' | 'declared' | 'undec
 export const ALLOWED_DSH_DEPENDENCIES: Readonly<Record<string, string>> = {
   '@deepseek-ai/dsh-workspace': 'inserted workspace registry row shared with DSH profiles',
   '@deepseek-ai/dsh-api-workspace-files': 'inserted workspace-files row behind @ completion',
+  '@deepseek-ai/dsh-cordis-host-runner': 'inserted cordis host runner row shared with DSH profiles',
 }
 
 /**
@@ -47,8 +48,7 @@ export const DYNAMIC_HOST_ALLOW: Readonly<Record<string, Readonly<Record<string,
   'plugin/preset-host/host.js': {
     '@deepseek-ai/dsh-agent-preset-registry': 'host preset registry mounted from profileContext.installAnchor',
     '@deepseek-ai/cordis-plugin-include':
-      'host include YAML dialect (entryListSchema) mounted from profileContext.installAnchor',
-    'js-yaml': 'host YAML parser resolved alongside the include dialect from profileContext.installAnchor',
+      'host include YAML dialect (parseEntryYaml) mounted from profileContext.installAnchor',
   },
 }
 
@@ -437,8 +437,9 @@ export function linkRuntimeDependencies(
 /**
  * Link dynamic host modules available from the source install into the extracted
  * minimal profile for resolution checks. DSH host packages that are not
- * installed beside the bundle (for example the preset registry) stay host
- * provided; non-DSH dynamic modules such as `js-yaml` are validated for real.
+ * installed beside the bundle (for example the preset registry and the
+ * include YAML dialect used by `parseEntryYaml`) stay host provided; other
+ * non-DSH dynamic modules are validated for real.
  */
 export function linkDynamicHostDependencies(
   extractedRoot: string,

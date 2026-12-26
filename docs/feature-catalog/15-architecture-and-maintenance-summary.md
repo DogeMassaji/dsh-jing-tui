@@ -28,7 +28,7 @@ Dependency direction is statically enforced by `npm run arch:check`: `core` has 
 - **Provider transactions**: `core/provider/plan.ts` defines the pure Plan and `ProviderGateway`; the adapter `applyPlan` handles credential reading, writing, rollback, and settings mutate. Rollback verifies before overwriting that the current value is still the value written by this transaction, otherwise reports `credentialMaybeChanged`; each Apply/Authorization attempts maintains the set of known secrets and sanitizes uniformly, clearing it when finished. Authorization and Apply support abort; sign-out re-checks live flow status, first cancels all in-flight flows then waits uniformly, and returns per-record results/failure information.
 - **Interaction and terminal safety**: external clipboard text is first sanitized of ESC/C0/C1 control sequences before entering the editor; Modal's private cursor marker is retained only on trusted rendered lines, and external fields are sanitized as untrusted text; image lines rely on an unpredictable nonce injected by the composition root. `DialogHost` is the sole owner of overlay Promises and also executes dispose when constructing a view fails.
 - **Platform boundaries**: when Windows cannot detect the writer lock, automatic reclamation conservatively retains it as `lock-unknown`; POSIX prune re-verifies locks and paths in the quarantine area and handles crash remnants in the quarantine area; preferences locks verify holder liveness and retain cross-process read-merge-write and no-write-if-unchanged; the prune CLI returns a non-zero exit code when real failures occur.
-- **Maintenance and engineering**: `pack:check` only allows `preset-host` to dynamically resolve explicitly listed host packages/`js-yaml`, and actually resolves them in a minimal-dependency environment; CI runs the offline gate, and real DSH contract and profile/PTY smoke tests also have automated workflow entry points. Regarding signals, normal exit/`Ctrl+C`/plugin unload/host effect exit restore the terminal, with pi-tui also having an `exit` fallback; OS `SIGINT`/`SIGTERM` paths have not been separately tested and are not claimed to have completed signal restoration verification.
+- **Maintenance and engineering**: `pack:check` only allows `preset-host` to dynamically resolve explicitly listed host packages, and actually resolves them in a minimal-dependency environment; CI runs the offline gate, and real DSH contract and profile/PTY smoke tests also have automated workflow entry points. Regarding signals, normal exit/`Ctrl+C`/plugin unload/host effect exit restore the terminal, with pi-tui also having an `exit` fallback; OS `SIGINT`/`SIGTERM` paths have not been separately tested and are not claimed to have completed signal restoration verification.
 
 ## 15.3 Verification Entry Points
 
@@ -38,8 +38,8 @@ Default gate: `npm run typecheck`, `npm run lint`, `npm run format:check`, `npm 
 
 | Component | Declared/Verified Range | Notes |
 |---|---|---|
-| Node | `package.json` `engines.node` = `>=24.9.0`; verified `v24.22.3` | The lower bound follows the host DSH's `engines`; CI pins `24.22.3` |
-| DSH | `0.2.2-rc.5` (verified) | Host package versions are locked in `devDependencies`; real contract and profile/PTY smoke tests are recorded against this version |
+| Node | `package.json` `engines.node` = `^24.22.3 || >=26.13.1`; verified `v24.22.3` | The lower bound follows the host DSH's `engines`; CI pins `24.22.3` |
+| DSH | `0.2.3-alpha.2` (verified) | Host package versions are locked in `devDependencies`; real contract and profile/PTY smoke tests are recorded against this version |
 | pi-tui | `1.6.1` (verified, pinned version) | Private protocols/methods are centralized in `src/ui/runtime/pi-tui-compat.ts` |
 | npm | `12.2.3` (verified) | `npm ci` reproduces dependencies |
 
@@ -49,18 +49,17 @@ Default gate: `npm run typecheck`, `npm run lint`, `npm run format:check`, `npm 
 
 ## 15.5 Upstream Preset Data Sync
 
-`presets/<id>/agent.cordis.yml` is extracted verbatim from `config.plugins` in `dsh-web-app/presets/<id>.patch.yml` of the local DSH installation (current target DSH `0.2.2-rc.5`). After upgrading DSH, regenerate it and review the diff:
+`presets/<id>/agent.cordis.yml` is extracted verbatim from `config.plugins` in `dsh-web-app/presets/<id>.patch.yml` of the local DSH installation (current target DSH `0.2.3-alpha.2`). After upgrading DSH, regenerate it and review the diff:
 
 ```sh
 INST="$(npm root -g)/@deepseek-ai/dsh" node --input-type=module -e '
 import { readFileSync } from "node:fs"
 import { createRequire } from "node:module"
 const require = createRequire(process.env.INST + "/package.json")
-const yaml = await import(require.resolve("js-yaml"))
-const { entryListSchema } = await import(require.resolve("@deepseek-ai/cordis-plugin-include"))
+const { parseEntryYaml, stringifyEntryYaml } = await import(require.resolve("@deepseek-ai/cordis-plugin-include"))
 const id = process.argv[1]
-const patch = yaml.load(readFileSync(`${process.env.INST}/node_modules/@deepseek-ai/dsh-web-app/presets/${id}.patch.yml`, "utf8"), { schema: entryListSchema })
-process.stdout.write(yaml.dump(patch[0].insert[0].config.plugins, { schema: entryListSchema, noRefs: true, lineWidth: -1 }))
+const patch = parseEntryYaml(readFileSync(`${process.env.INST}/node_modules/@deepseek-ai/dsh-web-app/presets/${id}.patch.yml`, "utf8"))
+process.stdout.write(stringifyEntryYaml(patch[0].insert[0].config.plugins, { lineWidth: -1 }))
 ' standard
 ```
 

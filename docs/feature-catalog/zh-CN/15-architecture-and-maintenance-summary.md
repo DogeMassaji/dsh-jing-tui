@@ -28,7 +28,7 @@ src/
 - **Provider 事务**：`core/provider/plan.ts` 定义纯 Plan 与 `ProviderGateway`；适配器 `applyPlan` 负责凭证读取、写入、回滚与 settings mutate。回滚在覆盖前校验当前值仍是本事务写入值，否则报告 `credentialMaybeChanged`；每次 Apply/Authorization attempts 维护已知 secret 集合并统一脱敏、结束后清空。授权与 Apply 支持中止；登出重新检查实时 flow 状态、先取消全部在途 flow 再统一等待，并返回逐 record 的结果/失败信息。
 - **交互与终端安全**：外部剪贴板文本先清洗 ESC/C0/C1 控制序列再进入编辑器；Modal 的私有光标 marker 只允许可信渲染行保留，外部字段按不可信文本清洗；图片行依赖组合根注入的不可预测 nonce。`DialogHost` 是唯一弹层 Promise 所有者，构造视图失败时也会执行 dispose。
 - **平台边界**：Windows 无法探测 writer 锁时自动回收按 `lock-unknown` 保守保留；POSIX prune 在隔离区复核锁与路径并处理隔离区崩溃残留；preferences 锁校验持有者存活并保留跨进程 read-merge-write 与无变化不写盘；prune CLI 存在真实失败时返回非零退出码。
-- **维护与工程**：`pack:check` 只允许 `preset-host` 对明确列出的宿主包/`js-yaml` 做动态解析，并在最小依赖环境实际解析；CI 运行离线门禁，真实 DSH 契约与 profile/PTY 冒烟也有自动化工作流入口。信号方面，正常退出/`Ctrl+C`/插件卸载/宿主 effect 退出可恢复终端，pi-tui 另有 `exit` 兜底；OS `SIGINT`/`SIGTERM` 路径尚未单独实测，不宣称已完成信号恢复验证。
+- **维护与工程**：`pack:check` 只允许 `preset-host` 对明确列出的宿主包做动态解析，并在最小依赖环境实际解析；CI 运行离线门禁，真实 DSH 契约与 profile/PTY 冒烟也有自动化工作流入口。信号方面，正常退出/`Ctrl+C`/插件卸载/宿主 effect 退出可恢复终端，pi-tui 另有 `exit` 兜底；OS `SIGINT`/`SIGTERM` 路径尚未单独实测，不宣称已完成信号恢复验证。
 
 ## 15.3 验证入口
 
@@ -38,8 +38,8 @@ src/
 
 | 组件 | 声明/验证范围 | 说明 |
 |---|---|---|
-| Node | `package.json` `engines.node` = `>=24.9.0`；已验证 `v24.22.3` | 下限跟随宿主 DSH 的 `engines`；CI 固定 `24.22.3` |
-| DSH | `0.2.2-rc.5`（已验证） | 宿主包版本在 `devDependencies` 锁定；真实契约与 profile/PTY 冒烟按此版本记录 |
+| Node | `package.json` `engines.node` = `^24.22.3 || >=26.13.1`；已验证 `v24.22.3` | 下限跟随宿主 DSH 的 `engines`；CI 固定 `24.22.3` |
+| DSH | `0.2.3-alpha.2`（已验证） | 宿主包版本在 `devDependencies` 锁定；真实契约与 profile/PTY 冒烟按此版本记录 |
 | pi-tui | `1.6.1`（已验证、固定版本） | 私有协议/方法集中在 `src/ui/runtime/pi-tui-compat.ts` |
 | npm | `12.2.3`（已验证） | `npm ci` 复现依赖 |
 
@@ -49,18 +49,17 @@ src/
 
 ## 15.5 与上游预设数据同步
 
-`presets/<id>/agent.cordis.yml` 逐字提取自本地 DSH 安装的 `dsh-web-app/presets/<id>.patch.yml` 的 `config.plugins`（当前目标 DSH `0.2.2-rc.5`）。升级 DSH 后按以下步骤重新生成并审查差异：
+`presets/<id>/agent.cordis.yml` 逐字提取自本地 DSH 安装的 `dsh-web-app/presets/<id>.patch.yml` 的 `config.plugins`（当前目标 DSH `0.2.3-alpha.2`）。升级 DSH 后按以下步骤重新生成并审查差异：
 
 ```sh
 INST="$(npm root -g)/@deepseek-ai/dsh" node --input-type=module -e '
 import { readFileSync } from "node:fs"
 import { createRequire } from "node:module"
 const require = createRequire(process.env.INST + "/package.json")
-const yaml = await import(require.resolve("js-yaml"))
-const { entryListSchema } = await import(require.resolve("@deepseek-ai/cordis-plugin-include"))
+const { parseEntryYaml, stringifyEntryYaml } = await import(require.resolve("@deepseek-ai/cordis-plugin-include"))
 const id = process.argv[1]
-const patch = yaml.load(readFileSync(`${process.env.INST}/node_modules/@deepseek-ai/dsh-web-app/presets/${id}.patch.yml`, "utf8"), { schema: entryListSchema })
-process.stdout.write(yaml.dump(patch[0].insert[0].config.plugins, { schema: entryListSchema, noRefs: true, lineWidth: -1 }))
+const patch = parseEntryYaml(readFileSync(`${process.env.INST}/node_modules/@deepseek-ai/dsh-web-app/presets/${id}.patch.yml`, "utf8"))
+process.stdout.write(stringifyEntryYaml(patch[0].insert[0].config.plugins, { lineWidth: -1 }))
 ' standard
 ```
 
