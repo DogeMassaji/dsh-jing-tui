@@ -117,6 +117,8 @@ export interface SessionAdapterOptions {
   onPending?: (pending: readonly PendingSubmission[]) => void
   /** Called after a live tool result may have changed foreground-bash filtering. */
   onJobHistoryChange?: () => void
+  /** Called when a `workspace-root/change` event updates the session's workspace root. */
+  onWorkspaceRootChange?: (cwd: string) => void
   /** Called once when a non-notice transcript entry first appears. */
   onContent?: () => void
   /** Forwarded to history adapters after a cold subagent prompt is accepted. */
@@ -144,6 +146,7 @@ export class SessionAdapter {
   private hydrated = false
   private emitting = true
   private contentSeen = false
+  private workspaceRootValue: string | undefined
   private stopped = false
   private noticeSeq = 0
   private interactions?: SessionInteractions
@@ -204,6 +207,11 @@ export class SessionAdapter {
   /** True once the transcript contains any durable entry beyond local notices. */
   get hasContent(): boolean {
     return this.contentSeen
+  }
+
+  /** Latest workspace root reported by `workspace-root/change`, when known. */
+  get workspaceRoot(): string | undefined {
+    return this.workspaceRootValue
   }
 
   /** Session whose title `sessionTitle.rename` expects. */
@@ -731,6 +739,13 @@ export class SessionAdapter {
       if (event.type === 'model/selection') {
         const selection = (event.data as { model?: string }).model
         if (selection !== undefined) this.status = setModel(this.status, selection)
+      }
+      if ((event.type as string) === 'workspace-root/change') {
+        const cwd = (event.data as { cwd?: unknown } | undefined)?.cwd
+        if (typeof cwd === 'string' && cwd !== '') {
+          this.workspaceRootValue = cwd
+          this.options.onWorkspaceRootChange?.(cwd)
+        }
       }
     } catch {
       // Status and draft projection are presentation-only.

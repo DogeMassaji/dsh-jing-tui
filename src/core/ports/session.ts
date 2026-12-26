@@ -205,6 +205,8 @@ export interface SessionAdapterOptionsLike {
   onStatus: (status: StatusSnapshot) => void
   onPending?: (pending: readonly PendingSubmission[]) => void
   onJobHistoryChange?: () => void
+  /** Called when a `workspace-root/change` event updates the session's workspace root. */
+  onWorkspaceRootChange?: (cwd: string) => void
   /** Called once a cold continuable subagent accepts a prompt and becomes live. */
   onSubagentContinued?: () => void
 }
@@ -218,6 +220,8 @@ export interface SessionFeed {
   readonly sessionId: string
   readonly agent: LiveAgentLike
   readonly session: unknown
+  /** Latest workspace root reported by the session log, when known. */
+  readonly workspaceRoot?: string
   readonly state: TranscriptState
   readonly currentDraft: StreamDraft
   readonly currentStatus: StatusSnapshot

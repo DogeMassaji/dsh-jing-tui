@@ -72,6 +72,11 @@ export interface AgentRegistryLike {
     }
     /** Exact fork-inherited prefix length when the session metadata sets `isSeeded`. */
     inheritedEventCount?: SessionLogOffset
+    /** Source prefix this seeded branch was forked from. */
+    parentSource?: {
+      sessionId: SessionId
+      endSeq: SessionLogOffset
+    }
     /** Initial replay/fork history; contiguous from seq 0. */
     seed?: readonly SessionEvent[]
     agentOptions?: AgentOptions
@@ -665,7 +670,13 @@ export class DshSessionHost implements TuiSessionHost {
         ...(seed === undefined ? {} : { isSeeded: true }),
         ...(presetId === undefined ? {} : { agentPreset: presetId }),
       },
-      ...(seed === undefined || boundary === null ? {} : { seed, inheritedEventCount: SessionLogOffset(boundary + 1) }),
+      ...(seed === undefined || boundary === null
+        ? {}
+        : {
+            seed,
+            inheritedEventCount: SessionLogOffset(boundary + 1),
+            parentSource: { sessionId: parentSession, endSeq: SessionLogOffset(boundary + 1) },
+          }),
       ...(agentOptions === undefined ? {} : { agentOptions }),
       ...(setup === undefined ? {} : { setup }),
     })

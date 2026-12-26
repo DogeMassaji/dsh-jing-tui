@@ -549,6 +549,11 @@ export class SessionCoordinator {
           if (!this.acceptsAdapterUpdate(created)) return
           this.deps.onJobHistoryChange?.()
         },
+        onWorkspaceRootChange: (cwd) => {
+          if (!this.acceptsAdapterUpdate(created)) return
+          this.currentCwdValue = cwd
+          this.deps.bindSessionLocation?.(created.sessionId, cwd)
+        },
       })
       adapter = created
       this.beginStaging(created)
@@ -638,7 +643,7 @@ export class SessionCoordinator {
       presentation.setDraft(created.currentDraft)
       presentation.setStatus(created.currentStatus)
       this.lastTitle = created.state.title ?? this.lastTitle
-      const cwd = this.sessionCwdForResume(prepared)
+      const cwd = created.workspaceRoot ?? this.sessionCwdForResume(prepared)
       this.currentCwdValue = cwd
       this.deps.bindSessionLocation?.(created.sessionId, cwd)
       this.deps.scrollTranscriptToEnd?.()

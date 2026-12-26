@@ -1,6 +1,6 @@
 /**
  * Stable attachment failure codes recognized across package boundaries.
- * Mirrors `@deepseek-ai/dsh-attachment` 0.2.2-rc.5; the guard must not import
+ * Mirrors `@deepseek-ai/dsh-attachment` 0.2.3-alpha.2; the guard must not import
  * the host package at runtime so the bundle never installs a second copy.
  */
 const ATTACHMENT_ERROR_CODES = new Set([
@@ -20,6 +20,7 @@ const ATTACHMENT_ERROR_CODES = new Set([
   'ATTACHMENT_NOT_FOUND',
   'ATTACHMENT_READ_FAILED',
   'ATTACHMENT_PROJECTION_UNSUPPORTED',
+  'IMAGE_REQUEST_TOO_LARGE',
   'ATTACHMENT_FILES_UNSUPPORTED',
 ])
 
