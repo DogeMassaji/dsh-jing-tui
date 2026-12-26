@@ -83,36 +83,29 @@ export interface PresetHostDeps {
 }
 
 /**
- * Resolve the registry, the include YAML dialect and `js-yaml` from the host
- * installation. No `@deepseek-ai/*` package is imported statically, so the
- * bundle never installs a second copy.
+ * Resolve the registry and the include YAML dialect from the host installation.
+ * No `@deepseek-ai/*` package is imported statically, so the bundle never
+ * installs a second copy.
  */
 export async function resolveHostModules(installAnchor: string): Promise<HostModules> {
   const anchor = createRequire(installAnchor)
   const registryPath = anchor.resolve('@deepseek-ai/dsh-agent-preset-registry')
   const includePath = anchor.resolve('@deepseek-ai/cordis-plugin-include')
-  const yamlPath = anchor.resolve('js-yaml')
-  const [registryModule, includeModule, yamlModule] = (await Promise.all([
+  const [registryModule, includeModule] = (await Promise.all([
     import(pathToFileURL(registryPath).href),
     import(pathToFileURL(includePath).href),
-    import(pathToFileURL(yamlPath).href),
   ])) as Array<Record<string, unknown>>
   const AgentPresetRegistry = registryModule.AgentPresetRegistry ?? registryModule.default
   if (typeof AgentPresetRegistry !== 'function') {
     throw new Error('the host installation does not export AgentPresetRegistry')
   }
-  const schema = includeModule.entryListSchema
-  if (schema === undefined) {
-    throw new Error('the host installation does not export entryListSchema')
+  const parseEntryYaml = includeModule.parseEntryYaml
+  if (typeof parseEntryYaml !== 'function') {
+    throw new Error('the host installation does not export parseEntryYaml')
   }
-  const yaml = (yamlModule.default ?? yamlModule) as { load?: (text: string, options: unknown) => unknown }
-  if (typeof yaml.load !== 'function') {
-    throw new Error('the host installation does not export js-yaml')
-  }
-  const load = yaml.load.bind(yaml)
   return {
     AgentPresetRegistry: AgentPresetRegistry as HostModules['AgentPresetRegistry'],
-    parseYaml: (text) => load(text, { schema }),
+    parseYaml: (text) => parseEntryYaml(text) as ReturnType<PresetYamlParser>,
   }
 }
 
