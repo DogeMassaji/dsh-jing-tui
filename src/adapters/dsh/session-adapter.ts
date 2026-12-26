@@ -720,6 +720,13 @@ export class SessionAdapter {
   }
 
   private project(event: SessionEvent): void {
+    if ((event.type as string) === 'workspace-root/change') {
+      const cwd = (event.data as { cwd?: unknown } | undefined)?.cwd
+      if (typeof cwd === 'string' && cwd !== '') {
+        this.workspaceRootValue = cwd
+        this.options.onWorkspaceRootChange?.(cwd)
+      }
+    }
     try {
       this.status = applyStatusEvent(this.status, event)
       if (event.type === 'assistant/message') {
@@ -739,13 +746,6 @@ export class SessionAdapter {
       if (event.type === 'model/selection') {
         const selection = (event.data as { model?: string }).model
         if (selection !== undefined) this.status = setModel(this.status, selection)
-      }
-      if ((event.type as string) === 'workspace-root/change') {
-        const cwd = (event.data as { cwd?: unknown } | undefined)?.cwd
-        if (typeof cwd === 'string' && cwd !== '') {
-          this.workspaceRootValue = cwd
-          this.options.onWorkspaceRootChange?.(cwd)
-        }
       }
     } catch {
       // Status and draft projection are presentation-only.

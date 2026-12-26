@@ -66,6 +66,7 @@
   "dependencies": {
     "@deepseek-ai/dsh-api-workspace-files": "0.2.3-alpha.2",
     "@deepseek-ai/dsh-cordis-host-runner": "0.2.3-alpha.2",
+    "@deepseek-ai/dsh-tool-cordis": "0.2.3-alpha.2",
     "@deepseek-ai/dsh-workspace": "0.2.3-alpha.2",
     "@earendil-works/pi-tui": "1.6.1",
     "@silvia-odwyer/photon-node": "0.3.4"

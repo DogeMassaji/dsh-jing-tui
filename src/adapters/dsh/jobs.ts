@@ -91,7 +91,7 @@ function readToolResult(data: unknown): ToolResultData | undefined {
   return { callId, text }
 }
 
-/** Background-notice phrasing contract for `dsh-tool-bash` (`0.2.2-rc.5`). */
+/** Background-notice phrasing contract for `dsh-tool-bash` (`0.2.3-alpha.2`). */
 export const BACKGROUND_JOB_TEXT_VERSION = 1
 const BACKGROUND_JOB_PREFIXES = ['started background job ', 'moved to background job '] as const
 

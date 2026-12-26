@@ -25,6 +25,12 @@
     - id: dsh-jing-tui-cordis-host-runner
       name: '@deepseek-ai/dsh-cordis-host-runner'
       disabled: !!js "[...ctx.loader.entries()].some(entry => entry.options.id === 'cordis-host-runner' && entry.options.name === '@deepseek-ai/dsh-cordis-host-runner' && !entry.disabled)"
+    # Cordis inspect providers: registers the Host inspect providers used by
+    # the standard/Creator `tool-cordis` row. A mixed profile that already
+    # mounts the official provider row keeps that one.
+    - id: dsh-jing-tui-cordis-inspect-providers
+      name: '@deepseek-ai/dsh-tool-cordis/host'
+      disabled: !!js "[...ctx.loader.entries()].some(entry => entry.options.id === 'cordis-inspect-providers' && entry.options.name === '@deepseek-ai/dsh-tool-cordis/host' && !entry.disabled)"
     - id: preset-host
       name: './dist/plugin/preset-host/host.js'
       config:

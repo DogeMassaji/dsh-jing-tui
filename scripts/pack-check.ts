@@ -38,6 +38,12 @@ export const ALLOWED_DSH_DEPENDENCIES: Readonly<Record<string, string>> = {
   '@deepseek-ai/dsh-workspace': 'inserted workspace registry row shared with DSH profiles',
   '@deepseek-ai/dsh-api-workspace-files': 'inserted workspace-files row behind @ completion',
   '@deepseek-ai/dsh-cordis-host-runner': 'inserted cordis host runner row shared with DSH profiles',
+  '@deepseek-ai/dsh-tool-cordis': 'inserted cordis inspect providers row for tool-cordis',
+}
+
+/** DSH package subpaths the patch inserts besides the package root. */
+const ALLOWED_DSH_PATCH_SUBPATHS: Readonly<Record<string, readonly string[]>> = {
+  '@deepseek-ai/dsh-tool-cordis': ['host'],
 }
 
 /**
@@ -241,10 +247,17 @@ export function validatePatchDependencies(patchText: string, manifest: PackageMa
   const names = [...patchText.matchAll(/^\s+name:\s*['"]?([^'"\s]+)['"]?\s*$/gmu)].map((match) => match[1] ?? '')
   for (const name of names) {
     if (name.startsWith('.') || name.startsWith('/') || name === manifest.name) continue
-    if (name.startsWith('@deepseek-ai/') && ALLOWED_DSH_DEPENDENCIES[name] === undefined) {
-      errors.push(`cordis.patch.yml: inserted host package ${name} is not in the dependency allowlist`)
+    const pkg = packageName(name)
+    if (name.startsWith('@deepseek-ai/')) {
+      const subpath = name.slice(pkg.length).replace(/^\//u, '')
+      const allowed =
+        ALLOWED_DSH_DEPENDENCIES[pkg] !== undefined &&
+        (subpath === '' || ALLOWED_DSH_PATCH_SUBPATHS[pkg]?.includes(subpath) === true)
+      if (!allowed) {
+        errors.push(`cordis.patch.yml: inserted host package ${name} is not in the dependency allowlist`)
+      }
     }
-    if (manifest.dependencies?.[name] === undefined) {
+    if (manifest.dependencies?.[pkg] === undefined) {
       errors.push(`cordis.patch.yml: inserted package ${name} is not declared in dependencies`)
     }
   }
