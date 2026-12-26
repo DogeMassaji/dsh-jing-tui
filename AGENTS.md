@@ -30,8 +30,3 @@ The published and development TUI must never share a profile or a DSH runtime:
 
 - Read the relevant modules before making changes.
 - Match the existing code style.
-
-## Testing
-
-- Following pi-tui, make external dependencies such as `Terminal`, DSH services, and clocks injectable; keep layout, line wrapping, and status mapping as pure functions or pure rendering. Features must be testable without a real terminal, real model, or network.
-- All features must be testable, and tests must actually be written. A feature without tests is not complete and cannot be accepted by only running it manually once.
