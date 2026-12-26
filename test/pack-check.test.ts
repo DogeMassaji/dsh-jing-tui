@@ -116,6 +116,7 @@ test('DSH dependency allowlist names exactly the inserted runtime rows', () => {
   assert.deepEqual(Object.keys(ALLOWED_DSH_DEPENDENCIES).sort(), [
     '@deepseek-ai/dsh-api-workspace-files',
     '@deepseek-ai/dsh-cordis-host-runner',
+    '@deepseek-ai/dsh-tool-cordis',
     '@deepseek-ai/dsh-workspace',
   ])
 })
@@ -158,6 +159,7 @@ test('host dependencies enforce the explicit allowlist and reject duplicates in 
   const missing = validateHostDependencies({ name: 'dsh-jing-tui', dependencies: {} })
   assert.ok(missing.some((error) => error.includes('@deepseek-ai/dsh-workspace')))
   assert.ok(missing.some((error) => error.includes('@deepseek-ai/dsh-cordis-host-runner')))
+  assert.ok(missing.some((error) => error.includes('@deepseek-ai/dsh-tool-cordis')))
 })
 
 test('patch rows must declare inserted packages and stay inside the host allowlist', () => {
@@ -165,10 +167,30 @@ test('patch rows must declare inserted packages and stay inside the host allowli
   assert.deepEqual(validatePatchDependencies(good, manifest), [])
   const runner = "    - id: cordis-host-runner\n      name: '@deepseek-ai/dsh-cordis-host-runner'\n"
   assert.deepEqual(validatePatchDependencies(runner, manifest), [])
+  const inspect = "    - id: cordis-inspect-providers\n      name: '@deepseek-ai/dsh-tool-cordis/host'\n"
+  assert.deepEqual(validatePatchDependencies(inspect, manifest), [])
+  const manifestWithoutInspect = {
+    ...manifest,
+    dependencies: Object.fromEntries(
+      Object.entries(manifest.dependencies ?? {}).filter(([name]) => name !== '@deepseek-ai/dsh-tool-cordis'),
+    ),
+  }
+  const undeclaredInspect = validatePatchDependencies(inspect, manifestWithoutInspect)
+  assert.ok(undeclaredInspect.some((error) => error.includes('@deepseek-ai/dsh-tool-cordis')))
+  assert.ok(undeclaredInspect.some((error) => error.includes('not declared')))
   const unknown = "    - id: x\n      name: '@deepseek-ai/dsh-session'\n"
   const unknownErrors = validatePatchDependencies(unknown, manifest)
   assert.ok(unknownErrors.some((error) => error.includes('allowlist')))
   assert.ok(unknownErrors.some((error) => error.includes('not declared')))
+  const unknownSubpath = "    - id: x\n      name: '@deepseek-ai/dsh-session/host'\n"
+  const unknownSubpathErrors = validatePatchDependencies(unknownSubpath, manifest)
+  assert.ok(unknownSubpathErrors.some((error) => error.includes('allowlist')))
+  assert.ok(unknownSubpathErrors.some((error) => error.includes('not declared')))
+  const unknownCordisSubpath = "    - id: x\n      name: '@deepseek-ai/dsh-tool-cordis/unknown'\n"
+  assert.ok(
+    validatePatchDependencies(unknownCordisSubpath, manifest).length > 0,
+    'unknown tool-cordis subpaths are rejected',
+  )
 })
 
 test('pack file validation rejects stale, development and unexpected files', () => {

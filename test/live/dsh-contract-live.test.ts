@@ -28,11 +28,34 @@ test('real DSH host contracts resolve and compose the bundle (opt-in)', {
   timeout: 30_000,
 }, async (t) => {
   assert.ok(existsSync(join(repoRoot, 'dist', 'plugin', 'preset-host', 'host.js')), 'run npm run build first')
+  const manifest = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')) as {
+    dependencies?: Record<string, string>
+    devDependencies?: Record<string, string>
+  }
+  const targetVersions = new Set(
+    [...Object.entries(manifest.dependencies ?? {}), ...Object.entries(manifest.devDependencies ?? {})]
+      .filter(([name]) => name.startsWith('@deepseek-ai/dsh-'))
+      .map(([, target]) => target),
+  )
+  assert.equal(targetVersions.size, 1, 'the repository declares a single target DSH version')
+  const [targetVersion] = [...targetVersions]
+  assert.ok(targetVersion !== undefined && targetVersion !== '', 'the target DSH version is declared')
+
   const version = execFileSync('dsh', ['--version'], { encoding: 'utf8' }).trim()
   assert.notEqual(version, '', 'dsh --version must report the installed host version')
-  t.diagnostic(`installed dsh: ${version}`)
+  t.diagnostic(`installed dsh: ${version}; target: ${targetVersion}`)
+  assert.equal(version, targetVersion, 'dsh --version must match the repository target DSH version')
 
   const anchor = locateDshAnchor()
+  const anchorPackage = JSON.parse(readFileSync(anchor, 'utf8')) as { name?: unknown; version?: unknown }
+  assert.equal(anchorPackage.name, '@deepseek-ai/dsh', 'the DSH anchor must be the @deepseek-ai/dsh package')
+  assert.equal(typeof anchorPackage.version, 'string', 'the anchored DSH package declares a version')
+  assert.equal(
+    anchorPackage.version,
+    targetVersion,
+    'the anchored DSH package version must match the repository target',
+  )
+  t.diagnostic(`anchored dsh: ${String(anchorPackage.version)}`)
   const host = await resolveHostModules(anchor)
   assert.equal(typeof host.AgentPresetRegistry, 'function')
   const presetText = readFileSync(join(repoRoot, 'presets', 'standard', 'agent.cordis.yml'), 'utf8')
@@ -73,6 +96,13 @@ test('real DSH host contracts resolve and compose the bundle (opt-in)', {
     assert.match(composed, /id: dsh-jing-tui\b/u)
     assert.match(composed, /id: dsh-jing-tui-workspace/u)
     assert.match(composed, /preset-host\/host\.js/u)
+    assert.match(composed, /id: dsh-jing-tui-cordis-host-runner\b/u)
+    assert.match(composed, /name: ['"]?@deepseek-ai\/dsh-cordis-host-runner['"]?/u)
+    assert.match(
+      composed,
+      /- id: [^\n]+\n\s+name: ['"]?@deepseek-ai\/dsh-tool-cordis\/host['"]?/u,
+      'dump-config must include the inserted cordis inspect providers row',
+    )
   } finally {
     rmSync(home, { recursive: true, force: true })
   }

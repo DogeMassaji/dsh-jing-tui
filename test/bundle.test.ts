@@ -38,6 +38,7 @@ test('package exposes a DSH bundle and pi-tui runtime dependency', async () => {
     (manifest.dependencies as Record<string, string>)['@deepseek-ai/dsh-cordis-host-runner'],
     '0.2.3-alpha.2',
   )
+  assert.equal((manifest.dependencies as Record<string, string>)['@deepseek-ai/dsh-tool-cordis'], '0.2.3-alpha.2')
 })
 
 const DSH_VERSION = '0.2.3-alpha.2'
@@ -61,6 +62,7 @@ test('DSH, Cordis and Node baselines are exact in the manifest and lockfile', as
   for (const name of devDsh) assert.equal(devDependencies[name], DSH_VERSION, `${name} dev version`)
   assert.equal(devDependencies['@deepseek-ai/cordis'], CORDIS_VERSION)
   assert.equal(dependencies['@deepseek-ai/dsh-cordis-host-runner'], DSH_VERSION)
+  assert.equal(dependencies['@deepseek-ai/dsh-tool-cordis'], DSH_VERSION)
 
   const lock = JSON.parse(await readFile(new URL('../package-lock.json', import.meta.url), 'utf8')) as {
     packages?: Record<
@@ -86,6 +88,8 @@ test('DSH, Cordis and Node baselines are exact in the manifest and lockfile', as
   }
   assert.equal(root.devDependencies?.['@deepseek-ai/cordis'], CORDIS_VERSION)
   assert.equal(packages['node_modules/@deepseek-ai/cordis']?.version, CORDIS_VERSION)
+  assert.equal(root.dependencies?.['@deepseek-ai/dsh-tool-cordis'], DSH_VERSION, 'lock root declares tool-cordis')
+  assert.equal(packages['node_modules/@deepseek-ai/dsh-tool-cordis']?.version, DSH_VERSION, 'lock resolves tool-cordis')
   for (const [path, entry] of Object.entries(packages)) {
     if (/(?:^|\/)node_modules\/@deepseek-ai\/dsh-[^/]+$/u.test(path)) {
       assert.equal(entry.version, DSH_VERSION, `${path} resolves to the target DSH version`)
@@ -185,6 +189,55 @@ test('bundle patch inserts workspace services, the cordis host runner, the prese
     'the host row package name must match',
   )
   assert.equal(isDisabled([]), false)
+
+  const inspectRows = rows.filter((row) => row.name === '@deepseek-ai/dsh-tool-cordis/host')
+  assert.equal(inspectRows.length, 1, 'the cordis inspect providers row is inserted once')
+  const inspect = inspectRows[0]
+  assert.ok(inspect !== undefined)
+  const inspectDisabledExpr = (inspect.disabled as { __jsExpr?: unknown } | undefined)?.__jsExpr
+  assert.equal(typeof inspectDisabledExpr, 'string', 'the inspect providers row carries a !!js disabled condition')
+  assert.ok(typeof inspectDisabledExpr === 'string')
+  const isInspectDisabled = (entries: Array<{ options: { id: string; name: string }; disabled?: boolean }>): unknown =>
+    runInNewContext(inspectDisabledExpr, { ctx: { loader: { entries: () => entries } } })
+  const activeInspectRow = {
+    options: { id: 'cordis-inspect-providers', name: '@deepseek-ai/dsh-tool-cordis/host' },
+    disabled: false,
+  }
+  assert.equal(isInspectDisabled([activeInspectRow]), true, 'disabled when the host already has an active inspect row')
+  assert.equal(
+    isInspectDisabled([{ ...activeInspectRow, disabled: true }]),
+    false,
+    'an inactive host inspect row does not disable it',
+  )
+  assert.equal(
+    isInspectDisabled([
+      {
+        options: { id: 'dsh-jing-tui-cordis-inspect-providers', name: '@deepseek-ai/dsh-tool-cordis/host' },
+        disabled: false,
+      },
+    ]),
+    false,
+    'the host inspect row id must match the official row',
+  )
+  assert.equal(
+    isInspectDisabled([
+      { options: { id: 'cordis-inspect-providers', name: '@deepseek-ai/other-tool' }, disabled: false },
+    ]),
+    false,
+    'the host inspect row package name must match',
+  )
+  assert.equal(isInspectDisabled([]), false)
+
+  assert.ok(
+    rows.findIndex((row) => row.name === '@deepseek-ai/dsh-cordis-host-runner') <
+      rows.findIndex((row) => row.name === '@deepseek-ai/dsh-tool-cordis/host'),
+    'the inspect providers row is inserted after the host runner',
+  )
+  assert.ok(
+    rows.findIndex((row) => row.name === '@deepseek-ai/dsh-tool-cordis/host') <
+      rows.findIndex((row) => row.id === 'preset-host'),
+    'the inspect providers row is inserted before the preset host',
+  )
 })
 
 test('host-layer tool rows the presets own are disabled', async () => {
