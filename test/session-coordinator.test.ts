@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { emptyTranscriptState } from '../src/adapters/dsh/transcript-fold.js'
 import { DialogHost } from '../src/app/dialog-host.js'
 import { InteractionRouter } from '../src/app/interaction-router.js'
+import type { PromptService } from '../src/app/prompt-service.js'
 import { SessionCoordinator, type SessionCoordinatorOptions } from '../src/app/session-coordinator.js'
 import { SessionPresentationStore } from '../src/app/session-presentation-store.js'
-import type { PromptService } from '../src/app/prompt-service.js'
-import { emptyTranscriptState } from '../src/adapters/dsh/transcript-fold.js'
+import type { ApprovalHost, ApprovalPrompt, QuestionHost, QuestionPrompt } from '../src/core/interaction/types.js'
 import type {
   InteractionBrokerLike,
   LiveAgentLike,
@@ -15,7 +16,6 @@ import type {
   SubagentOpenTarget,
   TuiSessionHost,
 } from '../src/core/ports/session.js'
-import type { ApprovalHost, ApprovalPrompt, QuestionHost, QuestionPrompt } from '../src/core/interaction/types.js'
 import { createStreamDraft } from '../src/core/transcript/stream-draft.js'
 import type { TranscriptState } from '../src/core/transcript/types.js'
 
@@ -80,6 +80,7 @@ class FakeFeed implements SessionFeed {
   readonly hasContent = false
   readonly pendingSubmissions = []
   interactions: { close(): void } | undefined
+  workspaceRoot: string | undefined
   loadCalls = 0
   detachCalls = 0
   shutdownCalls = 0
@@ -101,6 +102,14 @@ class FakeFeed implements SessionFeed {
   async load(): Promise<void> {
     this.loadCalls += 1
     await this.loadGate?.promise
+  }
+
+  emitWorkspaceRoot(cwd: string): void {
+    this.workspaceRoot = cwd
+    const options = this.options as Parameters<SessionHost['createSessionAdapter']>[1] & {
+      onWorkspaceRootChange?: (cwd: string) => void
+    }
+    options.onWorkspaceRootChange?.(cwd)
   }
 
   async send(): Promise<void> {}
@@ -144,6 +153,7 @@ class FakeRuntime implements TuiSessionHost {
   shouldParkValue = false
   failPrepare: Error | undefined
   nextLoadGate: Deferred<void> | undefined
+  configureFeed: ((feed: FakeFeed) => void) | undefined
 
   sessionIdFor(agent: LiveAgentLike): string {
     return String(agent.id)
@@ -212,6 +222,7 @@ class FakeRuntime implements TuiSessionHost {
     const feed = new FakeFeed(prepared.agent as FakeAgent, options, this.nextLoadGate)
     this.nextLoadGate = undefined
     this.feeds.set(feed.sessionId, feed)
+    this.configureFeed?.(feed)
     return feed
   }
   createApprovalBroker(_agent: unknown, host: ApprovalHost): InteractionBrokerLike {
@@ -642,4 +653,51 @@ test('exiting without a subagent chain notifies and leaves the root session unch
   assert.equal(coordinator.currentSessionId, 'root')
   assert.equal(runtime.prepares.length, preparesBefore)
   assert.deepEqual(notices, [{ level: 'info', key: 'command.parent.noParent' }])
+})
+
+test('opening a hydrated session binds the adapter workspace root before the header cwd', async () => {
+  const bindings: Array<[string, string]> = []
+  const { runtime, coordinator } = setup({
+    bindSessionLocation: (sessionId, cwd) => bindings.push([sessionId, cwd]),
+  })
+  const prepare = runtime.prepare.bind(runtime)
+  runtime.prepare = async (sessionId, overrides) => {
+    const prepared = await prepare(sessionId, overrides)
+    ;(prepared.agent as unknown as FakeAgent).session.header.cwd = '/header-cwd'
+    return { ...prepared, contextCwd: '/header-cwd' }
+  }
+  runtime.configureFeed = (feed) => {
+    const load = feed.load.bind(feed)
+    feed.load = async () => {
+      await load()
+      feed.emitWorkspaceRoot('/hydrated-cwd')
+    }
+  }
+
+  await coordinator.startSession('hydrated')
+
+  assert.equal(coordinator.currentSessionId, 'hydrated')
+  assert.equal(coordinator.currentCwd, '/hydrated-cwd')
+  assert.deepEqual(bindings, [['hydrated', '/hydrated-cwd']])
+})
+
+test('a live workspace-root change updates currentCwd and rebinds the session location', async () => {
+  const bindings: Array<[string, string]> = []
+  const { runtime, coordinator } = setup({
+    bindSessionLocation: (sessionId, cwd) => bindings.push([sessionId, cwd]),
+  })
+  await coordinator.startSession('live')
+  assert.equal(coordinator.currentCwd, '/workspace')
+  assert.deepEqual(bindings, [['live', '/workspace']])
+
+  const feed = runtime.feeds.get('live')
+  assert.ok(feed !== undefined)
+  feed.emitWorkspaceRoot('/moved')
+
+  assert.equal(coordinator.currentSessionId, 'live')
+  assert.equal(coordinator.currentCwd, '/moved')
+  assert.deepEqual(bindings, [
+    ['live', '/workspace'],
+    ['live', '/moved'],
+  ])
 })

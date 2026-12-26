@@ -27,21 +27,30 @@ const CODES = [
   'ATTACHMENT_NOT_FOUND',
   'ATTACHMENT_READ_FAILED',
   'ATTACHMENT_PROJECTION_UNSUPPORTED',
+  'IMAGE_REQUEST_TOO_LARGE',
   'ATTACHMENT_FILES_UNSUPPORTED',
 ]
 
 test('local isAttachmentError matches the host guard for known and unknown errors', () => {
   for (const code of CODES) {
-    for (const make of [() => Object.assign(new Error(code), { code }), () => ({ code }), () => new Error(code)]) {
+    const error = Object.assign(new Error(code), { code })
+    assert.equal(isAttachmentError(error), true, `local recognizes ${code}`)
+    assert.equal(dshIsAttachmentError(error), true, `host recognizes ${code}`)
+    for (const make of [() => ({ code }), () => new Error(code)]) {
       const value = make()
+      assert.equal(isAttachmentError(value), false, `local rejects non-attachment ${code}`)
+      assert.equal(dshIsAttachmentError(value), false, `host rejects non-attachment ${code}`)
       assert.equal(isAttachmentError(value), dshIsAttachmentError(value), code)
     }
   }
   for (const value of [null, undefined, 'ATTACHMENT_NOT_FOUND', new Error('x')]) {
+    assert.equal(isAttachmentError(value), false)
+    assert.equal(dshIsAttachmentError(value), false)
     assert.equal(isAttachmentError(value), dshIsAttachmentError(value))
   }
   const unknown = Object.assign(new Error('unknown'), { code: 'NOT_AN_ATTACHMENT_CODE' })
   assert.equal(isAttachmentError(unknown), false)
+  assert.equal(dshIsAttachmentError(unknown), false)
 })
 
 test('local sequence validators match the host validators', () => {

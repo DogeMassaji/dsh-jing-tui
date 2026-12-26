@@ -427,48 +427,83 @@ test('dispose before the registry timeout cancels the timer and keeps the host u
   assert.equal(child.injectionDisposals, 1)
 })
 
+function writeHostPackage(root: string, name: string, indexSource: string): void {
+  const directory = join(root, 'node_modules', ...name.split('/'))
+  mkdirSync(directory, { recursive: true })
+  writeFileSync(join(directory, 'package.json'), JSON.stringify({ name, type: 'module', main: 'index.js' }))
+  writeFileSync(join(directory, 'index.js'), indexSource)
+}
+
+function writeHostAnchor(root: string): string {
+  const anchor = join(root, 'node_modules', '@deepseek-ai', 'dsh', 'package.json')
+  mkdirSync(join(root, 'node_modules', '@deepseek-ai', 'dsh'), { recursive: true })
+  writeFileSync(anchor, JSON.stringify({ name: '@deepseek-ai/dsh', type: 'module' }))
+  return anchor
+}
+
 test('resolveHostModules follows a real package layout under the install anchor', async () => {
   const root = mkdtempSync(join(tmpdir(), 'jing-preset-fixture-'))
   try {
-    const packages = [
-      'node_modules/@deepseek-ai/dsh-agent-preset-registry',
-      'node_modules/@deepseek-ai/cordis-plugin-include',
-      'node_modules/js-yaml',
-    ]
-    for (const relative of packages) mkdirSync(join(root, relative), { recursive: true })
-    writeFileSync(
-      join(root, 'node_modules/@deepseek-ai/dsh-agent-preset-registry/package.json'),
-      JSON.stringify({ name: '@deepseek-ai/dsh-agent-preset-registry', type: 'module', main: 'index.js' }),
+    writeHostPackage(root, '@deepseek-ai/dsh-agent-preset-registry', 'export class AgentPresetRegistry {}\n')
+    writeHostPackage(
+      root,
+      '@deepseek-ai/cordis-plugin-include',
+      [
+        'export function parseEntryYaml(text) {',
+        '  return {',
+        '    text,',
+        '    entries: [{ id: "tool-bash", disabled: { __jsExpr: "process.platform === \'win32\'" } }],',
+        '  }',
+        '}\n',
+      ].join('\n'),
     )
-    writeFileSync(
-      join(root, 'node_modules/@deepseek-ai/dsh-agent-preset-registry/index.js'),
-      'export class AgentPresetRegistry {}\n',
-    )
-    writeFileSync(
-      join(root, 'node_modules/@deepseek-ai/cordis-plugin-include/package.json'),
-      JSON.stringify({ name: '@deepseek-ai/cordis-plugin-include', type: 'module', main: 'index.js' }),
-    )
-    writeFileSync(
-      join(root, 'node_modules/@deepseek-ai/cordis-plugin-include/index.js'),
-      "export const entryListSchema = { kind: 'entry-list' }\n",
-    )
-    writeFileSync(
-      join(root, 'node_modules/js-yaml/package.json'),
-      JSON.stringify({ name: 'js-yaml', type: 'module', main: 'index.js' }),
-    )
-    writeFileSync(
-      join(root, 'node_modules/js-yaml/index.js'),
-      'export default { load: (text, options) => ({ text, schema: options.schema }) }\n',
-    )
-    const anchor = join(root, 'node_modules/@deepseek-ai/dsh/package.json')
-    mkdirSync(join(root, 'node_modules/@deepseek-ai/dsh'), { recursive: true })
-    writeFileSync(anchor, JSON.stringify({ name: '@deepseek-ai/dsh', type: 'module' }))
+    assert.equal(existsSync(join(root, 'node_modules', 'js-yaml')), false, 'js-yaml is not installed')
+    const anchor = writeHostAnchor(root)
 
     const modules = await resolveHostModules(anchor)
     assert.equal(typeof modules.AgentPresetRegistry, 'function')
-    const parsed = modules.parseYaml('preset: standard') as { text: string; schema: { kind: string } }
-    assert.equal(parsed.text, 'preset: standard')
-    assert.equal(parsed.schema.kind, 'entry-list')
+    const parsed = modules.parseYaml('preset: standard') as {
+      text: string
+      entries: Array<{ id: string; disabled: { __jsExpr: string } }>
+    }
+    assert.deepEqual(parsed, {
+      text: 'preset: standard',
+      entries: [{ id: 'tool-bash', disabled: { __jsExpr: "process.platform === 'win32'" } }],
+    })
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('resolveHostModules reports a clear error when the registry is missing', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'jing-preset-registry-missing-'))
+  try {
+    writeHostPackage(root, '@deepseek-ai/cordis-plugin-include', 'export function parseEntryYaml() { return [] }\n')
+    const anchor = writeHostAnchor(root)
+    await assert.rejects(
+      resolveHostModules(anchor),
+      (error: unknown) =>
+        error instanceof Error && /dsh-agent-preset-registry|AgentPresetRegistry|preset registry/u.test(error.message),
+    )
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('resolveHostModules reports a clear error when parseEntryYaml is missing', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'jing-preset-include-missing-'))
+  try {
+    writeHostPackage(root, '@deepseek-ai/dsh-agent-preset-registry', 'export class AgentPresetRegistry {}\n')
+    writeHostPackage(
+      root,
+      '@deepseek-ai/cordis-plugin-include',
+      'export const entryListSchema = { kind: "entry-list" }\n',
+    )
+    const anchor = writeHostAnchor(root)
+    await assert.rejects(
+      resolveHostModules(anchor),
+      (error: unknown) => error instanceof Error && /parseEntryYaml/u.test(error.message),
+    )
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

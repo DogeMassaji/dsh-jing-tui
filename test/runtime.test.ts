@@ -5,8 +5,9 @@ import { join } from 'node:path'
 import test from 'node:test'
 import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
-import { DefaultsStore } from '../src/adapters/platform/preferences.js'
 import { type AgentRegistryLike, DshRuntime, type RuntimeServices } from '../src/adapters/dsh/session-host.js'
+import { SessionStatusStore } from '../src/adapters/dsh/session-status.js'
+import { DefaultsStore } from '../src/adapters/platform/preferences.js'
 import type {
   AgentPresetsLike,
   JobLike,
@@ -17,10 +18,9 @@ import type {
   WorkspaceEntityLike,
   WorkspaceRegistryLike,
 } from '../src/core/ports/services.js'
-import { SessionStatusStore } from '../src/adapters/dsh/session-status.js'
 import { FakeAgent, FakeSessionQuery } from './fake-dsh.js'
-import { userMessage } from './fixtures/events.js'
 import { FakeTerminal } from './fake-terminal.js'
+import { userMessage } from './fixtures/events.js'
 
 function fakeAgent(
   id: string,
@@ -1137,11 +1137,13 @@ test('forks at an inclusive boundary with lineage and the parent preset', async 
     meta: Record<string, unknown>
     seed: SessionEvent[]
     inheritedEventCount: number
+    parentSource?: unknown
   }
   assert.equal(options.seed.length, 4, 'three inherited events plus the seed marker')
   assert.equal(options.seed[2]?.seq, 2)
   assert.equal(options.seed[3]?.type, 'session/end-seed')
   assert.equal(options.inheritedEventCount, 3)
+  assert.deepEqual(options.parentSource, { sessionId: 'parent', endSeq: 3 })
   assert.equal(options.meta.parentSession, 'parent')
   assert.equal(options.meta.isSeeded, true)
   assert.equal(options.meta.agentPreset, 'ptc')
@@ -1161,6 +1163,7 @@ test('an empty-history fork keeps lineage without a seed', async () => {
   const options = registry.created[0] as Record<string, unknown>
   assert.equal('seed' in options, false)
   assert.equal('inheritedEventCount' in options, false)
+  assert.equal('parentSource' in options, false)
   const meta = options.meta as Record<string, unknown>
   assert.equal(meta.parentSession, 'parent')
   assert.equal('isSeeded' in meta, false)
@@ -1238,6 +1241,10 @@ test('fork boundaries must form a contiguous prefix from seq zero', async () => 
   const prepared = await zeroRun.runtime.prepareFork(0)
   assert.equal(zeroRun.registry.created.length, 1)
   assert.equal((zeroRun.registry.created[0] as { inheritedEventCount: number }).inheritedEventCount, 1)
+  assert.deepEqual((zeroRun.registry.created[0] as { parentSource?: unknown }).parentSource, {
+    sessionId: 'parent',
+    endSeq: 1,
+  })
   await zeroRun.runtime.rollback(prepared)
 })
 

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
+import { runInNewContext } from 'node:vm'
 import { parse } from 'yaml'
 import { diagnoseMissingServices, sanitizeLog, startPlugin } from '../src/plugin/index.js'
 import { jsYaml } from './fixtures/yaml.js'
@@ -27,9 +28,69 @@ test('package exposes a DSH bundle and pi-tui runtime dependency', async () => {
     'locale',
     'icon.png',
   ])
-  assert.equal((manifest.engines as Record<string, string>).node, '>=24.9.0')
+  assert.equal((manifest.engines as Record<string, string>).node, '^24.22.3 || >=26.13.1')
   assert.equal((manifest.dependencies as Record<string, string>)['@earendil-works/pi-tui'], '1.6.1')
-  assert.equal((manifest.dependencies as Record<string, string>)['@deepseek-ai/dsh-api-workspace-files'], '0.2.2-rc.5')
+  assert.equal(
+    (manifest.dependencies as Record<string, string>)['@deepseek-ai/dsh-api-workspace-files'],
+    '0.2.3-alpha.2',
+  )
+  assert.equal(
+    (manifest.dependencies as Record<string, string>)['@deepseek-ai/dsh-cordis-host-runner'],
+    '0.2.3-alpha.2',
+  )
+})
+
+const DSH_VERSION = '0.2.3-alpha.2'
+const CORDIS_VERSION = '4.2.1'
+const NODE_RANGE = '^24.22.3 || >=26.13.1'
+
+test('DSH, Cordis and Node baselines are exact in the manifest and lockfile', async () => {
+  const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')) as {
+    engines?: Record<string, string>
+    dependencies?: Record<string, string>
+    devDependencies?: Record<string, string>
+  }
+  const dependencies = manifest.dependencies ?? {}
+  const devDependencies = manifest.devDependencies ?? {}
+  assert.equal(manifest.engines?.node, NODE_RANGE)
+  const runtimeDsh = Object.keys(dependencies).filter((name) => name.startsWith('@deepseek-ai/dsh-'))
+  const devDsh = Object.keys(devDependencies).filter((name) => name.startsWith('@deepseek-ai/dsh-'))
+  assert.ok(runtimeDsh.length > 0, 'runtime DSH dependencies are declared')
+  assert.ok(devDsh.length > 0, 'development DSH dependencies are declared')
+  for (const name of runtimeDsh) assert.equal(dependencies[name], DSH_VERSION, `${name} runtime version`)
+  for (const name of devDsh) assert.equal(devDependencies[name], DSH_VERSION, `${name} dev version`)
+  assert.equal(devDependencies['@deepseek-ai/cordis'], CORDIS_VERSION)
+  assert.equal(dependencies['@deepseek-ai/dsh-cordis-host-runner'], DSH_VERSION)
+
+  const lock = JSON.parse(await readFile(new URL('../package-lock.json', import.meta.url), 'utf8')) as {
+    packages?: Record<
+      string,
+      {
+        version?: string
+        engines?: Record<string, string>
+        dependencies?: Record<string, string>
+        devDependencies?: Record<string, string>
+      }
+    >
+  }
+  const packages = lock.packages ?? {}
+  const root = packages[''] ?? {}
+  assert.equal(root.engines?.node, NODE_RANGE)
+  for (const name of runtimeDsh) {
+    assert.equal(root.dependencies?.[name], DSH_VERSION, `lock root declares ${name}`)
+    assert.equal(packages[`node_modules/${name}`]?.version, DSH_VERSION, `lock resolves ${name}`)
+  }
+  for (const name of devDsh) {
+    assert.equal(root.devDependencies?.[name], DSH_VERSION, `lock root declares ${name}`)
+    assert.equal(packages[`node_modules/${name}`]?.version, DSH_VERSION, `lock resolves ${name}`)
+  }
+  assert.equal(root.devDependencies?.['@deepseek-ai/cordis'], CORDIS_VERSION)
+  assert.equal(packages['node_modules/@deepseek-ai/cordis']?.version, CORDIS_VERSION)
+  for (const [path, entry] of Object.entries(packages)) {
+    if (/(?:^|\/)node_modules\/@deepseek-ai\/dsh-[^/]+$/u.test(path)) {
+      assert.equal(entry.version, DSH_VERSION, `${path} resolves to the target DSH version`)
+    }
+  }
 })
 
 const HOST_OWNED_ROWS = [
@@ -57,33 +118,73 @@ const HOST_OWNED_ROWS = [
   'tool-web',
 ]
 
-test('bundle patch inserts workspace services, the preset host, then the TUI row', async () => {
+test('bundle patch inserts workspace services, the cordis host runner, the preset host, then the TUI row', async () => {
   const patch = parse(await readFile(new URL('../cordis.patch.yml', import.meta.url), 'utf8'), jsYaml) as Array<
     Record<string, unknown>
   >
-  assert.deepEqual(patch[0], {
-    insert: [
-      {
-        id: 'dsh-jing-tui-workspace',
-        name: '@deepseek-ai/dsh-workspace',
-        // The `!!js` tag is evaluated by the host loader; the tag keeps the expression.
-        disabled: {
-          __jsExpr:
-            "[...ctx.loader.entries()].some(entry => entry.options.id === 'workspace' && entry.options.name === '@deepseek-ai/dsh-workspace' && !entry.disabled)",
-        },
+  const insert = patch[0]?.insert
+  assert.ok(Array.isArray(insert), 'the first patch entry inserts rows')
+  const rows = insert as Array<Record<string, unknown>>
+  const expectedExisting = [
+    {
+      id: 'dsh-jing-tui-workspace',
+      name: '@deepseek-ai/dsh-workspace',
+      // The `!!js` tag is evaluated by the host loader; the tag keeps the expression.
+      disabled: {
+        __jsExpr:
+          "[...ctx.loader.entries()].some(entry => entry.options.id === 'workspace' && entry.options.name === '@deepseek-ai/dsh-workspace' && !entry.disabled)",
       },
-      {
-        id: 'dsh-jing-tui-workspace-files',
-        name: '@deepseek-ai/dsh-api-workspace-files',
-        disabled: {
-          __jsExpr:
-            "[...ctx.loader.entries()].some(entry => entry.options.id === 'workspace-files' && entry.options.name === '@deepseek-ai/dsh-api-workspace-files' && !entry.disabled)",
-        },
+    },
+    {
+      id: 'dsh-jing-tui-workspace-files',
+      name: '@deepseek-ai/dsh-api-workspace-files',
+      disabled: {
+        __jsExpr:
+          "[...ctx.loader.entries()].some(entry => entry.options.id === 'workspace-files' && entry.options.name === '@deepseek-ai/dsh-api-workspace-files' && !entry.disabled)",
       },
-      { id: 'preset-host', name: './dist/plugin/preset-host/host.js', config: { default: 'standard' } },
-      { id: 'dsh-jing-tui', name: 'dsh-jing-tui' },
-    ],
-  })
+    },
+    { id: 'preset-host', name: './dist/plugin/preset-host/host.js', config: { default: 'standard' } },
+    { id: 'dsh-jing-tui', name: 'dsh-jing-tui' },
+  ]
+  for (const expected of expectedExisting) {
+    assert.deepEqual(
+      rows.find((row) => row.id === expected.id),
+      expected,
+      `${expected.id} row`,
+    )
+  }
+  const order = rows.map((row) => String(row.id))
+  const indexOf = (id: string): number => order.indexOf(id)
+  assert.ok(indexOf('dsh-jing-tui-workspace') < indexOf('dsh-jing-tui-workspace-files'))
+  assert.ok(indexOf('dsh-jing-tui-workspace-files') < indexOf('preset-host'))
+  assert.ok(indexOf('preset-host') < indexOf('dsh-jing-tui'))
+
+  const runnerRows = rows.filter((row) => row.name === '@deepseek-ai/dsh-cordis-host-runner')
+  assert.equal(runnerRows.length, 1, 'the cordis host runner row is inserted once')
+  const runner = runnerRows[0]
+  assert.ok(runner !== undefined)
+  const disabledExpr = (runner.disabled as { __jsExpr?: unknown } | undefined)?.__jsExpr
+  assert.equal(typeof disabledExpr, 'string', 'the runner row carries a !!js disabled condition')
+  assert.ok(typeof disabledExpr === 'string')
+  const isDisabled = (entries: Array<{ options: { id: string; name: string }; disabled?: boolean }>): unknown =>
+    runInNewContext(disabledExpr, { ctx: { loader: { entries: () => entries } } })
+  const activeHostRow = {
+    options: { id: 'cordis-host-runner', name: '@deepseek-ai/dsh-cordis-host-runner' },
+    disabled: false,
+  }
+  assert.equal(isDisabled([activeHostRow]), true, 'disabled when the host already has an active runner row')
+  assert.equal(isDisabled([{ ...activeHostRow, disabled: true }]), false, 'an inactive host row does not disable it')
+  assert.equal(
+    isDisabled([{ options: { id: 'other', name: '@deepseek-ai/dsh-cordis-host-runner' }, disabled: false }]),
+    false,
+    'the host row id must match',
+  )
+  assert.equal(
+    isDisabled([{ options: { id: 'cordis-host-runner', name: '@deepseek-ai/other-runner' }, disabled: false }]),
+    false,
+    'the host row package name must match',
+  )
+  assert.equal(isDisabled([]), false)
 })
 
 test('host-layer tool rows the presets own are disabled', async () => {

@@ -1,17 +1,16 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
-import type { AdmittedPromptContentPartLike } from '../src/core/ports/services.js'
 import type { LlmAttemptId, UserMessage } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
-import type { SendWhileRunning } from '../src/core/preferences/settings.js'
-import type { AttachmentsLike } from '../src/core/ports/services.js'
-import { SubagentAttachmentUnsupportedError, SubagentReadOnlyError } from '../src/core/errors.js'
 import {
   type PendingSubmission,
   SessionAdapter,
   type SessionAdapterOptions,
 } from '../src/adapters/dsh/session-adapter.js'
+import { SubagentAttachmentUnsupportedError, SubagentReadOnlyError } from '../src/core/errors.js'
+import type { AdmittedPromptContentPartLike, AttachmentsLike } from '../src/core/ports/services.js'
+import type { SendWhileRunning } from '../src/core/preferences/settings.js'
 import { FakeAgent, FakeSessionQuery } from './fake-dsh.js'
 import {
   compactionEnd,
@@ -39,11 +38,19 @@ function fakeMessage(id: string, text: string): UserMessage {
   } as unknown as UserMessage
 }
 
+type WorkspaceAwareAdapterOptions = Partial<SessionAdapterOptions> & {
+  onWorkspaceRootChange?: (cwd: string) => void
+}
+
+function workspaceRootOf(adapter: SessionAdapter): string | undefined {
+  return (adapter as unknown as { workspaceRoot?: string }).workspaceRoot
+}
+
 function createAdapter(
   agent: FakeAgent,
   query?: FakeSessionQuery,
   interactions?: { close(): void },
-  extra: Partial<SessionAdapterOptions> = {},
+  extra: WorkspaceAwareAdapterOptions = {},
 ) {
   const calls = { states: 0, drafts: 0, statuses: 0 }
   const adapter = new SessionAdapter({
@@ -61,7 +68,7 @@ function createAdapter(
     onStatus: () => {
       calls.statuses += 1
     },
-  })
+  } as SessionAdapterOptions)
   return { adapter, calls }
 }
 
@@ -1304,4 +1311,66 @@ test('subagent attachment sends are rejected before reaching the prompt hook', a
     : never
   await assert.rejects(adapter.send('', [image]), SubagentAttachmentUnsupportedError)
   assert.equal(prompts, 0)
+})
+
+test('hydrates the latest workspace root and notifies without losing transcript folding', async () => {
+  resetFixtureSeq()
+  const agent = new FakeAgent()
+  const query = new FakeSessionQuery()
+  const seen: string[] = []
+  const { adapter } = createAdapter(agent, query, undefined, {
+    onWorkspaceRootChange: (cwd) => seen.push(cwd),
+  })
+  const loading = adapter.load()
+  query.pending.get('session-test')?.([
+    event('workspace-root/change', { cwd: '/one' }, { seq: 1 }),
+    atSeq(userMessage('still folds'), 2),
+    event('workspace-root/change', { cwd: '/two' }, { seq: 3 }),
+    event('working-directory/change', { cwd: '/legacy' }, { seq: 4 }),
+    event('workspace-root/change', { cwd: '' }, { seq: 5 }),
+    event('workspace-root/change', {}, { seq: 6 }),
+    atSeq(userMessage('after ignored'), 7),
+  ])
+  await loading
+
+  assert.equal(workspaceRootOf(adapter), '/two')
+  assert.equal(seen.at(-1), '/two')
+  assert.equal(seen.includes('/legacy'), false)
+  assert.equal(seen.includes(''), false)
+  assert.ok(seen.every((cwd) => cwd.length > 0))
+  assert.deepEqual(
+    adapter.state.entries.map((entry) => (entry.kind === 'user' ? entry.text : entry.kind)),
+    ['still folds', 'after ignored'],
+  )
+})
+
+test('live workspace-root changes update the adapter and ignore legacy or invalid cwd events', async () => {
+  const agent = new FakeAgent()
+  const query = new FakeSessionQuery()
+  const seen: string[] = []
+  const { adapter } = createAdapter(agent, query, undefined, {
+    onWorkspaceRootChange: (cwd) => seen.push(cwd),
+  })
+  const loading = adapter.load()
+  query.pending.get('session-test')?.([])
+  await loading
+
+  agent.emitSession(event('working-directory/change', { cwd: '/legacy' }, { seq: 1 }))
+  assert.notEqual(workspaceRootOf(adapter), '/legacy')
+  assert.deepEqual(seen, [])
+
+  agent.emitSession(event('workspace-root/change', { cwd: '/live' }, { seq: 2 }))
+  assert.equal(workspaceRootOf(adapter), '/live')
+  assert.deepEqual(seen, ['/live'])
+
+  agent.emitSession(event('workspace-root/change', { cwd: '' }, { seq: 3 }))
+  agent.emitSession(event('workspace-root/change', {}, { seq: 4 }))
+  agent.emitSession(event('working-directory/change', { cwd: '/legacy-2' }, { seq: 5 }))
+  agent.emitSession(atSeq(userMessage('after ignored events'), 6))
+  assert.equal(workspaceRootOf(adapter), '/live')
+  assert.deepEqual(seen, ['/live'])
+  assert.equal(
+    adapter.state.entries.some((entry) => entry.kind === 'user' && entry.text === 'after ignored events'),
+    true,
+  )
 })
