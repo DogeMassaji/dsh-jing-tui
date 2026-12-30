@@ -14,7 +14,7 @@ export class FakeAgent {
   readonly session: {
     id: string
     seq: number
-    header: { cwd?: string; agentPreset?: string }
+    header: { cwd?: string; agentPreset?: string; parentSession?: string; origin?: string }
     snapshotEvents(): readonly SessionEvent[]
   }
   readonly inbox: {

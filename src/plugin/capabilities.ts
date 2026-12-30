@@ -7,6 +7,7 @@ import { createDshProviderAdminHost } from '../adapters/dsh/provider/admin.js'
 import type { ContextPressureService } from '../adapters/dsh/session-adapter.js'
 import type { RuntimeServices } from '../adapters/dsh/session-host.js'
 import type { SessionStatusStore } from '../adapters/dsh/session-status.js'
+import type { BackgroundTokenRateTracker } from '../adapters/dsh/background-token-rate.js'
 import { DefaultsStore } from '../adapters/platform/preferences.js'
 import type {
   PermissionPresetsLike,
@@ -15,6 +16,7 @@ import type {
   SessionProjectionsLike,
   SessionTitleLike,
 } from '../core/ports/services.js'
+import type { BackgroundTokenRateSource } from '../core/ports/session.js'
 import type { ContextPressure } from '../core/transcript/status.js'
 
 /**
@@ -340,7 +342,12 @@ export function contextPressureProbe(ctx: Context): ContextPressureService {
  * service that arrives during the wait is visible afterwards. The cache, title
  * and permission probes keep their own late-arrival shape.
  */
-export function runtimeServices(ctx: Context, cwd: string, sessionStatus?: SessionStatusStore): RuntimeServices {
+export function runtimeServices(
+  ctx: Context,
+  cwd: string,
+  sessionStatus?: SessionStatusStore,
+  backgroundTokenRates?: BackgroundTokenRateSource,
+): RuntimeServices {
   const sessionTitle = sessionTitleProbe(ctx)
   const sessionProjectionCache = projectionCacheProbe(ctx)
   const permissionPresets = permissionPresetsProbe(ctx)
@@ -398,6 +405,7 @@ export function runtimeServices(ctx: Context, cwd: string, sessionStatus?: Sessi
     permissionPresets,
     defaults,
     ...(sessionStatus === undefined ? {} : { sessionStatus }),
+    ...(backgroundTokenRates === undefined ? {} : { backgroundTokenRates }),
     cwd,
   }
 }
@@ -422,6 +430,47 @@ export function installSessionStatusEvents(ctx: Context, sessionStatus: SessionS
     sessionStatus.applySessionEvent(sessionId, event)
   })
   disposers.push(toDisposer(offEvent))
+  return () => {
+    for (const dispose of disposers.reverse()) dispose()
+  }
+}
+
+/**
+ * Feed the background token-rate tracker from every live agent stream. Root
+ * listeners observe descendant scopes, so one subscription covers the current
+ * session and every subagent under it.
+ */
+export function installBackgroundTokenRateEvents(ctx: Context, tracker: BackgroundTokenRateTracker): () => void {
+  const disposers: Array<() => void> = []
+  disposers.push(
+    toDisposer(
+      ctx.on('agent/created', ({ agent }) => {
+        tracker.observeAgent(agent)
+        return undefined
+      }),
+    ),
+  )
+  disposers.push(
+    toDisposer(
+      ctx.on('agent/status', ({ agent, status }) => {
+        tracker.observeStatus(agent, status)
+      }),
+    ),
+  )
+  disposers.push(
+    toDisposer(
+      ctx.on('agent/assistant-stream', ({ agent, frame }) => {
+        tracker.observeStream(agent, frame)
+      }),
+    ),
+  )
+  disposers.push(
+    toDisposer(
+      ctx.on('agent/disposed', ({ agent }) => {
+        tracker.observeDisposed(agent)
+      }),
+    ),
+  )
   return () => {
     for (const dispose of disposers.reverse()) dispose()
   }

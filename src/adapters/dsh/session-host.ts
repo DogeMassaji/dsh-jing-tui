@@ -7,6 +7,7 @@ import { resolveNewSessionContext } from '../../core/session/new-session-context
 import type { DefaultsStorePort } from '../../core/ports/preferences.js'
 import type {
   AgentLike,
+  BackgroundTokenRateSource,
   InteractionBrokerLike,
   LastActivityIndexLike,
   LiveAgentLike,
@@ -112,6 +113,8 @@ export interface SessionCapabilitySlice {
   sessionTitle?: SessionTitleLike
   /** Live session status observed by this process; absent in bare test compositions. */
   sessionStatus?: SessionStatusStore
+  /** Live background subagent token rates; absent in bare test compositions. */
+  backgroundTokenRates?: BackgroundTokenRateSource
 }
 
 /** Preset/permission/default/preference capability slice. */
@@ -351,6 +354,11 @@ export class DshSessionHost implements TuiSessionHost {
   /** Live status view shared by the pickers; absent in bare test compositions. */
   get sessionStatus(): SessionStatusStore | undefined {
     return this.services.sessionStatus
+  }
+
+  /** Live background token-rate view used while the bound session waits on subagents. */
+  get backgroundTokenRates(): BackgroundTokenRateSource | undefined {
+    return this.services.backgroundTokenRates
   }
 
   get commands(): CommandRuntime | undefined {

@@ -5,6 +5,8 @@ import { join } from 'node:path'
 import test from 'node:test'
 import type { LlmAttemptId, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import { stripTerminalSequences, TuiAltScreen } from '@earendil-works/pi-tui'
+import { BackgroundTokenRateTracker } from '../src/adapters/dsh/background-token-rate.js'
+import { SessionStatusStore } from '../src/adapters/dsh/session-status.js'
 import { DshRuntime } from '../src/adapters/dsh/session-host.js'
 import { readGitBranch } from '../src/adapters/platform/git.js'
 import { DialogHost } from '../src/app/dialog-host.js'
@@ -13,6 +15,7 @@ import { App } from '../src/app/tui-app.js'
 import { en } from '../src/i18n/en.js'
 import { I18n } from '../src/i18n/index.js'
 import { createTheme } from '../src/ui/theme.js'
+import { FakeAgent } from './fake-dsh.js'
 import { FakeScheduler } from './fake-scheduler.js'
 import { FakeTerminal } from './fake-terminal.js'
 import { resetFixtureSeq, turnEnd, turnStart } from './fixtures/events.js'
@@ -146,6 +149,156 @@ test('status bar shows the live token rate while streaming and clears at turn en
   scheduler.advance(5_000)
   tui.renderNow(true)
   assert.match(screen(), /fake-model · -- · ctx -- · 50 tok\/s$/mu, 'idle time does not zero the session rate')
+  await app.quit(0)
+})
+
+test('status bar follows a running descendant subagent while the current session waits', async () => {
+  resetFixtureSeq()
+  const scheduler = new FakeScheduler(10_000)
+  const terminal = new FakeTerminal()
+  terminal.columns = 120
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const registry = new Registry()
+  const rates = new BackgroundTokenRateTracker({ clock: () => scheduler.now() })
+  const runtime = new DshRuntime({
+    agents: registry,
+    sessionQuery: fakeQuery(),
+    backgroundTokenRates: rates,
+    cwd: '/tmp/project',
+  })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+    scheduler,
+    startupHintMs: 0,
+  })
+  const screen = (): string => stripTerminalSequences(tui.getScreenLines().join('\n'))
+
+  await app.start()
+  const agent = await startLive(terminal, registry)
+  const child = new FakeAgent('child-review')
+  Object.assign(child.session.header, { parentSession: agent.id, origin: 'subagent' })
+  rates.observeStatus(child, 'running')
+
+  agent.emitSession(turnStart(10_000))
+  agent.emitStream({ type: 'start', attemptId: 'parent-a' as LlmAttemptId, revision: 1, turn: 1, step: 1 })
+  scheduler.advance(1_000)
+  agent.emitStream({
+    type: 'chunk',
+    attemptId: 'parent-a' as LlmAttemptId,
+    revision: 2,
+    index: 0,
+    time: 11_000,
+    chunk: { type: 'text-delta', index: 0, text: 'x'.repeat(40) },
+  })
+  scheduler.advance(1_000)
+  agent.emitStream({
+    type: 'end',
+    attemptId: 'parent-a' as LlmAttemptId,
+    revision: 3,
+    index: 1,
+    outcome: { kind: 'committed', eventType: 'assistant/message', seq: 1 as never },
+  })
+  tui.renderNow(true)
+  assert.match(screen(), /5 tok\/s$/mu, 'the parent keeps the rate of its short wait_agent step')
+
+  rates.observeStream(child, { type: 'start', attemptId: 'child-a' as LlmAttemptId, revision: 1, turn: 1, step: 1 })
+  scheduler.advance(1_000)
+  rates.observeStream(child, {
+    type: 'chunk',
+    attemptId: 'child-a' as LlmAttemptId,
+    revision: 2,
+    index: 0,
+    time: 13_000,
+    chunk: { type: 'text-delta', index: 0, text: 'x'.repeat(1_600) },
+  })
+  scheduler.advance(1_000)
+  tui.renderNow(true)
+  assert.match(
+    screen(),
+    /200 tok\/s$/mu,
+    'the status bar shows the running subagent rate instead of the stale parent rate',
+  )
+
+  rates.observeStream(child, {
+    type: 'end',
+    attemptId: 'child-a' as LlmAttemptId,
+    revision: 3,
+    index: 1,
+    outcome: { kind: 'committed', eventType: 'assistant/message', seq: 2 as never },
+  })
+  tui.renderNow(true)
+  assert.match(screen(), /200 tok\/s$/mu, 'the subagent rate remains while it works between streams')
+
+  rates.observeStatus(child, 'idle')
+  scheduler.advance(1_000)
+  tui.renderNow(true)
+  assert.match(screen(), /5 tok\/s$/mu, 'the parent rate returns once the subagent is no longer running')
+  await app.quit(0)
+})
+
+test('the status timer keeps ticking for a background subagent while the parent session is idle', async () => {
+  resetFixtureSeq()
+  const scheduler = new FakeScheduler(10_000)
+  const terminal = new FakeTerminal()
+  terminal.columns = 120
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: false })
+  const registry = new Registry()
+  const status = new SessionStatusStore()
+  const rates = new BackgroundTokenRateTracker({ clock: () => scheduler.now() })
+  const runtime = new DshRuntime({
+    agents: registry,
+    sessionQuery: fakeQuery(),
+    sessionStatus: status,
+    backgroundTokenRates: rates,
+    cwd: '/tmp/project',
+  })
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+    scheduler,
+    startupHintMs: 0,
+  })
+  const screen = (): string => stripTerminalSequences(tui.getScreenLines().join('\n'))
+
+  await app.start()
+  await startLive(terminal, registry)
+  const parentId = 'session-test'
+  const child = new FakeAgent('background-child')
+  Object.assign(child.session.header, { parentSession: parentId, origin: 'subagent' })
+  rates.observeStatus(child, 'running')
+  status.observe(child.id, child.session.header)
+  status.set(child.id, 'running')
+  await tick()
+  assert.ok(scheduler.delays.includes(1_000), 'the status timer starts while the parent itself is idle')
+
+  scheduler.advance(1_000)
+  rates.observeStream(child, { type: 'start', attemptId: 'bg-a' as LlmAttemptId, revision: 1, turn: 1, step: 1 })
+  scheduler.advance(1_000)
+  rates.observeStream(child, {
+    type: 'chunk',
+    attemptId: 'bg-a' as LlmAttemptId,
+    revision: 2,
+    index: 0,
+    time: 12_000,
+    chunk: { type: 'text-delta', index: 0, text: 'x'.repeat(400) },
+  })
+  scheduler.advance(1_000)
+  tui.renderNow(true)
+  assert.match(screen(), /50 tok\/s$/mu)
+
+  rates.observeStatus(child, 'idle')
+  status.set(child.id, 'completed')
+  await tick()
+  assert.equal(scheduler.delays.includes(1_000), false, 'the status timer stops after the background subagent settles')
   await app.quit(0)
 })
 

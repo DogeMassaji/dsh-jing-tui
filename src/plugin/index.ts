@@ -17,6 +17,7 @@ export {
   contextPressureProbe,
   gateStartup,
   HARD_SERVICES,
+  installBackgroundTokenRateEvents,
   installSessionStatusEvents,
   missingServices,
   permissionPresetsProbe,

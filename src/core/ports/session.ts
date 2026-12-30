@@ -188,6 +188,18 @@ export interface SessionStatusStoreLike extends SessionStatusSource {
   set(sessionId: string, state: SessionRunState | undefined): boolean
 }
 
+/**
+ * Live output-rate fallback for background subagent work. The App only asks
+ * for descendants of the bound session after that session's own stream is no
+ * longer active.
+ */
+export interface BackgroundTokenRateSource {
+  /** Estimated tok/s of running descendant sessions, or undefined when none has a rate. */
+  descendantRate(rootSessionId: string, now: number): number | undefined
+  /** Whether any descendant is still running, so the status timer must keep ticking. */
+  hasRunningDescendant(rootSessionId: string): boolean
+}
+
 /** Persisted default-model service port. */
 export interface AgentDefaultModelPort {
   currentSelection(): { provider?: string; model?: string; reasoningEffort?: string } | undefined
@@ -299,6 +311,7 @@ export interface TuiSessionHost extends SessionHost {
   readonly sessionProjectionCache?: SessionProjectionCacheLike
   readonly sessionTitle?: SessionTitleServiceLike
   readonly sessionStatus?: SessionStatusStoreLike
+  readonly backgroundTokenRates?: BackgroundTokenRateSource
   readonly defaults?: DefaultsStorePort
   readonly providerAdmin?: ProviderGateway
   readonly workspaceRegistry?: WorkspaceRegistryLike

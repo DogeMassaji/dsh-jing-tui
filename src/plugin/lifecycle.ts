@@ -4,12 +4,14 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import type { Terminal, TuiAltScreen } from '@earendil-works/pi-tui'
+import { BackgroundTokenRateTracker } from '../adapters/dsh/background-token-rate.js'
 import { SessionStatusStore } from '../adapters/dsh/session-status.js'
 import type { TuiApp } from '../app/tui-app.js'
 import { en } from '../i18n/en.js'
 import type { ClipboardTextWriter } from '../ui/clipboard-text.js'
 import {
   gateStartup,
+  installBackgroundTokenRateEvents,
   installSessionStatusEvents,
   SERVICE_WAIT_MS,
   type ServiceSource,
@@ -194,7 +196,9 @@ export class Lifecycle {
     const surface = createTerminalSurface(this.deps)
     this.terminalLease = acquireTerminalLease(this.token, surface.stop)
 
+    const backgroundTokenRates = new BackgroundTokenRateTracker()
     const status = new SessionStatusStore()
+    this.cleanup.push(installBackgroundTokenRateEvents(this.ctx, backgroundTokenRates))
     this.cleanup.push(installSessionStatusEvents(this.ctx, status))
     const { runtime, app } = composeTui({
       ctx: this.ctx,
@@ -204,6 +208,7 @@ export class Lifecycle {
       tui: surface.tui,
       clipboardText: surface.clipboardText,
       status,
+      backgroundTokenRates,
       onExit: (code) => this.handleExit(code),
       releaseTerminal: () => this.terminalLease?.release(),
     })

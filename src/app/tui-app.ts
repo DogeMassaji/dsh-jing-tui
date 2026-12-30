@@ -1580,8 +1580,7 @@ export class TuiApp {
     this.syncSpinnerTimer()
     this.statusBar.setData(this.statusData())
     this.tui.requestRender()
-    if (snapshot?.phase === 'running') this.startStatusTimer()
-    else this.stopStatusTimer()
+    this.syncStatusTimer()
   }
 
   /** React to any observed session transition: counts now, subagents debounced. */
@@ -1627,6 +1626,7 @@ export class TuiApp {
   private publishDockGroups(): void {
     if (this.quitting) return
     this.statusBar.setData(this.statusData())
+    this.syncStatusTimer()
     this.tui.requestRender()
   }
 
@@ -1777,6 +1777,14 @@ export class TuiApp {
       agent === undefined
         ? undefined
         : this.attempt(() => this.options.runtime.agentPresets?.composedPreset?.(agent.ctx))
+    const ownStatus = this.presentation.status
+    const backgroundRate = this.backgroundTokenRate()
+    const snapshot =
+      ownStatus === undefined
+        ? undefined
+        : backgroundRate === undefined
+          ? ownStatus
+          : { ...ownStatus, tokenRate: backgroundRate }
     return {
       workspace: this.dockWorkspace(),
       ...(effort === undefined ? {} : { effort }),
@@ -1785,7 +1793,7 @@ export class TuiApp {
       ...(permission === undefined ? {} : { permission }),
       ...(preset === undefined ? {} : { preset }),
       ...(this.dockGroups === undefined ? {} : { groups: this.dockGroups }),
-      ...(this.presentation.status === undefined ? {} : { snapshot: this.presentation.status }),
+      ...(snapshot === undefined ? {} : { snapshot }),
     }
   }
 
@@ -1834,6 +1842,31 @@ export class TuiApp {
     if (this.statusTimer === undefined) return
     this.statusTimer.cancel()
     this.statusTimer = undefined
+  }
+
+  /** Keep the elapsed/rate tick alive for the bound agent or its running descendants. */
+  private syncStatusTimer(): void {
+    if (this.quitting) {
+      this.stopStatusTimer()
+      return
+    }
+    const sessionId = this.coordinator.currentSessionId
+    const background =
+      sessionId !== undefined && this.options.runtime.backgroundTokenRates?.hasRunningDescendant(sessionId) === true
+    if (this.isRunning() || background) this.startStatusTimer()
+    else this.stopStatusTimer()
+  }
+
+  /**
+   * Live rate of background subagent work while the bound session itself is
+   * between streams (for example while waiting on a delegated task).
+   */
+  private backgroundTokenRate(): number | undefined {
+    const sessionId = this.coordinator.currentSessionId
+    const rates = this.options.runtime.backgroundTokenRates
+    if (sessionId === undefined || rates === undefined) return undefined
+    if (this.coordinator.current?.currentDraft.active === true) return undefined
+    return rates.descendantRate(sessionId, this.clock())
   }
 
   isRunning(): boolean {

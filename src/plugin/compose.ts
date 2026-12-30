@@ -28,6 +28,7 @@ import type { StartupBannerData } from '../ui/startup-banner.js'
 import { createTheme } from '../ui/theme.js'
 import { hostDshVersion, ownPackageVersion } from '../version.js'
 import { runtimeServices } from './capabilities.js'
+import type { BackgroundTokenRateSource } from '../core/ports/session.js'
 import type { Config } from './config.js'
 
 /**
@@ -51,6 +52,7 @@ export interface ComposeTuiOptions {
   readonly tui: TuiAltScreen
   readonly clipboardText: ClipboardTextWriter
   readonly status: SessionStatusStore
+  readonly backgroundTokenRates?: BackgroundTokenRateSource
   readonly onExit: (code: number) => void
   readonly releaseTerminal: () => void
 }
@@ -62,8 +64,9 @@ export interface ComposedTui {
 
 /** Build the live session host and the interactive TUI for one activation. */
 export function composeTui(options: ComposeTuiOptions): ComposedTui {
-  const { ctx, config, env, terminal, tui, clipboardText, status, onExit, releaseTerminal } = options
-  const services = runtimeServices(ctx, config?.cwd ?? process.cwd(), status)
+  const { ctx, config, env, terminal, tui, clipboardText, status, backgroundTokenRates, onExit, releaseTerminal } =
+    options
+  const services = runtimeServices(ctx, config?.cwd ?? process.cwd(), status, backgroundTokenRates)
   const sessionsRoot = join(defaultDshHome(env), 'sessions')
   const runtime = new DshSessionHost(services, {
     reclaim: (sessionId) => reclaimUnusedSession(sessionId, { root: sessionsRoot }),

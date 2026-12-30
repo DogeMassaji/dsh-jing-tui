@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { Context } from '@deepseek-ai/cordis'
+import { BackgroundTokenRateTracker } from '../src/adapters/dsh/background-token-rate.js'
 import { SessionStatusStore } from '../src/adapters/dsh/session-status.js'
-import { installSessionStatusEvents, runtimeServices } from '../src/plugin/capabilities.js'
+import {
+  installBackgroundTokenRateEvents,
+  installSessionStatusEvents,
+  runtimeServices,
+} from '../src/plugin/capabilities.js'
 import { resetFixtureSeq, turnEnd, turnStart } from './fixtures/events.js'
 
 type Handler = (...args: never[]) => void
@@ -82,4 +87,37 @@ test('installed listeners record the header origin so subagents never join the d
 
   assert.equal(store.get('child'), 'running')
   assert.deepEqual(store.topLevelSessions(), [{ id: 'top', state: 'completed' }])
+})
+
+test('background token-rate listeners track descendant stream frames', () => {
+  const { ctx, handlers } = recordingContext()
+  let now = 1_000
+  const tracker = new BackgroundTokenRateTracker({ clock: () => now })
+  installBackgroundTokenRateEvents(ctx, tracker)
+
+  const root = { id: 'root', session: { id: 'root', header: {} } }
+  const child = { id: 'child', session: { id: 'child', header: { parentSession: 'root' } } }
+  fire(handlers, 'agent/status', { agent: root, status: 'running' })
+  fire(handlers, 'agent/status', { agent: child, status: 'running' })
+  fire(handlers, 'agent/assistant-stream', {
+    agent: child,
+    frame: { type: 'start', attemptId: 'a', revision: 1, turn: 1, step: 1 },
+  })
+  now = 2_000
+  fire(handlers, 'agent/assistant-stream', {
+    agent: child,
+    frame: {
+      type: 'chunk',
+      attemptId: 'a',
+      revision: 2,
+      index: 0,
+      time: 0,
+      chunk: { type: 'text-delta', index: 0, text: 'x'.repeat(400) },
+    },
+  })
+  assert.equal(tracker.descendantRate('root', 2_000), 100)
+
+  fire(handlers, 'agent/status', { agent: child, status: 'idle' })
+  assert.equal(tracker.descendantRate('root', 2_000), undefined)
+  fire(handlers, 'agent/disposed', { agent: child })
 })
