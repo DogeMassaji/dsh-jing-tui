@@ -27,7 +27,7 @@
 | `Ctrl+C` | 主界面、无文本但有待发送图片 | 只清空待发送图片 |
 | `Ctrl+C` | 主界面、无文本/图片、无输入且无工作中 agent | 直接退出 TUI |
 | `Ctrl+C` | 主界面、无文本/图片但存在工作中的 agent（当前/其他工作区/当前 running 子代理） | 首次显示 `agent working · press ctrl+c again to quit`，2 秒内再按才退出 |
-| `ctrl+q` | 主界面（无弹层） | 从已进入的子代理返回直接父 agent；根会话仅提示；有弹层时不触发 |
+| `ctrl+q` | 主界面（无弹层） | 根会话中退出当前空闲且非新的会话：从 `/resume` 历史移除其 id，切换到下一个可见的既往会话（没有则在当前工作区新建会话）；忙碌或新会话时分别提示 `Cannot exit the current session while it is still working.` / `Cannot exit a new session.` 并拒绝；已进入子代理时返回直接父 agent，不退出会话也不改写 `/resume` 历史；有弹层或切换/退出进行中时不触发 |
 | `Ctrl+D` | 主界面、无输入且无工作中 agent | 直接退出 TUI |
 | `Ctrl+D` | 主界面、存在输入（文本/图片）或工作中 agent | 首次显示 a/b 提示，2 秒内再按同一键才退出；不再交给编辑器删除字符 |
 | `Esc` | 弹层打开（含审批、提问） | 取消/关闭当前弹层（自定义回答模式下先退出输入），不中断当前 agent |

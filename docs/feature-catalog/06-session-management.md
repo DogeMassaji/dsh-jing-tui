@@ -50,6 +50,12 @@
   - Validates the title: trims leading/trailing whitespace; cannot be empty, cannot contain control characters, and must not exceed 400 UTF-8 bytes;
   - Renames the current session via the DSH session title service, immediately updating the status bar, `/resume` title cache, and subsequent lists;
   - On success shows `Session renamed to “{title}”.`; on validation failure, title service unavailable, or DSH rejection, shows the corresponding notice and does not modify the session.
+- `Ctrl+Q` (root session, main UI with no overlay and no switch/exit in progress):
+  - If the current session is idle and not new, exits the current session: removes its id from the persisted `/resume` history, switches to the next still-visible earlier visited session in history order (skipping the current session, archived entries, and missing sessions), or creates a new session in the current workspace when no visible target remains; the old idle session is released according to the switch rules, and on failure the original session and history are retained with the existing switch error notice;
+  - Only the `/resume` history entry is removed; the session log and workspace data are kept, matching the boundary of removing an entry with `d` in `/resume`;
+  - If the current session still has unfinished work (running/cancelling/compacting agent, unclosed turn, queued messages, running background job or subagent), refuses without switching, releasing, or changing history, and shows `Cannot exit the current session while it is still working.`;
+  - If the current session is new/blank (no user/assistant content or turns yet), refuses without switching, releasing, or changing history, and shows `Cannot exit a new session.`;
+  - While a modal is open or a session switch/exit is in progress, `Ctrl+Q` is inert; inside an entered subagent, `Ctrl+Q` still returns to the direct parent agent and never triggers exit-session or rewrites `/resume` history.
 - `/quit` or an exit action while idle: saves history, closes overlays, releases sessions and the terminal, and exits with code 0.
 
 ## 6.4 Empty-Session Pruning Script

@@ -197,6 +197,7 @@ export class TuiApp {
   private started = false
   private beginPromise: Promise<void> | undefined
   private quickSwitchBusy = false
+  private exitSessionBusy = false
   private startupHintTimer: ScheduledTimer | undefined
   private exitConfirm: WorkingExitConfirm | undefined
   private exitConfirmTimer: ScheduledTimer | undefined
@@ -1008,7 +1009,7 @@ export class TuiApp {
   }
 
   private async submit(text: string): Promise<void> {
-    if (this.quitting || this.coordinator.busy || !this.started) throw new Error('TUI is busy')
+    if (this.quitting || this.coordinator.busy || this.exitSessionBusy || !this.started) throw new Error('TUI is busy')
     const images = [...this.pendingImages]
     if (text.startsWith('/')) {
       const handled = await this.commands?.execute(text, new AbortController().signal)
@@ -1332,8 +1333,14 @@ export class TuiApp {
     }
 
     if (matchesKey(data, 'ctrl+q')) {
-      if (this.quitting || this.coordinator.busy) return { consume: true }
-      void this.coordinator.exitSubagent()
+      if (this.quitting || this.coordinator.busy || this.quickSwitchBusy || this.exitSessionBusy) {
+        return { consume: true }
+      }
+      if (this.coordinator.currentSubagent !== undefined) {
+        void this.coordinator.exitSubagent()
+        return { consume: true }
+      }
+      void this.exitCurrentSession()
       return { consume: true }
     }
 
@@ -1907,6 +1914,7 @@ export class TuiApp {
       this.started &&
       !this.quitting &&
       !this.coordinator.busy &&
+      !this.exitSessionBusy &&
       !this.dialogs.hasOpen &&
       this.editor.editor.focused &&
       this.editor.text === '' &&
@@ -1919,6 +1927,106 @@ export class TuiApp {
     return [
       ...new Set([...(currentSessionId === undefined ? [] : [currentSessionId]), ...this.visitedSessionIds]),
     ].slice(0, RESUME_HISTORY_LIMIT)
+  }
+
+  /**
+   * Whether the current session still has work that must keep it resident:
+   * running/cancelling/compacting agent, an open turn, queued messages, or a
+   * live background job/subagent. Mirrors the switch-away park decision.
+   */
+  private async currentSessionHasUnfinishedWork(): Promise<boolean> {
+    if (this.isCurrentAgentBusy()) return true
+    const adapter = this.coordinator.current
+    if (adapter === undefined) return false
+    if (adapter.state.turnStartedAt !== undefined || this.presentation.baseState?.turnStartedAt !== undefined) {
+      return true
+    }
+    if (adapter.pendingSubmissions.length > 0 || this.presentation.pendingSubmissions.length > 0) return true
+    if (this.hasRunningSubagent()) return true
+    if ((this.dockGroups?.jobs?.running ?? 0) > 0) return true
+    try {
+      return await this.options.runtime.shouldParkCurrent()
+    } catch {
+      // An uncertain host answer must keep work resident rather than release it.
+      return true
+    }
+  }
+
+  /** Whether the current session is still the untouched initial blank session. */
+  private currentSessionIsNew(): boolean {
+    const agent = this.coordinator.currentAgent
+    if (agent === undefined) return true
+    const runtimeBlank = this.options.runtime.isBlankSession(agent)
+    if (runtimeBlank !== undefined) return runtimeBlank
+    const adapter = this.coordinator.current
+    return adapter === undefined || !adapter.hasContent
+  }
+
+  /**
+   * Pick the next visible earlier visit after the current id in history order,
+   * or a fresh session when no visible visit remains. Undefined means the
+   * resume corpus could not be read, so the exit is cancelled conservatively.
+   */
+  private async pickExitSessionTarget(
+    fromId: string,
+  ): Promise<{ readonly kind: 'session'; readonly id: string } | { readonly kind: 'new' } | undefined> {
+    const browser = this.ensureSessionBrowser()
+    if (browser === undefined) return undefined
+    await this.refreshWorkspaceTitles()
+    if (this.quitting) return undefined
+    browser.setCwd(this.coordinator.currentCwd)
+    const rows = await browser.load(this.resumeWantedSessionIds(fromId))
+    if (this.quitting || browser.hasError) return undefined
+    const visible = new Set(this.orderedResumeRows(rows).map((row) => row.id))
+    const currentIndex = this.visitedSessionIds.indexOf(fromId)
+    for (let index = Math.max(0, currentIndex + 1); index < this.visitedSessionIds.length; index += 1) {
+      const id = this.visitedSessionIds[index]
+      if (id === undefined || id === fromId || !visible.has(id)) continue
+      return { kind: 'session', id }
+    }
+    return { kind: 'new' }
+  }
+
+  /**
+   * ctrl+q at the root: exit the current idle, non-new session by switching
+   * first, then dropping the old id from `/resume` history. Busy or blank
+   * sessions are refused without touching sessions, history or status.
+   */
+  private async exitCurrentSession(): Promise<void> {
+    if (this.exitSessionBusy || this.quitting || this.coordinator.busy) return
+    const fromId = this.coordinator.currentSessionId
+    if (fromId === undefined) return
+    this.exitSessionBusy = true
+    try {
+      if (await this.currentSessionHasUnfinishedWork()) {
+        this.pushNotice('warn', 'notice.exitSession.busy')
+        return
+      }
+      if (this.quitting || this.coordinator.busy || this.coordinator.currentSessionId !== fromId) return
+      if (this.currentSessionIsNew()) {
+        this.pushNotice('warn', 'notice.exitSession.new')
+        return
+      }
+      const target = await this.pickExitSessionTarget(fromId)
+      if (target === undefined) return
+      if (this.quitting || this.coordinator.busy || this.coordinator.currentSessionId !== fromId) return
+      if (await this.currentSessionHasUnfinishedWork()) {
+        this.pushNotice('warn', 'notice.exitSession.busy')
+        return
+      }
+      if (this.quitting || this.coordinator.busy || this.coordinator.currentSessionId !== fromId) return
+      if (this.currentSessionIsNew()) {
+        this.pushNotice('warn', 'notice.exitSession.new')
+        return
+      }
+      if (target.kind === 'session') await this.switchSession(target.id)
+      else await this.switchSession(undefined, this.coordinator.currentCwd)
+      if (!this.quitting && this.coordinator.currentSessionId !== fromId) {
+        this.removeResumeHistory(fromId)
+      }
+    } finally {
+      this.exitSessionBusy = false
+    }
   }
 
   /** `tab` / `shift+tab` on an empty prompt: cycle the fixed `/resume` session order. */
