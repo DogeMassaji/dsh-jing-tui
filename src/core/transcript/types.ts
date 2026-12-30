@@ -378,6 +378,8 @@ export type NoticeMessageKey =
   | 'notice.bg.killAllSubagents'
   | 'notice.branch.busy'
   | 'notice.compaction'
+  | 'notice.exitSession.busy'
+  | 'notice.exitSession.new'
   | 'notice.imageKept'
   | 'notice.interjection.gone'
   | 'notice.orphanToolResult'
