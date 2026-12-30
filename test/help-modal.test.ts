@@ -52,6 +52,7 @@ test('help lists every keyboard shortcut in named sections and only shortcuts', 
     'alt+n',
     'backspace',
     'backspace / delete',
+    'ctrl+a',
     'ctrl+a / ctrl+e',
     'ctrl+c',
     'ctrl+d',
@@ -98,6 +99,13 @@ test('help lists every keyboard shortcut in named sections and only shortcuts', 
   assert.ok(ctrlQ !== undefined, 'the help sections keep the ctrl+q row')
   assert.equal(i18n.t(ctrlQ.descriptionKey), 'Exit idle session (subagent: back to parent)')
   assert.match(text, /ctrl\+q\s+Exit idle session \(subagent: back to parent\)/u)
+
+  const backgroundSection = HELP_SECTIONS.find((section) => section.titleKey === 'modal.help.section.background')
+  assert.ok(backgroundSection !== undefined)
+  const expandAll = backgroundSection.rows.find((row) => row.keys === 'ctrl+a')
+  assert.ok(expandAll !== undefined, 'Background lists ctrl+a for expanding or collapsing workspace sessions')
+  assert.match(i18n.t(expandAll.descriptionKey), /workspace/i)
+  assert.match(i18n.t(expandAll.descriptionKey), /all|every/iu)
 
   // No commands, skills or mouse actions are listed for now.
   assert.doesNotMatch(text, /\/new\b|\/model\b|\/bg\b|\/fork\b/u)

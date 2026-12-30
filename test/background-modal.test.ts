@@ -189,6 +189,75 @@ function screen(modal: BackgroundModal, width = 120): string {
   return stripTerminalSequences(modal.render(width).join('\n'))
 }
 
+function selectedLine(modal: BackgroundModal, width = 120): string {
+  const line = modal.render(width).find((candidate) => stripTerminalSequences(candidate).includes('❯'))
+  assert.ok(line !== undefined, 'a row is selected')
+  return stripTerminalSequences(line)
+}
+
+type TestSession = {
+  id: string
+  title: string
+  createdAt: number
+  current: boolean
+  archived: boolean
+  pinned: boolean
+}
+
+function sequenceSessions(
+  count: number,
+  options: { currentIndex?: number; titlePrefix?: string } = {},
+): TestSession[] {
+  const currentIndex = options.currentIndex ?? 0
+  return Array.from({ length: count }, (_, index) => ({
+    id: `s${index + 1}`,
+    title: `${options.titlePrefix ?? 'session'} ${String(index + 1).padStart(2, '0')}`,
+    createdAt: 10_000 - index,
+    current: index === currentIndex,
+    archived: false,
+    pinned: false,
+  }))
+}
+
+function workspaceFixture(sessions: readonly TestSession[], title = 'Alpha workspace'): BackgroundData {
+  const visible = sessions.filter((session) => !session.archived).length
+  return {
+    kind: 'workspace',
+    board: {
+      workspaces: [
+        { id: 'w1', path: '/home/me/project', title, sessionCount: visible, current: true, synthetic: false },
+      ],
+      sessions: new Map<string, readonly TestSession[]>([['id:w1', sessions]]),
+      managed: true,
+    },
+  }
+}
+
+function moveToWorkspaceRow(h: Harness, title: string, width = 120): string {
+  for (let step = 0; step < 300; step += 1) {
+    const line = selectedLine(h.modal, width)
+    if (line.includes(title)) return line
+    h.modal.handleInput('\u001b[A')
+  }
+  assert.fail(`workspace row ${title} was not reachable`)
+}
+
+function moveToShowMore(h: Harness, remaining: number, width = 120): string {
+  for (let step = 0; step < 300; step += 1) {
+    const line = selectedLine(h.modal, width)
+    if (line.includes(`Show more (${remaining} remaining)`)) return line
+    h.modal.handleInput('\u001b[B')
+  }
+  assert.fail(`Show more (${remaining} remaining) row was not reachable`)
+}
+
+function hintBlock(modal: BackgroundModal, width = 120): string {
+  const lines = screen(modal, width)
+    .split('\n')
+    .filter((line) => line.trim() !== '')
+  return lines.slice(-2).join('\n')
+}
+
 test('workspace renders one collapsible tree and hides archived sessions by default', async () => {
   const h = harness()
   await tick()
@@ -203,9 +272,13 @@ test('workspace renders one collapsible tree and hides archived sessions by defa
   assert.match(nested ?? '', /^\s{9}Write docs/u, `session row is indented: ${nested}`)
   assert.match(text, /\[current\]/u)
   assert.doesNotMatch(text, /Old notes/u, 'archived rows stay hidden until asked for')
-  assert.match(text, /enter open · ctrl\+r rename · ctrl\+d archive · ctrl\+p pin · ctrl\+n new session/u)
-  assert.match(text, /↑\/↓ move · → expand/u)
-  assert.match(text, /tab switch · esc close/u)
+  for (const key of ['enter open', 'ctrl+r rename', 'ctrl+d archive', 'ctrl+p pin', 'ctrl+n new session']) {
+    assert.ok(text.includes(key), `session hint keeps ${key}`)
+  }
+  assert.match(text, /↑\/↓ move/u)
+  assert.match(text, /→ expand/u)
+  assert.match(text, /tab switch/u)
+  assert.match(text, /esc close/u)
   assert.deepEqual(h.calls, ['workspace'])
 })
 
@@ -214,18 +287,25 @@ test('the workspace hint follows the row and stays two lines', async () => {
   await tick()
   for (const width of [120, 80]) {
     const text = screen(h.modal, width)
-    assert.match(
-      text,
-      /↑\/↓ move · → expand · ← collapse · enter open · tab switch · esc close/u,
-      `navigation keys share the first line at ${width}`,
-    )
-    assert.match(
-      text,
-      /enter open · ctrl\+r rename · ctrl\+d archive · ctrl\+p pin · ctrl\+n new session/u,
-      `the session row shows session keys at ${width}`,
-    )
+    assert.match(text, /↑\/↓ move/u, `navigation keys stay visible at ${width}`)
+    assert.match(text, /→ expand/u, `expand key stays visible at ${width}`)
+    assert.match(text, /← collapse/u, `collapse key stays visible at ${width}`)
+    assert.match(text, /enter open/u, `open key stays visible at ${width}`)
     assert.doesNotMatch(text, /alt\+n add workspace/u, `workspace keys stay off the session row at ${width}`)
     assert.doesNotMatch(text, /\^[A-Z]/u, 'shortcuts spell out Ctrl instead of caret notation')
+    if (width === 120) {
+      assert.match(text, /tab switch/u, 'the tab key fits at 120')
+      assert.match(text, /esc close/u, 'the close key fits at 120')
+      for (const key of [
+        'enter open',
+        'ctrl+r rename',
+        'ctrl+d archive',
+        'ctrl+p pin',
+        'ctrl+n new session',
+      ]) {
+        assert.ok(text.includes(key), `the session row shows ${key} at 120`)
+      }
+    }
   }
 
   h.modal.handleInput('\u001b[D')
@@ -240,10 +320,15 @@ test('the workspace hint follows the row and stays two lines', async () => {
     }
     assert.doesNotMatch(text, /enter open · ctrl\+r rename · ctrl\+d archive/u, `row keys moved at ${width}`)
   }
-  assert.match(
-    screen(h.modal, 120),
-    /ctrl\+n new session · ctrl\+r rename · alt\+n add workspace · alt\+d remove workspace · alt\+a show archived/u,
-  )
+  for (const key of [
+    'ctrl+n new session',
+    'ctrl+r rename',
+    'alt+n add workspace',
+    'alt+d remove workspace',
+    'alt+a show archived',
+  ]) {
+    assert.ok(screen(h.modal, 120).includes(key), `workspace hint keeps ${key}`)
+  }
 })
 
 test('session and workspace rows show live status dots with the worst child', async () => {
@@ -313,7 +398,8 @@ test('the current synthetic workspace keeps both tags at narrow widths', async (
   })
   await tick()
   h.modal.handleInput('\u001b[D')
-  assert.match(screen(h.modal), /alt\+n add workspace · alt\+a show archived/u)
+  assert.match(screen(h.modal), /alt\+n add workspace/u)
+  assert.match(screen(h.modal), /alt\+a show archived/u)
   assert.doesNotMatch(screen(h.modal), /alt\+d remove workspace/u, 'a synthetic workspace cannot be removed')
   for (const width of [80, 120]) {
     const text = screen(h.modal, width)
@@ -994,17 +1080,315 @@ test('maxVisible caps the workspace list and PgUp/PgDn move by one page', async 
   await tick()
   const capped = h.modal.render(120)
   assert.ok(capped.length <= 16, `maxVisible caps the list: ${capped.length}`)
-  assert.match(screen(h.modal), /\(41\/41\)/u)
-
-  h.modal.handleInput('\u001b[5~') // page up
-  await tick()
-  const paged = screen(h.modal)
-  assert.match(paged, /\(36\/41\)/u)
-  assert.doesNotMatch(paged, /❯\s+session\s+session 39/u)
+  assert.match(selectedLine(h.modal), /project/u, 'the current session past twenty leaves the cursor on the workspace')
+  assert.match(screen(h.modal), /\(1\/22\)/u, 'the pager counts the workspace, twenty sessions and one Show more row')
 
   h.modal.handleInput('\u001b[6~') // page down
   await tick()
-  assert.match(screen(h.modal), /\(41\/41\)/u)
+  const paged = screen(h.modal)
+  assert.match(paged, /\(6\/22\)/u)
+  assert.doesNotMatch(paged, /session 39/u)
+
+  h.modal.handleInput('\u001b[5~') // page up
+  await tick()
+  assert.match(screen(h.modal), /\(1\/22\)/u)
+})
+
+test('workspace sessions page at twenty with Show more and keep the total count', async () => {
+  const visible = sequenceSessions(25)
+  const archived = Array.from({ length: 2 }, (_, index) => ({
+    id: `a${index + 1}`,
+    title: `archived ${index + 1}`,
+    createdAt: 1,
+    current: false,
+    archived: true,
+    pinned: false,
+  }))
+  const h = harness({ maxVisible: 100, data: { workspace: workspaceFixture([...visible, ...archived]) } })
+  await tick()
+  const text = screen(h.modal)
+  assert.match(text, /Alpha workspace \[current\].*25 sessions/u)
+  assert.match(text, /session 01/u)
+  assert.match(text, /session 20/u)
+  assert.doesNotMatch(text, /session 21/u)
+  assert.doesNotMatch(text, /archived 1/u)
+  assert.match(text, /Show more \(5 remaining\)/u)
+
+  const lines = text.split('\n')
+  const sessionLine = lines.find((line) => line.includes('session 20'))
+  const moreLine = lines.find((line) => line.includes('Show more (5 remaining)'))
+  assert.ok(sessionLine !== undefined && moreLine !== undefined)
+  assert.ok(lines.indexOf(sessionLine) < lines.indexOf(moreLine), 'Show more follows the twentieth session')
+  const indent = (line: string): number => line.length - line.trimStart().length
+  assert.equal(indent(moreLine), indent(sessionLine), 'Show more aligns with session rows')
+  assert.doesNotMatch(moreLine, /●|·/u, 'Show more has no status dot or timestamp')
+
+  h.modal.handleInput('\u001ba') // alt+a reveals archived sessions
+  await tick()
+  assert.match(screen(h.modal), /Show more \(7 remaining\)/u, 'archived sessions join the paging count once shown')
+  assert.match(screen(h.modal), /25 sessions/u, 'the workspace count stays the unarchived total')
+})
+
+test('Right on Show more reveals ten more sessions and keeps the cursor on the row', async () => {
+  const h = harness({ maxVisible: 100, data: { workspace: workspaceFixture(sequenceSessions(45)) } })
+  await tick()
+  assert.match(screen(h.modal), /Show more \(25 remaining\)/u)
+  assert.doesNotMatch(screen(h.modal), /session 21/u)
+
+  moveToShowMore(h, 25)
+  assert.match(selectedLine(h.modal), /Show more \(25 remaining\)/u)
+  h.modal.handleInput('\u001b[C')
+  assert.match(screen(h.modal), /Show more \(15 remaining\)/u)
+  assert.match(screen(h.modal), /session 30/u)
+  assert.doesNotMatch(screen(h.modal), /session 31/u)
+  assert.match(selectedLine(h.modal), /Show more \(15 remaining\)/u)
+
+  h.modal.handleInput('\u001b[C')
+  assert.match(screen(h.modal), /Show more \(5 remaining\)/u)
+  assert.match(screen(h.modal), /session 40/u)
+  assert.doesNotMatch(screen(h.modal), /session 41/u)
+  assert.match(selectedLine(h.modal), /Show more \(5 remaining\)/u)
+
+  h.modal.handleInput('\u001b[C')
+  assert.doesNotMatch(screen(h.modal), /Show more/u)
+  assert.match(screen(h.modal), /session 45/u)
+  assert.match(selectedLine(h.modal), /session 45/u, 'the last batch lands the cursor on the last new session')
+})
+
+test('Enter on Show more pages the same way to the final session', async () => {
+  const h = harness({ maxVisible: 100, data: { workspace: workspaceFixture(sequenceSessions(45)) } })
+  await tick()
+  moveToShowMore(h, 25)
+
+  h.modal.handleInput('\r')
+  assert.match(screen(h.modal), /Show more \(15 remaining\)/u)
+  assert.match(screen(h.modal), /session 30/u)
+  assert.doesNotMatch(screen(h.modal), /session 31/u)
+  assert.match(selectedLine(h.modal), /Show more \(15 remaining\)/u)
+
+  h.modal.handleInput('\r')
+  assert.match(screen(h.modal), /Show more \(5 remaining\)/u)
+  assert.match(screen(h.modal), /session 40/u)
+  assert.doesNotMatch(screen(h.modal), /session 41/u)
+  assert.match(selectedLine(h.modal), /Show more \(5 remaining\)/u)
+
+  h.modal.handleInput('\r')
+  assert.doesNotMatch(screen(h.modal), /Show more/u)
+  assert.match(screen(h.modal), /session 45/u)
+  assert.match(selectedLine(h.modal), /session 45/u)
+})
+
+test('pagination resets on collapse, reopen and tab switch', async () => {
+  const workspace = workspaceFixture(sequenceSessions(45))
+  const h = harness({ maxVisible: 100, data: { workspace } })
+  await tick()
+  moveToShowMore(h, 25)
+  h.modal.handleInput('\u001b[C')
+  assert.match(screen(h.modal), /Show more \(15 remaining\)/u)
+
+  moveToWorkspaceRow(h, 'Alpha workspace')
+  h.modal.handleInput('\u001b[D')
+  assert.doesNotMatch(screen(h.modal), /session 01/u)
+  h.modal.handleInput('\u001b[C')
+  assert.match(screen(h.modal), /Show more \(25 remaining\)/u)
+  assert.doesNotMatch(screen(h.modal), /session 30/u)
+
+  moveToShowMore(h, 25)
+  h.modal.handleInput('\r')
+  assert.match(screen(h.modal), /Show more \(15 remaining\)/u)
+  assert.match(screen(h.modal), /session 30/u)
+
+  h.modal.handleInput('\t')
+  await tick()
+  h.modal.handleInput('\u001b[Z')
+  await tick()
+  assert.match(screen(h.modal), /Alpha workspace/u)
+  assert.match(screen(h.modal), /Show more \(25 remaining\)/u)
+  assert.doesNotMatch(screen(h.modal), /session 30/u)
+
+  const reopened = harness({ maxVisible: 100, data: { workspace } })
+  await tick()
+  assert.match(screen(reopened.modal), /Show more \(25 remaining\)/u)
+  assert.doesNotMatch(screen(reopened.modal), /session 30/u)
+})
+
+test('moving the cursor to another workspace does not reset pagination', async () => {
+  const sessions = sequenceSessions(45)
+  const workspace: BackgroundData = {
+    kind: 'workspace',
+    board: {
+      workspaces: [
+        { id: 'w1', path: '/home/me/project', title: 'Alpha workspace', sessionCount: 45, current: true, synthetic: false },
+        { id: 'w2', path: '/home/me/other', title: 'Beta workspace', sessionCount: 1, current: false, synthetic: false },
+      ],
+      sessions: new Map<string, readonly TestSession[]>([
+        ['id:w1', sessions],
+        [
+          'id:w2',
+          [{ id: 'other', title: 'other session', createdAt: 1, current: false, archived: false, pinned: false }],
+        ],
+      ]),
+      managed: true,
+    },
+  }
+  const h = harness({ maxVisible: 100, data: { workspace } })
+  await tick()
+  moveToShowMore(h, 25)
+  h.modal.handleInput('\u001b[C')
+  assert.match(screen(h.modal), /Show more \(15 remaining\)/u)
+
+  for (let step = 0; step < 100; step += 1) h.modal.handleInput('\u001b[B')
+  assert.match(selectedLine(h.modal), /Beta workspace/u)
+  for (let step = 0; step < 100; step += 1) h.modal.handleInput('\u001b[A')
+  assert.match(selectedLine(h.modal), /Alpha workspace/u)
+  assert.match(screen(h.modal), /Show more \(15 remaining\)/u)
+  assert.match(screen(h.modal), /session 30/u)
+  assert.doesNotMatch(screen(h.modal), /session 31/u)
+})
+
+test('Ctrl+A toggles all sessions and the twenty-session page from workspace, session and Show more rows', async () => {
+  const h = harness({ maxVisible: 100, data: { workspace: workspaceFixture(sequenceSessions(45)) } })
+  await tick()
+
+  assert.match(selectedLine(h.modal), /session 01/u)
+  h.modal.handleInput('\u0001')
+  assert.match(screen(h.modal), /session 45/u)
+  assert.doesNotMatch(screen(h.modal), /Show more/u)
+  h.modal.handleInput('\u0001')
+  assert.match(screen(h.modal), /Show more \(25 remaining\)/u)
+  assert.doesNotMatch(screen(h.modal), /session 21/u)
+
+  moveToWorkspaceRow(h, 'Alpha workspace')
+  h.modal.handleInput('\u0001')
+  assert.match(screen(h.modal), /session 45/u)
+  assert.doesNotMatch(screen(h.modal), /Show more/u)
+  h.modal.handleInput('\u0001')
+  assert.match(screen(h.modal), /Show more \(25 remaining\)/u)
+  assert.match(screen(h.modal), /▾\s+Alpha workspace/u, 'Ctrl+A collapse keeps the workspace expanded')
+
+  moveToShowMore(h, 25)
+  h.modal.handleInput('\u0001')
+  assert.match(screen(h.modal), /session 45/u)
+  assert.doesNotMatch(screen(h.modal), /Show more/u)
+  h.modal.handleInput('\u0001')
+  assert.match(screen(h.modal), /Show more \(25 remaining\)/u)
+  assert.doesNotMatch(screen(h.modal), /session 21/u)
+})
+
+test('Ctrl+A returns focus to the workspace when its session row becomes hidden', async () => {
+  const h = harness({ maxVisible: 100, data: { workspace: workspaceFixture(sequenceSessions(45)) } })
+  await tick()
+  moveToWorkspaceRow(h, 'Alpha workspace')
+  h.modal.handleInput('\u0001')
+  assert.match(screen(h.modal), /session 45/u)
+
+  let found = false
+  for (let step = 0; step < 100; step += 1) {
+    if (selectedLine(h.modal).includes('session 30')) {
+      found = true
+      break
+    }
+    h.modal.handleInput('\u001b[B')
+  }
+  assert.equal(found, true, 'session 30 is reachable while all sessions are shown')
+
+  h.modal.handleInput('\u0001')
+  assert.match(screen(h.modal), /Show more \(25 remaining\)/u)
+  assert.match(selectedLine(h.modal), /Alpha workspace/u, 'a hidden focused session falls back to its workspace row')
+})
+
+test('Ctrl+A on a collapsed workspace expands it to all sessions', async () => {
+  const h = harness({ maxVisible: 100, data: { workspace: workspaceFixture(sequenceSessions(25)) } })
+  await tick()
+  moveToWorkspaceRow(h, 'Alpha workspace')
+  h.modal.handleInput('\u001b[D')
+  assert.doesNotMatch(screen(h.modal), /session 01/u)
+
+  h.modal.handleInput('\u0001')
+  assert.match(screen(h.modal), /▾\s+Alpha workspace/u)
+  assert.match(screen(h.modal), /session 25/u)
+  assert.doesNotMatch(screen(h.modal), /Show more/u)
+})
+
+test('Ctrl+A leaves a workspace with twenty or fewer sessions intact', async () => {
+  const h = harness({ maxVisible: 100, data: { workspace: workspaceFixture(sequenceSessions(15)) } })
+  await tick()
+  assert.match(screen(h.modal), /session 15/u)
+  h.modal.handleInput('\u0001')
+  assert.match(screen(h.modal), /session 15/u)
+  assert.doesNotMatch(screen(h.modal), /Show more/u)
+  h.modal.handleInput('\u0001')
+  assert.match(screen(h.modal), /session 01/u)
+  assert.match(screen(h.modal), /session 15/u)
+  assert.doesNotMatch(screen(h.modal), /Show more/u)
+})
+
+test('the twenty-session cap wins over selecting a current session at row forty', async () => {
+  const h = harness({
+    maxVisible: 100,
+    data: { workspace: workspaceFixture(sequenceSessions(40, { currentIndex: 39 })) },
+  })
+  await tick()
+  const initial = screen(h.modal)
+  assert.match(initial, /Alpha workspace \[current\].*40 sessions/u)
+  assert.match(initial, /session 01/u)
+  assert.match(initial, /session 20/u)
+  assert.doesNotMatch(initial, /session 21/u)
+  assert.doesNotMatch(initial, /session 40/u)
+  assert.match(initial, /Show more \(20 remaining\)/u)
+  assert.match(selectedLine(h.modal), /Alpha workspace/u)
+
+  moveToShowMore(h, 20)
+  h.modal.handleInput('\u001b[C')
+  assert.match(screen(h.modal), /session 30/u)
+  assert.doesNotMatch(screen(h.modal), /session 31/u)
+  assert.doesNotMatch(screen(h.modal), /session 40/u)
+  assert.match(screen(h.modal), /Show more \(10 remaining\)/u)
+  assert.match(selectedLine(h.modal), /Show more \(10 remaining\)/u)
+
+  h.modal.handleInput('\r')
+  assert.match(screen(h.modal), /session 40/u)
+  assert.doesNotMatch(screen(h.modal), /Show more/u)
+  assert.match(selectedLine(h.modal), /session 40/u)
+})
+
+test('search lists every matching session without paging and clearing restores the prior page and cursor', async () => {
+  const h = harness({ maxVisible: 100, data: { workspace: workspaceFixture(sequenceSessions(45)) } })
+  await tick()
+  assert.match(selectedLine(h.modal), /session 01/u)
+
+  h.modal.handleInput('session')
+  assert.match(screen(h.modal), /session 21/u)
+  assert.match(screen(h.modal), /session 45/u)
+  assert.doesNotMatch(screen(h.modal), /Show more/u)
+  for (let step = 0; step < 7; step += 1) h.modal.handleInput('\u007f')
+  assert.match(screen(h.modal), /Show more \(25 remaining\)/u)
+  assert.doesNotMatch(screen(h.modal), /session 21/u)
+  assert.match(selectedLine(h.modal), /session 01/u)
+
+  moveToShowMore(h, 25)
+  h.modal.handleInput('\u001b[C')
+  assert.match(selectedLine(h.modal), /Show more \(15 remaining\)/u)
+  h.modal.handleInput('session')
+  assert.match(screen(h.modal), /session 45/u)
+  assert.doesNotMatch(screen(h.modal), /Show more/u)
+  for (let step = 0; step < 7; step += 1) h.modal.handleInput('\u007f')
+  assert.match(screen(h.modal), /Show more \(15 remaining\)/u)
+  assert.match(screen(h.modal), /session 30/u)
+  assert.doesNotMatch(screen(h.modal), /session 31/u)
+  assert.match(selectedLine(h.modal), /Show more \(15 remaining\)/u)
+})
+
+test('workspace hint advertises Ctrl+A and the Show more row changes the contextual hint', async () => {
+  const h = harness({ maxVisible: 100, data: { workspace: workspaceFixture(sequenceSessions(25)) } })
+  await tick()
+  assert.match(hintBlock(h.modal), /ctrl\+a/u, 'the workspace hint mentions Ctrl+A')
+  const sessionHint = hintBlock(h.modal).split('\n').at(-1) ?? ''
+  moveToShowMore(h, 5)
+  const showMoreHint = hintBlock(h.modal).split('\n').at(-1) ?? ''
+  assert.match(showMoreHint, /enter/u)
+  assert.match(showMoreHint, /ctrl\+a/u)
+  assert.notEqual(showMoreHint, sessionHint, 'Show more shows its own contextual keys')
 })
 
 test('a slow tab cannot overwrite the tab the user switched to', async () => {
@@ -1148,12 +1532,14 @@ test('F1 no longer hides hints and does not pollute the search box', async () =>
   await tick()
   const visible = h.modal.render(120)
   assert.match(screen(h.modal), /↑\/↓ move/u)
-  assert.match(screen(h.modal), /enter open · ctrl\+r rename/u)
+  assert.match(screen(h.modal), /enter open/u)
+  assert.match(screen(h.modal), /ctrl\+r rename/u)
 
   h.modal.handleInput('\x1bOP')
   const afterF1 = h.modal.render(120)
   assert.match(screen(h.modal), /↑\/↓ move/u)
-  assert.match(screen(h.modal), /enter open · ctrl\+r rename/u)
+  assert.match(screen(h.modal), /enter open/u)
+  assert.match(screen(h.modal), /ctrl\+r rename/u)
   assert.deepEqual(afterF1, visible, 'F1 leaves the modal unchanged')
 
   h.modal.handleInput('zzz')
@@ -1170,7 +1556,8 @@ test('hints stay within the row budget at every width', async () => {
     const lines = h.modal.render(width)
     assert.ok(lines.length <= 20, `modal fits ${width}`)
     assert.match(screen(h.modal, width), /↑\/↓ move/u)
-    assert.match(screen(h.modal, width), /enter open · ctrl\+r rename/u)
+    assert.match(screen(h.modal, width), /enter open/u)
+    assert.match(screen(h.modal, width), /ctrl\+r rename/u)
     for (const line of lines) {
       assert.ok(visibleWidth(stripTerminalSequences(line)) <= width)
     }

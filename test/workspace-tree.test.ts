@@ -269,3 +269,68 @@ test('an undefined board yields no rows', () => {
     [],
   )
 })
+
+test('normal view caps an expanded workspace at twenty sessions with one paging row', () => {
+  const sessions = Array.from({ length: 25 }, (_, index) => session(`s${index + 1}`, `Session ${index + 1}`))
+  const value = board([{ ...project, sessionCount: 25 }], { 'id:project': sessions })
+  const options = {
+    expanded: new Set(['id:project']),
+    query: '',
+    showArchived: false,
+  }
+  const rows = buildWorkspaceTree(value, options)
+  assert.equal(rows.filter((row) => row.kind === 'session').length, 20, 'only the first twenty sessions are projected')
+  assert.equal(rows.length, 22, 'the workspace header, twenty sessions and one paging row')
+  assert.deepEqual(
+    rows.slice(0, 21).map((row) => row.id),
+    [workspaceTreeNodeId('id:project'), ...sessions.slice(0, 20).map((entry) => sessionTreeNodeId(entry.id))],
+  )
+  const paging = rows[21]
+  assert.ok(paging !== undefined, 'the paging row follows the twentieth session')
+  assert.equal(
+    sessions.some((entry) => sessionTreeNodeId(entry.id) === paging.id),
+    false,
+    'the paging row is distinct from a session row',
+  )
+  assert.equal(paging.kind === 'session', false, 'the paging row is not a session')
+  const rebuilt = buildWorkspaceTree(value, options)
+  assert.equal(rebuilt[21]?.id, paging.id, 'the paging row id stays stable across rebuilds')
+})
+
+test('search view keeps every hit beyond twenty without a paging row', () => {
+  const sessions = Array.from({ length: 25 }, (_, index) => session(`s${index + 1}`, `Match ${index + 1}`))
+  const value = board([{ ...project, sessionCount: 25 }], { 'id:project': sessions })
+  const rows = buildWorkspaceTree(value, {
+    expanded: new Set(['id:project']),
+    query: 'match',
+    showArchived: false,
+  })
+  assert.equal(rows.length, 26, 'the workspace header plus all twenty-five hits')
+  assert.equal(rows.filter((row) => row.kind === 'session').length, 25)
+  assert.deepEqual(
+    rows.slice(1).map((row) => row.id),
+    sessions.map((entry) => sessionTreeNodeId(entry.id)),
+  )
+})
+
+test('archived sessions stay outside the paging count until shown', () => {
+  const visible = Array.from({ length: 25 }, (_, index) => session(`s${index + 1}`, `Live ${index + 1}`))
+  const archived = Array.from({ length: 2 }, (_, index) =>
+    session(`a${index + 1}`, `Archived ${index + 1}`, { archived: true }),
+  )
+  const value = board([{ ...project, sessionCount: 25 }], { 'id:project': [...visible, ...archived] })
+  const hidden = buildWorkspaceTree(value, {
+    expanded: new Set(['id:project']),
+    query: '',
+    showArchived: false,
+  })
+  assert.equal(hidden.filter((row) => row.kind === 'session').length, 20)
+  assert.equal(hidden.length, 22)
+  const shown = buildWorkspaceTree(value, {
+    expanded: new Set(['id:project']),
+    query: '',
+    showArchived: true,
+  })
+  assert.equal(shown.filter((row) => row.kind === 'session').length, 20, 'a larger visible list still starts at twenty')
+  assert.equal(shown.length, 22, 'the paging row counts the newly visible archived sessions')
+})

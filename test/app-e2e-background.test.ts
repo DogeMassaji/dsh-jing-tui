@@ -1190,3 +1190,103 @@ test('F1 no longer hides bg hints and they stay visible across reopen', async ()
 
   await app.quit(0)
 })
+
+test('/bg workspace paging expands by ten, resets and toggles all with Ctrl+A', async () => {
+  resetFixtureSeq()
+  const ids = Array.from({ length: 25 }, (_, index) => (index === 0 ? 'session-test' : `s${index}`))
+  const records = ids.map((id, index) => sessionRecord(id, '/tmp/project', 1_000 - index))
+  const titles = Object.fromEntries(
+    ids.map((id, index) => [id, `Session ${String(index + 1).padStart(2, '0')}`]),
+  )
+  const workspaces = fakeWorkspaceRegistry({
+    workspaces: [{ id: 'w1', path: '/tmp/project', title: 'Project A', sessionIds: ids }],
+  })
+  const h = createAppHarness({
+    columns: 100,
+    rows: 40,
+    query: {
+      ...fakeQuery(),
+      listSessions: async () => records,
+    } as unknown as SessionQueryEngine,
+    services: {
+      workspaceRegistry: workspaces.registry,
+      sessionProjectionCache: fakeCache(titles),
+    },
+    app: { startupHintMs: 0 },
+  })
+  const { terminal, tui, screen, settle } = h
+  const selected = (): string => screen().split('\n').find((line) => line.includes('❯')) ?? ''
+  const moveTo = async (needle: string, key: string): Promise<void> => {
+    for (let step = 0; step < 80; step += 1) {
+      tui.renderNow(true)
+      if (selected().includes(needle)) return
+      terminal.input(key)
+      await settle(1)
+    }
+    assert.fail(`selection ${needle} was not reachable`)
+  }
+
+  try {
+    await h.start()
+    await h.live()
+    terminal.input('/bg')
+    terminal.input('\r')
+    await settle()
+    tui.renderNow(true)
+    assert.match(screen(), /Project A.*25 sessions/u)
+    assert.match(screen(), /Session 01/u)
+    assert.match(screen(), /\/22\)/u, 'the initial list holds the workspace, twenty sessions and Show more')
+
+    await moveTo('Show more (5 remaining)', '\u001b[B')
+    assert.match(selected(), /Show more \(5 remaining\)/u)
+    terminal.input('\u001b[C')
+    await settle()
+    tui.renderNow(true)
+    assert.doesNotMatch(screen(), /Show more/u)
+    assert.match(selected(), /Session 25/u)
+    assert.match(screen(), /\/26\)/u)
+
+    await moveTo('Project A', '\u001b[A')
+    terminal.input('\u001b[D')
+    await settle()
+    tui.renderNow(true)
+    assert.doesNotMatch(screen(), /Session 01/u)
+    terminal.input('\u001b[C')
+    await settle()
+    tui.renderNow(true)
+    assert.match(screen(), /\/22\)/u)
+    await moveTo('Show more (5 remaining)', '\u001b[B')
+    assert.match(selected(), /Show more \(5 remaining\)/u)
+    terminal.input('\r')
+    await settle()
+    tui.renderNow(true)
+    assert.doesNotMatch(screen(), /Show more/u)
+    assert.match(selected(), /Session 25/u)
+
+    terminal.input('\u0001')
+    await settle()
+    tui.renderNow(true)
+    assert.match(screen(), /\/22\)/u)
+    assert.match(selected(), /Project A/u)
+    terminal.input('\u0001')
+    await settle()
+    tui.renderNow(true)
+    assert.match(screen(), /\/26\)/u)
+
+    terminal.input('\u001b')
+    await settle()
+    tui.renderNow(true)
+    assert.doesNotMatch(screen(), /Background/u)
+    terminal.input('/bg')
+    terminal.input('\r')
+    await settle()
+    tui.renderNow(true)
+    assert.match(screen(), /\/22\)/u)
+    await moveTo('Show more (5 remaining)', '\u001b[B')
+    assert.match(selected(), /Show more \(5 remaining\)/u)
+    terminal.input('\u001b')
+    await settle()
+  } finally {
+    await h.quit(0)
+  }
+})
