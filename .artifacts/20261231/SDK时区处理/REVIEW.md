@@ -73,3 +73,12 @@
 - [x] Request changes (Critical or Important items exist)
 
 说明：实现侧未发现 Critical/Correctness 缺陷，P1 共享契约 1–4 的实现满足要求；两项 Important 分别在测试直接依赖声明与测试环境假设/降级分支覆盖，其中测试文件改动须走独立 test-author 动作，fixer 不得就地修改测试。
+
+## FIX 记录（单轮 FIX，无二次 REVIEW）
+
+- Important #1（未声明直接依赖）：由独立 test-author 在 `6c5ab32` 移除两个测试文件对 `@deepseek-ai/dsh-util-time` 的直接 import，改用测试内本地 `Intl.DateTimeFormat` 期望 oracle（与 DSH `canonicalizeTimeZone` 同形），未新增依赖，`package.json`/`package-lock.json` 未改动。
+- Important #2（契约 4 环境假设与省略分支）：同一测试提交中，普通消息与子代理续聊测试按运行时本地时区是否被接受分支断言；新增确定性测试临时设置 `TZ=EST5EDT` 并在 `finally` 恢复，分别覆盖普通提交与子代理续聊在时区不可用时仍成功提交且省略 `clientTimeZone`。
+- Suggestion #1（双重类型断言）：`4d7d32c` 在 `src/adapters/dsh/session-adapter.ts` 用本地 `UserPromptSource` 类型构造 source，去掉 `as unknown as`，仅保留带注释的单次 `UserMessage['source']` 断言。
+- Suggestion #2（冷路径断言）：`6c5ab32` 在 `test/runtime.test.ts` 冷子代理续聊测试补充 `childSessionId`、`content` 与 `clientTimeZone` 期望/省略断言。
+- FIX 后验证（主线程复跑）：`npm run typecheck`、`npm test`（1764 tests / 1764 pass / 0 fail）、`npm run lint`、`npm run format:check`、`npm run arch:check`、`npm run pack:check` 均退出码 0；`npx tsx --test test/session-adapter.test.ts test/runtime.test.ts` 在默认环境、`TZ=EST5EDT`、`TZ=GMT` 下均 116/116 通过、退出码 0。
+- 提交：测试修订 `6c5ab32`（仅两个测试文件，先于实现清理提交）、实现清理 `4d7d32c`（仅 `src/adapters/dsh/session-adapter.ts`，不含测试文件，提交信息带 `#review`）。
