@@ -89,6 +89,11 @@ test('help lists every keyboard shortcut in named sections and only shortcuts', 
   ]
   assert.deepEqual([...keys].sort(), expected.sort())
 
+  const ctrlQ = HELP_SECTIONS.flatMap((section) => section.rows).find((row) => row.keys === 'ctrl+q')
+  assert.ok(ctrlQ !== undefined, 'the help sections keep the ctrl+q row')
+  assert.equal(i18n.t(ctrlQ.descriptionKey), 'Exit idle session (subagent: back to parent)')
+  assert.match(text, /ctrl\+q\s+Exit idle session \(subagent: back to parent\)/u)
+
   // No commands, skills or mouse actions are listed for now.
   assert.doesNotMatch(text, /\/new\b|\/model\b|\/bg\b|\/fork\b/u)
   assert.doesNotMatch(text, /skill|mouse/iu)
