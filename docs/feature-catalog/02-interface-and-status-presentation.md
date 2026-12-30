@@ -17,13 +17,13 @@ The dock switches between two forms:
    - Pending image attachment bar (shown when images are present)
    - Status/shortcut hint line (`Working…`, `DSH starting…`, `DSH failed to start`, `Interrupted`, or idle/exit-confirmation shortcuts)
    - `↓ Jump to latest · ctrl+end` badge overlaid on the bottom line of the transcript when not following the bottom
-2. **Modal form**: when any overlay is open, the status hint line, attachment bar, input box, and status bar all yield to the overlay, leaving only the overlay content in the dock; the transcript remains visible above.
+2. **Modal form**: when any overlay is open, the status hint line, attachment bar, input box, and status bar all yield to the overlay, leaving only the overlay content in the dock; the transcript remains visible above. Exception: the `/bg` overlay can be toggled to fullscreen with `Ctrl+Z`, which hides the transcript/editor/status bar and uses the whole terminal (see `08-background-view.md` §8.1 and `04-modal-style.md` §4.2).
 
 ## 2.2 Unified Overlay Form and Behavior
 
 - All lists, selectors, forms, approvals, and questions open inside the dock in the same style, without centered dialogs: full-width `─` separator lines, bold titles, blank lines, body text, and hint bars; no outer border or background color.
 - Only one overlay is shown at a time, stacked internally by priority: normal selection/form < question < approval; after the current overlay closes, the next waiting overlay appears.
-- Overlay height is at most about half the screen (minimum 10 lines on short terminals); lists window and scroll according to available lines, displaying a `(current/total)` page indicator when the window is clipped.
+- Overlay height is at most about half the screen (minimum 10 lines on short terminals; exception: `/bg` fullscreen mode uses the full terminal height); lists window and scroll according to available lines, displaying a `(current/total)` page indicator when the window is clipped.
 - Common keyboard controls: `↑`/`↓` move (wrapping at ends or stopping at boundaries depending on the widget), `PgUp`/`PgDn` page, `Enter` confirm, `Esc` cancel, `Ctrl+C` cancel, and `Tab` does not enter characters in searchable lists.
 - Typing directly in a searchable list filters by name/description and shows a no-match message; single-line entries occupy one line, and the focused entry's description is shown in the bottom hint area without taking an extra line.
 - Selectable options mark the "currently effective value" with `[current]` and the "global default" with `(default)`; `·` is used only as a separator. In lists that support "set as default", `Shift+Enter` sets the current item as the default without switching the current value.
