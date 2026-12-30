@@ -36,6 +36,7 @@
 | `Esc` | No overlay, no completion list, editor focused, current agent idle | Single press keeps editor semantics; two consecutive presses within 400 ms while idle, no text/images, and no overlay open `/fork` branch selection |
 | `Alt+H` | Main UI (no overlay) | Toggle whether `@` completion includes hidden and ignored files, with a hint |
 | `Tab` / `Shift+Tab` | `/bg` | Switch to next/previous tab |
+| `Ctrl+Z` | `/bg` (any tab) | Toggle the overlay between the normal dock modal and fullscreen; preserves the active tab, search text, cursor, expansion and session paging |
 | `Enter` | `/bg` `subagents` | Enter the currently selected child subagent and close the overlay; diagnostic rows cannot be entered |
 | `k` | `/bg` `jobs` / `subagents` | Stop currently selected live job or running subagent (no confirmation) |
 | `Ctrl+X` | `/bg` `jobs` / `subagents` | Stop/interrupt all live jobs or running subagents in this tab (second confirmation) |
@@ -47,6 +48,8 @@
 | `←` / `→` | Settings list | Switch current setting value |
 | `←` / `→` | `/tree` | Collapse/expand; on an expanded node enter first child row, child row returns to parent row |
 | `←` / `→` | `/bg` `workspace` | Collapse/expand workspace; when expanded enters first session, child row returns to parent workspace |
+| `→` / `Enter` | `/bg` `workspace` `Show more` row | Reveal the next 10 sessions of that workspace |
+| `Ctrl+A` | `/bg` `workspace` workspace row, session row or `Show more` row | Expand all visible sessions of the focused workspace, or collapse back to at most 20 |
 | `Ctrl+N` | `/bg` `workspace` | Create a new session in the workspace at the cursor / owning workspace |
 | `Ctrl+R` | `/bg` `workspace` | Rename workspace or current session |
 | `Ctrl+D` | `/bg` `workspace` | Archive / unarchive session; current session cannot be archived |

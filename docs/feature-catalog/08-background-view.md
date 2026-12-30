@@ -8,6 +8,7 @@
 - `/jobs`, `/team`, and `/subagents` reuse the same overlay and land directly on the corresponding tab; opening `/bg` by default lands on `Workspace`.
 - `Tab` (next) and `Shift+Tab` (previous) cycle among the four tabs; switching tabs re-reads that tab's data and clears that tab's search/expansion/cursor state.
 - Each tab independently displays loading, read failure, service unavailable, no current session, empty list, no search results, etc.; switching tabs or closing the overlay cancels old reads, and stale responses do not overwrite the current view.
+- `Ctrl+Z` toggles the `/bg` overlay between the normal half-screen dock modal and fullscreen (the whole terminal, with the transcript/editor/status bar hidden). Toggling preserves the active tab, search text, cursor, workspace expansion and session paging, and survives terminal resize; closing and reopening `/bg` starts in the normal dock modal state again.
 - Lists uniformly use windowed scrolling, `↑` / `↓`, `PgUp` / `PgDn`, and a `(current/total)` page indicator; each row is preceded by a static status dot (green / yellow / red / empty) that does not blink.
 - `F1` no longer hides or shows the bottom hint area; the `/bg` bottom hint is always rendered.
 - `Esc` / `Ctrl+C` closes. Switching sessions closes all overlays.
@@ -34,6 +35,15 @@ Data comes from the native DSH workspace registry (sharing the same data as DSH 
 - When the title is too long, truncate the title first and append `…`, preserving `[current]` / `[archived]` and time as much as possible.
 - Archived sessions are hidden by default and only shown with `Alt+A`; archived sessions show `[archived]`.
 
+**Session paging**
+
+- Each expanded workspace initially shows at most 20 visible sessions (after the archived-session filter). When more visible sessions exist, a selectable `Show more (N remaining)` row follows the twentieth session instead of the rest; it aligns with session rows and has no status dot or time.
+- Selecting the `Show more` row and pressing `→` or `Enter` reveals the next 10 sessions (or all remaining sessions if fewer than 10); the row remains with the updated remaining count while more sessions are hidden. The cursor stays on the row while it remains, and moves to the last newly revealed session when the final batch removes the row.
+- Collapsing the workspace, switching tabs, or closing/reopening `/bg` resets that workspace to at most 20 sessions; merely moving the cursor to another workspace and back does not reset it.
+- `Ctrl+A` toggles all visible sessions of the focused workspace against the 20-session page: on a collapsed workspace it expands the workspace and shows all sessions; when partially shown it shows all; when all are shown it returns to at most 20 sessions (keeping the workspace expanded and showing `Show more` when needed). If the focused session becomes hidden by collapsing, the cursor returns to the workspace parent row.
+- The 20-session initial limit takes precedence over selecting the current session: if the current session is beyond the first 20 sessions it is hidden and the cursor falls back to the current workspace parent row; it is selected once revealed and visible.
+- Search results are not paginated: matching sessions are all listed with no `Show more` row. Clearing the search restores the previous expansion set, cursor, and per-workspace page count.
+
 **Search and expansion**
 
 - Search matches only session titles, case-insensitive; it does not match workspace names/paths or session ids:
@@ -41,8 +51,8 @@ Data comes from the native DSH workspace registry (sharing the same data as DSH 
   - When no sessions match, show no workspace rows at all (including queries that only match workspace names/paths);
   - The degraded read-only board likewise filters workspace parent rows only by session title;
   - Clearing the search restores the previous expansion set and cursor position.
-- Opening a tab automatically expands the workspace containing the current session and places the cursor on the current session; subsequent refreshes preserve the user's expanded set and the row containing the cursor (kept by row id, not array index), falling back to an adjacent visible row when the row disappears.
-- `←` / `→`: collapse/expand workspace rows; `→` on an expanded workspace enters the first session child row; `←` on a session child row returns to the parent workspace.
+- Opening a tab automatically expands the workspace containing the current session and places the cursor on the current session when it is visible within the initial 20-session page (otherwise on the current workspace parent row); subsequent refreshes preserve the user's expanded set and the row containing the cursor (kept by row id, not array index), falling back to an adjacent visible row when the row disappears.
+- `←` / `→`: collapse/expand workspace rows; `→` on an expanded workspace enters the first session child row; `→` or `Enter` on a `Show more` row reveals the next 10 sessions; `←` on a session child row returns to the parent workspace.
 - `↑` / `↓` and `PgUp` / `PgDn` move among visible rows.
 
 **Workspace and session actions**
@@ -50,6 +60,9 @@ Data comes from the native DSH workspace registry (sharing the same data as DSH 
 | Key | Applies To | Behavior |
 |---|---|---|
 | `Enter` | session child row | Opens that session (except the current session) |
+| `Enter` / `→` | `Show more` row | Reveals the next 10 sessions of its workspace (or the remaining sessions when fewer than 10) |
+| `Ctrl+A` | workspace parent row, session child row, or `Show more` row | Expands all visible sessions of the focused workspace, or collapses back to at most 20 sessions |
+| `Ctrl+Z` | any row | Toggles the `/bg` overlay between the normal dock modal and fullscreen |
 | `Ctrl+N` | any row | Creates and switches to a new session in the workspace at the cursor (or the session's workspace) |
 | `Ctrl+R` | workspace parent row | Opens a text input overlay to rename the workspace; naming an unregistered directory also registers it as a workspace |
 | `Ctrl+R` | session child row | Opens a text input overlay to rename the session; only effective for the current session, other sessions show `Only the current session can be renamed.` |

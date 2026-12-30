@@ -36,6 +36,7 @@
 | `Esc` | 无弹层、无补全列表、编辑器聚焦、当前 agent 空闲 | 单次保持编辑器语义；在 400 ms 内连续两次且空闲、无文本/图片、无弹层时打开 `/fork` 分支选择 |
 | `Alt+H` | 主界面（无弹层） | 切换 `@` 补全是否包含隐藏文件与被 ignore 的文件，并给提示 |
 | `Tab` / `Shift+Tab` | `/bg` | 切换下一个/上一个标签 |
+| `Ctrl+Z` | `/bg`（任意标签） | 在普通 dock modal 与整屏之间切换弹层；保留当前标签、搜索文本、光标、展开与会话分页 |
 | `Enter` | `/bg` 的 `subagents` | 进入当前选中的 child 子代理并关闭弹层；diagnostic 行不可进入 |
 | `k` | `/bg` 的 `jobs` / `subagents` | 停止当前选中的 live job 或 running 子代理（无确认） |
 | `Ctrl+X` | `/bg` 的 `jobs` / `subagents` | 停止/中断本标签全部 live job 或 running 子代理（二次确认） |
@@ -47,6 +48,8 @@
 | `←` / `→` | 设置列表 | 切换当前设置值 |
 | `←` / `→` | `/tree` | 收起/展开；已展开节点进入第一个子行，子行回到父行 |
 | `←` / `→` | `/bg` 的 `workspace` | 收起/展开工作区；已展开时进入首会话，子行回到父工作区 |
+| `→` / `Enter` | `/bg` 的 `workspace` 的 `Show more` 行 | 继续展开该工作区后 10 条会话 |
+| `Ctrl+A` | `/bg` 的 `workspace` 工作区父行、会话子行或 `Show more` 行 | 展开当前工作区全部可见会话，或收起至最多 20 条 |
 | `Ctrl+N` | `/bg` 的 `workspace` | 在光标所在/所属工作区新建会话 |
 | `Ctrl+R` | `/bg` 的 `workspace` | 重命名工作区或当前会话 |
 | `Ctrl+D` | `/bg` 的 `workspace` | 归档 / 取消归档会话；当前会话不可归档 |

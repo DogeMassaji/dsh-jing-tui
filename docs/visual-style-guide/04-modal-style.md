@@ -46,7 +46,7 @@ Notes:
   - When the description duplicates the label, omit it entirely; do not repeat the same item both inline and in the hint; do not put the description on a separate second line (except interactive states such as `/question` input).
 - Hint bar copy uses `action · action` separation; key combinations must not be split across lines (wrap at ` · `).
 - In hint bars, normal descriptions/notes use `muted`; error-class notes (such as Provider route errors) use `error` color for the entire line; key-hint rows remain `muted`.
-- Modal height is still bounded by the half-screen budget; the body is truncated or windowed to the budget, and pagination/hint/empty state do not overflow.
+- Modal height is still bounded by the half-screen budget (exception: the Background overlay can be toggled to fullscreen with `Ctrl+Z` and then uses the full terminal height; toggling back restores the half-screen budget); the body is truncated or windowed to the budget, and pagination/hint/empty state do not overflow.
 
 ## 4.3 Ownership of Each Modal Type
 
