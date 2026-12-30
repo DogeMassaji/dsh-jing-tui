@@ -27,7 +27,7 @@
 | `Ctrl+C` | Main UI, no text but pending images | Clear only pending images |
 | `Ctrl+C` | Main UI, no text/images, no input and no working agent | Exit the TUI directly |
 | `Ctrl+C` | Main UI, no text/images but a working agent exists (current/other workspaces/current running subagents) | First press shows `agent working · press ctrl+c again to quit`; exits only if pressed again within 2 seconds |
-| `ctrl+q` | Main UI (no overlay) | Return from an entered subagent to the direct parent agent; root session only shows a hint; does not trigger with an overlay open |
+| `ctrl+q` | Main UI (no overlay) | In the root session, exit the current idle, non-new session: remove its id from `/resume` history, switch to the next visible earlier visited session (or create a new session in the current workspace); refuse with `Cannot exit the current session while it is still working.` / `Cannot exit a new session.` when busy or new; inside an entered subagent, return to the direct parent agent without exiting or changing `/resume` history; inert with an overlay open or while a switch/exit is in progress |
 | `Ctrl+D` | Main UI, no input and no working agent | Exit the TUI directly |
 | `Ctrl+D` | Main UI, input (text/images) or working agent exists | First press shows a/b hint; exits only if the same key is pressed again within 2 seconds; no longer passed to the editor to delete characters |
 | `Esc` | Overlay open (including approval, question) | Cancel/close current overlay (in custom-answer mode exits input first), does not interrupt current agent |

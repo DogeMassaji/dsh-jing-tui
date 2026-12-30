@@ -72,6 +72,8 @@ export const en = {
   'notice.subagent.openUnavailable': 'Subagent navigation is unavailable in this profile.',
   'notice.subagent.ancestryUnavailable':
     'Could not resolve this subagent’s parent from the catalog. Refresh /subagents and try again.',
+  'notice.exitSession.busy': 'Cannot exit the current session while it is still working.',
+  'notice.exitSession.new': 'Cannot exit a new session.',
   'notice.imageKept': 'Images stay attached for the next message.',
 
   'tool.toggleKey': 'ctrl+o',
@@ -145,7 +147,7 @@ export const en = {
   'modal.help.item.steps': 'Toggle latest finished turn steps (empty editor)',
   'modal.help.item.todo': 'Toggle all Todo blocks (empty editor)',
   'modal.help.item.jumpLatest': 'Jump to latest and resume following',
-  'modal.help.item.parent': 'Return to parent agent',
+  'modal.help.item.parent': 'Exit idle session (subagent: back to parent)',
   'modal.help.item.escape': 'Close dialog/completion or interrupt agent; 2x forks',
   'modal.help.item.ctrlC': 'Cancel dialog, clear text/images, quit; 2x when busy',
   'modal.help.item.ctrlD': 'Quit (confirm with input or working agent)',
