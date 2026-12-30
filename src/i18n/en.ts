@@ -333,7 +333,7 @@ export const en = {
   'error.interjection.undo': 'Could not undo the pending message: {reason}',
 
   'modal.resume.noMatch': 'No matching sessions.',
-  'modal.resume.hint': '↑/↓ select · enter resume · d/delete remove · ctrl+x clear · esc cancel',
+  'modal.resume.hint': '↑/↓ select · enter resume · ctrl+d remove · ctrl+x clear · esc cancel',
   'modal.resume.keepCurrent': 'The current session stays in the list.',
 
   'modal.model.title': 'Model and reasoning',
@@ -715,8 +715,6 @@ export const en = {
   'command.bg.currentWorkspace': 'Switch to a session in another workspace before removing this registration.',
   'command.bg.onlyCurrentSession': 'Only the current session can be renamed.',
   'command.bg.currentSession': 'Switch to another session before archiving this one.',
-  'command.bg.archiveTitle': 'Archive this session?',
-  'command.bg.archiveHint': 'It disappears from the list; its log is kept. enter confirm · esc cancel',
   'command.bg.deleteTitle': 'Remove this workspace?',
   'command.bg.deleteHint':
     'Only the registration is removed; the directory and its session logs are kept. enter confirm · esc cancel',

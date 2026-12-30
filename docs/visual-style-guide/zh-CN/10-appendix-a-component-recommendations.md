@@ -189,7 +189,7 @@
    ❯   ● Fix login page [current] · 2h ago
        ● (untitled) · yesterday
 
- ↑/↓ select · enter resume · d/delete remove · ctrl+x clear · esc cancel
+ ↑/↓ select · enter resume · ctrl+d remove · ctrl+x clear · esc cancel
 ```
 
 样式：选中会话行整行 `accent + bold`（状态点保留绿/黄/红/空语义色）；未选中行状态点按绿/黄/红/空，标题 `text`，`[current]`、时间、组路径 `muted`；工作区标题 `text`，路径 `muted`。

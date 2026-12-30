@@ -189,7 +189,7 @@ Notes: Settings is a key-value alignment table; inline descriptions would break 
    ❯   ● Fix login page [current] · 2h ago
        ● (untitled) · yesterday
 
- ↑/↓ select · enter resume · d/delete remove · ctrl+x clear · esc cancel
+ ↑/↓ select · enter resume · ctrl+d remove · ctrl+x clear · esc cancel
 ```
 
 Styles: the selected session row as a whole is `accent + bold` (the status dot retains green/yellow/red/blank semantic color); unselected rows show status dots by green/yellow/red/blank, title `text`, `[current]`, time, and group path `muted`; workspace title `text`, path `muted`.

@@ -928,7 +928,7 @@ test('resume headings prefer the registry title, fall back to the path tail, and
     .find((line) => line.includes('❯'))
   assert.match(selected ?? '', /title blank-ws/u)
 
-  terminal.input('d')
+  terminal.input('\u0004') // Ctrl+D
   await tick(10)
   tui.renderNow(true)
   selected = screen()
@@ -1015,7 +1015,72 @@ test('resume visit history survives a restart and keeps the fixed display order'
   }
 })
 
-test('d removes one entry from disk and a later visit records it again', async () => {
+test('d and Delete no longer remove resume entries and Ctrl+D does not quit the picker', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'jing-resume-'))
+  try {
+    const path = join(dir, 'defaults.json')
+    const sessions = [
+      { id: 'session-test', createdAt: 1, cwd: '/tmp/project' },
+      { id: 'other-ws', createdAt: 2, cwd: '/tmp/other' },
+    ]
+    const { app, terminal, tui, screen } = await harness(
+      120,
+      40,
+      0,
+      {},
+      {
+        sessions,
+        defaults: new DefaultsStore({ path }),
+      },
+    )
+    await switchTo(app, 'other-ws')
+    await switchTo(app, 'session-test')
+    terminal.input('/resume')
+    terminal.input('\r')
+    await tick(50)
+    tui.renderNow(true)
+    assert.match(screen(), /Resume session/)
+    assert.match(screen(), /title other-ws/)
+
+    terminal.input('d')
+    await tick(10)
+    tui.renderNow(true)
+    assert.match(screen(), /Resume session/, 'the picker stays open after d')
+    assert.match(screen(), /title other-ws/, 'd no longer removes the selected resume entry')
+    assert.deepEqual(
+      new DefaultsStore({ path }).resumeHistory(),
+      ['session-test', 'other-ws'],
+      'd leaves persisted history untouched',
+    )
+
+    terminal.input('\u001b[3~') // Delete
+    await tick(10)
+    tui.renderNow(true)
+    assert.match(screen(), /title other-ws/, 'Delete no longer removes the selected resume entry')
+    assert.deepEqual(
+      new DefaultsStore({ path }).resumeHistory(),
+      ['session-test', 'other-ws'],
+      'Delete leaves persisted history untouched',
+    )
+
+    terminal.input('\u0004') // Ctrl+D
+    await tick(10)
+    tui.renderNow(true)
+    assert.match(screen(), /Resume session/, 'Ctrl+D does not quit the app while the picker is focused')
+    assert.doesNotMatch(screen(), /title other-ws/, 'Ctrl+D removes the selected resume entry')
+    assert.deepEqual(new DefaultsStore({ path }).resumeHistory(), ['session-test'])
+
+    terminal.input('\u001b')
+    await tick(20)
+    tui.renderNow(true)
+    assert.doesNotMatch(screen(), /Resume session/)
+    await app.quit(0)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('Ctrl+D removes one entry from disk and a later visit records it again', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'jing-resume-'))
   try {
     const path = join(dir, 'defaults.json')
@@ -1039,7 +1104,7 @@ test('d removes one entry from disk and a later visit records it again', async (
     first.terminal.input('\r')
     await tick(50)
     first.tui.renderNow(true)
-    first.terminal.input('d') // fixed order starts on other-ws
+    first.terminal.input('\u0004') // Ctrl+D; fixed order starts on other-ws
 
     await tick(10)
     first.tui.renderNow(true)
@@ -1089,7 +1154,7 @@ test('d removes one entry from disk and a later visit records it again', async (
   }
 })
 
-test('current-row Delete is inert and Ctrl+X keeps only the current session', async () => {
+test('current-row Ctrl+D is inert and Ctrl+X keeps only the current session', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'jing-resume-'))
   try {
     const path = join(dir, 'defaults.json')
@@ -1114,7 +1179,7 @@ test('current-row Delete is inert and Ctrl+X keeps only the current session', as
     await tick(50)
     first.tui.renderNow(true)
     first.terminal.input('\u001b[B') // other-ws -> current project session
-    first.terminal.input('\u001b[3~') // Delete on the current row
+    first.terminal.input('\u0004') // Ctrl+D on the current row
     await tick(10)
     first.tui.renderNow(true)
     assert.match(first.screen(), /The current session stays in the list/)
@@ -1212,7 +1277,7 @@ test('removing a resume entry clears its dock session status', async () => {
   terminal.input('\r')
   await tick(50)
   tui.renderNow(true)
-  terminal.input('d') // fixed order starts on other-ws
+  terminal.input('\u0004') // Ctrl+D; fixed order starts on other-ws
 
   await tick(10)
   tui.renderNow(true)

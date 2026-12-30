@@ -70,7 +70,6 @@ test('help lists every keyboard shortcut in named sections and only shortcuts', 
     'ctrl+v',
     'ctrl+x',
     'ctrl+z',
-    'd / delete',
     'enter',
     'esc',
     'esc / ctrl+c',
@@ -88,6 +87,12 @@ test('help lists every keyboard shortcut in named sections and only shortcuts', 
     '← / →',
   ]
   assert.deepEqual([...keys].sort(), expected.sort())
+  assert.equal(keys.has('d / delete'), false, 'the old resume removal keys are gone from the shortcut set')
+
+  const sessionSection = HELP_SECTIONS.find((section) => section.titleKey === 'modal.help.section.session')
+  assert.ok(sessionSection !== undefined)
+  const resumeRemove = sessionSection.rows.find((row) => row.descriptionKey === 'modal.help.item.resumeRemove')
+  assert.equal(resumeRemove?.keys, 'ctrl+d', 'Session views lists ctrl+d for removing a resume entry')
 
   // No commands, skills or mouse actions are listed for now.
   assert.doesNotMatch(text, /\/new\b|\/model\b|\/bg\b|\/fork\b/u)

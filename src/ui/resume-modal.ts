@@ -148,7 +148,7 @@ export class ResumeModal implements Component, Focusable {
       else this.options.onSelect(row)
       return
     }
-    if (matchesKey(data, 'd') || matchesKey(data, 'delete')) {
+    if (matchesKey(data, 'ctrl+d')) {
       this.removeSelected()
       return
     }

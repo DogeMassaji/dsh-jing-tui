@@ -85,7 +85,7 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
   {
     titleKey: 'modal.help.section.session',
     rows: [
-      { keys: 'd / delete', descriptionKey: 'modal.help.item.resumeRemove' },
+      { keys: 'ctrl+d', descriptionKey: 'modal.help.item.resumeRemove' },
       { keys: 'ctrl+x', descriptionKey: 'modal.help.item.resumeClear' },
       { keys: '← / →', descriptionKey: 'modal.help.item.settingsChange' },
       { keys: '← / →', descriptionKey: 'modal.help.item.treeFold' },
