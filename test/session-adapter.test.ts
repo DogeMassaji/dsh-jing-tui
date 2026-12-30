@@ -3,7 +3,6 @@ import test from 'node:test'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type { LlmAttemptId, UserMessage } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
-import { canonicalizeTimeZone } from '@deepseek-ai/dsh-util-time'
 import {
   type PendingSubmission,
   SessionAdapter,
@@ -79,33 +78,62 @@ type UserPromptSource = {
   clientTimeZone?: unknown
 }
 
-function canonicalLocalTimeZone(): string {
-  const resolved = canonicalizeTimeZone(new Intl.DateTimeFormat().resolvedOptions().timeZone)
-  assert.equal(resolved.kind, 'accepted', 'runtime local time zone must be a canonical IANA zone')
-  if (resolved.kind !== 'accepted') throw new Error('unreachable')
-  return resolved.timeZone
+const IANA_AREA_LOCATION = /^[A-Za-z][A-Za-z0-9_+.-]*(?:\/[A-Za-z0-9_+.-]+)+$/
+
+/** Test-local oracle mirroring DSH's strict `canonicalizeTimeZone` boundary. */
+function canonicalTimeZone(value: string): string | undefined {
+  if (value.length === 0 || value.trim() !== value) return undefined
+  if (value !== 'UTC' && !IANA_AREA_LOCATION.test(value)) return undefined
+  let canonical: string
+  try {
+    canonical = new Intl.DateTimeFormat('en-US', { timeZone: value }).resolvedOptions().timeZone
+  } catch {
+    return undefined
+  }
+  if (canonical !== 'UTC' && !IANA_AREA_LOCATION.test(canonical)) return undefined
+  return canonical
+}
+
+function expectedLocalTimeZone(): string | undefined {
+  try {
+    return canonicalTimeZone(new Intl.DateTimeFormat().resolvedOptions().timeZone)
+  } catch {
+    return undefined
+  }
 }
 
 function assertUserPromptSource(
   message: UserMessage | undefined,
   label: string,
-): { rpcId: string; clientTimeZone: string } {
+): { rpcId: string; clientTimeZone: string | undefined } {
   assert.ok(message !== undefined, `${label}: user message was submitted`)
   const source = message.source as unknown as UserPromptSource
   assert.equal(source.kind, 'user', `${label}: source.kind is user`)
   assert.equal(typeof source.rpcId, 'string', `${label}: source.rpcId is a string`)
   if (typeof source.rpcId !== 'string') throw new Error('unreachable')
   assert.ok(source.rpcId.length > 0, `${label}: source.rpcId is non-empty`)
-  assert.equal(typeof source.clientTimeZone, 'string', `${label}: source.clientTimeZone is a string`)
-  if (typeof source.clientTimeZone !== 'string') throw new Error('unreachable')
-  const expected = canonicalLocalTimeZone()
-  assert.equal(source.clientTimeZone, expected, `${label}: source.clientTimeZone equals the canonical local zone`)
-  const canonical = canonicalizeTimeZone(source.clientTimeZone)
-  assert.equal(canonical.kind, 'accepted', `${label}: DSH accepts clientTimeZone`)
-  if (canonical.kind === 'accepted') {
-    assert.equal(canonical.timeZone, source.clientTimeZone, `${label}: clientTimeZone is canonical`)
+  const expectedZone = expectedLocalTimeZone()
+  if (expectedZone === undefined) {
+    assert.equal(
+      'clientTimeZone' in source,
+      false,
+      `${label}: source omits clientTimeZone when the local zone is unusable`,
+    )
+    assert.equal(source.clientTimeZone, undefined, `${label}: source.clientTimeZone is undefined`)
+  } else {
+    assert.equal(typeof source.clientTimeZone, 'string', `${label}: source.clientTimeZone is a string`)
+    if (typeof source.clientTimeZone !== 'string') throw new Error('unreachable')
+    assert.equal(source.clientTimeZone, expectedZone, `${label}: source.clientTimeZone equals the canonical local zone`)
+    assert.equal(
+      canonicalTimeZone(source.clientTimeZone),
+      source.clientTimeZone,
+      `${label}: clientTimeZone is canonical`,
+    )
   }
-  return { rpcId: source.rpcId, clientTimeZone: source.clientTimeZone }
+  return {
+    rpcId: source.rpcId,
+    clientTimeZone: typeof source.clientTimeZone === 'string' ? source.clientTimeZone : undefined,
+  }
 }
 
 test('subscribes before taking the live cut and replays the gap', async () => {
@@ -257,6 +285,30 @@ test('reports a unique rpcId and the canonical local time zone on ordinary promp
   const queue = assertUserPromptSource(agent.followups[1], 'running queue')
 
   assert.equal(new Set([idle.rpcId, steer.rpcId, queue.rpcId]).size, 3, 'each submission carries a distinct rpcId')
+})
+
+test('submissions omit clientTimeZone when the runtime local time zone is unusable', async () => {
+  const originalTimeZone = process.env.TZ
+  process.env.TZ = 'EST5EDT'
+  try {
+    assert.equal(expectedLocalTimeZone(), undefined, 'EST5EDT is rejected by the local-zone oracle')
+    const agent = new FakeAgent()
+    const query = new FakeSessionQuery()
+    const { adapter } = createAdapter(agent, query)
+    const loading = adapter.load()
+    query.pending.get('session-test')?.([])
+    await loading
+
+    agent.status = 'idle'
+    await adapter.send('still delivered')
+    assert.equal(agent.followups.length, 1)
+    assert.deepEqual(agent.followups[0]?.content, [{ type: 'text', text: 'still delivered' }])
+    const source = assertUserPromptSource(agent.followups[0], 'unusable local zone')
+    assert.equal(source.clientTimeZone, undefined)
+  } finally {
+    if (originalTimeZone === undefined) delete process.env.TZ
+    else process.env.TZ = originalTimeZone
+  }
 })
 
 test('routes running submissions by mode and projects inbox membership', async () => {

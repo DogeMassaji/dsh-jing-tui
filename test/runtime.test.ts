@@ -5,7 +5,6 @@ import { join } from 'node:path'
 import test from 'node:test'
 import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
-import { canonicalizeTimeZone } from '@deepseek-ai/dsh-util-time'
 import { type AgentRegistryLike, DshRuntime, type RuntimeServices } from '../src/adapters/dsh/session-host.js'
 import { SessionStatusStore } from '../src/adapters/dsh/session-status.js'
 import { DefaultsStore } from '../src/adapters/platform/preferences.js'
@@ -22,6 +21,58 @@ import type {
 import { FakeAgent, FakeSessionQuery } from './fake-dsh.js'
 import { FakeTerminal } from './fake-terminal.js'
 import { userMessage } from './fixtures/events.js'
+
+const IANA_AREA_LOCATION = /^[A-Za-z][A-Za-z0-9_+.-]*(?:\/[A-Za-z0-9_+.-]+)+$/
+
+/** Test-local oracle mirroring DSH's strict `canonicalizeTimeZone` boundary. */
+function canonicalTimeZone(value: string): string | undefined {
+  if (value.length === 0 || value.trim() !== value) return undefined
+  if (value !== 'UTC' && !IANA_AREA_LOCATION.test(value)) return undefined
+  let canonical: string
+  try {
+    canonical = new Intl.DateTimeFormat('en-US', { timeZone: value }).resolvedOptions().timeZone
+  } catch {
+    return undefined
+  }
+  if (canonical !== 'UTC' && !IANA_AREA_LOCATION.test(canonical)) return undefined
+  return canonical
+}
+
+function expectedLocalTimeZone(): string | undefined {
+  try {
+    return canonicalTimeZone(new Intl.DateTimeFormat().resolvedOptions().timeZone)
+  } catch {
+    return undefined
+  }
+}
+
+type SubagentPromptRequestWithZone = {
+  requestId: string
+  childSessionId: string
+  delivery: 'queue' | 'steer'
+  content: readonly { readonly type: 'text'; readonly text: string }[]
+  clientTimeZone?: string
+}
+
+function assertSubagentClientTimeZone(request: { clientTimeZone?: string }, label: string): void {
+  const expectedZone = expectedLocalTimeZone()
+  if (expectedZone === undefined) {
+    assert.equal(
+      request.clientTimeZone,
+      undefined,
+      `${label}: request omits clientTimeZone when the local zone is unusable`,
+    )
+    return
+  }
+  assert.equal(typeof request.clientTimeZone, 'string', `${label}: clientTimeZone is a string`)
+  if (typeof request.clientTimeZone !== 'string') throw new Error('unreachable')
+  assert.equal(request.clientTimeZone, expectedZone, `${label}: clientTimeZone equals the canonical local zone`)
+  assert.equal(
+    canonicalTimeZone(request.clientTimeZone),
+    request.clientTimeZone,
+    `${label}: clientTimeZone is canonical`,
+  )
+}
 
 function fakeAgent(
   id: string,
@@ -1755,7 +1806,7 @@ test('ordinary prepare refuses subagent-origin live and persisted sessions', asy
 test('cold subagent adapters fold snapshots and rebuild live after a prompt is accepted', async () => {
   const agents = new FakeRegistry()
   const { query } = subagentHistoryQuery({ id: 'child-cold', events: [userMessage('from cold history')] })
-  const promptCalls: unknown[] = []
+  const promptCalls: SubagentPromptRequestWithZone[] = []
   const subagents: SubagentsLike = {
     listDescendants: async () => [],
     prompt: async (request) => {
@@ -1783,6 +1834,11 @@ test('cold subagent adapters fold snapshots and rebuild live after a prompt is a
 
   await adapter.send('resume with a follow-up')
   assert.equal(promptCalls.length, 1)
+  const coldRequest = promptCalls[0]
+  assert.ok(coldRequest !== undefined)
+  assert.equal(coldRequest.childSessionId, 'child-cold')
+  assert.deepEqual(coldRequest.content, [{ type: 'text', text: 'resume with a follow-up' }])
+  assertSubagentClientTimeZone(coldRequest, 'cold subagent continuation')
   assert.equal(continued, 1)
   assert.equal(agents.resumed.length, 0)
   assert.equal(agents.created.length, 0)
@@ -1851,13 +1907,7 @@ test('live subagent continuations report the canonical local time zone', async (
   const live = fakeAgent('child-live')
   ;(live.session as unknown as { header: { origin?: string } }).header.origin = 'subagent'
   agents.live.set('child-live', live)
-  const promptCalls: Array<{
-    requestId: string
-    childSessionId: string
-    delivery: 'queue' | 'steer'
-    content: readonly { readonly type: 'text'; readonly text: string }[]
-    clientTimeZone?: string
-  }> = []
+  const promptCalls: SubagentPromptRequestWithZone[] = []
   const subagents: SubagentsLike = {
     listDescendants: async () => [],
     prompt: async (request) => {
@@ -1885,16 +1935,51 @@ test('live subagent continuations report the canonical local time zone', async (
   assert.deepEqual(request.content, [{ type: 'text', text: 'continue please' }])
   assert.equal(typeof request.requestId, 'string')
   assert.ok(request.requestId.length > 0)
-  assert.equal(typeof request.clientTimeZone, 'string', 'subagent prompt carries clientTimeZone')
-  if (typeof request.clientTimeZone !== 'string') return
-  const resolvedLocalZone = canonicalizeTimeZone(new Intl.DateTimeFormat().resolvedOptions().timeZone)
-  assert.equal(resolvedLocalZone.kind, 'accepted', 'runtime local time zone must be a canonical IANA zone')
-  if (resolvedLocalZone.kind !== 'accepted') return
-  assert.equal(request.clientTimeZone, resolvedLocalZone.timeZone)
-  const canonical = canonicalizeTimeZone(request.clientTimeZone)
-  assert.equal(canonical.kind, 'accepted', 'DSH accepts clientTimeZone')
-  if (canonical.kind === 'accepted') {
-    assert.equal(canonical.timeZone, request.clientTimeZone, 'clientTimeZone is canonical')
+  assertSubagentClientTimeZone(request, 'live subagent continuation')
+})
+
+test('subagent continuations omit clientTimeZone when the runtime local time zone is unusable', async () => {
+  const originalTimeZone = process.env.TZ
+  process.env.TZ = 'EST5EDT'
+  try {
+    assert.equal(expectedLocalTimeZone(), undefined, 'EST5EDT is rejected by the local-zone oracle')
+    const agents = new FakeRegistry()
+    const live = fakeAgent('child-live')
+    ;(live.session as unknown as { header: { origin?: string } }).header.origin = 'subagent'
+    agents.live.set('child-live', live)
+    const promptCalls: SubagentPromptRequestWithZone[] = []
+    const subagents: SubagentsLike = {
+      listDescendants: async () => [],
+      prompt: async (request) => {
+        promptCalls.push(request)
+        return {}
+      },
+    }
+    const runtime = new DshRuntime({ agents, subagents })
+    const prepared = await runtime.prepareSubagent({
+      sessionId: 'child-live',
+      parentId: 'root',
+      mode: 'continuable',
+    })
+    const adapter = runtime.createSessionAdapter(prepared, {
+      ...adapterCallbacks(),
+      submissionMode: () => 'queue',
+    })
+    await adapter.send('continue without a zone')
+
+    assert.equal(promptCalls.length, 1)
+    const request = promptCalls[0]
+    assert.ok(request !== undefined)
+    assert.equal(request.childSessionId, 'child-live')
+    assert.equal(request.delivery, 'queue')
+    assert.deepEqual(request.content, [{ type: 'text', text: 'continue without a zone' }])
+    assert.equal(typeof request.requestId, 'string')
+    assert.ok(request.requestId.length > 0)
+    assert.equal(request.clientTimeZone, undefined, 'request omits clientTimeZone when the local zone is unusable')
+    assertSubagentClientTimeZone(request, 'unusable local zone')
+  } finally {
+    if (originalTimeZone === undefined) delete process.env.TZ
+    else process.env.TZ = originalTimeZone
   }
 })
 
