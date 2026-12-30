@@ -476,7 +476,7 @@ test('activity time prefers the store, then the row, then createdAt, and refresh
   modal.dispose()
 })
 
-test('d and Delete remove the selected history row and land on a neighbour', () => {
+test('Ctrl+D removes the selected history row and lands on a neighbour', () => {
   const removed: string[] = []
   const modal = new ResumeModal({
     rows: [row('a', 'Alpha'), row('b', 'Beta'), row('c', 'Gamma')],
@@ -488,16 +488,41 @@ test('d and Delete remove the selected history row and land on a neighbour', () 
     onRemove: (id) => removed.push(id),
   })
   modal.handleInput('\u001b[B') // Beta
-  modal.handleInput('d')
+  modal.handleInput('\u0004') // Ctrl+D
   const text = plain(modal.render(80))
   assert.doesNotMatch(text, /Beta/)
   assert.match(text, /❯\s+Gamma/, 'the cursor falls to the following row')
   assert.deepEqual(removed, ['b'])
 
-  modal.handleInput('\u001b[3~') // delete the last row
+  modal.handleInput('\u0004') // Ctrl+D deletes the last row
   assert.doesNotMatch(plain(modal.render(80)), /Gamma/)
   assert.match(plain(modal.render(80)), /❯\s+Alpha/, 'the cursor clamps to the new last row')
   assert.deepEqual(removed, ['b', 'c'])
+})
+
+test('d and Delete do not remove the selected row or call onRemove', () => {
+  const removed: string[] = []
+  const modal = new ResumeModal({
+    rows: [row('a', 'Alpha'), row('b', 'Beta'), row('c', 'Gamma')],
+    now: 0,
+    i18n,
+    theme,
+    onSelect: () => {},
+    onCancel: () => {},
+    onRemove: (id) => removed.push(id),
+  })
+  modal.handleInput('\u001b[B') // Beta
+  const before = plain(modal.render(80))
+  for (const key of ['d', '\u001b[3~']) {
+    modal.handleInput(key)
+    assert.deepEqual(removed, [], `key ${JSON.stringify(key)} must not remove anything`)
+    assert.equal(plain(modal.render(80)), before, `key ${JSON.stringify(key)} must leave the list unchanged`)
+  }
+
+  // Ctrl+D is the only removal key.
+  modal.handleInput('\u0004')
+  assert.deepEqual(removed, ['b'])
+  assert.doesNotMatch(plain(modal.render(80)), /Beta/)
 })
 
 test('deleting the first session of a multi-session group keeps the cursor on its neighbour after regroup', () => {
@@ -511,7 +536,7 @@ test('deleting the first session of a multi-session group keeps the cursor on it
     onCancel: () => {},
     onRemove: (id) => removed.push(id),
   })
-  modal.handleInput('d')
+  modal.handleInput('\u0004') // Ctrl+D
   assert.deepEqual(removed, ['a1'])
   const lines = plainLines(modal.render(80))
   const betaHeading = lines.findIndex((line) => line.includes('b · /w/b'))
@@ -532,7 +557,7 @@ test('deleting the last session of a workspace removes its heading', () => {
     onCancel: () => {},
   })
   modal.handleInput('\u001b[B') // Beta, skipping heading b
-  modal.handleInput('d')
+  modal.handleInput('\u0004') // Ctrl+D
   const text = plain(modal.render(80))
   assert.match(text, /a · \/w\/a/u)
   assert.match(text, /Alpha/u)
@@ -540,7 +565,7 @@ test('deleting the last session of a workspace removes its heading', () => {
   assert.doesNotMatch(text, /b · \/w\/b/u)
 })
 
-test('Delete on the current row is a no-op with a light hint', () => {
+test('Ctrl+D on the current row is a no-op with a light hint', () => {
   let cancelled = 0
   const removed: string[] = []
   const modal = new ResumeModal({
@@ -555,16 +580,18 @@ test('Delete on the current row is a no-op with a light hint', () => {
     },
     onRemove: (id) => removed.push(id),
   })
-  modal.handleInput('\u001b[3~')
+  modal.handleInput('\u0004') // Ctrl+D
   const text = plain(modal.render(80))
   assert.match(text, /The current session stays in the list/)
   assert.match(text, /Alpha/)
   assert.match(text, /Beta/)
   assert.deepEqual(removed, [])
-  assert.doesNotMatch(text, /d\/delete remove/, 'the hint line is temporarily replaced')
+  assert.doesNotMatch(text, /ctrl\+d remove/, 'the hint line is temporarily replaced')
 
   modal.handleInput('\u001b[B')
-  assert.match(plain(modal.render(80)), /d\/delete remove · ctrl\+x clear/)
+  const hint = plain(modal.render(80))
+  assert.match(hint, /ctrl\+d remove · ctrl\+x clear/)
+  assert.doesNotMatch(hint, /d\/delete remove/)
   modal.handleInput('\u001b')
   assert.equal(cancelled, 1)
 })
@@ -646,7 +673,9 @@ test('the cleanup hint fits 80 columns and leaks no ANSI without color', () => {
     onCancel: () => {},
   })
   const lines = modal.render(80)
-  assert.match(plain(lines), /d\/delete remove · ctrl\+x clear/)
+  const text = plain(lines)
+  assert.match(text, /ctrl\+d remove · ctrl\+x clear/)
+  assert.doesNotMatch(text, /d\/delete remove/)
   for (const line of lines) {
     assert.ok(visibleWidth(line) <= 80)
     assert.doesNotMatch(line, /\u001b\[[0-9;]*m/u, 'no color SGR without color')
