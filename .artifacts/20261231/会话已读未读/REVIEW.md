@@ -3,7 +3,7 @@
 ## Phase status
 | Phase | Status | Notes |
 |---|---|---|
-| P1 统一会话状态管理与已读未读语义 | partial | 统一 `SessionStatusStore`、取消 transcript 播种、当前会话激活、失败切换语义、`/resume`/`/bg`/dock/退出确认/park 接入以及中英文 feature-catalog 更新均已完成，A1-A4、A6-A10 主路径通过；但容量裁剪会清空当前会话身份，导致当前会话自身结算在裁剪边界下产生未读点（A5 边界失败），见 Critical finding。 |
+| P1 统一会话状态管理与已读未读语义 | completed | 统一 `SessionStatusStore`、取消 transcript 播种、当前会话激活、失败切换语义、`/resume`/`/bg`/dock/退出确认/park 接入以及中英文 feature-catalog 更新均已完成；审查发现的容量裁剪边界问题已由 FIX 轮 `d922f56` 修复，回归测试 `4246309` 先红后绿，A1-A10 全部满足。 |
 
 ## 验证命令
 | 命令 | 退出码 | 结果 |
@@ -31,7 +31,7 @@
 
 ## Findings
 ### Critical
-- [ ] `src/adapters/dsh/session-status.ts:225` - `trimSessions()` 淘汰最旧会话时执行 `if (this.activeSessionId === oldest) this.activeSessionId = undefined`，会丢失仍在屏幕上的当前会话身份。若当前会话先被观察、随后又有达到上限的其他会话写入状态，当前会话自身 `turn/end` 结算时会因 `activeSessionId` 为空而走“非当前顶层的未读”分支，`get()` 返回绿/红点且 `topLevelSessions()` 包含当前会话，直接违反 SPEC A5（当前会话自己完成或失败后不显示绿/红点），并会误导依赖 active 的 `hasOtherRunningTopLevel` 查询。复现：`maxSessions=2`，`activate('a')`、`set('a','running')`、`set('b','completed')`、`set('c','completed')` 后 `set('a','completed')`，此时 `get('a') === 'completed'`。建议：容量裁剪时不要清空 `activeSessionId`，或在选择淘汰项时跳过当前会话/将当前会话身份独立于状态表保留，确保当前会话在状态行被裁剪后结算仍视为已读；修复后由测试作者补充“容量裁剪 + 当前会话结算”的回归测试。
+- [x] `src/adapters/dsh/session-status.ts:225` - `trimSessions()` 淘汰最旧会话时执行 `if (this.activeSessionId === oldest) this.activeSessionId = undefined`，会丢失仍在屏幕上的当前会话身份。若当前会话先被观察、随后又有达到上限的其他会话写入状态，当前会话自身 `turn/end` 结算时会因 `activeSessionId` 为空而走“非当前顶层的未读”分支，`get()` 返回绿/红点且 `topLevelSessions()` 包含当前会话，直接违反 SPEC A5（当前会话自己完成或失败后不显示绿/红点），并会误导依赖 active 的 `hasOtherRunningTopLevel` 查询。复现：`maxSessions=2`，`activate('a')`、`set('a','running')`、`set('b','completed')`、`set('c','completed')` 后 `set('a','completed')`，此时 `get('a') === 'completed'`。建议：容量裁剪时不要清空 `activeSessionId`，或在选择淘汰项时跳过当前会话/将当前会话身份独立于状态表保留，确保当前会话在状态行被裁剪后结算仍视为已读；修复后由测试作者补充“容量裁剪 + 当前会话结算”的回归测试。（已修复：`d922f56` 裁剪时跳过当前会话；回归测试见 `4246309`。）
 
 ### Important
 - 无。
@@ -39,6 +39,13 @@
 ### Suggestion
 - 无。
 
+## Fix round
+- 回归测试（测试作者单独提交）：`4246309` `test(session): cover active session protection during capacity trim`；在旧实现上 `node --import tsx --test test/session-status.test.ts` 退出码 1，12 通过 / 1 失败，`get('a')` 实际 `undefined`、期望 `'running'`（当前会话被容量裁剪驱逐）。
+- 修复（实现方单独提交）：`d922f56` `fix(session): keep active session across capacity trim #review`；`trimSessions()` 跳过当前会话，只淘汰非当前会话，不再清空 `activeSessionId`；提交只含 `src/adapters/dsh/session-status.ts`，无测试文件改动。
+- 修复后验证：`node --import tsx --test test/session-status.test.ts test/session-unread-status.test.ts` 21 通过 / 0 失败；`npm run typecheck` 退出码 0；`npm run lint` 退出码 0；`npm test` 退出码 0，`tests 1783` / `pass 1783` / `fail 0`。按 TDD 流程只执行本轮 FIX，不重复复审。
+
 ## Verdict
-- [ ] Approve (no items to fix)
-- [x] Request changes (Critical or Important items exist)
+- 审查时结论：Request changes（1 项 Critical）。
+- FIX 后结论：
+- [x] Approve (Critical finding resolved in one FIX round; see Fix round)
+- [ ] Request changes (Critical or Important items exist)
