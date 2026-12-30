@@ -128,7 +128,7 @@
 | 序号 | 官方条目 | 状态 | 当前实际情况 |
 |---|---|---|---|
 | 1 | 调整系统提示词：系统指令按来源增量更新，压缩后重建 | ✅ | 由宿主 `dsh-system-prompt` / `dsh-agent-loop` 负责增量更新与压缩后重建；TUI 不组装系统提示词、不消费系统章节，只渲染会话事件，随 DSH 升级继承 |
-| 1 | SDK 时区处理：普通提示可逐条指定时区，未指定时使用可识别的运行时时区，自定义集成需按升级指南适配 | 🟥 | TUI 提交消息时 `source` 只有 `{kind:'user'}`，未带 `clientTimeZone`；标准/PTC/Creator preset 的 `dsh-time-context` 会向模型输出 `Browser time zone ... unavailable`（时间戳仍使用进程时区），未达到按运行时时区回退的效果。需在 TUI 提交消息时上报本地时区，或配置 `time-context` 的回退时区 |
+| 1 | SDK 时区处理：普通提示可逐条指定时区，未指定时使用可识别的运行时时区，自定义集成需按升级指南适配 | ✅ | TUI 提交普通消息（空闲 followup、运行中 steer/queue、图片消息）与子代理续聊时已上报规范本地时区：消息 `source` 携带唯一 `rpcId` 与 `clientTimeZone`，子代理请求携带 `clientTimeZone`；本地时区不可用时省略且不阻塞提交。标准/PTC/Creator preset 的 `dsh-time-context` 可按请求时区输出，不再显示 `Browser time zone ... unavailable`；单元测试与全量门禁已覆盖，未另做真实模型端到端验收 |
 | 2 | 同步 Cordis 上游至 4.0.0-rc.12，并更新 Loader 与 Include；调整相关 API、YAML 解析和配置校验，插件与自定义配置需按升级指南迁移 | ✅ | 实际依赖为 `@deepseek-ai/cordis` 4.2.1；Include `parseEntryYaml` 已适配，`0.2.3-alpha.2` 预设与 `--dump-config` 已验证 |
 | 3 | 调整 Cordis 检查工具，将创造模式的多个工具合并为 `cordis_inspect`，并在标准模式默认启用，支持查询运行中的 DSH 版本 | 🟨 | 已补齐 TUI-only profile 的 `cordis-host-runner` 与 `cordis-inspect-providers` 行，standard/creator 预设均含 `tool-cordis`，`--dump-config`/contract 通过；未做真实模型调用 `cordis_inspect` 查询 DSH 版本的端到端验收 |
 | 4 | 原 Cordis 插件配置由仅支持后端读取调整为同时支持前端读取，并对 `volatile` 类型配置支持实时同步 | ⏸️ | 该能力面向 Web/Cordis 前端插件；TUI 不是前端插件，不读取前端 Cordis 配置，也没有 volatile 配置界面，不做对应适配 |
