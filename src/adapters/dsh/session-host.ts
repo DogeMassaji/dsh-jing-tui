@@ -60,6 +60,7 @@ import { SessionAdapter, type SessionAdapterOptions } from './session-adapter.js
 import { SubagentHistoryAdapter } from './subagent-history-adapter.js'
 import type { SessionStatusStore } from './session-status.js'
 import type { ToolRegistryLike } from './tool-presenters.js'
+import { localTimeZone } from './time-zone.js'
 
 export interface AgentRegistryLike {
   create(options: {
@@ -1016,6 +1017,7 @@ export class DshSessionHost implements TuiSessionHost {
     if (service === undefined || typeof prompt !== 'function') {
       return Promise.reject(new Error('subagent continuation is unavailable'))
     }
+    const clientTimeZone = localTimeZone()
     return Promise.resolve(
       prompt.call(
         service,
@@ -1024,6 +1026,7 @@ export class DshSessionHost implements TuiSessionHost {
           childSessionId: sessionId,
           delivery,
           content: [{ type: 'text', text }],
+          ...(clientTimeZone === undefined ? {} : { clientTimeZone }),
         },
         new AbortController().signal,
       ),

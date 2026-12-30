@@ -44,6 +44,7 @@ import { noteTokenRate, startTokenRate, stopTokenRate, streamChunkTokens } from 
 import { createToolResolvers, type ToolRegistryLike } from './tool-presenters.js'
 import { applySessionEvent, applySessionEvents, emptyTranscriptState } from '../dsh/transcript-fold.js'
 import type { NoticeMessageKey, TranscriptState } from '../../core/transcript/types.js'
+import { localTimeZone } from './time-zone.js'
 
 export interface ContextPressureService {
   contextPressure(session: Agent['session']): ContextPressure
@@ -817,11 +818,16 @@ export class SessionAdapter {
 }
 
 function createUserMessage(content: readonly ContentBlock[]): UserMessage {
+  const clientTimeZone = localTimeZone()
   return {
     id: `msg-${randomUUID()}` as MessageId,
     role: 'user',
     content: [...content],
-    source: { kind: 'user' },
+    source: {
+      kind: 'user',
+      rpcId: randomUUID(),
+      ...(clientTimeZone === undefined ? {} : { clientTimeZone }),
+    } as unknown as UserMessage['source'],
   }
 }
 

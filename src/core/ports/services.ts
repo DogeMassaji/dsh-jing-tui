@@ -329,6 +329,8 @@ export interface SubagentPromptInputLike {
   readonly childSessionId: string
   readonly delivery: 'queue' | 'steer'
   readonly content: readonly { readonly type: 'text'; readonly text: string }[]
+  /** Canonical local IANA time zone; omitted when the runtime cannot resolve one. */
+  readonly clientTimeZone?: string
 }
 
 export interface SubagentPromptReceiptLike {
