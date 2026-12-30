@@ -216,13 +216,20 @@ export class SessionStatusStore implements SessionStatusSource {
 
   private trimSessions(): void {
     while (this.states.size > this.maxSessions) {
-      const oldest = this.states.keys().next().value
-      if (oldest === undefined) break
-      this.states.delete(oldest)
-      this.unread.delete(oldest)
-      this.activity.delete(oldest)
-      this.subagentSessions.delete(oldest)
-      if (this.activeSessionId === oldest) this.activeSessionId = undefined
+      // The current session is the one the user is looking at: never evict its
+      // state or forget it as active, or its own settlement would be misread
+      // as a background unread result.
+      let evicted = false
+      for (const id of this.states.keys()) {
+        if (id === this.activeSessionId) continue
+        this.states.delete(id)
+        this.unread.delete(id)
+        this.activity.delete(id)
+        this.subagentSessions.delete(id)
+        evicted = true
+        break
+      }
+      if (!evicted) break
     }
   }
 
