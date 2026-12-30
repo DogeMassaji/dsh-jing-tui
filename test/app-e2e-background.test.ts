@@ -11,7 +11,7 @@ import { en } from '../src/i18n/en.js'
 import { I18n } from '../src/i18n/index.js'
 import { createTheme } from '../src/ui/theme.js'
 import { FakeTerminal } from './fake-terminal.js'
-import { event, resetFixtureSeq } from './fixtures/events.js'
+import { event, resetFixtureSeq, userMessage } from './fixtures/events.js'
 import {
   assertFits,
   assertModalHeight,
@@ -25,6 +25,13 @@ import {
   startLive,
   tick,
 } from './harness/app-harness.js'
+
+function assertFullscreenHeight(tui: TuiAltScreen, columns: number, rows: number): void {
+  assertFits(tui, columns)
+  const lines = tui.getScreenLines().map((line) => stripTerminalSequences(line))
+  assert.equal(lines.length, rows, `the alt screen keeps ${rows} rows`)
+  assert.match(lines[0]?.trim() ?? '', /^─+$/u, 'the fullscreen modal starts on the first row')
+}
 
 test('/bg lists workspaces, jobs, team tasks and subagents and reloads each tab', async () => {
   resetFixtureSeq()
@@ -1195,9 +1202,7 @@ test('/bg workspace paging expands by ten, resets and toggles all with Ctrl+A', 
   resetFixtureSeq()
   const ids = Array.from({ length: 25 }, (_, index) => (index === 0 ? 'session-test' : `s${index}`))
   const records = ids.map((id, index) => sessionRecord(id, '/tmp/project', 1_000 - index))
-  const titles = Object.fromEntries(
-    ids.map((id, index) => [id, `Session ${String(index + 1).padStart(2, '0')}`]),
-  )
+  const titles = Object.fromEntries(ids.map((id, index) => [id, `Session ${String(index + 1).padStart(2, '0')}`]))
   const workspaces = fakeWorkspaceRegistry({
     workspaces: [{ id: 'w1', path: '/tmp/project', title: 'Project A', sessionIds: ids }],
   })
@@ -1215,7 +1220,10 @@ test('/bg workspace paging expands by ten, resets and toggles all with Ctrl+A', 
     app: { startupHintMs: 0 },
   })
   const { terminal, tui, screen, settle } = h
-  const selected = (): string => screen().split('\n').find((line) => line.includes('❯')) ?? ''
+  const selected = (): string =>
+    screen()
+      .split('\n')
+      .find((line) => line.includes('❯')) ?? ''
   const moveTo = async (needle: string, key: string): Promise<void> => {
     for (let step = 0; step < 80; step += 1) {
       tui.renderNow(true)
@@ -1289,4 +1297,363 @@ test('/bg workspace paging expands by ten, resets and toggles all with Ctrl+A', 
   } finally {
     await h.quit(0)
   }
+})
+
+test('Ctrl+Z toggles /bg fullscreen, hides the transcript and restores the dock modal and composer', async () => {
+  resetFixtureSeq()
+  const h = createAppHarness({
+    columns: 100,
+    rows: 40,
+    query: {
+      ...fakeQuery(),
+      listSessions: async () => [sessionRecord('session-test', '/tmp/project', 1)],
+    } as unknown as SessionQueryEngine,
+    app: { startupHintMs: 0 },
+  })
+  const { terminal, tui, screen, settle } = h
+
+  await h.start()
+  const agent = await h.live()
+  agent.emitSession(userMessage('TRANSCRIPT_MARKER'))
+  await settle()
+  tui.renderNow(true)
+  assert.match(screen(), /TRANSCRIPT_MARKER/u)
+  assert.match(screen(), /ctrl\+c clear · ctrl\+d quit/u)
+  assert.match(screen(), /ctx -- · -- tok\/s/u)
+
+  terminal.input('/bg')
+  terminal.input('\r')
+  await settle()
+  tui.renderNow(true)
+  assert.match(screen(), /Background/u)
+  assertModalHeight(tui, 40)
+  assert.match(screen(), /TRANSCRIPT_MARKER/u, 'the normal dock modal keeps the transcript visible')
+
+  let renders = 0
+  const requestRender = tui.requestRender.bind(tui)
+  tui.requestRender = (force?: boolean) => {
+    renders += 1
+    requestRender(force)
+  }
+  terminal.input('\u001a')
+  await settle()
+  assert.ok(renders > 0, 'toggling fullscreen requests a repaint')
+  tui.renderNow(true)
+  const full = screen()
+  assertFullscreenHeight(tui, 100, 40)
+  assert.match(full, /Background/u)
+  assert.doesNotMatch(full, /TRANSCRIPT_MARKER/u)
+  assert.doesNotMatch(full, /ctrl\+c clear · ctrl\+d quit/u)
+  assert.doesNotMatch(full, /ctx -- · -- tok\/s/u)
+
+  terminal.resize(80, 24)
+  await settle()
+  tui.renderNow(true)
+  assertFullscreenHeight(tui, 80, 24)
+  assert.doesNotMatch(screen(), /TRANSCRIPT_MARKER/u)
+  terminal.resize(100, 40)
+  await settle()
+  tui.renderNow(true)
+  assertFullscreenHeight(tui, 100, 40)
+
+  terminal.input('\u001a')
+  await settle()
+  tui.renderNow(true)
+  assertModalHeight(tui, 40)
+  assert.match(screen(), /Background/u)
+  assert.match(screen(), /TRANSCRIPT_MARKER/u, 'returning to the dock modal restores the transcript')
+
+  terminal.input('\u001a')
+  await settle()
+  tui.renderNow(true)
+  assertFullscreenHeight(tui, 100, 40)
+  terminal.input('\u001b')
+  await settle()
+  tui.renderNow(true)
+  assert.doesNotMatch(screen(), /Background/u)
+  assert.match(screen(), /TRANSCRIPT_MARKER/u)
+  assert.match(screen(), /ctrl\+c clear · ctrl\+d quit/u)
+  assert.match(screen(), /ctx -- · -- tok\/s/u)
+
+  terminal.input('/bg')
+  terminal.input('\r')
+  await settle()
+  tui.renderNow(true)
+  assertModalHeight(tui, 40)
+  assert.match(screen(), /Background/u)
+  assert.match(screen(), /TRANSCRIPT_MARKER/u, 'a reopened background view starts as a normal modal')
+  terminal.input('\u001b')
+  await settle()
+  await h.quit(0)
+})
+
+test('/bg fullscreen toggles on all four tabs and keeps each tab active', async () => {
+  resetFixtureSeq()
+  const records = [sessionRecord('session-test', '/tmp/project', 5)]
+  const workspaces = fakeWorkspaceRegistry({
+    workspaces: [{ id: 'w1', path: '/tmp/project', title: 'Project A', sessionIds: ['session-test'] }],
+  })
+  const h = createAppHarness({
+    columns: 100,
+    rows: 40,
+    query: {
+      ...fakeQuery(),
+      listSessions: async () => records,
+    } as unknown as SessionQueryEngine,
+    services: {
+      workspaceRegistry: workspaces.registry,
+      sessionProjectionCache: fakeCache({ 'session-test': 'Fix login' }),
+      jobs: {
+        list: () => [{ id: 'bash-1', label: 'build', status: 'completed' }],
+      },
+      agentTeams: {
+        listTasks: () => [{ id: 'T1', subject: 'Fix the flaky test', status: 'in_progress' }],
+      },
+      subagents: {
+        listDescendants: async () => [
+          {
+            kind: 'child',
+            id: 'c1',
+            path: 'reviewer/checker',
+            mode: 'continuable',
+            activity: 'inactive',
+            outcome: 'completed',
+          },
+        ],
+      },
+    },
+    app: { startupHintMs: 0 },
+  })
+  const { terminal, tui, screen, settle } = h
+
+  await h.start()
+  await h.live()
+  terminal.input('/bg')
+  terminal.input('\r')
+  await settle()
+  tui.renderNow(true)
+  const tabs = [
+    { label: 'workspace', content: /Project A.*1 session/u },
+    { label: 'jobs', content: /bash-1\s+·\s+completed\s+·\s+build/u },
+    { label: 'subagents', content: /reviewer\/checker\s+·\s+continuable/u },
+    { label: 'team', content: /T1\s+·\s+in progress\s+·\s+Fix the flaky test/u },
+  ]
+  for (let index = 0; index < tabs.length; index += 1) {
+    const tab = tabs[index]
+    assert.ok(tab !== undefined)
+    if (index > 0) {
+      terminal.input('\t')
+      await settle()
+      tui.renderNow(true)
+    }
+    assertModalHeight(tui, 40)
+    assert.match(screen(), tab.content, `${tab.label}: content visible in the normal modal`)
+    assert.match(screen(), /ctrl\+z/u, `${tab.label}: hint mentions ctrl+z`)
+
+    terminal.input('\u001a')
+    await settle()
+    tui.renderNow(true)
+    assertFullscreenHeight(tui, 100, 40)
+    assert.match(screen(), tab.content, `${tab.label}: content survives fullscreen`)
+    assert.match(screen(), /ctrl\+z/u, `${tab.label}: fullscreen hint keeps ctrl+z`)
+
+    terminal.input('\u001a')
+    await settle()
+    tui.renderNow(true)
+    assertModalHeight(tui, 40)
+    assert.match(screen(), tab.content, `${tab.label}: content survives returning`)
+  }
+  terminal.input('\u001b')
+  await settle()
+  await h.quit(0)
+})
+
+test('fullscreen /bg shows list rows beyond the half-screen budget', async () => {
+  resetFixtureSeq()
+  const jobs = Array.from({ length: 50 }, (_, index) => ({
+    id: `bash-${String(index + 1).padStart(2, '0')}`,
+    label: `job ${String(index + 1).padStart(2, '0')}`,
+    status: 'completed',
+  }))
+  const h = createAppHarness({
+    columns: 100,
+    rows: 40,
+    services: {
+      jobs: { list: () => jobs },
+    },
+    app: { startupHintMs: 0 },
+  })
+  const { terminal, tui, screen, settle } = h
+
+  await h.start()
+  await h.live()
+  terminal.input('/jobs')
+  terminal.input('\r')
+  await settle()
+  tui.renderNow(true)
+  assertModalHeight(tui, 40)
+  const normalJobs = screen()
+    .split('\n')
+    .filter((line) => /job \d\d/u.test(line)).length
+  assert.ok(normalJobs > 0, 'the normal modal shows some jobs')
+  assert.ok(normalJobs <= 20, `the normal modal stays within the half-screen list budget: ${normalJobs}`)
+  assert.doesNotMatch(screen(), /job 30/u, 'the half-screen budget hides distant jobs')
+
+  terminal.input('\u001a')
+  await settle()
+  tui.renderNow(true)
+  assertFullscreenHeight(tui, 100, 40)
+  const fullScreen = screen()
+  const fullJobs = fullScreen.split('\n').filter((line) => /job \d\d/u.test(line)).length
+  assert.ok(fullJobs > normalJobs, 'fullscreen shows more rows than the half-screen budget')
+  assert.ok(fullJobs > 20, `fullscreen uses the full screen height: ${fullJobs}`)
+  assert.match(fullScreen, /job 30/u)
+  assert.ok((fullScreen.split('\n').at(-1)?.trim().length ?? 0) > 0, 'the modal reaches the final row')
+  terminal.input('\u001b')
+  await settle()
+  await h.quit(0)
+})
+
+test('Ctrl+Z preserves workspace search, cursor, expansion and pagination', async () => {
+  resetFixtureSeq()
+  const ids = Array.from({ length: 45 }, (_, index) => (index === 0 ? 'session-test' : `s${index}`))
+  const records = ids.map((id, index) => sessionRecord(id, '/tmp/project', 2_000 - index))
+  const titles = Object.fromEntries(ids.map((id, index) => [id, `Session ${String(index + 1).padStart(2, '0')}`]))
+  const workspaces = fakeWorkspaceRegistry({
+    workspaces: [{ id: 'w1', path: '/tmp/project', title: 'Project A', sessionIds: ids }],
+  })
+  const h = createAppHarness({
+    columns: 100,
+    rows: 40,
+    query: {
+      ...fakeQuery(),
+      listSessions: async () => records,
+    } as unknown as SessionQueryEngine,
+    services: {
+      workspaceRegistry: workspaces.registry,
+      sessionProjectionCache: fakeCache(titles),
+    },
+    app: { startupHintMs: 0 },
+  })
+  const { terminal, tui, screen, settle } = h
+  const selected = (): string =>
+    screen()
+      .split('\n')
+      .find((line) => line.includes('❯')) ?? ''
+  const searchRow = (): string =>
+    screen()
+      .split('\n')
+      .find((line) => line.trimStart().startsWith('> '))
+      ?.trim() ?? ''
+  const moveTo = async (needle: string, key: string): Promise<void> => {
+    for (let step = 0; step < 120; step += 1) {
+      tui.renderNow(true)
+      if (selected().includes(needle)) return
+      terminal.input(key)
+      await settle(1)
+    }
+    assert.fail(`selection ${needle} was not reachable`)
+  }
+
+  try {
+    await h.start()
+    await h.live()
+    terminal.input('/bg')
+    terminal.input('\r')
+    await settle()
+    tui.renderNow(true)
+    await moveTo('Show more (25 remaining)', '\u001b[B')
+    terminal.input('\u001b[C')
+    await settle()
+    tui.renderNow(true)
+    assert.match(selected(), /Show more \(15 remaining\)/u)
+
+    terminal.input('session')
+    await settle()
+    tui.renderNow(true)
+    assert.equal(searchRow(), '> session')
+    assert.doesNotMatch(screen(), /Show more/u)
+    const searchSelected = selected()
+
+    terminal.input('\u001a')
+    await settle()
+    tui.renderNow(true)
+    assertFullscreenHeight(tui, 100, 40)
+    assert.equal(searchRow(), '> session', 'fullscreen keeps the search text')
+    assert.equal(selected(), searchSelected, 'fullscreen keeps the selected row')
+    assert.doesNotMatch(screen(), /Show more/u)
+
+    terminal.input('\u001a')
+    await settle()
+    tui.renderNow(true)
+    assertModalHeight(tui, 40)
+    assert.equal(searchRow(), '> session')
+    assert.equal(selected(), searchSelected)
+    assert.doesNotMatch(screen(), /Show more/u)
+
+    for (let step = 0; step < 7; step += 1) terminal.input('\u007f')
+    await settle()
+    tui.renderNow(true)
+    assert.match(selected(), /Show more \(15 remaining\)/u)
+    assert.match(screen(), /Session 30/u)
+    assert.doesNotMatch(screen(), /Session 31/u)
+    terminal.input('\u001b')
+    await settle()
+  } finally {
+    await h.quit(0)
+  }
+})
+
+test('Ctrl+Z inside /bg does not undo pending while the main screen still does', async () => {
+  resetFixtureSeq()
+  const h = createAppHarness({
+    columns: 100,
+    rows: 40,
+    app: { startupHintMs: 0 },
+  })
+  const { terminal, tui, screen, settle } = h
+
+  await h.start()
+  await h.live()
+  const agent = h.registry.agent
+  assert.ok(agent !== undefined)
+  agent.mirrorInbox = true
+  agent.status = 'running'
+  terminal.input('interject one')
+  terminal.input('\r')
+  await settle()
+  tui.renderNow(true)
+  assert.equal(agent.inbox.nextStep.length, 1)
+  assert.match(screen(), /Interjection · pending/u)
+
+  terminal.input('/bg')
+  terminal.input('\r')
+  await settle()
+  tui.renderNow(true)
+  assertModalHeight(tui, 40)
+  assert.match(screen(), /Background/u)
+
+  terminal.input('\u001a')
+  await settle()
+  tui.renderNow(true)
+  assertFullscreenHeight(tui, 100, 40)
+  assert.equal(agent.inbox.nextStep.length, 1, 'fullscreen toggle leaves the pending message alone')
+
+  terminal.input('\u001a')
+  await settle()
+  tui.renderNow(true)
+  assertModalHeight(tui, 40)
+  assert.equal(agent.inbox.nextStep.length, 1, 'returning to the dock leaves the pending message alone')
+
+  terminal.input('\u001b')
+  await settle()
+  tui.renderNow(true)
+  assert.doesNotMatch(screen(), /Background/u)
+  assert.equal(agent.inbox.nextStep.length, 1)
+  terminal.input('\u001a')
+  await settle()
+  tui.renderNow(true)
+  assert.equal(agent.inbox.nextStep.length, 0)
+  assert.doesNotMatch(screen(), /Interjection · pending/u)
+  await h.quit(0)
 })

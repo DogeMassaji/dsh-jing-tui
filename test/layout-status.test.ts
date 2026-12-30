@@ -480,6 +480,39 @@ test('a dock modal hides the editor, working label and status bar', () => {
   assert.doesNotMatch(closed, /dock modal/)
 })
 
+test('a fullscreen dock modal hides the transcript and restores it when it leaves fullscreen', () => {
+  const layout = createStatusLayout(text('WORKING'))
+  const modal: Component & { fullscreen?: boolean } = {
+    render: () => ['╭─ fullscreen modal ─╮', '│ body              │', '╰───────────────────╯'],
+    invalidate: () => {},
+    fullscreen: false,
+  }
+  layout.setModal(modal)
+  const normal = layout.render(80).map(plain).join('\n')
+  assert.match(normal, /fullscreen modal/u)
+  assert.match(normal, /TRANSCRIPT/u)
+  assert.doesNotMatch(normal, /EDITOR|STATUS|WORKING/u)
+
+  modal.fullscreen = true
+  const full = layout.render(80).map(plain).join('\n')
+  assert.match(full, /fullscreen modal/u)
+  assert.doesNotMatch(full, /TRANSCRIPT/u)
+  assert.doesNotMatch(full, /EDITOR|STATUS|WORKING/u)
+
+  modal.fullscreen = false
+  const restored = layout.render(80).map(plain).join('\n')
+  assert.match(restored, /fullscreen modal/u)
+  assert.match(restored, /TRANSCRIPT/u)
+  assert.doesNotMatch(restored, /EDITOR|STATUS|WORKING/u)
+
+  layout.setModal(undefined)
+  const closed = layout.render(80).map(plain).join('\n')
+  assert.match(closed, /TRANSCRIPT/u)
+  assert.match(closed, /EDITOR/u)
+  assert.match(closed, /STATUS/u)
+  assert.doesNotMatch(closed, /fullscreen modal/u)
+})
+
 test('dock modal stays width-bounded at 80 and 120 columns', () => {
   const layout = createStatusLayout()
   layout.setModal({

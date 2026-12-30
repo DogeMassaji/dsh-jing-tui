@@ -204,10 +204,7 @@ type TestSession = {
   pinned: boolean
 }
 
-function sequenceSessions(
-  count: number,
-  options: { currentIndex?: number; titlePrefix?: string } = {},
-): TestSession[] {
+function sequenceSessions(count: number, options: { currentIndex?: number; titlePrefix?: string } = {}): TestSession[] {
   const currentIndex = options.currentIndex ?? 0
   return Array.from({ length: count }, (_, index) => ({
     id: `s${index + 1}`,
@@ -258,6 +255,16 @@ function hintBlock(modal: BackgroundModal, width = 120): string {
   return lines.slice(-2).join('\n')
 }
 
+function fullscreenOf(modal: BackgroundModal): boolean | undefined {
+  return (modal as unknown as { readonly fullscreen?: boolean }).fullscreen
+}
+
+function searchLine(modal: BackgroundModal, width = 120): string | undefined {
+  return screen(modal, width)
+    .split('\n')
+    .find((line) => line.trimStart().startsWith('> '))
+}
+
 test('workspace renders one collapsible tree and hides archived sessions by default', async () => {
   const h = harness()
   await tick()
@@ -296,13 +303,7 @@ test('the workspace hint follows the row and stays two lines', async () => {
     if (width === 120) {
       assert.match(text, /tab switch/u, 'the tab key fits at 120')
       assert.match(text, /esc close/u, 'the close key fits at 120')
-      for (const key of [
-        'enter open',
-        'ctrl+r rename',
-        'ctrl+d archive',
-        'ctrl+p pin',
-        'ctrl+n new session',
-      ]) {
+      for (const key of ['enter open', 'ctrl+r rename', 'ctrl+d archive', 'ctrl+p pin', 'ctrl+n new session']) {
         assert.ok(text.includes(key), `the session row shows ${key} at 120`)
       }
     }
@@ -1218,8 +1219,22 @@ test('moving the cursor to another workspace does not reset pagination', async (
     kind: 'workspace',
     board: {
       workspaces: [
-        { id: 'w1', path: '/home/me/project', title: 'Alpha workspace', sessionCount: 45, current: true, synthetic: false },
-        { id: 'w2', path: '/home/me/other', title: 'Beta workspace', sessionCount: 1, current: false, synthetic: false },
+        {
+          id: 'w1',
+          path: '/home/me/project',
+          title: 'Alpha workspace',
+          sessionCount: 45,
+          current: true,
+          synthetic: false,
+        },
+        {
+          id: 'w2',
+          path: '/home/me/other',
+          title: 'Beta workspace',
+          sessionCount: 1,
+          current: false,
+          synthetic: false,
+        },
       ],
       sessions: new Map<string, readonly TestSession[]>([
         ['id:w1', sessions],
@@ -1389,6 +1404,126 @@ test('workspace hint advertises Ctrl+A and the Show more row changes the context
   assert.match(showMoreHint, /enter/u)
   assert.match(showMoreHint, /ctrl\+a/u)
   assert.notEqual(showMoreHint, sessionHint, 'Show more shows its own contextual keys')
+})
+
+test('Ctrl+Z toggles fullscreen on every tab without changing tab, search or selection', async () => {
+  const cases: Array<{
+    tab: BackgroundTab
+    setup: (h: Harness) => void
+    expected: RegExp
+  }> = [
+    {
+      tab: 'workspace',
+      setup: (h) => h.modal.handleInput('docs'),
+      expected: /Write docs/u,
+    },
+    {
+      tab: 'jobs',
+      setup: (h) => h.modal.handleInput('\u001b[B'),
+      expected: /bash-2/u,
+    },
+    {
+      tab: 'subagents',
+      setup: (h) => h.modal.handleInput('\u001b[B'),
+      expected: /corrupt/u,
+    },
+    {
+      tab: 'team',
+      setup: (h) => h.modal.handleInput('docs'),
+      expected: /Write docs/u,
+    },
+  ]
+  for (const entry of cases) {
+    const h = harness({ tab: entry.tab })
+    await tick()
+    assert.equal(fullscreenOf(h.modal), false, `${entry.tab}: starts in normal modal mode`)
+    entry.setup(h)
+    const beforeSelected = selectedLine(h.modal)
+    const beforeSearch = searchLine(h.modal)
+    assert.match(screen(h.modal), entry.expected, `${entry.tab}: setup shows the expected content`)
+    const renders = h.renders
+
+    h.modal.handleInput('\u001a')
+    assert.equal(fullscreenOf(h.modal), true, `${entry.tab}: Ctrl+Z enters fullscreen`)
+    assert.ok(h.renders > renders, `${entry.tab}: entering fullscreen requests a repaint`)
+    assert.equal(selectedLine(h.modal), beforeSelected, `${entry.tab}: selection survives fullscreen`)
+    assert.equal(searchLine(h.modal), beforeSearch, `${entry.tab}: search text survives fullscreen`)
+    assert.match(screen(h.modal), entry.expected, `${entry.tab}: tab content survives fullscreen`)
+    assert.doesNotMatch(screen(h.modal), /\u001a/u)
+
+    h.modal.handleInput('\u001a')
+    assert.equal(fullscreenOf(h.modal), false, `${entry.tab}: Ctrl+Z returns to normal modal`)
+    assert.equal(selectedLine(h.modal), beforeSelected, `${entry.tab}: selection survives returning`)
+    assert.equal(searchLine(h.modal), beforeSearch, `${entry.tab}: search text survives returning`)
+    assert.match(screen(h.modal), entry.expected)
+  }
+})
+
+test('Ctrl+Z toggles fullscreen in loading, failed and empty states', async () => {
+  const loading = harness({
+    load: async () => new Promise<BackgroundData>(() => {}),
+  })
+  await tick()
+  assert.match(screen(loading.modal), /Loading/u)
+  assert.equal(fullscreenOf(loading.modal), false)
+  loading.modal.handleInput('\u001a')
+  assert.equal(fullscreenOf(loading.modal), true)
+  assert.match(screen(loading.modal), /Loading/u)
+  loading.modal.handleInput('\u001a')
+  assert.equal(fullscreenOf(loading.modal), false)
+  loading.modal.handleInput('\u001b')
+
+  const failed = harness({
+    load: async () => {
+      throw new Error('boom')
+    },
+  })
+  await tick()
+  assert.match(screen(failed.modal), /Could not read this view: boom/u)
+  failed.modal.handleInput('\u001a')
+  assert.equal(fullscreenOf(failed.modal), true)
+  assert.match(screen(failed.modal), /Could not read this view: boom/u)
+  failed.modal.handleInput('\u001a')
+  assert.equal(fullscreenOf(failed.modal), false)
+  failed.modal.handleInput('\u001b')
+
+  const empty = harness({ tab: 'team', data: { team: { kind: 'team', items: [] } } })
+  await tick()
+  assert.match(screen(empty.modal), /No Team tasks in this session\./u)
+  empty.modal.handleInput('\u001a')
+  assert.equal(fullscreenOf(empty.modal), true)
+  assert.match(screen(empty.modal), /No Team tasks in this session\./u)
+  empty.modal.handleInput('\u001a')
+  assert.equal(fullscreenOf(empty.modal), false)
+})
+
+test('Ctrl+Z preserves workspace expansion, pagination and cursor', async () => {
+  const h = harness({ maxVisible: 100, data: { workspace: workspaceFixture(sequenceSessions(45)) } })
+  await tick()
+  moveToShowMore(h, 25)
+  h.modal.handleInput('\u001b[C')
+  assert.match(selectedLine(h.modal), /Show more \(15 remaining\)/u)
+  assert.match(screen(h.modal), /session 30/u)
+
+  h.modal.handleInput('\u001a')
+  assert.equal(fullscreenOf(h.modal), true)
+  assert.match(selectedLine(h.modal), /Show more \(15 remaining\)/u)
+  assert.match(screen(h.modal), /session 30/u)
+  assert.doesNotMatch(screen(h.modal), /session 31/u)
+
+  h.modal.handleInput('\u001a')
+  assert.equal(fullscreenOf(h.modal), false)
+  assert.match(selectedLine(h.modal), /Show more \(15 remaining\)/u)
+  assert.match(screen(h.modal), /session 30/u)
+  assert.doesNotMatch(screen(h.modal), /session 31/u)
+})
+
+test('every background tab hint advertises the Ctrl+Z fullscreen toggle', async () => {
+  for (const tab of ['workspace', 'jobs', 'subagents', 'team'] as const) {
+    const h = harness({ tab })
+    await tick()
+    assert.match(screen(h.modal), /ctrl\+z[^\n]*(?:full|max|modal|screen)/iu, `${tab} hint mentions ctrl+z fullscreen`)
+  }
 })
 
 test('a slow tab cannot overwrite the tab the user switched to', async () => {

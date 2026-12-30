@@ -121,6 +121,28 @@ test('help lists every keyboard shortcut in named sections and only shortcuts', 
   }
 })
 
+test('help lists the background fullscreen shortcut while keeping undo pending', () => {
+  const background = HELP_SECTIONS.find((section) => section.titleKey === 'modal.help.section.background')
+  assert.ok(background !== undefined)
+  const fullscreen = background.rows.find((row) => row.keys === 'ctrl+z')
+  assert.ok(fullscreen !== undefined, 'Background lists ctrl+z for the fullscreen toggle')
+  const fullscreenText = i18n.t(fullscreen.descriptionKey)
+  assert.match(fullscreenText, /fullscreen|full-screen|full screen|maximize/iu)
+  assert.match(fullscreenText, /modal|dock|background|view/iu)
+
+  const global = HELP_SECTIONS.find((section) => section.titleKey === 'modal.help.section.global')
+  assert.ok(global !== undefined)
+  const undo = global.rows.find((row) => row.keys === 'ctrl+z')
+  assert.ok(undo !== undefined, 'Global & editor keeps the ctrl+z undo entry')
+  assert.equal(undo.descriptionKey, 'modal.help.item.undoPending')
+  assert.match(i18n.t(undo.descriptionKey), /undo/iu)
+  assert.match(i18n.t(undo.descriptionKey), /pending/iu)
+
+  const text = plain(make())
+  assert.match(text, /ctrl\+z\s+Undo pending/u)
+  assert.match(text, /ctrl\+z\s+.*(?:fullscreen|full-screen|full screen|maximize)/iu)
+})
+
 test('help scrolls by row and page, clamps at both ends, and shows a range pager', () => {
   const modal = make({ maxRows: () => 12 })
   const total = contentRows()
