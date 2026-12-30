@@ -63,7 +63,7 @@
 
 ### Suggestion
 
-- [ ] `docs/feature-catalog/zh-CN/08-background-view.md:108` - 文案笔误“不会触发出子代理返回路径”，多出“出”字；建议改为“不会触发子代理返回路径”。（Suggestion）
+- [x] `docs/feature-catalog/zh-CN/08-background-view.md:108` - 文案笔误“不会触发出子代理返回路径”，多出“出”字；已改为“不会触发子代理返回路径”。（Suggestion，已在 FIX 修复）
 
 ## Verdict
 
