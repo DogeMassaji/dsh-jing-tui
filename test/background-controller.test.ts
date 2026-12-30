@@ -257,6 +257,7 @@ function actionHarness(): {
     switched: [],
     renamed: [],
     archived: [],
+    archiveCalls: [],
     unarchived: [],
     pinned: [],
     unpinned: [],
@@ -299,8 +300,9 @@ function actionHarness(): {
       return true
     },
     resolveByPath: async () => undefined,
-    archiveSession: async (id) => {
+    archiveSession: async (id, options) => {
       actions.archived?.push(id)
+      actions.archiveCalls?.push({ id, options })
     },
     unarchiveSession: async (id) => {
       actions.unarchived?.push(id)
@@ -399,6 +401,10 @@ test('workspace actions prompt for rename and confirmation before mutating the r
   h.host.top?.view.handleInput('\r')
   await del
   assert.deepEqual(h.actions.deleted, ['w0'])
+  const deletedNotice = h.notices.find((notice) => notice.key === 'notice.workspace.deleted')
+  assert.ok(deletedNotice !== undefined, 'confirming a workspace removal emits the deleted notice')
+  assert.equal(deletedNotice.level, 'info')
+  assert.equal(deletedNotice.params?.title, 'New')
 
   // Cancelling the confirmation leaves the registry untouched.
   const cancelled = actions.deleteWorkspace({
@@ -413,6 +419,64 @@ test('workspace actions prompt for rename and confirmation before mutating the r
   h.host.top?.view.handleInput('\u001b')
   await cancelled
   assert.deepEqual(h.actions.deleted, ['w0'])
+  assert.equal(
+    h.notices.filter((notice) => notice.key === 'notice.workspace.deleted').length,
+    1,
+    'cancelling a workspace removal emits no deleted notice',
+  )
+})
+
+test('archiving a non-current session runs without confirmation and stops its activity', async () => {
+  const h = actionHarness()
+  const actions = h.controller.workspaceActions()
+  assert.ok(actions !== undefined)
+
+  const pending = actions.archiveSession({
+    id: 's2',
+    title: 'Other',
+    createdAt: 0,
+    current: false,
+    archived: false,
+    pinned: false,
+  })
+  await tick()
+
+  assert.equal(h.host.hasOpen, false, 'archiving a non-current session opens no confirmation dialog')
+  assert.equal(h.host.top?.view, undefined)
+  assert.doesNotMatch(topText(h.host), /Archive this session\?/u)
+  await pending
+
+  assert.deepEqual(h.actions.archived, ['s2'])
+  assert.deepEqual(h.actions.archiveCalls, [{ id: 's2', options: { stopActivity: true } }])
+  const notice = h.notices.find((entry) => entry.key === 'notice.session.archived')
+  assert.ok(notice !== undefined, 'archiving emits the archived notice')
+  assert.equal(notice.level, 'info')
+})
+
+test('archiving the current session is refused without calling the registry', async () => {
+  const h = actionHarness()
+  const actions = h.controller.workspaceActions()
+  assert.ok(actions !== undefined)
+
+  await actions.archiveSession({
+    id: 's1',
+    title: 'Current',
+    createdAt: 0,
+    current: true,
+    archived: false,
+    pinned: false,
+  })
+
+  assert.deepEqual(h.actions.archived, [])
+  assert.deepEqual(h.actions.archiveCalls, [])
+  assert.equal(h.host.hasOpen, false, 'the current-session guard opens no dialog')
+  const warning = h.notices.find((notice) => notice.key === 'command.bg.currentSession')
+  assert.ok(warning !== undefined, 'refusing the current session emits the guard notice')
+  assert.equal(warning.level, 'warn')
+  assert.equal(
+    h.notices.some((notice) => notice.key === 'notice.session.archived'),
+    false,
+  )
 })
 
 test('session and job actions delegate to injected callbacks and report failures', async () => {

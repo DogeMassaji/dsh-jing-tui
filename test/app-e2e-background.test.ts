@@ -765,9 +765,21 @@ test('workspace tab renames, creates and removes registrations', async () => {
     .find((line) => line.includes('❯'))
   assert.ok(selected?.includes('newdir') ?? false, `new workspace selected: ${selected}`)
 
-  // Remove the new registration (the current workspace is refused).
+  // Removing a registration still asks for confirmation; cancelling keeps it.
   terminal.input('\u001bd')
   await settle()
+  tui.renderNow(true)
+  assert.match(screen(), /Remove this workspace\?/u)
+  terminal.input('\u001b')
+  await settle()
+  tui.renderNow(true)
+  assert.deepEqual(workspaces.state.deletes, [])
+
+  // Confirming removes the new registration.
+  terminal.input('\u001bd')
+  await settle()
+  tui.renderNow(true)
+  assert.match(screen(), /Remove this workspace\?/u)
   terminal.input('\u001b[B')
   terminal.input('\r')
   await settle()
@@ -895,35 +907,12 @@ test('workspace sessions archive, pin and open, and new sessions use the workspa
   assert.deepEqual(workspaces.state.pins, ['s2'])
   assert.match(screen(), /★ Write docs/u)
 
-  // The confirmation is a simple modal: no search box, and cancelling returns
-  // to the row that was selected.
-  const selectedBefore = screen()
-    .split('\n')
-    .find((line) => line.includes('❯'))
+  // Ctrl+D archives the selected non-current session immediately: no
+  // confirmation modal opens and the row disappears from the list.
   terminal.input('\u0004')
   await settle()
   tui.renderNow(true)
-  assert.match(screen(), /Archive this session\?/u)
-  assert.doesNotMatch(screen(), /Search choices/u)
-  terminal.input('\u001b')
-  await settle()
-  tui.renderNow(true)
-  assert.deepEqual(workspaces.state.archivedCalls, [], 'cancelling archives nothing')
-  assert.equal(
-    screen()
-      .split('\n')
-      .find((line) => line.includes('❯')),
-    selectedBefore,
-  )
-
-  // Archive the pinned session after confirming; the row disappears.
-  terminal.input('\u0004')
-  await settle()
-  terminal.input('\u001b[B')
-  await settle()
-  terminal.input('\r')
-  await settle()
-  tui.renderNow(true)
+  assert.doesNotMatch(screen(), /Archive this session\?/u, 'archiving opens no confirmation modal')
   assert.deepEqual(workspaces.state.archivedCalls, ['s2'])
   assert.doesNotMatch(screen(), /Write docs\s+·\s+just now/u)
 
@@ -1023,7 +1012,7 @@ test('/bg reports a missing workspace service for registry actions', async () =>
   await app.quit(0)
 })
 
-test('workspace guards, cancelled confirmations and failures stay non-destructive', async () => {
+test('workspace guards and failures stay non-destructive', async () => {
   resetFixtureSeq()
   const terminal = new FakeTerminal()
   terminal.columns = 120
@@ -1083,15 +1072,6 @@ test('workspace guards, cancelled confirmations and failures stay non-destructiv
   await settle()
   tui.renderNow(true)
   assert.match(screen(), /Switch to another session before archiving/u)
-  assert.deepEqual(workspaces.state.archivedCalls, [])
-
-  // Cancelling the confirmation archives nothing.
-  terminal.input('\u001b[B')
-  await settle()
-  terminal.input('\u0004')
-  await settle()
-  terminal.input('\u001b')
-  await settle()
   assert.deepEqual(workspaces.state.archivedCalls, [])
 
   // A registry failure becomes one notice, not a crash.
