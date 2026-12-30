@@ -403,6 +403,7 @@ export class TuiApp {
       ...(options.home === undefined ? {} : { home: options.home }),
       modalMaxRows: () => this.modalMaxRows(),
       dockWindowSize: () => this.dockWindowSize(),
+      fullscreenMaxRows: () => Math.max(1, this.options.terminal.rows),
       now: this.clock,
       requestRender: (force) => this.tui.requestRender(force),
       sessionQuery: () => this.options.runtime.sessionQuery,

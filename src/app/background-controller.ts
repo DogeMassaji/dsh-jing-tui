@@ -69,6 +69,8 @@ export interface BackgroundControllerOptions {
   readonly home?: string
   readonly modalMaxRows?: () => number
   readonly dockWindowSize?: () => number
+  /** Total terminal rows available while the background view is fullscreen. */
+  readonly fullscreenMaxRows?: () => number
   readonly now?: () => number
   readonly requestRender?: (force?: boolean) => void
 
@@ -217,6 +219,10 @@ export class BackgroundController {
           ...(this.options.home === undefined ? {} : { home: this.options.home }),
           maxVisible: this.options.dockWindowSize ?? (() => 8),
           maxRows: this.options.modalMaxRows ?? (() => 20),
+          ...(this.options.fullscreenMaxRows === undefined
+            ? {}
+            : { fullscreenMaxRows: this.options.fullscreenMaxRows }),
+          onChange: () => this.options.requestRender?.(true),
           now: this.options.now ?? (() => this.scheduler.now()),
           notify: (messageKey) => this.pushNotice('warn', messageKey),
           onCancel: () => handlers.resolve(undefined),

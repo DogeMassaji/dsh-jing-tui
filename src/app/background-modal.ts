@@ -206,10 +206,12 @@ export interface BackgroundModalOptions {
   maxVisible?: number | (() => number)
   /** Total dock rows allowed; hints are cut first so the list keeps a row. */
   maxRows?: () => number
+  /** Total terminal rows available while the modal is fullscreen. */
+  fullscreenMaxRows?: () => number
   /** One tab's read; `signal` aborts on the next tab switch or on close. */
   /** Required unless a controller is supplied. */
   load?: (tab: BackgroundTab, signal?: AbortSignal) => Promise<BackgroundData>
-  /** Called after an async read settles so the dock can repaint. */
+  /** Called after an async read settles or the view state changes so the dock can repaint. */
   onChange?: () => void
   /** Read-only notice sink for actions a degraded composition cannot serve. */
   notify?: (messageKey: NoticeMessageKey) => void
@@ -245,6 +247,7 @@ export class BackgroundModal implements Component, Focusable {
   readonly capturesViewportInput = true
 
   private _focused = false
+  private _fullscreen = false
   private readonly controller: BackgroundController
   private readonly input: Input
   private readonly maxVisible: number | (() => number)
@@ -332,6 +335,11 @@ export class BackgroundModal implements Component, Focusable {
     return this.subagentOpenActionsValue
   }
 
+  /** Whether the modal currently owns the whole terminal instead of the dock. */
+  get fullscreen(): boolean {
+    return this._fullscreen
+  }
+
   get focused(): boolean {
     return this._focused
   }
@@ -349,6 +357,11 @@ export class BackgroundModal implements Component, Focusable {
     if (this.closed) return
     this.controller.close()
     this.options.onCancel()
+  }
+
+  private toggleFullscreen(): void {
+    this._fullscreen = !this._fullscreen
+    this.options.onChange?.()
   }
 
   /**
@@ -383,6 +396,10 @@ export class BackgroundModal implements Component, Focusable {
   }
 
   handleInput(data: string): void {
+    if (matchesKey(data, 'ctrl+z')) {
+      this.toggleFullscreen()
+      return
+    }
     if (matchesKey(data, 'escape')) {
       this.cancel()
       return
@@ -1039,11 +1056,15 @@ export class BackgroundModal implements Component, Focusable {
 
   /** Dock rows available to the whole modal; Infinity when unconstrained. */
   private rowBudget(): number {
+    if (this._fullscreen && this.options.fullscreenMaxRows !== undefined) {
+      return resolveRowBudget(this.options.fullscreenMaxRows)
+    }
     return resolveRowBudget(this.maxRows)
   }
 
   /** Evaluated on every render so a dock resize never keeps a stale window. */
   private rowWindow(): number {
+    if (this._fullscreen) return Number.POSITIVE_INFINITY
     return resolveRowWindow(this.maxVisible)
   }
 

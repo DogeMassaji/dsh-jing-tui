@@ -103,6 +103,7 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
       { keys: 'enter', descriptionKey: 'modal.help.item.bgOpen' },
       { keys: '← / →', descriptionKey: 'modal.help.item.bgTree' },
       { keys: 'ctrl+a', descriptionKey: 'modal.help.item.bgExpandAll' },
+      { keys: 'ctrl+z', descriptionKey: 'modal.help.item.bgFullscreen' },
       { keys: 'ctrl+n', descriptionKey: 'modal.help.item.bgNew' },
       { keys: 'ctrl+r', descriptionKey: 'modal.help.item.bgRename' },
       { keys: 'ctrl+d', descriptionKey: 'modal.help.item.bgArchive' },

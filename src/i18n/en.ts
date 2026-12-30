@@ -187,6 +187,7 @@ export const en = {
   'modal.help.item.bgOpen': 'Open session or subagent',
   'modal.help.item.bgTree': 'Collapse / expand workspace (Workspace tab)',
   'modal.help.item.bgExpandAll': 'Expand / collapse all workspace sessions (Workspace tab)',
+  'modal.help.item.bgFullscreen': 'Toggle fullscreen background view / modal',
   'modal.help.item.bgNew': 'New session in workspace',
   'modal.help.item.bgRename': 'Rename workspace / session',
   'modal.help.item.bgArchive': 'Archive / unarchive session',
@@ -637,7 +638,7 @@ export const en = {
   'modal.prompt.renameSession.hint': 'Type the session title · enter save · esc cancel',
   'modal.bg.title': 'Background',
   'modal.bg.search': 'Search this view',
-  'modal.bg.hint': 'tab/shift+tab switch · type to filter · ↑/↓ scroll · esc close',
+  'modal.bg.hint': 'tab/shift+tab switch · type to filter · ↑/↓ scroll · ctrl+z fullscreen · esc close',
   'modal.bg.loading': 'Loading…',
   'modal.bg.failed': 'Could not read this view: {reason}',
   'modal.bg.noMatch': 'No matches.',
@@ -652,7 +653,8 @@ export const en = {
   'modal.bg.workspace.sessionCountOne': '{count} session',
   'modal.bg.session.current': '[current]',
   'modal.bg.session.archived': '[archived]',
-  'modal.bg.workspace.hint.nav': '↑/↓ move · → expand · ← collapse · enter open · ctrl+a all · tab switch · esc close',
+  'modal.bg.workspace.hint.nav':
+    '↑/↓ move · → expand · ← collapse · enter open · ctrl+a all · ctrl+z fullscreen · tab switch · esc close',
   'modal.bg.workspace.hint.workspace':
     'ctrl+n new session · ctrl+r rename · alt+n add workspace · alt+d remove workspace · alt+a show archived',
   'modal.bg.workspace.hint.workspaceSynthetic':
@@ -668,20 +670,23 @@ export const en = {
   'modal.bg.jobs.empty': 'No background jobs in this session.',
   'modal.bg.jobs.unavailable': 'The background job service is not available.',
   'modal.bg.jobs.noSession': 'No live session yet.',
-  'modal.bg.jobs.hint': 'tab/shift+tab switch · ↑/↓ scroll · k kill · ctrl+x kill all · esc close',
-  'modal.bg.jobs.degradedHint': 'Read-only · job stop unavailable · tab/shift+tab switch · esc close',
+  'modal.bg.jobs.hint': 'tab/shift+tab switch · ↑/↓ scroll · k kill · ctrl+x kill all · ctrl+z fullscreen · esc close',
+  'modal.bg.jobs.degradedHint':
+    'Read-only · job stop unavailable · tab/shift+tab switch · ctrl+z fullscreen · esc close',
   'modal.bg.team.empty': 'No Team tasks in this session.',
   'modal.bg.team.unavailable': 'The Team service is not available.',
   'modal.bg.team.noSession': 'No live session yet.',
   'modal.bg.subagents.empty': 'No subagents in this session.',
   'modal.bg.subagents.unavailable': 'The subagent service is not available.',
   'modal.bg.subagents.noSession': 'No live session yet.',
-  'modal.bg.subagents.hint': 'tab/shift+tab switch · ↑/↓ scroll · k kill · ctrl+x kill all · esc close',
+  'modal.bg.subagents.hint':
+    'tab/shift+tab switch · ↑/↓ scroll · k kill · ctrl+x kill all · ctrl+z fullscreen · esc close',
   'modal.bg.subagents.hintOpen':
-    'enter open · tab/shift+tab switch · ↑/↓ scroll · k kill · ctrl+x kill all · esc close',
+    'enter open · tab/shift+tab switch · ↑/↓ scroll · k kill · ctrl+x kill all · ctrl+z fullscreen · esc close',
   'modal.bg.subagents.hintOpenDegraded':
-    'enter open · read-only · subagent stop unavailable · tab/shift+tab switch · esc close',
-  'modal.bg.subagents.degradedHint': 'Read-only · subagent stop unavailable · tab/shift+tab switch · esc close',
+    'enter open · read-only · subagent stop unavailable · tab/shift+tab switch · ctrl+z fullscreen · esc close',
+  'modal.bg.subagents.degradedHint':
+    'Read-only · subagent stop unavailable · tab/shift+tab switch · ctrl+z fullscreen · esc close',
   'modal.bg.jobStatus.running': 'running',
   'modal.bg.jobStatus.stopping': 'stopping',
   'modal.bg.jobStatus.completed': 'completed',

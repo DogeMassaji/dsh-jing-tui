@@ -35,6 +35,11 @@ class DockModalHost extends Container {
   }
 }
 
+/** Whether a dock modal declared that it owns the whole terminal. */
+function isFullscreenModal(modal: Component | undefined): boolean {
+  return (modal as { readonly fullscreen?: boolean } | undefined)?.fullscreen === true
+}
+
 /**
  * Fullscreen layout: the transcript owns the remaining height, while the
  * composer keeps the working label, editor and two-row status bar at natural
@@ -102,7 +107,14 @@ export class AppLayout extends VStack {
       },
     ])
     super([
-      { component: transcript, basis: 0, grow: 1, shrink: 1, minSize: 1 },
+      {
+        component: transcript,
+        basis: 0,
+        grow: 1,
+        shrink: 1,
+        minSize: 1,
+        visible: () => !isFullscreenModal(host.active),
+      },
       { component: composer, basis: 'auto', grow: 0, shrink: 1, minSize: 1 },
     ])
     this.modalHost = host
