@@ -451,11 +451,11 @@ export class BackgroundModal implements Component, Focusable {
       return
     }
     if (matchesKey(data, 'pageUp')) {
-      this.move(-this.rowWindow())
+      this.move(-this.pageRows())
       return
     }
     if (matchesKey(data, 'pageDown')) {
-      this.move(this.rowWindow())
+      this.move(this.pageRows())
       return
     }
     // jobs and subagents have no filter box: stray text keys are inert.
@@ -518,6 +518,12 @@ export class BackgroundModal implements Component, Focusable {
       return
     }
     if (matchesKey(data, 'ctrl+a')) {
+      if (this.input.getValue().trim() !== '') {
+        // While filtering, Ctrl+A belongs to the search input (line start).
+        this.input.handleInput(data)
+        this.rebuildWorkspaceRows()
+        return
+      }
       this.toggleWorkspaceSessions()
       return
     }
@@ -577,11 +583,11 @@ export class BackgroundModal implements Component, Focusable {
       return
     }
     if (matchesKey(data, 'pageUp')) {
-      this.moveWorkspace(-this.rowWindow())
+      this.moveWorkspace(-this.pageRows())
       return
     }
     if (matchesKey(data, 'pageDown')) {
-      this.moveWorkspace(this.rowWindow())
+      this.moveWorkspace(this.pageRows())
       return
     }
     this.input.handleInput(data)
@@ -1066,6 +1072,20 @@ export class BackgroundModal implements Component, Focusable {
   private rowWindow(): number {
     if (this._fullscreen) return Number.POSITIVE_INFINITY
     return resolveRowWindow(this.maxVisible)
+  }
+
+  /**
+   * Rows one PgUp/PgDn jump moves. Normal mode pages by maxVisible; fullscreen
+   * has no maxVisible cap, so page by the terminal rows left for the list
+   * after chrome, hints and the pager.
+   */
+  private pageRows(): number {
+    const window = this.rowWindow()
+    if (Number.isFinite(window)) return window
+    const maxRows = this.rowBudget()
+    if (!Number.isFinite(maxRows)) return resolveRowWindow(this.maxVisible)
+    // At most two hint lines plus their blank separator, and one pager row.
+    return Math.max(1, maxRows - this.fixedRows() - 3 - 1)
   }
 
   /** Rebuild the formatted rows of the active tab and notify the dock. */
