@@ -45,7 +45,13 @@ import {
 import { type StatusDotState, selectedRowWithStatusDot, statusDot } from '../ui/status-dot.js'
 import type { Theme } from '../ui/theme.js'
 import { layoutSessionBody, layoutWorkspaceBody, rowSegmentsText } from '../ui/workspace-row.js'
-import { buildWorkspaceTree, type WorkspaceTreeRow, workspaceTreeNodeId } from '../ui/workspace-tree.js'
+import {
+  buildWorkspaceTree,
+  DEFAULT_WORKSPACE_SESSION_LIMIT,
+  WORKSPACE_SESSION_PAGE_SIZE,
+  type WorkspaceTreeRow,
+  workspaceTreeNodeId,
+} from '../ui/workspace-tree.js'
 
 /** Search box row plus its blank separator. */
 const SEARCH_BLOCK_ROWS = 2
@@ -254,6 +260,8 @@ export class BackgroundModal implements Component, Focusable {
   private workspaceCursorId: string | undefined
   /** Workspace keys whose sessions are expanded in the normal view. */
   private readonly expandedWorkspaces = new Set<string>()
+  /** Per-workspace visible session cap; absent keys use the default twenty. */
+  private readonly workspaceLimits = new Map<string, number>()
   /** First managed board initializes the current workspace and cursor. */
   private workspaceInitialized = false
   /** Cursor to restore when the search box is cleared. */
@@ -362,7 +370,7 @@ export class BackgroundModal implements Component, Focusable {
       for (const row of this.workspaceRows) {
         if (row.kind === 'workspace') {
           if (this.workspaceStatus(row.workspace) === 'running') return true
-        } else if (status.get(row.session.id) === 'running') {
+        } else if (row.kind === 'session' && status.get(row.session.id) === 'running') {
           return true
         }
       }
@@ -492,6 +500,10 @@ export class BackgroundModal implements Component, Focusable {
       this.rebuildWorkspaceRows()
       return
     }
+    if (matchesKey(data, 'ctrl+a')) {
+      this.toggleWorkspaceSessions()
+      return
+    }
     if (matchesKey(data, 'ctrl+n')) {
       const row = this.selectedRow()
       if (row === undefined || !this.requiresRegistry()) return
@@ -504,7 +516,7 @@ export class BackgroundModal implements Component, Focusable {
       if (row.kind === 'workspace') {
         if (!this.requiresRegistry()) return
         this.runAction(() => this.actions?.renameWorkspace(row.workspace))
-      } else {
+      } else if (row.kind === 'session') {
         this.runAction(() => this.actions?.renameSession(row.session))
       }
       return
@@ -531,6 +543,10 @@ export class BackgroundModal implements Component, Focusable {
     if (matchesKey(data, 'enter')) {
       if (!managed) return
       const row = this.selectedRow()
+      if (row?.kind === 'showMore') {
+        this.pageWorkspace(row.key)
+        return
+      }
       if (row?.kind !== 'session' || row.session.current) return
       this.runAction(() => this.actions?.openSession(row.session))
       return
@@ -559,9 +575,13 @@ export class BackgroundModal implements Component, Focusable {
     return this.workspaceRows[this.workspaceCursorIndex()]
   }
 
-  /** `→`: expand a workspace, or enter its first session when already open. */
+  /** `→`: expand a workspace, enter its first session, or reveal the next page. */
   private expandOrEnter(): void {
     const row = this.selectedRow()
+    if (row?.kind === 'showMore') {
+      this.pageWorkspace(row.key)
+      return
+    }
     if (row?.kind !== 'workspace' || !row.foldable) return
     if (!row.expanded) {
       this.expandedWorkspaces.add(row.key)
@@ -573,17 +593,79 @@ export class BackgroundModal implements Component, Focusable {
     if (child?.kind === 'session' && child.depth === 1) this.workspaceCursorId = child.id
   }
 
-  /** `←`: collapse an open workspace, or return from a session to its parent. */
+  /** `←`: collapse an open workspace, or return from a child to its parent. */
   private leaveOrCollapse(): void {
     const row = this.selectedRow()
     if (row === undefined) return
     if (row.kind === 'workspace') {
       if (!row.expanded) return
       this.expandedWorkspaces.delete(row.key)
+      this.workspaceLimits.delete(row.key)
       this.rebuildWorkspaceRows()
       return
     }
     this.workspaceCursorId = workspaceTreeNodeId(workspaceKey(row.workspace))
+  }
+
+  /** Reveal the next ten sessions of one workspace, keeping the cursor sensible. */
+  private pageWorkspace(key: string): void {
+    const visibleCount = this.visibleWorkspaceSessionCount(key)
+    const current = this.workspaceLimit(key)
+    const next = Math.min(visibleCount, current + WORKSPACE_SESSION_PAGE_SIZE)
+    if (next <= current) return
+    this.workspaceLimits.set(key, next)
+    this.rebuildWorkspaceRows()
+    const more = this.workspaceRows.find((row) => row.kind === 'showMore' && row.key === key)
+    if (more !== undefined) {
+      this.workspaceCursorId = more.id
+      return
+    }
+    for (let index = this.workspaceRows.length - 1; index >= 0; index -= 1) {
+      const candidate = this.workspaceRows[index]
+      if (candidate?.kind === 'session' && workspaceKey(candidate.workspace) === key) {
+        this.workspaceCursorId = candidate.id
+        return
+      }
+    }
+  }
+
+  /** `Ctrl+A`: expand/collapse all visible sessions of the focused workspace. */
+  private toggleWorkspaceSessions(): void {
+    if (this.board?.managed !== true) return
+    if (this.input.getValue().trim() !== '') return
+    const row = this.selectedRow()
+    if (row === undefined) return
+    const key = row.kind === 'workspace' || row.kind === 'showMore' ? row.key : workspaceKey(row.workspace)
+    const visibleCount = this.visibleWorkspaceSessionCount(key)
+    if (visibleCount === 0) return
+    if (!this.expandedWorkspaces.has(key)) {
+      this.expandedWorkspaces.add(key)
+      this.workspaceLimits.set(key, visibleCount)
+      this.rebuildWorkspaceRows()
+      return
+    }
+    if (this.workspaceLimit(key) < visibleCount) {
+      this.workspaceLimits.set(key, visibleCount)
+      this.rebuildWorkspaceRows()
+      return
+    }
+    const previousId = row.id
+    const previousKind = row.kind
+    this.workspaceLimits.set(key, DEFAULT_WORKSPACE_SESSION_LIMIT)
+    this.rebuildWorkspaceRows()
+    if (previousKind === 'session' && !this.workspaceRows.some((candidate) => candidate.id === previousId)) {
+      this.workspaceCursorId = workspaceTreeNodeId(key)
+    }
+  }
+
+  private visibleWorkspaceSessionCount(key: string): number {
+    const sessions = this.board?.sessions.get(key) ?? []
+    const visible = this.showArchived ? sessions : sessions.filter((session) => !session.archived)
+    return visible.length
+  }
+
+  private workspaceLimit(key: string): number {
+    return this.workspaceLimits.get(key) ?? DEFAULT_WORKSPACE_SESSION_LIMIT
   }
 
   private renderWorkspace(inner: number, now: number): string[] {
@@ -650,6 +732,14 @@ export class BackgroundModal implements Component, Focusable {
     const cursor = selected ? '❯ ' : '  '
     const marker = row.kind === 'workspace' ? (row.foldable ? (row.expanded ? '▾ ' : '▸ ') : '  ') : '  '
     const prefix = `${indent}${cursor}${marker}`
+    if (row.kind === 'showMore') {
+      const label = truncatePlain(
+        i18n.t('modal.bg.workspace.showMore', { remaining: row.remaining }),
+        Math.max(1, inner - visibleWidth(prefix) - 2),
+      )
+      const fitted = truncatePlain(`${prefix}  ${label}`, inner)
+      return selected ? theme.selected(fitted) : theme.muted(fitted)
+    }
     const state =
       row.kind === 'workspace' ? this.workspaceStatus(row.workspace) : this.controller.status?.get(row.session.id)
     const dot = statusDot(state, theme)
@@ -750,6 +840,7 @@ export class BackgroundModal implements Component, Focusable {
     if (this.board?.managed === false) return i18n.t('modal.bg.workspace.degradedHint')
     const row = this.workspaceRows[this.workspaceCursorIndex()]
     if (row === undefined) return i18n.t('modal.bg.workspace.hint.workspace')
+    if (row.kind === 'showMore') return i18n.t('modal.bg.workspace.hint.showMore')
     if (row.kind === 'session') {
       return i18n.t(
         row.session.archived ? 'modal.bg.workspace.hint.sessionArchived' : 'modal.bg.workspace.hint.session',
@@ -794,6 +885,7 @@ export class BackgroundModal implements Component, Focusable {
       expanded: this.expandedWorkspaces,
       query,
       showArchived: this.showArchived,
+      sessionLimits: this.workspaceLimits,
     })
     if (this.workspaceCursorId === undefined || !this.workspaceRows.some((row) => row.id === this.workspaceCursorId)) {
       this.workspaceCursorId = this.fallbackWorkspaceCursor()
@@ -1024,6 +1116,7 @@ export class BackgroundModal implements Component, Focusable {
     this.cursorBeforeSearch = undefined
     this.lastQuery = ''
     this.expandedWorkspaces.clear()
+    this.workspaceLimits.clear()
     this.selectAfterReload = undefined
     this.input.setValue('')
     this.controller.activateTab(next)

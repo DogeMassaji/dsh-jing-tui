@@ -186,6 +186,7 @@ export const en = {
   'modal.help.item.bgPage': 'Page through list',
   'modal.help.item.bgOpen': 'Open session or subagent',
   'modal.help.item.bgTree': 'Collapse / expand workspace (Workspace tab)',
+  'modal.help.item.bgExpandAll': 'Expand / collapse all workspace sessions (Workspace tab)',
   'modal.help.item.bgNew': 'New session in workspace',
   'modal.help.item.bgRename': 'Rename workspace / session',
   'modal.help.item.bgArchive': 'Archive / unarchive session',
@@ -651,7 +652,7 @@ export const en = {
   'modal.bg.workspace.sessionCountOne': '{count} session',
   'modal.bg.session.current': '[current]',
   'modal.bg.session.archived': '[archived]',
-  'modal.bg.workspace.hint.nav': '↑/↓ move · → expand · ← collapse · enter open · tab switch · esc close',
+  'modal.bg.workspace.hint.nav': '↑/↓ move · → expand · ← collapse · enter open · ctrl+a all · tab switch · esc close',
   'modal.bg.workspace.hint.workspace':
     'ctrl+n new session · ctrl+r rename · alt+n add workspace · alt+d remove workspace · alt+a show archived',
   'modal.bg.workspace.hint.workspaceSynthetic':
@@ -659,6 +660,8 @@ export const en = {
   'modal.bg.workspace.hint.session': 'enter open · ctrl+r rename · ctrl+d archive · ctrl+p pin · ctrl+n new session',
   'modal.bg.workspace.hint.sessionArchived':
     'enter open · ctrl+r rename · ctrl+d unarchive · ctrl+p pin · ctrl+n new session',
+  'modal.bg.workspace.hint.showMore': 'enter show 10 more · ctrl+a show all',
+  'modal.bg.workspace.showMore': 'Show more ({remaining} remaining)',
   'modal.bg.workspace.degradedHint': 'Read-only · the workspace service is unavailable · esc close',
   'modal.bg.workspace.unavailable': 'Session history is unavailable.',
   'modal.bg.workspace.untitled': '(untitled)',

@@ -35,7 +35,22 @@ export interface WorkspaceTreeSessionRow {
   readonly session: WorkspaceSessionRow
 }
 
-export type WorkspaceTreeRow = WorkspaceTreeWorkspaceRow | WorkspaceTreeSessionRow
+/** One selectable paging row after a capped workspace session list. */
+export interface WorkspaceTreeShowMoreRow {
+  readonly kind: 'showMore'
+  readonly id: string
+  readonly key: string
+  readonly depth: 1
+  readonly workspace: WorkspaceRow
+  readonly remaining: number
+}
+
+export type WorkspaceTreeRow = WorkspaceTreeWorkspaceRow | WorkspaceTreeSessionRow | WorkspaceTreeShowMoreRow
+
+/** Sessions shown per expanded workspace before the Show more row appears. */
+export const DEFAULT_WORKSPACE_SESSION_LIMIT = 20
+/** Sessions revealed per Show more activation. */
+export const WORKSPACE_SESSION_PAGE_SIZE = 10
 
 export interface WorkspaceTreeOptions {
   /** Workspace keys whose sessions are shown in the normal (unfiltered) view. */
@@ -43,6 +58,8 @@ export interface WorkspaceTreeOptions {
   /** Case-insensitive filter over session titles only. */
   query: string
   showArchived: boolean
+  /** Per-workspace visible session cap; absent workspaces use the default. */
+  sessionLimits?: ReadonlyMap<string, number>
 }
 
 /** Stable row id for one workspace; survives reloads and session reordering. */
@@ -53,6 +70,11 @@ export function workspaceTreeNodeId(key: string): string {
 /** Stable row id for one session; a session belongs to one workspace. */
 export function sessionTreeNodeId(id: string): string {
   return `session:${id}`
+}
+
+/** Stable row id for one workspace's paging row. */
+export function workspaceMoreNodeId(key: string): string {
+  return `workspace-more:${key}`
 }
 
 /**
@@ -97,7 +119,12 @@ export function buildWorkspaceTree(
     const expanded = foldable && options.expanded.has(key)
     rows.push(workspaceRow(workspace, key, foldable, expanded))
     if (expanded) {
-      for (const session of visible) rows.push(sessionRow(workspace, session))
+      const limit = workspaceSessionLimit(options, key)
+      const shown = visible.slice(0, limit)
+      for (const session of shown) rows.push(sessionRow(workspace, session))
+      if (visible.length > shown.length) {
+        rows.push(showMoreRow(workspace, key, visible.length - shown.length))
+      }
     }
   }
 
@@ -129,6 +156,23 @@ function sessionRow(workspace: WorkspaceRow, session: WorkspaceSessionRow): Work
     workspace,
     session,
   }
+}
+
+function showMoreRow(workspace: WorkspaceRow, key: string, remaining: number): WorkspaceTreeShowMoreRow {
+  return {
+    kind: 'showMore',
+    id: workspaceMoreNodeId(key),
+    key,
+    depth: 1,
+    workspace,
+    remaining,
+  }
+}
+
+function workspaceSessionLimit(options: WorkspaceTreeOptions, key: string): number {
+  const limit = options.sessionLimits?.get(key)
+  if (limit === undefined) return DEFAULT_WORKSPACE_SESSION_LIMIT
+  return Math.max(1, Math.floor(limit))
 }
 
 function matchesSession(session: WorkspaceSessionRow, query: string): boolean {
