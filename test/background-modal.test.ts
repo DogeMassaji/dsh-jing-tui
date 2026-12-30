@@ -263,6 +263,7 @@ function searchLine(modal: BackgroundModal, width = 120): string | undefined {
   return screen(modal, width)
     .split('\n')
     .find((line) => line.trimStart().startsWith('> '))
+    ?.trim()
 }
 
 test('workspace renders one collapsible tree and hides archived sessions by default', async () => {
@@ -1404,6 +1405,28 @@ test('workspace hint advertises Ctrl+A and the Show more row changes the context
   assert.match(showMoreHint, /enter/u)
   assert.match(showMoreHint, /ctrl\+a/u)
   assert.notEqual(showMoreHint, sessionHint, 'Show more shows its own contextual keys')
+})
+
+test('Ctrl+A with workspace search text moves the search cursor instead of toggling paging', async () => {
+  const h = harness({
+    maxVisible: 100,
+    data: { workspace: workspaceFixture(sequenceSessions(25, { titlePrefix: 'docs' })) },
+  })
+  await tick()
+  assert.match(screen(h.modal), /Show more \(5 remaining\)/u)
+
+  h.modal.handleInput('docs')
+  assert.equal(searchLine(h.modal), '> docs')
+  assert.doesNotMatch(screen(h.modal), /Show more/u)
+
+  h.modal.handleInput('\u0001')
+  h.modal.handleInput('x')
+  assert.equal(searchLine(h.modal), '> xdocs', 'Ctrl+A moves the search cursor to the line start')
+
+  for (let step = 0; step < 5; step += 1) h.modal.handleInput('\u007f')
+  assert.match(screen(h.modal), /Show more \(5 remaining\)/u, 'Ctrl+A during search leaves paging untouched')
+  assert.match(screen(h.modal), /docs 20/u)
+  assert.doesNotMatch(screen(h.modal), /docs 21/u)
 })
 
 test('Ctrl+Z toggles fullscreen on every tab without changing tab, search or selection', async () => {

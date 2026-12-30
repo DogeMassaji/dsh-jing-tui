@@ -1514,6 +1514,64 @@ test('fullscreen /bg shows list rows beyond the half-screen budget', async () =>
   await h.quit(0)
 })
 
+test('fullscreen PgDn and PgUp page the jobs list instead of jumping to its ends', async () => {
+  resetFixtureSeq()
+  const jobs = Array.from({ length: 50 }, (_, index) => ({
+    id: `bash-${String(index + 1).padStart(2, '0')}`,
+    label: `job ${String(index + 1).padStart(2, '0')}`,
+    status: 'completed',
+  }))
+  const h = createAppHarness({
+    columns: 100,
+    rows: 40,
+    services: {
+      jobs: { list: () => jobs },
+    },
+    app: { startupHintMs: 0 },
+  })
+  const { terminal, tui, screen, settle } = h
+  const selected = (): string =>
+    screen()
+      .split('\n')
+      .find((line) => line.includes('❯')) ?? ''
+
+  try {
+    await h.start()
+    await h.live()
+    terminal.input('/jobs')
+    terminal.input('\r')
+    await settle()
+    tui.renderNow(true)
+    terminal.input('\u001a')
+    await settle()
+    tui.renderNow(true)
+    assertFullscreenHeight(tui, 100, 40)
+    assert.match(selected(), /job 01/u)
+
+    terminal.input('\u001b[B')
+    await settle()
+    tui.renderNow(true)
+    assert.match(selected(), /job 02/u)
+
+    terminal.input('\u001b[6~')
+    await settle()
+    tui.renderNow(true)
+    const paged = selected()
+    assert.match(paged, /job \d\d/u)
+    assert.doesNotMatch(paged, /job 50/u, 'PgDn advances one page instead of jumping to the last job')
+    assert.doesNotMatch(paged, /job 02/u, 'PgDn moves away from the starting row')
+
+    terminal.input('\u001b[5~')
+    await settle()
+    tui.renderNow(true)
+    assert.match(selected(), /job 02/u, 'PgUp returns to the previous page start')
+  } finally {
+    terminal.input('\u001b')
+    await settle()
+    await h.quit(0)
+  }
+})
+
 test('Ctrl+Z preserves workspace search, cursor, expansion and pagination', async () => {
   resetFixtureSeq()
   const ids = Array.from({ length: 45 }, (_, index) => (index === 0 ? 'session-test' : `s${index}`))
