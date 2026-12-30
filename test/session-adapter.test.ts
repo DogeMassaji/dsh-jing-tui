@@ -3,6 +3,7 @@ import test from 'node:test'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type { LlmAttemptId, UserMessage } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
+import { canonicalizeTimeZone } from '@deepseek-ai/dsh-util-time'
 import {
   type PendingSubmission,
   SessionAdapter,
@@ -70,6 +71,41 @@ function createAdapter(
     },
   } as SessionAdapterOptions)
   return { adapter, calls }
+}
+
+type UserPromptSource = {
+  kind?: unknown
+  rpcId?: unknown
+  clientTimeZone?: unknown
+}
+
+function canonicalLocalTimeZone(): string {
+  const resolved = canonicalizeTimeZone(new Intl.DateTimeFormat().resolvedOptions().timeZone)
+  assert.equal(resolved.kind, 'accepted', 'runtime local time zone must be a canonical IANA zone')
+  if (resolved.kind !== 'accepted') throw new Error('unreachable')
+  return resolved.timeZone
+}
+
+function assertUserPromptSource(
+  message: UserMessage | undefined,
+  label: string,
+): { rpcId: string; clientTimeZone: string } {
+  assert.ok(message !== undefined, `${label}: user message was submitted`)
+  const source = message.source as unknown as UserPromptSource
+  assert.equal(source.kind, 'user', `${label}: source.kind is user`)
+  assert.equal(typeof source.rpcId, 'string', `${label}: source.rpcId is a string`)
+  if (typeof source.rpcId !== 'string') throw new Error('unreachable')
+  assert.ok(source.rpcId.length > 0, `${label}: source.rpcId is non-empty`)
+  assert.equal(typeof source.clientTimeZone, 'string', `${label}: source.clientTimeZone is a string`)
+  if (typeof source.clientTimeZone !== 'string') throw new Error('unreachable')
+  const expected = canonicalLocalTimeZone()
+  assert.equal(source.clientTimeZone, expected, `${label}: source.clientTimeZone equals the canonical local zone`)
+  const canonical = canonicalizeTimeZone(source.clientTimeZone)
+  assert.equal(canonical.kind, 'accepted', `${label}: DSH accepts clientTimeZone`)
+  if (canonical.kind === 'accepted') {
+    assert.equal(canonical.timeZone, source.clientTimeZone, `${label}: clientTimeZone is canonical`)
+  }
+  return { rpcId: source.rpcId, clientTimeZone: source.clientTimeZone }
 }
 
 test('subscribes before taking the live cut and replays the gap', async () => {
@@ -197,6 +233,30 @@ test('sends followup when idle and steer when running', async () => {
   assert.equal(agent.followups.length, 1)
   assert.equal(agent.steers.length, 1)
   assert.equal(agent.followups[0]?.content[0]?.type, 'text')
+})
+
+test('reports a unique rpcId and the canonical local time zone on ordinary prompt submissions', async () => {
+  const agent = new FakeAgent()
+  const query = new FakeSessionQuery()
+  let mode: SendWhileRunning = 'interject'
+  const { adapter } = createAdapter(agent, query, undefined, { submissionMode: () => mode })
+  const loading = adapter.load()
+  query.pending.get('session-test')?.([])
+  await loading
+
+  agent.status = 'idle'
+  await adapter.send('idle followup')
+  const idle = assertUserPromptSource(agent.followups[0], 'idle followup')
+
+  agent.status = 'running'
+  await adapter.send('running steer')
+  const steer = assertUserPromptSource(agent.steers[0], 'running steer')
+
+  mode = 'queue'
+  await adapter.send('running queue')
+  const queue = assertUserPromptSource(agent.followups[1], 'running queue')
+
+  assert.equal(new Set([idle.rpcId, steer.rpcId, queue.rpcId]).size, 3, 'each submission carries a distinct rpcId')
 })
 
 test('routes running submissions by mode and projects inbox membership', async () => {
@@ -1002,6 +1062,23 @@ test('admits images and builds an image UserMessage', async () => {
     assert.equal(content[1].attachment.mediaType, 'image/png')
     assert.equal(content[1].attachment.name, 'a.png')
   }
+})
+
+test('image submissions report a user source with rpcId and the canonical local time zone', async () => {
+  const agent = new FakeAgent()
+  const query = new FakeSessionQuery()
+  const attachments: AttachmentsLike = {
+    readImage: async (ref) => ({ ref, data: new Uint8Array([1]) }),
+    admitPromptContent: async (parts) => parts as unknown as AdmittedPromptContentPartLike[],
+  }
+  const { adapter } = createAdapter(agent, query, undefined, { attachments: () => attachments, llm: () => imageLLM() })
+  const loading = adapter.load()
+  query.pending.get('session-test')?.([])
+  await loading
+
+  await adapter.send('with image', [{ data: new Uint8Array([1, 2, 3]), mediaType: 'image/png', name: 'a.png' }])
+  assert.equal(agent.followups.length, 1)
+  assertUserPromptSource(agent.followups[0], 'image submission')
 })
 
 test('rejects images for a text-only model or a profile without attachments', async () => {

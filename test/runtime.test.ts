@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
+import { canonicalizeTimeZone } from '@deepseek-ai/dsh-util-time'
 import { type AgentRegistryLike, DshRuntime, type RuntimeServices } from '../src/adapters/dsh/session-host.js'
 import { SessionStatusStore } from '../src/adapters/dsh/session-status.js'
 import { DefaultsStore } from '../src/adapters/platform/preferences.js'
@@ -1843,6 +1844,58 @@ test('live subagent adapters route prompts and interrupts through the subagent s
 
   adapter.cancel()
   assert.deepEqual(interruptCalls, [['child-live', { kind: 'user' }]])
+})
+
+test('live subagent continuations report the canonical local time zone', async () => {
+  const agents = new FakeRegistry()
+  const live = fakeAgent('child-live')
+  ;(live.session as unknown as { header: { origin?: string } }).header.origin = 'subagent'
+  agents.live.set('child-live', live)
+  const promptCalls: Array<{
+    requestId: string
+    childSessionId: string
+    delivery: 'queue' | 'steer'
+    content: readonly { readonly type: 'text'; readonly text: string }[]
+    clientTimeZone?: string
+  }> = []
+  const subagents: SubagentsLike = {
+    listDescendants: async () => [],
+    prompt: async (request) => {
+      promptCalls.push(request)
+      return {}
+    },
+  }
+  const runtime = new DshRuntime({ agents, subagents })
+  const prepared = await runtime.prepareSubagent({
+    sessionId: 'child-live',
+    parentId: 'root',
+    mode: 'continuable',
+  })
+  const adapter = runtime.createSessionAdapter(prepared, {
+    ...adapterCallbacks(),
+    submissionMode: () => 'queue',
+  })
+  await adapter.send('continue please')
+
+  assert.equal(promptCalls.length, 1)
+  const request = promptCalls[0]
+  assert.ok(request !== undefined)
+  assert.equal(request.childSessionId, 'child-live')
+  assert.equal(request.delivery, 'queue')
+  assert.deepEqual(request.content, [{ type: 'text', text: 'continue please' }])
+  assert.equal(typeof request.requestId, 'string')
+  assert.ok(request.requestId.length > 0)
+  assert.equal(typeof request.clientTimeZone, 'string', 'subagent prompt carries clientTimeZone')
+  if (typeof request.clientTimeZone !== 'string') return
+  const resolvedLocalZone = canonicalizeTimeZone(new Intl.DateTimeFormat().resolvedOptions().timeZone)
+  assert.equal(resolvedLocalZone.kind, 'accepted', 'runtime local time zone must be a canonical IANA zone')
+  if (resolvedLocalZone.kind !== 'accepted') return
+  assert.equal(request.clientTimeZone, resolvedLocalZone.timeZone)
+  const canonical = canonicalizeTimeZone(request.clientTimeZone)
+  assert.equal(canonical.kind, 'accepted', 'DSH accepts clientTimeZone')
+  if (canonical.kind === 'accepted') {
+    assert.equal(canonical.timeZone, request.clientTimeZone, 'clientTimeZone is canonical')
+  }
 })
 
 test('read-only live subagent adapter exposes no prompt or interrupt route', async () => {
