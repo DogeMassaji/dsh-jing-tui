@@ -1423,6 +1423,7 @@ test('Ctrl+A with workspace search text moves the search cursor instead of toggl
   h.modal.handleInput('x')
   assert.equal(searchLine(h.modal), '> xdocs', 'Ctrl+A moves the search cursor to the line start')
 
+  h.modal.handleInput('\u0005') // ctrl+e returns the cursor to the line end before clearing
   for (let step = 0; step < 5; step += 1) h.modal.handleInput('\u007f')
   assert.match(screen(h.modal), /Show more \(5 remaining\)/u, 'Ctrl+A during search leaves paging untouched')
   assert.match(screen(h.modal), /docs 20/u)
