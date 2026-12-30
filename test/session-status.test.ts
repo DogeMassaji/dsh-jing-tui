@@ -1,12 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {
-  aggregateStatus,
-  SessionStatusStore,
-  statusFromTranscript,
-  statusFromTurnEnd,
-} from '../src/adapters/dsh/session-status.js'
-import { applySessionEvents, emptyTranscriptState } from '../src/adapters/dsh/transcript-fold.js'
+import { SessionStatusStore } from '../src/adapters/dsh/session-status.js'
+import { aggregateStatus, statusFromTurnEnd } from '../src/core/session/status.js'
 import { event, resetFixtureSeq, turnEnd, turnStart } from './fixtures/events.js'
 
 function reason(kind: string): { kind: string } {
@@ -54,47 +49,56 @@ test('the store follows turn events and never lets idle erase an outcome', () =>
   assert.deepEqual(seen.at(-1), 'a:none', 'unsubscribe stops notifications')
 })
 
-test('setting the same value does not notify', () => {
+test('setting the same value does not notify while every real change does', () => {
   const store = new SessionStatusStore()
-  let calls = 0
-  store.subscribe(() => {
-    calls += 1
-  })
+  const seen: Array<string | undefined> = []
+  store.subscribe((sessionId) => seen.push(store.get(sessionId)))
+  store.set('a', 'completed')
+  store.set('a', 'completed')
   store.set('a', 'running')
   store.set('a', 'running')
+  store.set('a', 'failed')
   store.set('a', undefined)
   store.set('a', undefined)
-  assert.equal(calls, 2)
+  assert.deepEqual(seen, ['completed', 'running', 'failed', undefined])
 })
 
-test('transcript seeding covers running, completed, failed and empty', () => {
+test('recording running clears an unread result and settling records the newest outcome', () => {
+  const store = new SessionStatusStore()
+  const seen: string[] = []
+  store.subscribe((sessionId) => seen.push(`${sessionId}:${store.get(sessionId) ?? 'none'}`))
+
+  store.set('a', 'completed')
+  assert.equal(store.get('a'), 'completed')
+  assert.deepEqual(store.topLevelSessions(), [{ id: 'a', state: 'completed' }])
+
+  store.set('a', 'running')
+  assert.equal(store.get('a'), 'running')
+  assert.deepEqual(store.topLevelSessions(), [{ id: 'a', state: 'running' }])
+
+  store.set('a', 'failed')
+  assert.equal(store.get('a'), 'failed')
+  assert.deepEqual(store.topLevelSessions(), [{ id: 'a', state: 'failed' }])
+
+  assert.deepEqual(seen, ['a:completed', 'a:running', 'a:failed'])
+})
+
+test('explicit clear and forked turns clear the recorded state and unread result', () => {
   resetFixtureSeq()
-  const base = emptyTranscriptState()
-  assert.equal(statusFromTranscript(base), undefined)
+  const store = new SessionStatusStore()
+  store.set('a', 'completed')
+  assert.equal(store.get('a'), 'completed')
+  assert.deepEqual(store.topLevelSessions(), [{ id: 'a', state: 'completed' }])
 
-  const open = applySessionEvents(base, [turnStart()])
-  assert.equal(statusFromTranscript(open), 'running')
+  store.set('a', undefined)
+  assert.equal(store.get('a'), undefined)
+  assert.deepEqual(store.topLevelSessions(), [])
 
-  const completed = applySessionEvents(base, [turnStart(), turnEnd('completed')])
-  assert.equal(statusFromTranscript(completed), 'completed')
-
-  const failed = applySessionEvents(base, [turnStart(), turnEnd('error')])
-  assert.equal(statusFromTranscript(failed), 'failed')
-
-  const stopped = applySessionEvents(base, [turnStart(), turnEnd('aborted')])
-  assert.equal(statusFromTranscript(stopped), 'failed')
-
-  const blocked = applySessionEvents(base, [turnStart(), event('turn/end', { turn: 1, reason: { kind: 'blocked' } })])
-  assert.equal(statusFromTranscript(blocked), 'failed', 'blocked is abnormal even though the footer is completed')
-
-  const maxTokens = applySessionEvents(base, [
-    turnStart(),
-    event('turn/end', { turn: 1, reason: { kind: 'max-tokens' } }),
-  ])
-  assert.equal(statusFromTranscript(maxTokens), 'failed')
-
-  const forked = applySessionEvents(base, [turnStart(), event('turn/end', { turn: 1, reason: { kind: 'forked' } })])
-  assert.equal(statusFromTranscript(forked), undefined)
+  store.set('a', 'failed')
+  assert.equal(store.get('a'), 'failed')
+  store.applySessionEvent('a', event('turn/end', { turn: 2, reason: { kind: 'forked' } }))
+  assert.equal(store.get('a'), undefined)
+  assert.deepEqual(store.topLevelSessions(), [])
 })
 
 test('workspace aggregation takes the worst child and ignores unmarked ones', () => {
@@ -127,6 +131,63 @@ test('top-level observations exclude subagent sessions and unknown states', () =
 
   store.dispose()
   assert.deepEqual(store.topLevelSessions(), [])
+})
+
+test('subagent sessions keep their raw result and stay out of top-level state', () => {
+  const store = new SessionStatusStore()
+  store.observe('child', { origin: 'subagent' })
+  store.set('child', 'failed')
+  assert.equal(store.get('child'), 'failed')
+  assert.deepEqual(store.topLevelSessions(), [])
+
+  store.set('child', 'running')
+  assert.equal(store.get('child'), 'running')
+  assert.deepEqual(store.topLevelSessions(), [])
+
+  store.set('child', 'completed')
+  assert.equal(store.get('child'), 'completed')
+  assert.deepEqual(store.topLevelSessions(), [])
+})
+
+test('reclassifying a session updates visibility without discarding its raw result', () => {
+  const store = new SessionStatusStore()
+  store.observe('x', { origin: 'subagent' })
+  store.set('x', 'failed')
+  assert.equal(store.get('x'), 'failed')
+  assert.deepEqual(store.topLevelSessions(), [])
+
+  store.observe('x', {})
+  assert.equal(store.get('x'), 'failed')
+  assert.deepEqual(store.topLevelSessions(), [{ id: 'x', state: 'failed' }])
+
+  store.observe('x', { origin: 'subagent' })
+  assert.equal(store.get('x'), 'failed')
+  assert.deepEqual(store.topLevelSessions(), [])
+})
+
+test('dispose clears states, unread results, classification and activity', () => {
+  const store = new SessionStatusStore()
+  store.observe('top', {})
+  store.set('top', 'completed')
+  store.observe('child', { origin: 'subagent' })
+  store.set('child', 'failed')
+  store.applySessionEvent('top', event('tool/result', {}, { time: 5_000 }))
+  assert.equal(store.trackedSessionCount, 2)
+  assert.equal(store.activityCount, 1)
+
+  store.dispose()
+  assert.equal(store.get('top'), undefined)
+  assert.equal(store.get('child'), undefined)
+  assert.deepEqual(store.topLevelSessions(), [])
+  assert.equal(store.trackedSessionCount, 0)
+  assert.equal(store.activityCount, 0)
+  assert.equal(store.lastActivityAt('top'), undefined)
+
+  // A disposed session is observed from scratch, including its classification.
+  store.observe('child', {})
+  store.set('child', 'completed')
+  assert.equal(store.get('child'), 'completed')
+  assert.deepEqual(store.topLevelSessions(), [{ id: 'child', state: 'completed' }])
 })
 
 test('bounds tracked sessions and activity rows and clears them on dispose', () => {

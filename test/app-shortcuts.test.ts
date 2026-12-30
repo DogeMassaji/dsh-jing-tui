@@ -242,6 +242,64 @@ test('an agent working in another workspace arms both exit keys, while backgroun
   assert.equal(jobsExit, 0)
 })
 
+test('unread settled sessions do not arm the exit confirmation', async () => {
+  for (const [state, key] of [
+    ['completed', '\u0004'],
+    ['failed', '\u0003'],
+  ] as const) {
+    resetFixtureSeq()
+    const scheduler = new FakeScheduler(10_000)
+    const status = new SessionStatusStore()
+    let exitCode: number | undefined
+    const h = createAppHarness({
+      columns: 120,
+      rows: 40,
+      services: { sessionStatus: status },
+      app: { scheduler, startupHintMs: 0 },
+      onExit: (code) => {
+        exitCode = code
+      },
+    })
+    await h.start()
+    status.set('other-session', state)
+    await tick()
+    h.render()
+
+    h.input(key)
+    await tick()
+    await tick()
+    assert.equal(exitCode, 0, `${state} unread must not arm the exit confirmation`)
+    assert.doesNotMatch(h.screen(), /agent working/u)
+  }
+})
+
+test('a running subagent status does not arm the exit confirmation as another top-level session', async () => {
+  resetFixtureSeq()
+  const scheduler = new FakeScheduler(10_000)
+  const status = new SessionStatusStore()
+  let exitCode: number | undefined
+  const h = createAppHarness({
+    columns: 120,
+    rows: 40,
+    services: { sessionStatus: status },
+    app: { scheduler, startupHintMs: 0 },
+    onExit: (code) => {
+      exitCode = code
+    },
+  })
+  await h.start()
+  status.observe('child', { origin: 'subagent' })
+  status.set('child', 'running')
+  await tick()
+  h.render()
+
+  h.input('\u0004')
+  await tick()
+  await tick()
+  assert.equal(exitCode, 0)
+  assert.doesNotMatch(h.screen(), /agent working/u)
+})
+
 test('esc interrupt clears a pending idle double-esc timestamp', async () => {
   resetFixtureSeq()
   const scheduler = new FakeScheduler(10_000)

@@ -1201,9 +1201,9 @@ test('removing a resume entry clears its dock session status', async () => {
     },
   )
   await switchTo(app, 'other-ws')
+  await switchTo(app, 'session-test')
   status.observe('other-ws', {})
   status.set('other-ws', 'completed')
-  await switchTo(app, 'session-test')
   await tick(20)
   tui.renderNow(true)
   assert.match(screen(), /sessions\(●:1\)/)
@@ -1240,10 +1240,10 @@ test('clearing resume history clears every removed session status', async () => 
     },
   )
   await switchTo(app, 'older')
-  status.set('older', 'completed')
   await switchTo(app, 'other-ws')
-  status.set('other-ws', 'running')
   await switchTo(app, 'session-test')
+  status.set('older', 'completed')
+  status.set('other-ws', 'running')
   await tick(20)
   tui.renderNow(true)
   assert.match(screen(), /sessions\(●:1\|●:1\)/)
@@ -1415,15 +1415,24 @@ test('a failed switch does not enter the visit list', async () => {
   await app.quit(0)
 })
 
-test('opening a session seeds its last transcript outcome', async () => {
-  const { status } = await harness(120, 40, 0, {
+test('opening a session does not seed its last transcript outcome', async () => {
+  const { app, terminal, tui, status, screen } = await harness(120, 40, 0, {
     'session-test': [turnStart(), turnEnd('error')],
   })
-  assert.equal(status.get('session-test'), 'failed')
+  assert.equal(status.get('session-test'), undefined)
+  assert.deepEqual(status.topLevelSessions(), [])
+  terminal.input('/resume')
+  terminal.input('\r')
+  await tick(50)
+  tui.renderNow(true)
+  assert.doesNotMatch(screen(), /●/u)
+  await app.quit(0)
 })
 
 test('an open resume picker repaints on a live status change', async () => {
   const { app, terminal, tui, status, query, screen } = await harness(120, 40)
+  await switchTo(app, 'older')
+  await switchTo(app, 'session-test')
   terminal.input('/resume')
   terminal.input('\r')
   await tick(50)
@@ -1431,10 +1440,15 @@ test('an open resume picker repaints on a live status change', async () => {
   assert.doesNotMatch(screen(), /●/u, 'a fresh session has no observed status yet')
   const observations = query.observations.length
 
-  status.set('session-test', 'failed')
+  status.set('older', 'failed')
   await tick(10)
   tui.renderNow(true)
-  assert.match(screen(), /●\s+title session-test \[current\]/u)
+  assert.match(screen(), /●\s+title older/u)
+  const currentLine = screen()
+    .split('\n')
+    .find((line) => line.includes('title session-test'))
+  assert.ok(currentLine !== undefined)
+  assert.doesNotMatch(currentLine, /●/u, 'a current-session row has no unread marker')
   assert.equal(query.observations.length, observations, 'a status change never reloads the corpus')
   await app.quit(0)
 })

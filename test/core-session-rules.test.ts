@@ -8,12 +8,7 @@ import {
   scoreFileEntry,
 } from '../src/core/completion/completion.js'
 import { emptinessOf } from '../src/core/session/empty-session.js'
-import {
-  aggregateStatus,
-  statusFromReasonKind,
-  statusFromTranscript,
-  statusFromTurnEnd,
-} from '../src/core/session/status.js'
+import { aggregateStatus, statusFromReasonKind, statusFromTurnEnd } from '../src/core/session/status.js'
 import { subagentIsLive } from '../src/core/session/subagent.js'
 import { decidePark } from '../src/core/session/park-decision.js'
 import { forkSessionTitle, validateSessionTitle } from '../src/core/session/title.js'
@@ -34,7 +29,6 @@ import {
   workspaceLabel,
 } from '../src/core/session/catalog.js'
 import { dockWorkspaceName, workspaceKey, workspaceName } from '../src/core/session/workspaces.js'
-import { emptyTranscriptState } from '../src/adapters/dsh/transcript-fold.js'
 import { DEFAULT_SETTINGS, normalizeResumeHistory, readSettings, requireId } from '../src/core/preferences/settings.js'
 
 test('new-session cwd resolves all five entry points without falling back to process cwd', () => {
@@ -103,21 +97,16 @@ test('park decision is conservative on errors and live work', () => {
   assert.match(diagnostic.diagnostics[0] ?? '', /unreadable subagent branch/u)
 })
 
-test('status rules map turn outcomes, transcript seeds and worst-child aggregation', () => {
+test('status rules map turn outcomes and worst-child aggregation', () => {
   assert.equal(statusFromTurnEnd({ kind: 'completed' }), 'completed')
   assert.equal(statusFromTurnEnd({ kind: 'forked' }), undefined)
   assert.equal(statusFromTurnEnd({ kind: 'aborted' }), 'failed')
   assert.equal(statusFromReasonKind(undefined, 'stopped'), 'failed')
-  const empty = emptyTranscriptState()
-  assert.equal(statusFromTranscript(empty), undefined)
-  assert.equal(statusFromTranscript({ ...empty, turnOpen: true }), 'running')
-  assert.equal(
-    statusFromTranscript({
-      ...empty,
-      entries: [{ kind: 'turn', key: 't', seq: 1, outcome: 'completed', reasonKind: 'completed' }],
-    }),
-    'completed',
-  )
+  assert.equal(statusFromReasonKind(undefined, 'completed'), 'completed')
+  assert.equal(statusFromReasonKind(undefined), undefined)
+  assert.equal(statusFromReasonKind('completed'), 'completed')
+  assert.equal(statusFromReasonKind('forked'), undefined)
+  assert.equal(statusFromReasonKind('blocked'), 'failed')
   assert.equal(aggregateStatus(['completed', undefined, 'running', 'failed', 'completed']), 'failed')
 })
 
