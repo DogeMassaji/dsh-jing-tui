@@ -215,6 +215,24 @@ test('bounds tracked sessions and activity rows and clears them on dispose', () 
   assert.equal(store.topLevelSessions().length, 0)
 })
 
+test('capacity trimming keeps the active session current and readable', () => {
+  const store = new SessionStatusStore({ maxSessions: 2 })
+  store.activate('a')
+  store.set('a', 'running')
+  store.set('b', 'completed')
+  store.set('c', 'completed')
+
+  assert.equal(store.get('a'), 'running', 'the active session survives capacity trimming')
+  const top = store.topLevelSessions()
+  assert.ok(
+    top.some((row) => row.id === 'a' && row.state === 'running'),
+    `the active running session stays in topLevelSessions: ${JSON.stringify(top)}`,
+  )
+
+  store.set('a', 'completed')
+  assert.equal(store.get('a'), undefined, 'settling the active session is read, not an unread marker')
+})
+
 test('the store keeps the newest event time independently of the dot', () => {
   const store = new SessionStatusStore()
   assert.equal(store.lastActivityAt('a'), undefined)
