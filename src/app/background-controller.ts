@@ -646,7 +646,6 @@ export class BackgroundController {
       this.pushNotice('warn', 'command.bg.serviceMissing')
       return
     }
-    if (!(await this.confirmBackground('command.bg.archiveTitle', 'command.bg.archiveHint'))) return
     try {
       await registry.archiveSession(row.id, { stopActivity: true })
       this.pushNotice('info', 'notice.session.archived', { title: this.sessionRowTitle(row) })
