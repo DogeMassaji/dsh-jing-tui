@@ -36,7 +36,7 @@
 - Controls:
   - `↑` / `↓` and `PgUp` / `PgDn` move between session rows, skipping workspace headers;
   - `Enter`: switch to a non-current session; when the current session is selected, it is equivalent to `Esc` and closes directly;
-  - `Ctrl+D`: removes the currently selected item from the history list, immediately re-sorts the list, and moves the cursor to an adjacent item; the current session is protected, and pressing delete on it only shows `The current session stays in the list.`; it only affects the list, does not delete the session itself or its log, and entering that session again records it in history again;
+  - `Ctrl+D`: removes the currently selected item from the history list, immediately re-sorts the list, and moves the cursor to an adjacent item; the current session is protected, and pressing `Ctrl+D` on it only shows `The current session stays in the list.`; it only affects the list, does not delete the session itself or its log, and entering that session again records it in history again;
   - `Ctrl+X`: clears all history entries except the current session, with no confirmation needed; the current session is always retained;
   - `Esc`: closes the overlay.
 - When opening, data is requested only for the recorded history and the current session; after loading succeeds, session ids that no longer exist are removed from history; on load failure the original history is retained and an error message plus `Could not load sessions: {reason}` is displayed.

@@ -11,7 +11,7 @@
 - 命名键：`enter`、`esc`、`tab`、`space`、`backspace`、`delete`、`home`、`end`、`pgup`、`pgdn`。不使用 `escape`、`pageup`、`pagedown`、`return` 等全称。
 - 方向键：`↑/↓`、`←/→`（不带空格）。
 - 裸字母键同样小写，不加修饰符，如 `d`（删除）、`k`（kill）、`o`（打开 URL）；不再用大小写区分裸键与组合键。
-- 键与动作之间用空格：`enter select`、`esc close`；多个「键 + 动作」用 ` · ` 分隔；同一动作多个键用 `/`：`d/delete remove`、`pgup/pgdn move`。
+- 键与动作之间用空格：`enter select`、`esc close`；多个「键 + 动作」用 ` · ` 分隔；同一动作多个键用 `/`：`backspace/delete remove`、`shift+tab/esc back`。
 - 动作统一词表：`select`（列表光标移动）、`move`（树/滚动移动）、`change`（左右改值）、`apply`（立即生效并关闭）、`toggle`（勾选/开关）、`confirm`（确认对话/破坏性操作）、`save`（保存文本/持久化）、`next`（进入下一步）、`open`（打开会话/URL）、`back`（返回上一步）、`cancel`（取消流程）、`close`（关闭只读视图/模态）、`switch`（标签页切换可用 `switch`，但同一按钮不要再用 `change`）、`remove`（移除）、`kill`（停止后台作业，与 `stop` 区分见下）。
 - **避免同义词混用**：
   - `/preset` 与 `/permission` 的 `enter` 一律写 `enter apply`（不再一处 `switch`、一处 `apply`）。
@@ -20,7 +20,7 @@
   - 返回上一步一律 `esc back`；取消整个流程一律 `esc cancel`；只读查看关闭一律 `esc close`。
   - 后台作业/子代理停止：提示文案与动作使用同一动词；`kill` 是绑定单行的键名，文本里优先用 `stop`（除非按键提示）。
 
-所有键位提示中的键名统一小写（如 `ctrl+o`、`ctrl+t`、`ctrl+c`、`ctrl+d`、`d/delete`、`ctrl+x`、`o`），不混用大小写。
+所有键位提示中的键名统一小写（如 `ctrl+o`、`ctrl+t`、`ctrl+c`、`ctrl+d`、`backspace/delete`、`ctrl+x`、`o`），不混用大小写。
 
 ## 6.2 大小写与标点
 
