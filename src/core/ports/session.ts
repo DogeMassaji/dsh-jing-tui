@@ -183,7 +183,8 @@ export interface SessionQueryEngineLike {
 export interface SessionStatusStoreLike extends SessionStatusSource {
   topLevelSessions(): readonly ObservedSession[]
   observe(sessionId: string, header?: { readonly origin?: string }): void
-  seed(sessionId: string, state: SessionRunState | undefined): void
+  activate(sessionId: string): void
+  hasOtherRunningTopLevel(excludedIds?: Iterable<string>): boolean
   set(sessionId: string, state: SessionRunState | undefined): boolean
 }
 

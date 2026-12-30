@@ -49,7 +49,7 @@ dock 在两种形态间切换：
 - 快捷键提示不再右对齐：有状态标签时紧随标签右侧并以 ` · ` 分隔，无状态标签时从行首开始；窄屏仍优先保留快捷键提示（最多约 55% 宽度）并截断左侧标签，行尾补空格到 dock 宽度。
 - 旋转动画只在真正有运行中的工具、流式思考或忙碌状态时以约 80 ms 一帧刷新；空闲时没有动画重绘。
 - `Interrupted` 会保留到下一轮开始或一次压缩结束。
-- 退出确认：`ctrl+c` 在主界面有文本时只清空文本（不中断 agent、不退出），无文本有图片时只清空图片；无文本/图片时才进入退出判断。`ctrl+d` 为强制退出键。两者在存在输入（文本或待发送图片）或“工作中的 agent”（当前主 agent running/cancelling/compacting、当前会话 running 子代理、`sessionStatus` 中其他已观察顶层会话为 running；不含后台 jobs）时，首次按下不退出，右侧显示 `input present · press {key} again to quit` / `agent working · press {key} again to quit` / `input present · agent working · press {key} again to quit`；2 秒内再次按同一键才退出，超时或按其他键（含另一确认键）取消确认态。空闲且无输入、无工作中 agent 时直接退出。
+- 退出确认：`ctrl+c` 在主界面有文本时只清空文本（不中断 agent、不退出），无文本有图片时只清空图片；无文本/图片时才进入退出判断。`ctrl+d` 为强制退出键。两者在存在输入（文本或待发送图片）或“工作中的 agent”（当前主 agent running/cancelling/compacting、当前会话 running 子代理、统一会话状态管理器中其他运行中的顶层会话；未读绿点/红点不计入运行中，也不含后台 jobs）时，首次按下不退出，右侧显示 `input present · press {key} again to quit` / `agent working · press {key} again to quit` / `input present · agent working · press {key} again to quit`；2 秒内再次按同一键才退出，超时或按其他键（含另一确认键）取消确认态。空闲且无输入、无工作中 agent 时直接退出。
 
 ## 2.4 两行状态栏
 
@@ -75,7 +75,7 @@ sessions(...) · subagents(...) · jobs(...)          <模型> · <effort> · ct
 
 - 左侧是三个状态计数分组，只显示非零分类，格式如 `sessions(●:1|●:2) · jobs(●:1)`：
   - 颜色点按绿、黄、红顺序，后跟冒号与数量，例如 `●:1`；
-  - `sessions`：本进程观察到的、当前会话之外的顶层会话；已属于当前会话子代理的会话不重复计入；
+  - `sessions`：本进程观察到的、当前会话之外的顶层会话的有效状态点：绿 = 非当前会话在后台正常完成后的未读结果，黄 = 运行中，红 = 非当前会话在后台异常结束后的未读结果，空 = 已读、未观察或当前会话自身结算后；未读只在非当前会话结算时产生，切换到该会话即清除，打开旧会话不会按日志最后结果标记；已属于当前会话子代理的会话不重复计入；
   - `subagents`：当前会话的子代理后代；保留本进程观察到的 completed（绿）/ failed（红）结果，运行中为黄；重启后的冷子代理不显示；
   - `jobs`：当前会话在当前进程后台作业注册表中可见的后台作业；completed 绿、running / stopping 黄、failed / killed 红；普通前台 bash 调用不计入；进程重启或会话释放后注册表为空，历史只留在 `/bg`；
   - 未知状态忽略，分组没有已知计数或服务缺失时整组隐藏；所有黄色状态点都是静态的，不闪烁。

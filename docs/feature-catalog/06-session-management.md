@@ -30,7 +30,7 @@
 - The list structure matches the workspace session rows in `/bg`:
   - Grouped by workspace: the workspace parent row shows the workspace name (registered title preferred, otherwise the last path segment) and the path shortened to `~`; it is only a group header, cannot be selected by the cursor, and does not respond to any row action;
   - The current session keeps the `[current]` marker but is not pinned to the top; the selected row uses the accent color bold across the whole row (status dots keep their semantic color), and unselected rows use dim/status colors;
-  - Session rows show a static status dot (green = last normal completion, yellow = running, red = abnormal end, empty = unobserved cold session), title (missing → `(untitled)`), current marker, and right-aligned relative activity time;
+  - Session rows show a static status dot (green = unread result after normal background completion, yellow = running, red = unread result after abnormal background end, empty = read, unobserved, or the current session's own settled turn), title (missing → `(untitled)`), current marker, and right-aligned relative activity time; unread markers are only created by settlement while not current, are cleared by switching to that session, and opening an old session never marks it from its log's last outcome;
   - Activity time takes the most recent available value from "latest observed session event time > persisted session log modification time > creation time"; sessions observed by the current process update with live status;
   - Archived sessions (workspace registry `archivedSessionIds`) do not appear in the list or quick switching, except the current session; archiving does not clear visit history, and unarchiving restores display.
 - Controls:

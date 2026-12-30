@@ -31,6 +31,7 @@ import { applyModelSelection, currentSelection } from '../core/provider/model-ca
 import type { JobLike } from '../core/ports/services.js'
 import { nextResumeSession, orderResumeRows, type SessionRow } from '../core/session/catalog.js'
 import { validateSessionTitle } from '../core/session/title.js'
+import { subagentIsLive } from '../core/session/subagent.js'
 import { dockWorkspaceName } from '../core/session/workspaces.js'
 import type { I18n } from '../i18n/index.js'
 import type { ScheduledTimer, Scheduler } from '../core/ports/scheduler.js'
@@ -1480,24 +1481,16 @@ export class TuiApp {
     const rows = this.dockSubagentsSessionId === adapter?.sessionId ? this.dockSubagents : undefined
     if (rows === undefined) return false
     const status = this.options.runtime.sessionStatus
-    return rows.some((row) => {
-      if (row.kind !== 'child') return false
-      const known = status?.get(row.id)
-      return known === 'running' || (known === undefined && row.activity === 'running')
-    })
+    return rows.some((row) => row.kind === 'child' && subagentIsLive(row, status))
   }
 
   private hasOtherWorkingAgent(): boolean {
-    if ((this.dockGroups?.sessions?.running ?? 0) > 0) return true
     const status = this.options.runtime.sessionStatus
     if (status === undefined) return false
-    const currentId = this.coordinator.currentSessionId
-    const subagentIds = new Set((this.dockSubagents ?? []).filter((row) => row.kind === 'child').map((row) => row.id))
-    for (const row of status.topLevelSessions()) {
-      if (row.id === currentId || subagentIds.has(row.id)) continue
-      if (row.state === 'running') return true
-    }
-    return false
+    const adapter = this.coordinator.current
+    const rows = this.dockSubagentsSessionId === adapter?.sessionId ? this.dockSubagents : undefined
+    const subagentIds = new Set((rows ?? []).filter((row) => row.kind === 'child').map((row) => row.id))
+    return status.hasOtherRunningTopLevel(subagentIds)
   }
 
   /** Current or other-workspace agent work that makes quitting require confirmation. */

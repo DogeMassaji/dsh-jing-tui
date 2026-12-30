@@ -1,5 +1,4 @@
 /** Status DTOs and pure status derivation shared by pickers, dock and adapters. */
-import type { TranscriptState } from '../transcript/types.js'
 
 /** Status shown as the colored dot before a session or workspace row. */
 export type SessionRunState = 'running' | 'completed' | 'failed'
@@ -32,9 +31,9 @@ export function statusFromTurnEnd(reason: { readonly kind?: string }): SessionRu
 }
 
 /**
- * One mapping shared by live events and transcript seeding. `undefined` means
- * no marker: `forked` closes an inherited turn, and a missing kind can only
- * happen for an entry folded before the raw reason was retained.
+ * One mapping shared by live events and already-derived turn outcomes.
+ * `undefined` means no marker: `forked` closes an inherited turn and an absent
+ * reason carries no outcome to display.
  */
 export function statusFromReasonKind(
   kind: string | undefined,
@@ -45,19 +44,6 @@ export function statusFromReasonKind(
   if (kind !== undefined) return 'failed'
   if (outcome === undefined) return undefined
   return outcome === 'completed' ? 'completed' : 'failed'
-}
-
-/** Derive the status of the session on screen from its loaded transcript. */
-export function statusFromTranscript(
-  state: Pick<TranscriptState, 'turnOpen' | 'entries'>,
-): SessionRunState | undefined {
-  if (state.turnOpen) return 'running'
-  for (let index = state.entries.length - 1; index >= 0; index -= 1) {
-    const entry = state.entries[index]
-    if (entry?.kind !== 'turn') continue
-    return statusFromReasonKind(entry.reasonKind, entry.outcome)
-  }
-  return undefined
 }
 
 const STATUS_RANK: Readonly<Record<SessionRunState, number>> = {

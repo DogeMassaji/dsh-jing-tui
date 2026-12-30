@@ -23,14 +23,14 @@ Data comes from the native DSH workspace registry (sharing the same data as DSH 
 - Display: cursor column + fold column + status dot + `workspace name [status label] · workspace path`, with `N sessions` right-aligned at line end (`1 session` for 1, `0 sessions` for 0 too; archived sessions are excluded from the count).
 - Workspace name prefers the registry title; without a title uses the last path segment; status labels immediately follow the name: `[current]` means the workspace containing the current session, `(unregistered)` means a synthetic row for the unregistered current directory (dim).
 - Workspace path shortens `$HOME` to `~` and displays it dim; workspaces with no visible sessions are still shown but cannot be collapsed.
-- Workspace status dot takes the worst status among observed child sessions under that workspace: red > yellow > green; empty when no status is known.
+- Workspace status dot takes the worst effective status among observed child sessions under that workspace: red > yellow > green (green = unread normal completion, yellow = running, red = unread abnormal end); empty when no effective status is known.
 - Workspace rows do not show a time.
 - On narrow screens, truncate the path before the title, preserving status labels, fold marker, and trailing session count as much as possible; path and count always stay dim, and the selected row uses accent-color bold across the whole row (status dots keep semantic colors).
 
 **Session child rows**
 
 - Indented two columns relative to the workspace, with no fold marker; displays status dot, optional pin star `★`, session title (missing shows `(untitled)`), status label `[current]` / `[archived]` (dim, immediately after the title), and right-aligned relative activity time.
-- Status dot meanings: green = last normal completion, yellow = running, red = abnormal end, empty = cold session or unobserved; time uses the event time observed by this process, then persisted log modification time, then creation time; shows a date when older than 7 days.
+- Status dot meanings: green = unread result after normal background completion, yellow = running, red = unread result after abnormal background end, empty = read, unobserved, or the current session's own settled turn; unread markers are only created by settlement while not current, are cleared by switching to that session, and opening an old session never marks it from its log's last outcome; time uses the event time observed by this process, then persisted log modification time, then creation time; shows a date when older than 7 days.
 - When the title is too long, truncate the title first and append `…`, preserving `[current]` / `[archived]` and time as much as possible.
 - Archived sessions are hidden by default and only shown with `Alt+A`; archived sessions show `[archived]`.
 

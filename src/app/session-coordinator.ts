@@ -8,7 +8,6 @@ import type {
 } from '../core/ports/session.js'
 import type { SendWhileRunning } from '../core/preferences/settings.js'
 import { resolveNewSessionContext } from '../core/session/new-session-context.js'
-import { statusFromTranscript } from '../core/session/status.js'
 import {
   isSubagentReadOnly,
   resolveSubagentFrames,
@@ -612,11 +611,9 @@ export class SessionCoordinator {
       this.subagentRootIdValue = navigation.rootSessionId
       if (prepared.subagent === undefined) this.deps.recordVisit?.(created.sessionId)
       const status = this.deps.runtime.sessionStatus
-      if (status !== undefined && !snapshot) {
-        status.observe(created.sessionId, prepared.agent.session?.header)
-        if (status.get(created.sessionId) === undefined) {
-          status.seed(created.sessionId, statusFromTranscript(created.state))
-        }
+      if (status !== undefined) {
+        status.observe(created.sessionId, prepared.snapshot?.header ?? prepared.agent.session?.header)
+        status.activate(created.sessionId)
       }
       this.deps.restartDockGroups?.()
       if (hosts !== undefined && brokers !== undefined) {
