@@ -817,17 +817,25 @@ export class SessionAdapter {
   }
 }
 
+interface UserPromptSource {
+  readonly kind: 'user'
+  readonly rpcId: string
+  readonly clientTimeZone?: string
+}
+
 function createUserMessage(content: readonly ContentBlock[]): UserMessage {
   const clientTimeZone = localTimeZone()
+  const source: UserPromptSource = {
+    kind: 'user',
+    rpcId: randomUUID(),
+    ...(clientTimeZone === undefined ? {} : { clientTimeZone }),
+  }
   return {
     id: `msg-${randomUUID()}` as MessageId,
     role: 'user',
     content: [...content],
-    source: {
-      kind: 'user',
-      rpcId: randomUUID(),
-      ...(clientTimeZone === undefined ? {} : { clientTimeZone }),
-    } as unknown as UserMessage['source'],
+    // DSH's `user-rpc` source shape is declared by the session controller package, not dsh-llm.
+    source: source as UserMessage['source'],
   }
 }
 
