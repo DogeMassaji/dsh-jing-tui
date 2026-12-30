@@ -15,7 +15,7 @@
 - 动作统一词表：`select`（列表光标移动）、`move`（树/滚动移动）、`change`（左右改值）、`apply`（立即生效并关闭）、`toggle`（勾选/开关）、`confirm`（确认对话/破坏性操作）、`save`（保存文本/持久化）、`next`（进入下一步）、`open`（打开会话/URL）、`back`（返回上一步）、`cancel`（取消流程）、`close`（关闭只读视图/模态）、`switch`（标签页切换可用 `switch`，但同一按钮不要再用 `change`）、`remove`（移除）、`kill`（停止后台作业，与 `stop` 区分见下）。
 - **避免同义词混用**：
   - `/preset` 与 `/permission` 的 `enter` 一律写 `enter apply`（不再一处 `switch`、一处 `apply`）。
-  - 删除/归档确认一律 `enter confirm · esc cancel`。
+  - 删除确认一律 `enter confirm · esc cancel`。
   - 文本输入提交：重命名/路径用 `enter save` / `enter register`（按业务动词），API key 用 `enter save`；不要在同一场景混用 `submit` 与 `save`。
   - 返回上一步一律 `esc back`；取消整个流程一律 `esc cancel`；只读查看关闭一律 `esc close`。
   - 后台作业/子代理停止：提示文案与动作使用同一动词；`kill` 是绑定单行的键名，文本里优先用 `stop`（除非按键提示）。

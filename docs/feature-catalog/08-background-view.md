@@ -53,7 +53,7 @@ Data comes from the native DSH workspace registry (sharing the same data as DSH 
 | `Ctrl+N` | any row | Creates and switches to a new session in the workspace at the cursor (or the session's workspace) |
 | `Ctrl+R` | workspace parent row | Opens a text input overlay to rename the workspace; naming an unregistered directory also registers it as a workspace |
 | `Ctrl+R` | session child row | Opens a text input overlay to rename the session; only effective for the current session, other sessions show `Only the current session can be renamed.` |
-| `Ctrl+D` | session child row | Unarchived sessions require confirmation and then archive (hidden from the list, logs retained, activities stopped); archived sessions are unarchived directly; the current session cannot be archived |
+| `Ctrl+D` | session child row | Archives unarchived sessions directly (hidden from the list, logs retained, activities stopped); unarchives archived sessions directly; the current session cannot be archived |
 | `Ctrl+P` | session child row | Pin / unpin; when pinned a `★` is shown before the title and the session sorts toward the top |
 | `Alt+N` | any row | Opens a text input overlay to register a new workspace, requiring an absolute path to an existing directory; if already registered, shows already exists |
 | `Alt+D` | workspace parent row | Removes the workspace registration after confirmation (keeping directory and session logs); the current workspace cannot be removed; only registered real workspaces can be removed |

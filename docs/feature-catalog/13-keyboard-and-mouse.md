@@ -42,14 +42,14 @@
 | `o` | Authorization hint overlay | Try opening the current authorization URL in the system browser |
 | `Space` | Multi-select lists / question multi-select | Toggle selected state |
 | `Shift+Enter` | Selection lists supporting defaults | Set current item as global default (does not switch current value) |
-| `d` / `Delete` | `/resume` | Remove selected session from history list (current session protected) |
+| `Ctrl+D` | `/resume` | Remove selected session from history list (current session protected) |
 | `Ctrl+X` | `/resume` | Clear history list except current session |
 | `←` / `→` | Settings list | Switch current setting value |
 | `←` / `→` | `/tree` | Collapse/expand; on an expanded node enter first child row, child row returns to parent row |
 | `←` / `→` | `/bg` `workspace` | Collapse/expand workspace; when expanded enters first session, child row returns to parent workspace |
 | `Ctrl+N` | `/bg` `workspace` | Create a new session in the workspace at the cursor / owning workspace |
 | `Ctrl+R` | `/bg` `workspace` | Rename workspace or current session |
-| `Ctrl+D` | `/bg` `workspace` | Archive (requires confirmation) / unarchive session; current session cannot be archived |
+| `Ctrl+D` | `/bg` `workspace` | Archive / unarchive session; current session cannot be archived |
 | `Ctrl+P` | `/bg` `workspace` | Pin / unpin session |
 | `Alt+N` | `/bg` `workspace` | Register a new workspace (enter absolute path) |
 | `Alt+D` | `/bg` `workspace` | Remove workspace registration (requires confirmation; current workspace cannot be removed) |

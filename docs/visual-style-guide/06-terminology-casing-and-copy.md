@@ -15,7 +15,7 @@
 - Unified action vocabulary: `select` (move the list cursor), `move` (move in trees/scroll), `change` (change a value left/right), `apply` (take effect immediately and close), `toggle` (check/toggle), `confirm` (confirm a dialog/destructive action), `save` (save text/persist), `next` (enter the next step), `open` (open a session/URL), `back` (go back one step), `cancel` (cancel the flow), `close` (close a read-only view/modal), `switch` (tab switching may use `switch`, but do not use `change` on the same button), `remove` (remove), `kill` (stop a background job, distinguished from `stop` as below).
 - **Avoid mixing synonyms**:
   - For `/preset` and `/permission`, `enter` is always written `enter apply` (no longer `switch` in one place and `apply` in another).
-  - Delete/archive confirmation is always `enter confirm · esc cancel`.
+  - Delete confirmation is always `enter confirm · esc cancel`.
   - Text input submission: rename/path uses `enter save` / `enter register` (according to the business verb), and API keys use `enter save`; do not mix `submit` and `save` in the same context.
   - Going back one step is always `esc back`; cancelling the entire flow is always `esc cancel`; closing a read-only view is always `esc close`.
   - Stopping background jobs/subagents: the hint copy and the action use the same verb; `kill` is the key name bound to a single row, while prose prefers `stop` (except in key hints).
