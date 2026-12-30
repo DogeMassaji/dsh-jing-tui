@@ -46,7 +46,7 @@
 
 ### P2 整屏 `Ctrl+Z` 切换
 
-- **Outcome**：`/bg` 任意标签按 `Ctrl+Z` 可在普通 dock modal 与整屏之间切换；整屏独占终端并利用全部高度显示列表，收回后恢复半屏 modal 与底层界面；切换保留弹层内状态；关闭重开默认普通 modal；主界面 `Ctrl+Z` 撤销 pending 行为不变；相关提示与 `/help` 条目可用。
+- **Outcome**：`/bg` 任意标签按 `Ctrl+Z` 可在普通 dock modal 与整屏之间切换；整屏独占终端并利用全部高度显示列表，收回后恢复半屏 modal 与 transcript；切换保留弹层内状态；关闭重开默认普通 modal；关闭弹层后编辑器/状态栏恢复；主界面 `Ctrl+Z` 撤销 pending 行为不变；相关提示与 `/help` 条目可用。
 - **Depends on**：P1（共享 `background-modal.ts`、`src/i18n/en.ts`、`src/ui/help-modal.ts` 与测试文件）
 - **Parallel**：与 P1 serial
 - **Test scope**：`test/background-modal.test.ts`、`test/layout-status.test.ts`、`test/app-e2e-background.test.ts`、`test/help-modal.test.ts`
@@ -54,7 +54,7 @@
 - **Test contract**：
   - `BackgroundModal` 通过现有选项构造后，`\u001a`（`Ctrl+Z`）在 `workspace`/`jobs`/`subagents`/`team` 任一标签、加载中或空态下均可切换状态；可在测试中用结构化读取断言其 `fullscreen` 布尔状态先 false 后 true 再 false，且切换不改变当前标签、搜索文本与选中行。需要求重绘时通过可注入的既有/新增回调观察，但测试文件不得引用尚未存在的类型声明（可用结构化对象/断言）。
   - `createLayout` 在活动弹层对象声明 `fullscreen: true` 时渲染结果不包含 transcript 文本，只包含弹层内容且不包含编辑器/状态栏；同一弹层对象改为 `fullscreen: false` 或移除后 transcript 重新出现。测试中使用带可选 `fullscreen` 属性的普通对象变量，确保实现前也能通过类型检查。
-  - 端到端（`createAppHarness` 或等价 App 测试，终端如 100×40）：打开 `/bg` 为普通 modal（沿用半屏高度断言）；按 `\u001a` 后屏幕不出现 transcript/编辑器/状态栏，弹层顶线位于首行并占满整屏高度，能显示超过半屏预算的列表行；再按 `\u001a` 恢复半屏高度且 transcript/编辑器/状态栏重新出现，当前标签、搜索文本、光标与工作区展开/分页数量保持不变。
+  - 端到端（`createAppHarness` 或等价 App 测试，终端如 100×40）：打开 `/bg` 为普通 modal（沿用半屏高度断言）；按 `\u001a` 后屏幕不出现 transcript/编辑器/状态栏，弹层顶线位于首行并占满整屏高度，能显示超过半屏预算的列表行；再按 `\u001a` 恢复半屏高度且 transcript 重新出现（编辑器/状态栏在弹层打开时仍按既有规则隐藏，关闭弹层后恢复），当前标签、搜索文本、光标与工作区展开/分页数量保持不变。
   - 端到端验证四个标签均可整屏切换；整屏下改变终端尺寸后不溢出且重新按整屏高度布局；整屏关闭后重新打开 `/bg` 默认普通 modal 状态。
   - 端到端验证 `/bg` 打开时按 `Ctrl+Z` 不撤销 pending 消息，而关闭 `/bg` 后主界面 `Ctrl+Z` 仍按既有行为撤销；相关既有测试继续通过。
   - 所有 `/bg` 标签底部提示包含 `ctrl+z` 相关动作；`HELP_SECTIONS` 的 Background 分区包含 `ctrl+z` 条目，全局/编辑器 `ctrl+z` 撤销条目仍存在且所有 help 文案键存在。
