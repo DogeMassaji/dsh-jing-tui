@@ -75,14 +75,26 @@ P1/P2 共享契约 1–8 均由下列测试覆盖，未发现契约实现偏差�
 
 ### Important
 
-- [ ] `src/app/background-modal.ts:1066-1069`（调用点 `src/app/background-modal.ts:453-459`、`:579-585`） - 全屏时 `rowWindow()` 返回 `Infinity`，而 `PgUp`/`PgDn` 直接用该值作为光标步长：当全屏列表高于终端预算（如 40 行终端下 50 个 jobs，实际只显示约 33 行）时，`PgDn` 从当前行直接跳到列表最后一项、`PgUp` 跳到第一项，而不是翻一页，回归了既有“`PgUp`/`PgDn` 翻页”语义（feature catalog 08 §8.1、13 §13.1）。已复现：40 行终端、50 个 jobs，全屏下从 job 02 按 `PgDn` 选中变为 job 50。建议将“整屏取消列表条数上限/渲染窗口”与“翻页步长”解耦：保留有限的翻页步长（由当前可见窗口行数或 `rowBudget()` 扣除 chrome/hints 后计算），渲染仍可不受 `maxVisible` 限制；并补一条全屏长列表 `PgUp`/`PgDn` 回归测试。
-- [ ] `docs/feature-catalog/02-interface-and-status-presentation.md:20,26` 与 `docs/feature-catalog/zh-CN/02-interface-and-status-presentation.md:20,26` - 文档仍无条件声明“模态形态 transcript 仍在上方可见”“弹层高度最多约半屏”，与本次 `/bg` 整屏（`Ctrl+Z`，隐藏 transcript/编辑器/状态栏并使用终端完整高度）矛盾；SPEC Do 要求同步更新相关 feature catalog 文档。建议在中英文 02 的模态形态/高度条目补充 `/bg` 整屏例外（或指向 08 §8.1 与 visual style 04 §4.2）。
+- [x] `src/app/background-modal.ts:1066-1069`（调用点 `src/app/background-modal.ts:453-459`、`:579-585`） - 全屏时 `rowWindow()` 返回 `Infinity`，而 `PgUp`/`PgDn` 直接用该值作为光标步长：当全屏列表高于终端预算（如 40 行终端下 50 个 jobs，实际只显示约 33 行）时，`PgDn` 从当前行直接跳到列表最后一项、`PgUp` 跳到第一项，而不是翻一页，回归了既有“`PgUp`/`PgDn` 翻页”语义（feature catalog 08 §8.1、13 §13.1）。已复现：40 行终端、50 个 jobs，全屏下从 job 02 按 `PgDn` 选中变为 job 50。建议将“整屏取消列表条数上限/渲染窗口”与“翻页步长”解耦：保留有限的翻页步长（由当前可见窗口行数或 `rowBudget()` 扣除 chrome/hints 后计算），渲染仍可不受 `maxVisible` 限制；并补一条全屏长列表 `PgUp`/`PgDn` 回归测试。→ 已在 `7429d3e` 修复并补测试。
+- [x] `docs/feature-catalog/02-interface-and-status-presentation.md:20,26` 与 `docs/feature-catalog/zh-CN/02-interface-and-status-presentation.md:20,26` - 文档仍无条件声明“模态形态 transcript 仍在上方可见”“弹层高度最多约半屏”，与本次 `/bg` 整屏（`Ctrl+Z`，隐藏 transcript/编辑器/状态栏并使用终端完整高度）矛盾；SPEC Do 要求同步更新相关 feature catalog 文档。建议在中英文 02 的模态形态/高度条目补充 `/bg` 整屏例外（或指向 08 §8.1 与 visual style 04 §4.2）。→ 已补充中英文整屏例外说明。
 
 ### Suggestion
 
-- [ ] `src/app/background-modal.ts:520-523`（搭配 `:650-652`） - workspace 标签下 `Ctrl+A` 先被 `handleWorkspaceInput` 捕获，搜索文本非空时 `toggleWorkspaceSessions()` 直接返回且不转发给 `input.handleInput(data)`，导致 workspace 搜索框内 `Ctrl+A` 被吞掉；`team` 标签和既有文本输入仍保留 pi-tui `Input` 的 `ctrl+a` 行首光标行为（帮助“Text inputs”亦列出 `ctrl+a / ctrl+e`）。建议搜索文本非空时把 `Ctrl+A` 转发给搜索 `Input`（或在文档/帮助中明确禁用并说明），并补覆盖测试。
+- [x] `src/app/background-modal.ts:520-523`（搭配 `:650-652`） - workspace 标签下 `Ctrl+A` 先被 `handleWorkspaceInput` 捕获，搜索文本非空时 `toggleWorkspaceSessions()` 直接返回且不转发给 `input.handleInput(data)`，导致 workspace 搜索框内 `Ctrl+A` 被吞掉；`team` 标签和既有文本输入仍保留 pi-tui `Input` 的 `ctrl+a` 行首光标行为（帮助“Text inputs”亦列出 `ctrl+a / ctrl+e`）。建议搜索文本非空时把 `Ctrl+A` 转发给搜索 `Input`（或在文档/帮助中明确禁用并说明），并补覆盖测试。→ 已在 `7429d3e` 转发给搜索输入并补测试。
 
 ## Verdict
 
 - [ ] Approve (no items to fix)
 - [x] Request changes (Critical or Important items exist)
+
+## FIX 记录
+
+| 项 | 状态 | 证据 |
+|---|---|---|
+| 单轮 FIX：Important 1 全屏翻页、Important 2 文档 02、Suggestion 1 搜索框 `Ctrl+A` | fixed | 测试作者先补回归测试 `26fb88b`（+ 清理步骤修正 `d39c78d`），基线上两条行为断言红；实现修复 `7429d3e`，目标测试 92/92 绿；FIX 后主线程复跑全部门禁退出码 0（见下） |
+
+- Important 1：`src/app/background-modal.ts` 新增 `pageRows()`，普通模式沿用 `rowWindow()`（`maxVisible`），全屏模式用 `rowBudget()` 扣除 chrome/hints/pager 后的有限步长；`PgUp`/`PgDn` 在两处处理路径改用 `pageRows()`。回归测试 `test/app-e2e-background.test.ts` 新增 `fullscreen PgDn and PgUp page the jobs list instead of jumping to its ends`（修复前 PgDn 从 job 02 跳到 job 50，修复后翻一页且 PgUp 回到 job 02）。
+- Important 2：`docs/feature-catalog/02-interface-and-status-presentation.md` 与 `docs/feature-catalog/zh-CN/02-interface-and-status-presentation.md` 在模态形态与高度条目补充 `/bg` `Ctrl+Z` 整屏例外，并指向 08 §8.1 / 04 §4.2。
+- Suggestion 1：`src/app/background-modal.ts` 在 workspace 搜索文本非空时把 `Ctrl+A` 转发给 `this.input.handleInput(data)` 并重建行，分页状态不变；回归测试 `test/background-modal.test.ts` 新增 `Ctrl+A with workspace search text moves the search cursor instead of toggling paging`（修复前 `> docsx`，修复后 `> xdocs`，清空后仍为 `Show more (5 remaining)`）。
+- FIX 后验证（主线程复跑）：`npm run typecheck`、`npm test`（1825 tests / 1825 pass / 0 fail）、`npm run lint`、`npm run format:check`、`npm run arch:check`、`npm run pack:check` 全部退出码 0。
+- 提交：测试 `26fb88b`、`d39c78d`；实现 `7429d3e` `fix(bg): page fullscreen lists and forward search ctrl+a #review`；文档与 REVIEW 记录随后提交。FIX 后所有 Critical/Important/Suggestion 已处理，无待办项。
