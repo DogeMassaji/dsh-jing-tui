@@ -2,7 +2,7 @@
 
 [← Back to index](README.md)
 
-- **Runtime environment**: Node `^24.22.3 || >=26.13.1` (verified environment `v24.22.3`); DSH `0.2.3-alpha.2` (verified version; re-check host interfaces and preset data after upgrades); requires an interactive TTY.
+- **Runtime environment**: Node `^24.22.3 || >=26.13.1` (verified environment `v24.22.3`); DSH `0.2.3-alpha.3` (verified version; re-check host interfaces and preset data after upgrades); requires an interactive TTY.
 - **Installation isolation**: the TUI is an independent bundle; using a dedicated `dsh-jing-tui` profile is recommended; uninstalling only requires removing it from profile dependencies and `dsh.profile.bundles`, without modifying DSH source or leaving patches behind. The global `jing-tui` launcher is an independent npm bin removed separately with `npm uninstall -g dsh-jing-tui`; first-run profile initialization only calls DSH's plugin manager.
 - **Shared data**: sessions, workspace registry, and file search services are shared with DSH Web, etc.; `/bg` workspace changes (rename, register, remove, archive, pin) are reflected in the same workspace data.
 - **Persistence**:

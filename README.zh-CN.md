@@ -18,17 +18,17 @@ DSH 的全屏终端前端：对话、工具调用、审批与提问、会话、P
 ## 环境
 
 - Node `^24.22.3 || >=26.13.1`
-- DSH `0.2.3-alpha.2`
+- DSH `0.2.3-alpha.3`
 - 可交互 TTY
 
 ## 安装
 
-当前验证的 DSH 版本为 `0.2.3-alpha.2`。为避免 DSH 意外升级导致宿主接口不匹配，安装时暂时固定该版本。
+当前验证的 DSH 版本为 `0.2.3-alpha.3`。为避免 DSH 意外升级导致宿主接口不匹配，安装时暂时固定该版本。
 
 ### 全局命令（推荐）
 
 ```sh
-npm install -g @deepseek-ai/dsh@0.2.3-alpha.2 dsh-jing-tui
+npm install -g @deepseek-ai/dsh@0.2.3-alpha.3 dsh-jing-tui
 jing-tui
 ```
 
@@ -141,7 +141,7 @@ npm run pack:check
 
 ### 开发版与发布版 profile
 
-开发版 profile 可独立配置，不依赖发布版。前置要求：Node `^24.22.3 || >=26.13.1`，且 `dsh` `0.2.3-alpha.2` 与 `pnpm` 在 `PATH` 中（如未安装可执行 `npm install -g @deepseek-ai/dsh@0.2.3-alpha.2 pnpm`）。在仓库根目录执行以下命令。
+开发版 profile 可独立配置，不依赖发布版。前置要求：Node `^24.22.3 || >=26.13.1`，且 `dsh` `0.2.3-alpha.3` 与 `pnpm` 在 `PATH` 中（如未安装可执行 `npm install -g @deepseek-ai/dsh@0.2.3-alpha.3 pnpm`）。在仓库根目录执行以下命令。
 
 #### 开发版 profile
 

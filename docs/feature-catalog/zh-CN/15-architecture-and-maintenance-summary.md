@@ -39,7 +39,7 @@ src/
 | 组件 | 声明/验证范围 | 说明 |
 |---|---|---|
 | Node | `package.json` `engines.node` = `^24.22.3 || >=26.13.1`；已验证 `v24.22.3` | 下限跟随宿主 DSH 的 `engines`；CI 固定 `24.22.3` |
-| DSH | `0.2.3-alpha.2`（已验证） | 宿主包版本在 `devDependencies` 锁定；真实契约与 profile/PTY 冒烟按此版本记录 |
+| DSH | `0.2.3-alpha.3`（已验证） | 宿主包版本在 `devDependencies` 锁定；真实契约与 profile/PTY 冒烟按此版本记录 |
 | pi-tui | `1.6.1`（已验证、固定版本） | 私有协议/方法集中在 `src/ui/runtime/pi-tui-compat.ts` |
 | npm | `12.2.3`（已验证） | `npm ci` 复现依赖 |
 
@@ -49,7 +49,7 @@ src/
 
 ## 15.5 与上游预设数据同步
 
-`presets/<id>/agent.cordis.yml` 逐字提取自本地 DSH 安装的 `dsh-web-app/presets/<id>.patch.yml` 的 `config.plugins`（当前目标 DSH `0.2.3-alpha.2`）。升级 DSH 后按以下步骤重新生成并审查差异：
+`presets/<id>/agent.cordis.yml` 逐字提取自本地 DSH 安装的 `dsh-web-app/presets/<id>.patch.yml` 的 `config.plugins`（当前目标 DSH `0.2.3-alpha.3`）。升级 DSH 后按以下步骤重新生成并审查差异：
 
 ```sh
 INST="$(npm root -g)/@deepseek-ai/dsh" node --input-type=module -e '

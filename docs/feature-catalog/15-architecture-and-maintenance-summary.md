@@ -39,7 +39,7 @@ Default gate: `npm run typecheck`, `npm run lint`, `npm run format:check`, `npm 
 | Component | Declared/Verified Range | Notes |
 |---|---|---|
 | Node | `package.json` `engines.node` = `^24.22.3 || >=26.13.1`; verified `v24.22.3` | The lower bound follows the host DSH's `engines`; CI pins `24.22.3` |
-| DSH | `0.2.3-alpha.2` (verified) | Host package versions are locked in `devDependencies`; real contract and profile/PTY smoke tests are recorded against this version |
+| DSH | `0.2.3-alpha.3` (verified) | Host package versions are locked in `devDependencies`; real contract and profile/PTY smoke tests are recorded against this version |
 | pi-tui | `1.6.1` (verified, pinned version) | Private protocols/methods are centralized in `src/ui/runtime/pi-tui-compat.ts` |
 | npm | `12.2.3` (verified) | `npm ci` reproduces dependencies |
 
@@ -49,7 +49,7 @@ Default gate: `npm run typecheck`, `npm run lint`, `npm run format:check`, `npm 
 
 ## 15.5 Upstream Preset Data Sync
 
-`presets/<id>/agent.cordis.yml` is extracted verbatim from `config.plugins` in `dsh-web-app/presets/<id>.patch.yml` of the local DSH installation (current target DSH `0.2.3-alpha.2`). After upgrading DSH, regenerate it and review the diff:
+`presets/<id>/agent.cordis.yml` is extracted verbatim from `config.plugins` in `dsh-web-app/presets/<id>.patch.yml` of the local DSH installation (current target DSH `0.2.3-alpha.3`). After upgrading DSH, regenerate it and review the diff:
 
 ```sh
 INST="$(npm root -g)/@deepseek-ai/dsh" node --input-type=module -e '

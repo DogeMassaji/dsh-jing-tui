@@ -18,17 +18,17 @@ A full-screen terminal frontend for DSH: chat with agents, review tool calls, ha
 ## Requirements
 
 - Node `^24.22.3 || >=26.13.1`
-- DSH `0.2.3-alpha.2`
+- DSH `0.2.3-alpha.3`
 - Interactive TTY
 
 ## Install
 
-The verified DSH version is `0.2.3-alpha.2`. To avoid accidental DSH upgrades breaking the host interface, pin that version in the install command for now.
+The verified DSH version is `0.2.3-alpha.3`. To avoid accidental DSH upgrades breaking the host interface, pin that version in the install command for now.
 
 ### Global command (recommended)
 
 ```sh
-npm install -g @deepseek-ai/dsh@0.2.3-alpha.2 dsh-jing-tui
+npm install -g @deepseek-ai/dsh@0.2.3-alpha.3 dsh-jing-tui
 jing-tui
 ```
 
@@ -141,7 +141,7 @@ Default tests run offline with fake terminals and DSH services. Real DSH contrac
 
 ### Dev and published profiles
 
-The development profile is self-contained and does not require the published package. Prerequisites: Node `^24.22.3 || >=26.13.1`, and `dsh` `0.2.3-alpha.2` plus `pnpm` on `PATH` (`npm install -g @deepseek-ai/dsh@0.2.3-alpha.2 pnpm` if needed). Run the commands below from the repository root.
+The development profile is self-contained and does not require the published package. Prerequisites: Node `^24.22.3 || >=26.13.1`, and `dsh` `0.2.3-alpha.3` plus `pnpm` on `PATH` (`npm install -g @deepseek-ai/dsh@0.2.3-alpha.3 pnpm` if needed). Run the commands below from the repository root.
 
 #### Development profile
 
