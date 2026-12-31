@@ -39,20 +39,13 @@ test('package.json declares one unique @deepseek-ai/dsh-* target version', async
 
   assert.ok(versionEntries.length > 0, 'expected @deepseek-ai/dsh-* dependencies in package.json')
   const versions = [...new Set(versionEntries.map(([, version]) => version))]
-  assert.equal(
-    versions.length,
-    1,
-    `expected a single unique @deepseek-ai/dsh-* version, got ${versions.join(', ')}`,
-  )
+  assert.equal(versions.length, 1, `expected a single unique @deepseek-ai/dsh-* version, got ${versions.join(', ')}`)
   assert.equal(versions[0], TARGET_DSH_VERSION)
 })
 
 test('product docs declare the package DSH target version and no previous baseline', async () => {
   const manifest = JSON.parse(await readRepoFile('package.json')) as PackageManifest
-  const versions = [
-    ...Object.values(manifest.dependencies ?? {}),
-    ...Object.values(manifest.devDependencies ?? {}),
-  ]
+  const versions = [...Object.values(manifest.dependencies ?? {}), ...Object.values(manifest.devDependencies ?? {})]
   const targetVersion = [...new Set(versions)].find((version) => version === TARGET_DSH_VERSION)
   assert.ok(targetVersion, `package.json must target DSH ${TARGET_DSH_VERSION}`)
 
