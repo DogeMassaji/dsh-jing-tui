@@ -141,7 +141,7 @@ class ForkToolCallRecovery {
 /**
  * Copy an inclusive event prefix, mark the inherited cut, and close an open
  * tail with forked tool results, step and turn endings. Equivalent to the host
- * `buildForkSeed` for DSH 0.2.3-alpha.2, without importing the host package.
+ * `buildForkSeed` for DSH 0.2.3-alpha.3, without importing the host package.
  */
 export function buildForkSeed(events: readonly SessionEvent[], boundary: SessionSeq): SessionEvent[] {
   const prefix = events.slice(0, boundary + 1)
