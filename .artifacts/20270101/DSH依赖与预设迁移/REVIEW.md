@@ -49,13 +49,13 @@
 
 ### Important
 
-- [ ] `docs/version-changes/v0.1.1/README.md:17` - 索引表「结论摘要」仍写「标出 apply_patch/Office/PTC 预设迁移缺口、TUI 功能缺口与 13 项实验性功能」，与 `dsh-v0.2.3-alpha.3.md` 更新后的结论/状态表不一致：依赖对齐、预设与组合迁移、文档/CI 同步均已完成，仅剩 TUI 功能缺口与部分真实模型/Office/PTC 运行态验收；建议将该摘要同步改写为当前实际状态，避免读者按旧结论判断升级阻塞点。
+- [x] `docs/version-changes/v0.1.1/README.md:17` - 索引表「结论摘要」仍写「标出 apply_patch/Office/PTC 预设迁移缺口、TUI 功能缺口与 13 项实验性功能」，与 `dsh-v0.2.3-alpha.3.md` 更新后的结论/状态表不一致：依赖对齐、预设与组合迁移、文档/CI 同步均已完成，仅剩 TUI 功能缺口与部分真实模型/Office/PTC 运行态验收；建议将该摘要同步改写为当前实际状态，避免读者按旧结论判断升级阻塞点。→ 已在 `ae9bf1c` 改写为已完成迁移与剩余缺口/运行态验收摘要。
 
 ### Suggestion
 
-- [ ] `src/adapters/dsh/attachment-error.ts:3`、`src/adapters/dsh/fork-seed.ts:144`、`src/adapters/dsh/jobs.ts:94` - 源码注释仍把镜像的宿主契约标注为 `0.2.3-alpha.2`，基线升级到 `0.2.3-alpha.3` 后已过时（已核对 `dsh-attachment`、`dsh-session` fork 实现与 `dsh-tool-bash` 后台提示在 alpha.2/alpha.3 间无差异）；建议同步改为 `0.2.3-alpha.3`，避免后续维护误判契约来源。
+- [x] `src/adapters/dsh/attachment-error.ts:3`、`src/adapters/dsh/fork-seed.ts:144`、`src/adapters/dsh/jobs.ts:94` - 源码注释仍把镜像的宿主契约标注为 `0.2.3-alpha.2`，基线升级到 `0.2.3-alpha.3` 后已过时（已核对 `dsh-attachment`、`dsh-session` fork 实现与 `dsh-tool-bash` 后台提示在 alpha.2/alpha.3 间无差异）；建议同步改为 `0.2.3-alpha.3`，避免后续维护误判契约来源。→ 已在 `ae9bf1c` 同步为 `0.2.3-alpha.3`。
 
 ## Verdict
 
-- [ ] Approve (no items to fix)
-- [x] Request changes (Critical or Important items exist)
+- [x] Approve (Important finding resolved in one FIX round; see `ae9bf1c`)
+- [ ] Request changes (Critical or Important items exist)
