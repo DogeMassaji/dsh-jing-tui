@@ -25,12 +25,26 @@
     - id: dsh-jing-tui-cordis-host-runner
       name: '@deepseek-ai/dsh-cordis-host-runner'
       disabled: !!js "[...ctx.loader.entries()].some(entry => entry.options.id === 'cordis-host-runner' && entry.options.name === '@deepseek-ai/dsh-cordis-host-runner' && !entry.disabled)"
-    # Cordis inspect providers: registers the Host inspect providers used by
-    # the standard/Creator `tool-cordis` row. A mixed profile that already
-    # mounts the official provider row keeps that one.
-    - id: dsh-jing-tui-cordis-inspect-providers
-      name: '@deepseek-ai/dsh-tool-cordis/host'
-      disabled: !!js "[...ctx.loader.entries()].some(entry => entry.options.id === 'cordis-inspect-providers' && entry.options.name === '@deepseek-ai/dsh-tool-cordis/host' && !entry.disabled)"
+    # Office kit: shared office document outputs under the DSH home. A mixed
+    # profile that already mounts the official row keeps that one.
+    - id: dsh-jing-tui-office-kit
+      name: '@deepseek-ai/dsh-office-kit'
+      config:
+        outputDirectory: !!js dshHomePath('office-kit', 'outputs')
+      disabled: !!js "[...ctx.loader.entries()].some(entry => entry.options.id === 'office-kit' && entry.options.name === '@deepseek-ai/dsh-office-kit' && !entry.disabled)"
+    # Skill office: Python environment selection for office skills. A mixed
+    # profile that already mounts the official row keeps that one.
+    - id: dsh-jing-tui-skill-office
+      name: '@deepseek-ai/dsh-skill-office'
+      config:
+        pythonEnvironment: !!js "ctx.get('profileContext')?.name === 'desktop' && process.env.DSH_PRIMARY_RUNTIME ? 'workspace-dependencies' : 'user'"
+      disabled: !!js "[...ctx.loader.entries()].some(entry => entry.options.id === 'skill-office' && entry.options.name === '@deepseek-ai/dsh-skill-office' && !entry.disabled)"
+    # MCP manager: exposes MCP servers to the TUI. A mixed profile that already
+    # mounts the official row keeps that one.
+    - id: dsh-jing-tui-mcp-manager
+      name: '@deepseek-ai/dsh-mcp-manager'
+      inject: [credentials]
+      disabled: !!js "[...ctx.loader.entries()].some(entry => entry.options.id === 'mcp-manager' && entry.options.name === '@deepseek-ai/dsh-mcp-manager' && !entry.disabled)"
     - id: preset-host
       name: './dist/plugin/preset-host/host.js'
       config:
