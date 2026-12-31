@@ -57,9 +57,14 @@ test('every built-in preset ships metadata and an entry-list composition', async
     assert.equal(Array.isArray(rows), true, `${id} must be a top-level entry list`)
     assert.equal((rows[0] as unknown as { insert?: unknown }).insert, undefined, `${id} must not be a patch`)
     assert.equal(typeof rows[0]?.name, 'string', `${id} first row names a plugin`)
-    assert.match(text, /dsh-web-app\/presets/u, `${id} records its upstream source`)
-    assert.match(text, /DSH 0\.2\.3-alpha\.2/u, `${id} composition source version`)
-    assert.match(metadataText, /DSH 0\.2\.3-alpha\.2/u, `${id} metadata source version`)
+    const upstream = new RegExp(`dsh-web-app/presets/${id}[.]patch[.]yml`, 'u')
+    assert.match(text, upstream, `${id} composition records its upstream source`)
+    assert.match(metadataText, upstream, `${id} metadata records its upstream source`)
+    assert.match(text, /DSH 0\.2\.3-alpha\.3/u, `${id} composition source version`)
+    assert.match(metadataText, /DSH 0\.2\.3-alpha\.3/u, `${id} metadata source version`)
+    assert.doesNotMatch(text, /0\.2\.3-alpha\.2/u, `${id} composition drops the old source version`)
+    assert.doesNotMatch(metadataText, /0\.2\.3-alpha\.2/u, `${id} metadata drops the old source version`)
+    assert.match(text, /!!js/u, `${id} preserves its js conditions`)
   }
   assert.deepEqual(await Promise.all(ids.map(async (id) => (await readPreset(id)).metadata.order)), [1, 2, 3, 4])
 })
@@ -84,6 +89,43 @@ test('standard exposes the full coding surface with js conditions', async () => 
   assert.equal(find(rows, 'tool-executor-ptc'), undefined)
 })
 
+test('standard and ptc mount the renamed document and registry tools', async () => {
+  for (const id of ['standard', 'ptc'] as const) {
+    const { rows, text } = await readPreset(id)
+    const document = find(rows, 'tool-document')
+    assert.ok(document !== undefined, `${id} has tool-document`)
+    assert.equal(document?.name, '@deepseek-ai/dsh-tool-document', `${id} tool-document names the new package`)
+    assert.equal(find(rows, 'tool-office'), undefined, `${id} drops tool-office`)
+    assert.doesNotMatch(text, /@deepseek-ai\/dsh-tool-office/u, `${id} drops the old office package`)
+  }
+
+  const ptc = await readPreset('ptc')
+  const registry = find(ptc.rows, 'tool-registry-ptc')
+  assert.ok(registry !== undefined, 'ptc has tool-registry-ptc')
+  assert.equal(registry?.name, '@deepseek-ai/dsh-tool-registry-ptc', 'ptc tool-registry-ptc names the new package')
+  assert.equal(find(ptc.rows, 'tool-executor-ptc'), undefined, 'ptc drops tool-executor-ptc')
+  assert.doesNotMatch(ptc.text, /@deepseek-ai\/dsh-tool-executor-ptc/u, 'ptc drops the old executor package')
+})
+
+test('editing presets leave apply_patch at the host default and never set applyPatch: false', async () => {
+  for (const id of ['standard', 'ptc', 'cordis'] as const) {
+    const { rows } = await readPreset(id)
+    const fs = find(rows, 'tool-fs')
+    assert.ok(fs !== undefined, `${id} has tool-fs`)
+    const config = fs?.config
+    if (config !== undefined) {
+      assert.equal(typeof config, 'object', `${id} tool-fs config is an object`)
+      assert.notEqual(config, null, `${id} tool-fs config is not null`)
+      assert.equal(Object.hasOwn(config as object, 'applyPatch'), false, `${id} tool-fs has no applyPatch key`)
+    }
+  }
+  for (const id of ids) {
+    const { text, metadataText } = await readPreset(id)
+    assert.doesNotMatch(text, /applyPatch\s*:\s*false/u, `${id} composition has no applyPatch: false`)
+    assert.doesNotMatch(metadataText, /applyPatch\s*:\s*false/u, `${id} metadata has no applyPatch: false`)
+  }
+})
+
 function skillDirExpression(rows: readonly Entry[]): string {
   const config = find(rows, 'skill-filesystem')?.config as { customSkillDirs?: unknown[] } | undefined
   assert.ok(Array.isArray(config?.customSkillDirs) && config.customSkillDirs.length > 0, 'customSkillDirs is declared')
@@ -94,7 +136,7 @@ test('ptc shares the upstream skill dirs, gates the plugin manager and disables 
   const ptc = await readPreset('ptc')
   const standard = await readPreset('standard')
   const cordis = await readPreset('cordis')
-  assert.ok(find(ptc.rows, 'tool-executor-ptc') !== undefined)
+  assert.ok(find(ptc.rows, 'tool-registry-ptc') !== undefined)
   const skillDir = skillDirExpression(ptc.rows)
   assert.equal(skillDir, skillDirExpression(standard.rows))
   assert.equal(skillDir, skillDirExpression(cordis.rows))

@@ -32,16 +32,16 @@ test('package exposes a DSH bundle and pi-tui runtime dependency', async () => {
   assert.equal((manifest.dependencies as Record<string, string>)['@earendil-works/pi-tui'], '1.6.1')
   assert.equal(
     (manifest.dependencies as Record<string, string>)['@deepseek-ai/dsh-api-workspace-files'],
-    '0.2.3-alpha.2',
+    '0.2.3-alpha.3',
   )
   assert.equal(
     (manifest.dependencies as Record<string, string>)['@deepseek-ai/dsh-cordis-host-runner'],
-    '0.2.3-alpha.2',
+    '0.2.3-alpha.3',
   )
-  assert.equal((manifest.dependencies as Record<string, string>)['@deepseek-ai/dsh-tool-cordis'], '0.2.3-alpha.2')
+  assert.equal(Object.hasOwn(manifest.dependencies as Record<string, string>, '@deepseek-ai/dsh-tool-cordis'), false)
 })
 
-const DSH_VERSION = '0.2.3-alpha.2'
+const DSH_VERSION = '0.2.3-alpha.3'
 const CORDIS_VERSION = '4.2.1'
 const NODE_RANGE = '^24.22.3 || >=26.13.1'
 
@@ -62,7 +62,6 @@ test('DSH, Cordis and Node baselines are exact in the manifest and lockfile', as
   for (const name of devDsh) assert.equal(devDependencies[name], DSH_VERSION, `${name} dev version`)
   assert.equal(devDependencies['@deepseek-ai/cordis'], CORDIS_VERSION)
   assert.equal(dependencies['@deepseek-ai/dsh-cordis-host-runner'], DSH_VERSION)
-  assert.equal(dependencies['@deepseek-ai/dsh-tool-cordis'], DSH_VERSION)
 
   const lock = JSON.parse(await readFile(new URL('../package-lock.json', import.meta.url), 'utf8')) as {
     packages?: Record<
@@ -88,13 +87,35 @@ test('DSH, Cordis and Node baselines are exact in the manifest and lockfile', as
   }
   assert.equal(root.devDependencies?.['@deepseek-ai/cordis'], CORDIS_VERSION)
   assert.equal(packages['node_modules/@deepseek-ai/cordis']?.version, CORDIS_VERSION)
-  assert.equal(root.dependencies?.['@deepseek-ai/dsh-tool-cordis'], DSH_VERSION, 'lock root declares tool-cordis')
-  assert.equal(packages['node_modules/@deepseek-ai/dsh-tool-cordis']?.version, DSH_VERSION, 'lock resolves tool-cordis')
   for (const [path, entry] of Object.entries(packages)) {
     if (/(?:^|\/)node_modules\/@deepseek-ai\/dsh-[^/]+$/u.test(path)) {
       assert.equal(entry.version, DSH_VERSION, `${path} resolves to the target DSH version`)
     }
   }
+})
+
+const RUNTIME_DSH_DEPENDENCIES = [
+  '@deepseek-ai/dsh-api-workspace-files',
+  '@deepseek-ai/dsh-cordis-host-runner',
+  '@deepseek-ai/dsh-mcp-manager',
+  '@deepseek-ai/dsh-office-kit',
+  '@deepseek-ai/dsh-skill-office',
+  '@deepseek-ai/dsh-workspace',
+] as const
+
+test('runtime DSH dependencies are exactly the six allowlisted bundle rows', async () => {
+  const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')) as {
+    dependencies?: Record<string, string>
+  }
+  const dependencies = manifest.dependencies ?? {}
+  const runtimeDsh = Object.keys(dependencies)
+    .filter((name) => name.startsWith('@deepseek-ai/'))
+    .sort()
+  assert.deepEqual(runtimeDsh, [...RUNTIME_DSH_DEPENDENCIES].sort())
+  for (const name of RUNTIME_DSH_DEPENDENCIES) {
+    assert.equal(dependencies[name], DSH_VERSION, `${name} runtime version`)
+  }
+  assert.equal(Object.hasOwn(dependencies, '@deepseek-ai/dsh-tool-cordis'), false)
 })
 
 const HOST_OWNED_ROWS = [
@@ -122,7 +143,50 @@ const HOST_OWNED_ROWS = [
   'tool-web',
 ]
 
-test('bundle patch inserts workspace services, the cordis host runner, the preset host, then the TUI row', async () => {
+interface LoaderEntry {
+  options: { id: string; name: string }
+  disabled?: boolean
+}
+
+function jsExpression(value: unknown, label: string): string {
+  const expression = (value as { __jsExpr?: unknown } | undefined)?.__jsExpr
+  assert.equal(typeof expression, 'string', `${label} carries a !!js expression`)
+  assert.ok(typeof expression === 'string')
+  return expression
+}
+
+function assertHostRowDisabledExpr(row: Record<string, unknown>, officialId: string, packageName: string): void {
+  const expression = jsExpression(row.disabled, `${String(row.id)} disabled`)
+  const isDisabled = (entries: readonly LoaderEntry[]): unknown =>
+    runInNewContext(expression, { ctx: { loader: { entries: () => entries } } })
+  const activeHostRow = {
+    options: { id: officialId, name: packageName },
+    disabled: false,
+  }
+  assert.equal(
+    isDisabled([activeHostRow]),
+    true,
+    `${packageName}: disabled when the host already has an active official row`,
+  )
+  assert.equal(
+    isDisabled([{ ...activeHostRow, disabled: true }]),
+    false,
+    `${packageName}: an inactive host row does not disable the row`,
+  )
+  assert.equal(
+    isDisabled([{ options: { id: 'some-other-id', name: packageName }, disabled: false }]),
+    false,
+    `${packageName}: the host row id must match the official row`,
+  )
+  assert.equal(
+    isDisabled([{ options: { id: officialId, name: '@deepseek-ai/other-package' }, disabled: false }]),
+    false,
+    `${packageName}: the host row package name must match`,
+  )
+  assert.equal(isDisabled([]), false, `${packageName}: an empty loader does not disable the row`)
+}
+
+test('bundle patch inserts workspace services, host runner, Office/skill/MCP rows, the preset host, then the TUI row', async () => {
   const patch = parse(await readFile(new URL('../cordis.patch.yml', import.meta.url), 'utf8'), jsYaml) as Array<
     Record<string, unknown>
   >
@@ -157,87 +221,101 @@ test('bundle patch inserts workspace services, the cordis host runner, the prese
       `${expected.id} row`,
     )
   }
-  const order = rows.map((row) => String(row.id))
-  const indexOf = (id: string): number => order.indexOf(id)
-  assert.ok(indexOf('dsh-jing-tui-workspace') < indexOf('dsh-jing-tui-workspace-files'))
-  assert.ok(indexOf('dsh-jing-tui-workspace-files') < indexOf('preset-host'))
-  assert.ok(indexOf('preset-host') < indexOf('dsh-jing-tui'))
-
-  const runnerRows = rows.filter((row) => row.name === '@deepseek-ai/dsh-cordis-host-runner')
-  assert.equal(runnerRows.length, 1, 'the cordis host runner row is inserted once')
-  const runner = runnerRows[0]
-  assert.ok(runner !== undefined)
-  const disabledExpr = (runner.disabled as { __jsExpr?: unknown } | undefined)?.__jsExpr
-  assert.equal(typeof disabledExpr, 'string', 'the runner row carries a !!js disabled condition')
-  assert.ok(typeof disabledExpr === 'string')
-  const isDisabled = (entries: Array<{ options: { id: string; name: string }; disabled?: boolean }>): unknown =>
-    runInNewContext(disabledExpr, { ctx: { loader: { entries: () => entries } } })
-  const activeHostRow = {
-    options: { id: 'cordis-host-runner', name: '@deepseek-ai/dsh-cordis-host-runner' },
-    disabled: false,
+  const indexOfId = (id: string): number => rows.findIndex((row) => row.id === id)
+  const rowByName = (name: string): Record<string, unknown> => {
+    const matching = rows.filter((row) => row.name === name)
+    assert.equal(matching.length, 1, `${name} row is inserted exactly once`)
+    const [row] = matching
+    assert.ok(row !== undefined)
+    return row
   }
-  assert.equal(isDisabled([activeHostRow]), true, 'disabled when the host already has an active runner row')
-  assert.equal(isDisabled([{ ...activeHostRow, disabled: true }]), false, 'an inactive host row does not disable it')
-  assert.equal(
-    isDisabled([{ options: { id: 'other', name: '@deepseek-ai/dsh-cordis-host-runner' }, disabled: false }]),
-    false,
-    'the host row id must match',
-  )
-  assert.equal(
-    isDisabled([{ options: { id: 'cordis-host-runner', name: '@deepseek-ai/other-runner' }, disabled: false }]),
-    false,
-    'the host row package name must match',
-  )
-  assert.equal(isDisabled([]), false)
 
-  const inspectRows = rows.filter((row) => row.name === '@deepseek-ai/dsh-tool-cordis/host')
-  assert.equal(inspectRows.length, 1, 'the cordis inspect providers row is inserted once')
-  const inspect = inspectRows[0]
-  assert.ok(inspect !== undefined)
-  const inspectDisabledExpr = (inspect.disabled as { __jsExpr?: unknown } | undefined)?.__jsExpr
-  assert.equal(typeof inspectDisabledExpr, 'string', 'the inspect providers row carries a !!js disabled condition')
-  assert.ok(typeof inspectDisabledExpr === 'string')
-  const isInspectDisabled = (entries: Array<{ options: { id: string; name: string }; disabled?: boolean }>): unknown =>
-    runInNewContext(inspectDisabledExpr, { ctx: { loader: { entries: () => entries } } })
-  const activeInspectRow = {
-    options: { id: 'cordis-inspect-providers', name: '@deepseek-ai/dsh-tool-cordis/host' },
-    disabled: false,
+  const insertedPackages: ReadonlyArray<{
+    readonly name: string
+    readonly officialId: string
+    readonly existingId?: string
+  }> = [
+    { name: '@deepseek-ai/dsh-workspace', officialId: 'workspace', existingId: 'dsh-jing-tui-workspace' },
+    {
+      name: '@deepseek-ai/dsh-api-workspace-files',
+      officialId: 'workspace-files',
+      existingId: 'dsh-jing-tui-workspace-files',
+    },
+    {
+      name: '@deepseek-ai/dsh-cordis-host-runner',
+      officialId: 'cordis-host-runner',
+      existingId: 'dsh-jing-tui-cordis-host-runner',
+    },
+    { name: '@deepseek-ai/dsh-office-kit', officialId: 'office-kit' },
+    { name: '@deepseek-ai/dsh-skill-office', officialId: 'skill-office' },
+    { name: '@deepseek-ai/dsh-mcp-manager', officialId: 'mcp-manager' },
+  ]
+
+  const presetHostIndex = indexOfId('preset-host')
+  assert.ok(presetHostIndex >= 0, 'the preset host row exists')
+  for (const expected of insertedPackages) {
+    const row = rowByName(expected.name)
+    assert.equal(typeof row.id, 'string', `${expected.name} row has an id`)
+    if (expected.existingId !== undefined) {
+      assert.equal(row.id, expected.existingId)
+    } else {
+      assert.ok(String(row.id).startsWith('dsh-jing-tui-'), `${expected.name} row has a TUI-specific id`)
+    }
+    assertHostRowDisabledExpr(row, expected.officialId, expected.name)
+    assert.ok(indexOfId(String(row.id)) < presetHostIndex, `${expected.name} row is inserted before preset-host`)
   }
-  assert.equal(isInspectDisabled([activeInspectRow]), true, 'disabled when the host already has an active inspect row')
-  assert.equal(
-    isInspectDisabled([{ ...activeInspectRow, disabled: true }]),
-    false,
-    'an inactive host inspect row does not disable it',
-  )
-  assert.equal(
-    isInspectDisabled([
-      {
-        options: { id: 'dsh-jing-tui-cordis-inspect-providers', name: '@deepseek-ai/dsh-tool-cordis/host' },
-        disabled: false,
+
+  const workspaceIndex = indexOfId('dsh-jing-tui-workspace')
+  const workspaceFilesIndex = indexOfId('dsh-jing-tui-workspace-files')
+  const runnerIndex = indexOfId('dsh-jing-tui-cordis-host-runner')
+  const tuiIndex = indexOfId('dsh-jing-tui')
+  assert.ok(workspaceIndex < workspaceFilesIndex, 'workspace is inserted before workspace-files')
+  assert.ok(workspaceFilesIndex < presetHostIndex, 'workspace-files is inserted before preset-host')
+  assert.ok(runnerIndex < presetHostIndex, 'cordis-host-runner is inserted before preset-host')
+  assert.ok(presetHostIndex < tuiIndex, 'preset-host is inserted before dsh-jing-tui')
+
+  const officeConfig = rowByName('@deepseek-ai/dsh-office-kit').config as Record<string, unknown> | undefined
+  assert.ok(officeConfig !== undefined, 'office-kit carries config')
+  const officeOutputExpr = jsExpression(officeConfig.outputDirectory, 'office-kit outputDirectory')
+  const officeOutput = runInNewContext(officeOutputExpr, {
+    dshHomePath: (...segments: string[]) => ['/stub-dsh-home', ...segments].join('/'),
+  })
+  assert.equal(officeOutput, '/stub-dsh-home/office-kit/outputs', 'office-kit writes under the DSH home')
+
+  const skillConfig = rowByName('@deepseek-ai/dsh-skill-office').config as Record<string, unknown> | undefined
+  assert.ok(skillConfig !== undefined, 'skill-office carries config')
+  const pythonEnvExpr = jsExpression(skillConfig.pythonEnvironment, 'skill-office pythonEnvironment')
+  const evaluatePythonEnvironment = (profile: string, primaryRuntime: string | undefined): unknown =>
+    runInNewContext(pythonEnvExpr, {
+      ctx: {
+        get: (service: string) => (service === 'profileContext' ? { name: profile } : undefined),
       },
-    ]),
-    false,
-    'the host inspect row id must match the official row',
+      process: { env: primaryRuntime === undefined ? {} : { DSH_PRIMARY_RUNTIME: primaryRuntime } },
+    })
+  assert.equal(
+    evaluatePythonEnvironment('desktop', 'dsh-primary-runtime'),
+    'workspace-dependencies',
+    'desktop profiles with a primary runtime use workspace dependencies',
   )
   assert.equal(
-    isInspectDisabled([
-      { options: { id: 'cordis-inspect-providers', name: '@deepseek-ai/other-tool' }, disabled: false },
-    ]),
-    false,
-    'the host inspect row package name must match',
+    evaluatePythonEnvironment('desktop', undefined),
+    'user',
+    'desktop without a primary runtime uses user Python',
   )
-  assert.equal(isInspectDisabled([]), false)
+  assert.equal(
+    evaluatePythonEnvironment('web', 'dsh-primary-runtime'),
+    'user',
+    'non-desktop profiles use the user Python environment',
+  )
 
-  assert.ok(
-    rows.findIndex((row) => row.name === '@deepseek-ai/dsh-cordis-host-runner') <
-      rows.findIndex((row) => row.name === '@deepseek-ai/dsh-tool-cordis/host'),
-    'the inspect providers row is inserted after the host runner',
+  assert.deepEqual(rowByName('@deepseek-ai/dsh-mcp-manager').inject, ['credentials'])
+
+  const toolCordisRows = rows.filter(
+    (row) =>
+      typeof row.name === 'string' &&
+      (row.name === '@deepseek-ai/dsh-tool-cordis' || row.name.startsWith('@deepseek-ai/dsh-tool-cordis/')),
   )
-  assert.ok(
-    rows.findIndex((row) => row.name === '@deepseek-ai/dsh-tool-cordis/host') <
-      rows.findIndex((row) => row.id === 'preset-host'),
-    'the inspect providers row is inserted before the preset host',
-  )
+  assert.deepEqual(toolCordisRows, [], 'the removed tool-cordis host row is absent')
 })
 
 test('host-layer tool rows the presets own are disabled', async () => {

@@ -27,7 +27,8 @@ test('real DSH contract and PTY smoke are gated on pull requests and pushes', ()
   }
   const steps = smoke.jobs?.['real-dsh']?.steps ?? []
   const runScript = steps.map((step) => step.run ?? '').join('\n')
-  assert.match(runScript, /@deepseek-ai\/dsh@0\.2\.3-alpha\.2/u)
+  assert.match(runScript, /@deepseek-ai\/dsh@0\.2\.3-alpha\.3/u)
+  assert.doesNotMatch(runScript, /@deepseek-ai\/dsh@0\.2\.3-alpha\.2/u)
   assert.match(runScript, /apt-get install -y tmux/u)
   assert.ok(steps.some((step) => step.run === 'DSH_TUI_REAL_DSH=1 npm run test:contract'))
   assert.ok(steps.some((step) => step.run === 'DSH_TUI_PTY_SMOKE=1 npm run test:smoke'))

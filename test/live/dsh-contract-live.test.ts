@@ -94,14 +94,27 @@ test('real DSH host contracts resolve and compose the bundle (opt-in)', {
     })
     assert.match(composed, /id: preset-host/u)
     assert.match(composed, /id: dsh-jing-tui\b/u)
-    assert.match(composed, /id: dsh-jing-tui-workspace/u)
+    assert.match(composed, /id: dsh-jing-tui-workspace\b/u)
     assert.match(composed, /preset-host\/host\.js/u)
     assert.match(composed, /id: dsh-jing-tui-cordis-host-runner\b/u)
-    assert.match(composed, /name: ['"]?@deepseek-ai\/dsh-cordis-host-runner['"]?/u)
-    assert.match(
+    for (const packageName of [
+      '@deepseek-ai/dsh-workspace',
+      '@deepseek-ai/dsh-cordis-host-runner',
+      '@deepseek-ai/dsh-office-kit',
+      '@deepseek-ai/dsh-skill-office',
+      '@deepseek-ai/dsh-mcp-manager',
+    ]) {
+      const escaped = packageName.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')
+      assert.match(
+        composed,
+        new RegExp(`name: ['"]?${escaped}['"]?`, 'u'),
+        `dump-config must include the ${packageName} row`,
+      )
+    }
+    assert.doesNotMatch(
       composed,
-      /- id: [^\n]+\n\s+name: ['"]?@deepseek-ai\/dsh-tool-cordis\/host['"]?/u,
-      'dump-config must include the inserted cordis inspect providers row',
+      /@deepseek-ai\/dsh-tool-cordis\/host/u,
+      'dump-config must not include the removed tool-cordis host row',
     )
   } finally {
     rmSync(home, { recursive: true, force: true })

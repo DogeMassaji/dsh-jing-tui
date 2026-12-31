@@ -102,6 +102,139 @@ test('renders diff additions and deletions with signs', () => {
   assert.match(text, /\+ const a = 2/)
 })
 
+test('passes host-shaped apply_patch diff views through and renders their diff lines', () => {
+  const diff = { path: 'src/app.ts', oldText: 'const a = 1', newText: 'const a = 2' }
+  const definitions = new Map<string, ToolDefinition>()
+  definitions.set('apply_patch', {
+    name: 'apply_patch',
+    presentCall: () => ({
+      card: 'diff',
+      title: 'Apply patch (1 file)',
+      diffs: [diff],
+      locations: [{ path: diff.path }],
+    }),
+    presentResult: () => ({
+      card: 'diff',
+      title: 'Apply patch',
+      diffs: [diff],
+    }),
+  } as unknown as ToolDefinition)
+
+  const resolvers = createToolResolvers({ get: (name) => definitions.get(name) }, {})
+  const rawArguments =
+    '{"patch":"*** Begin Patch\\n*** Update File: src/app.ts\\n@@\\n-const a = 1\\n+const a = 2\\n*** End Patch"}'
+
+  const callView = resolvers.call?.('apply_patch', rawArguments)
+  assert.ok(callView !== undefined, 'apply_patch call view is resolved')
+  assert.equal(callView.card, 'diff', 'apply_patch call uses a diff card')
+  if (callView.card !== 'diff') throw new Error('expected a diff call view')
+  assert.equal(callView.title, 'Apply patch (1 file)')
+  assert.deepEqual(callView.diffs, [diff])
+  assert.deepEqual(callView.locations, [{ path: 'src/app.ts' }])
+
+  const resultView = resolvers.result?.('apply_patch', rawArguments, {
+    content: [{ type: 'text', text: 'Applied patch' }],
+    isError: false,
+    meta: { diffs: [diff] },
+  })
+  assert.ok(resultView !== undefined, 'apply_patch result view is resolved')
+  assert.equal(resultView.card, 'diff', 'apply_patch result uses a diff card')
+  if (resultView.card !== 'diff') throw new Error('expected a diff result view')
+  assert.equal(resultView.title, 'Apply patch')
+  assert.deepEqual(resultView.diffs, [diff])
+
+  const lines = renderToolCard(
+    tool({
+      name: 'apply_patch',
+      callView,
+      resultView,
+      rawArguments,
+      argumentsValue: { patch: '*** Begin Patch' },
+    }),
+    80,
+    i18n,
+    theme,
+    2_000,
+    true,
+  )
+  const text = plain(lines).join('\n')
+  assert.match(text, /Apply patch/)
+  assert.match(text, /src\/app\.ts/)
+  assert.match(text, /- const a = 1/)
+  assert.match(text, /\+ const a = 2/)
+  for (const line of lines) assert.ok(visibleWidth(line) <= 80, `line too wide: ${visibleWidth(line)}`)
+})
+
+test('passes host-shaped document generic views through and renders their titles within bounds', () => {
+  const cases = [
+    {
+      name: 'document_render',
+      title: 'Render report.docx',
+      kind: 'read',
+      rawArguments: '{"input":"report.docx"}',
+      argumentsValue: { input: 'report.docx' },
+    },
+    {
+      name: 'document_convert',
+      title: 'Convert report.docx to pdf',
+      kind: 'other',
+      rawArguments: '{"input":"report.docx","format":"pdf"}',
+      argumentsValue: { input: 'report.docx', format: 'pdf' },
+    },
+    {
+      name: 'document_recalculate',
+      title: 'Recalculate sheet.xlsx',
+      kind: 'other',
+      rawArguments: '{"input":"sheet.xlsx","format":"xlsx"}',
+      argumentsValue: { input: 'sheet.xlsx', format: 'xlsx' },
+    },
+  ] as const
+  const definitions = new Map<string, ToolDefinition>()
+  for (const entry of cases) {
+    definitions.set(entry.name, {
+      name: entry.name,
+      presentCall: () => ({
+        card: 'generic',
+        title: entry.title,
+        kind: entry.kind,
+        locations: [{ path: entry.argumentsValue.input }],
+      }),
+    } as unknown as ToolDefinition)
+  }
+  const resolvers = createToolResolvers({ get: (name) => definitions.get(name) }, {})
+
+  for (const entry of cases) {
+    const callView = resolvers.call?.(entry.name, entry.rawArguments)
+    assert.ok(callView !== undefined, `${entry.name} call view is resolved`)
+    assert.equal(callView.card, 'generic', `${entry.name} uses a generic call card`)
+    if (callView.card !== 'generic') throw new Error(`${entry.name} must be a generic call view`)
+    assert.equal(callView.title, entry.title)
+    assert.equal(callView.kind, entry.kind)
+    assert.deepEqual(callView.locations, [{ path: entry.argumentsValue.input }])
+
+    for (const width of [80, 120]) {
+      const lines = renderToolCard(
+        tool({
+          name: entry.name,
+          callView,
+          rawArguments: entry.rawArguments,
+          argumentsValue: entry.argumentsValue,
+        }),
+        width,
+        i18n,
+        theme,
+        2_000,
+        true,
+      )
+      const text = plain(lines).join('\n')
+      assert.ok(text.includes(entry.title), `${entry.name} shows its presenter title at ${width}`)
+      for (const line of lines) {
+        assert.ok(visibleWidth(line) <= width, `${entry.name} line too wide at ${width}: ${visibleWidth(line)}`)
+      }
+    }
+  }
+})
+
 test('prefers the terminal description and puts the command below when expanded', () => {
   const card = tool({
     name: 'bash',
