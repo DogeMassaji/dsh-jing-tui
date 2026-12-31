@@ -14,6 +14,7 @@
 |---|---|---|---|---|
 | `v0.2.3-alpha.1` | `v0.2.2-rc.5` | 2026-11-22 | [dsh-v0.2.3-alpha.1.md](./dsh-v0.2.3-alpha.1.md) | 按官方顺序逐项核对新增功能、体验优化、问题修复与其他变更，包含实验性识别、TUI 适用性分类和待办缺口 |
 | `v0.2.3-alpha.2` | `v0.2.3-alpha.1` | 2026-11-22 | [dsh-v0.2.3-alpha.2.md](./dsh-v0.2.3-alpha.2.md) | 仅 1 条其他变更：Node.js 门槛提升至 `^24.22.3 \|\| >=26.13.1`；无新增功能、体验优化或问题修复 |
+| `v0.2.3-alpha.3` | `v0.2.3-alpha.2` | 2026-11-28 | [dsh-v0.2.3-alpha.3.md](./dsh-v0.2.3-alpha.3.md) | 63 条官方改动逐项核对；标出 apply_patch/Office/PTC 预设迁移缺口、TUI 功能缺口与 13 项实验性功能 |
 
 ---
 
@@ -21,7 +22,9 @@
 
 - [DSH v0.2.3-alpha.1 官方发布说明](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.3-alpha.1)
 - [DSH v0.2.3-alpha.2 官方发布说明](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.3-alpha.2)
+- [DSH v0.2.3-alpha.3 官方发布说明](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.3-alpha.3)
 - [v0.2.2-rc.5...v0.2.3-alpha.1 完整变更](https://github.com/deepseek-ai/deepseek-harness/compare/dsh-v0.2.2-rc.5...dsh-v0.2.3-alpha.1)
 - [v0.2.3-alpha.1...v0.2.3-alpha.2 完整变更](https://github.com/deepseek-ai/deepseek-harness/compare/dsh-v0.2.3-alpha.1...dsh-v0.2.3-alpha.2)
+- [v0.2.3-alpha.2...v0.2.3-alpha.3 完整变更](https://github.com/deepseek-ai/deepseek-harness/compare/dsh-v0.2.3-alpha.2...dsh-v0.2.3-alpha.3)
 
-> 核查环境：Node.js `v24.22.3`；隔离安装前缀 `$HOME/.local/dsh/0.2.3-alpha.2`；对比基线为全局安装的 DSH `0.2.2-rc.5`。
+> 核查环境：Node.js `v24.22.3`；隔离安装前缀 `$HOME/.local/dsh/0.2.3-alpha.3`（另有 `0.2.3-alpha.2` 与全局 `0.2.2-rc.5` 安装）；`alpha.3` 文档对比基线为 `v0.2.3-alpha.2`。
