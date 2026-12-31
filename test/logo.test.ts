@@ -9,7 +9,7 @@ const theme = createTheme('256color')
 const plainTheme = createTheme('256color', false)
 const plain = (lines: readonly string[]): string[] => lines.map((line) => stripTerminalSequences(line))
 
-const COMPACT = [' ▀█▀▀▀ ▄▄  ▄▄', '  █ █ █ █ █ █', '▄▄▀      ▄▄▄▀']
+const COMPACT = [' ▀█▀▀▀▀▀▄  ▄▄', '  █ █ █ █ █ █', '▄▄▀      ▄▄▄▀']
 
 /** A theme stub that makes the two logo colours visible in assertions. */
 const markedTheme = {
@@ -28,13 +28,13 @@ test('folds the source art to a fixed 13x3 compact mark', () => {
 test('paints blue with accent and yellow with warning', () => {
   const marked = renderJingLogo(80, markedTheme)
   assert.deepEqual(marked, [
-    ' <b>▀</b><b>█</b><b>▀</b><b>▀</b><b>▀</b> <b>▄</b><b>▄</b>  <b>▄</b><b>▄</b>',
+    ' <b>▀</b><b>█</b><b>▀</b><b>▀</b><b>▀</b><b>▀</b><b>▀</b><b>▄</b>  <b>▄</b><b>▄</b>',
     '  <b>█</b> <y>█</y> <y>█</y> <b>█</b> <b>█</b> <b>█</b>',
     '<b>▄</b><b>▄</b><b>▀</b>      <b>▄</b><b>▄</b><b>▄</b><b>▀</b>',
   ])
   const joined = marked.join('')
   assert.equal((joined.match(/<y>/gu) ?? []).length, 2, 'exactly the two yellow accents')
-  assert.equal((joined.match(/<b>/gu) ?? []).length, 20)
+  assert.equal((joined.match(/<b>/gu) ?? []).length, 21)
 })
 
 test('disappears when the content column cannot hold the mark', () => {

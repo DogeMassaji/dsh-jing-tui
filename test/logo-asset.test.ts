@@ -146,5 +146,5 @@ test('the tracked source keeps exactly four yellow accent pixels', () => {
     [8, 8],
   ])
   const blue = grid.flatMap((row) => row.filter((cell) => cell === 'B'))
-  assert.equal(blue.length, 25)
+  assert.equal(blue.length, 26)
 })

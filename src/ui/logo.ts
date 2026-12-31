@@ -14,8 +14,8 @@ import type { Theme } from './theme.js'
  * of hard-coding the PNG's RGB values.
  */
 const ART: readonly string[] = [
-  '.BBBBB.......',
-  '..B....BB..BB',
+  '.BBBBBBB.....',
+  '..B.....B..BB',
   '..B.Y.Y.B.B.B',
   '..B.Y.Y.B.B.B',
   '..B.........B',
