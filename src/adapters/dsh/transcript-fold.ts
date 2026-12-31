@@ -765,7 +765,7 @@ function foldOne(state: TranscriptState, event: SessionEvent, resolvers: ToolRes
       }
 
       default: {
-        // PTC dispatch events are declared by `dsh-tool-executor-ptc`, which
+        // PTC dispatch events are declared by `dsh-tool-registry-ptc`, which
         // this package does not depend on; narrow the payload locally instead
         // of adding the package only for two event shapes.
         if (type === 'tool/ptc-dispatch-start') {

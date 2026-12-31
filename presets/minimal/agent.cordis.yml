@@ -1,6 +1,6 @@
 # Built-in agent preset composition: Minimal mode.
 # Extracted from @deepseek-ai/dsh-web-app/presets/minimal.patch.yml
-# `config.plugins` (DSH 0.2.3-alpha.2), including !!js expressions.
+# `config.plugins` (DSH 0.2.3-alpha.3), including !!js expressions.
 # Keep in sync with the upstream patch; see README "Agent presets".
 - id: persona
   name: '@deepseek-ai/dsh-persona'
