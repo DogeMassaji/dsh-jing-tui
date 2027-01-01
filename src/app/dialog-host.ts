@@ -41,6 +41,11 @@ export interface DialogRequest<T> {
   readonly scope?: DialogScope
   /** Build the view with handlers that settle this dialog. */
   createView(handlers: DialogHandlers<T>): DockModalView
+  /**
+   * Optional guard consulted before an external cancel settles this dialog.
+   * Returning false leaves the dialog open and unresolved for this reason.
+   */
+  canCancel?(reason: CancelReason): boolean
   /** Outcome used when an external path closes this dialog. */
   cancel(reason: CancelReason): DialogOutcome<T>
   /** Cleanup invoked once when the dialog leaves the stack. */
@@ -168,8 +173,7 @@ export class DialogHost {
   cancelTop(reason: CancelReason): boolean {
     const entry = this.stack[this.stack.length - 1]
     if (entry === undefined) return false
-    this.cancelEntry(entry, reason)
-    return true
+    return this.cancelEntry(entry, reason)
   }
 
   /** Cancel every dialog owned by one broker/scope owner, top-down. */
@@ -191,14 +195,20 @@ export class DialogHost {
     let closed = 0
     for (const entry of [...this.stack].reverse()) {
       if (!predicate(entry) || entry.settled) continue
-      this.cancelEntry(entry, reason)
-      closed += 1
+      if (this.cancelEntry(entry, reason)) closed += 1
     }
     return closed
   }
 
-  private cancelEntry(entry: MutableEntry, reason: CancelReason): void {
-    if (entry.settled) return
+  private cancelEntry(entry: MutableEntry, reason: CancelReason): boolean {
+    if (entry.settled) return false
+    let allowed = true
+    try {
+      allowed = entry.request.canCancel?.(reason) !== false
+    } catch {
+      allowed = true
+    }
+    if (!allowed) return false
     let outcome: DialogOutcome<unknown>
     try {
       outcome = entry.request.cancel(reason)
@@ -209,6 +219,7 @@ export class DialogHost {
     // handlers already; the handler is idempotent and ignores a late outcome.
     if (outcome.ok) entry.resolve(outcome.value)
     else entry.reject(outcome.error)
+    return true
   }
 
   private notify(): void {

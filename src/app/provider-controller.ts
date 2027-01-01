@@ -267,7 +267,10 @@ export class ProviderController {
             settle('applied')
           })()
         }
-        const cancel = (): void => settle(options.backOnCancel === true ? 'back' : 'cancelled')
+        const cancel = (): void => {
+          if (applying) return
+          settle(options.backOnCancel === true ? 'back' : 'cancelled')
+        }
         modal = new ModelModal({
           rows: [],
           ...(current === undefined ? {} : { current }),
@@ -279,10 +282,11 @@ export class ProviderController {
           maxRows: () => this.modalMaxRows(),
           onApply: finish,
           onCancel: cancel,
-          ...(options.backOnCancel === true ? { onEffortCancel: () => settle('back') } : {}),
+          ...(options.backOnCancel === true ? { onEffortCancel: cancel } : {}),
         })
         return modal
       },
+      canCancel: () => !applying,
       cancel: () => ({ ok: true, value: options.backOnCancel === true ? 'back' : 'cancelled' }),
       dispose: () => {
         active = false

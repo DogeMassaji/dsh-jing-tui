@@ -37,7 +37,7 @@
 | 使用隔离安装的 `dsh-0.2.3-alpha.3` 核对 | ✅ | 已安装 `$HOME/.local/dsh/0.2.3-alpha.3`，`dsh-0.2.3-alpha.3 --version` 输出 `0.2.3-alpha.3`；以隔离 alpha.3 运行真实 contract 与 PTY smoke 测试（`DSH_TUI_REAL_DSH=1 npm run test:contract`、`DSH_TUI_PTY_SMOKE=1 npm run test:smoke`）均通过；`dsh-0.2.3-alpha.3 --profile dsh-jing-tui-dev --dump-config` 退出码 0，包含新组合行且无旧 inspect 行 |
 | 预设与组合迁移 | ✅ | `presets/standard`、`presets/ptc` 已迁移为挂载 `tool-document`（`@deepseek-ai/dsh-tool-document`），`presets/ptc` 已迁移到 `tool-registry-ptc`（`@deepseek-ai/dsh-tool-registry-ptc`）；`presets/{standard,ptc,cordis}` 的 `tool-fs` 已移除 `applyPatch: false`；`cordis.patch.yml` 已移除 alpha.3 删除的 `@deepseek-ai/dsh-tool-cordis/host` 行，并补齐带条件禁用的 `office-kit`、`skill-office` 宿主行；预设来源注释已更新为 `0.2.3-alpha.3`，相关测试通过。见 4.1、4.8.1、4.12.1、4.18 |
 | 文档 / README / CI 同步 DSH 版本 | ✅ | README、README.zh-CN、功能目录 14/15 中英文文档、CI（`.github/workflows/smoke.yml`）与测试中的 DSH 版本声明已同步到 `0.2.3-alpha.3`；隔离 alpha.3 contract/PTY smoke 已验证 |
-| `alpha.3` 升级影响整体 | 🟨 | 官方 63 条已逐项核对并给出状态；依赖对齐、预设/组合迁移与文档/CI 同步已完成并通过 alpha.3 真实 contract/PTY smoke；TUI 功能缺口（2.6.1、2.10、2.12）及部分运行态验收（2.7、2.9、3.x、4.1、4.12、4.18 等）仍为后续工作 |
+| `alpha.3` 升级影响整体 | 🟨 | 官方 63 条已逐项核对并给出状态；依赖对齐、预设/组合迁移与文档/CI 同步已完成并通过 alpha.3 真实 contract/PTY smoke；TUI 功能缺口（2.6.1、2.10、2.12）及部分运行态验收（2.7、2.9、3.x、4.1、4.12.1、4.12.2、4.18 等）仍为后续工作 |
 
 ### 实验性功能一览
 
