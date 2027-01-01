@@ -388,7 +388,9 @@ export class SessionPresentationStore {
   private sortedLocals(): LocalTranscriptEntry[] {
     if (this.sortedLocalsCache?.localVersion === this.localVersion) return this.sortedLocalsCache.locals
     this.overlaySortCount += 1
-    const locals = [...this.localEntriesValue, ...this.pendingEntries.values()].sort((a, b) => a.afterSeq - b.afterSeq)
+    const locals = [...this.localEntriesValue, ...this.pendingEntries.values()].sort(
+      (a, b) => a.afterSeq - b.afterSeq || b.entry.seq - a.entry.seq,
+    )
     this.sortedLocalsCache = { localVersion: this.localVersion, locals }
     return locals
   }

@@ -17,7 +17,7 @@
   - 可复制时的时间后按钮 `[copy]`。
 - 正文是 Markdown 渲染结果，左侧一列留白；空行不带前缀。
 - 图片附件在正文之后（或仅图片时单独）内联显示，或按终端能力回退为文本占位；只有图片没有文本时仍显示 `You` 头行，但不显示复制按钮。
-- 运行中提交但尚未被 DSH 消费的消息以同一头行显示，时间后附加 `Interjection · pending · Ctrl+Z undo` 或 `Queued · pending · Ctrl+Z undo`；消息被消费后该行被正式用户消息替换，pending 标记消失。
+- 运行中提交但尚未被 DSH 消费的消息以同一头行显示，时间后附加 `Interjection · pending · Esc undo` 或 `Queued · pending · Esc undo`；消息被消费后该行被正式用户消息替换，pending 标记消失。
 - 用户消息块之间保持空行分隔。
 
 ## 3.3 助手消息与思考块
@@ -93,7 +93,7 @@
 - `Completed` 行附带该轮结束的本地时间（同一天 `HH:MM:SS`，跨天带完整日期）；`Stopped` 与 `Failed` 不追加时间。
 - 失败轮会在轮尾之前额外显示一条错误 notice，包含失败原因。
 - 上下文压缩成功只在对应位置追加一条 `Session compacted.` 弱色 notice；压缩失败由 `/compact` 命令结果报告，不重复造行；压缩过程的 `start` / `summary` / `prune` 事件各自不单独成行。压缩进行中状态行显示 `Compacting context…` 与 `esc interrupt`，按 `esc` 调用取消（可中止 idle 手动压缩的 maintenance 或当前 turn）。
-- 用户执行的命令输出、命令失败、无法解析的事件、孤立工具结果、assistant attempt 未产生可见消息、工作区/重命名/Provider 相关操作结果等，都以 notice 行呈现；本地 notice 紧贴产生它的事件，不漂到会话最底部。
+- 用户执行的命令输出、命令失败、无法解析的事件、孤立工具结果、assistant attempt 未产生可见消息、工作区/重命名/Provider 相关操作结果等，都以 notice 行呈现；本地 notice 紧贴产生它的事件，不漂到会话最底部。锚定在同一折叠点上的本地 notice 与 pending 行按创建顺序排列，先产生的 pending 行排在之后产生的 notice 上方。
 
 ## 3.6 步骤显示与折叠
 

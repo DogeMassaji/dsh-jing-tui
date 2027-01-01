@@ -78,7 +78,7 @@ The `send while running` setting determines submission behavior while the Agent 
 - **`queue`**: submitted messages are queued for the next turn.
 - Submissions while the Agent is idle always send as a normal new turn regardless of this setting.
 - After submission while running, the message immediately appears in the transcript as a pending user line, with the header marking `Interjection` or `Queued` status and `pending`; after DSH consumes the message the pending line disappears and it moves to its normal message position.
-- `Ctrl+Z` undoes the latest message still in pending state:
+- `Esc` cancels the newest message still in pending state first (repeat to cancel earlier ones in FILO order); while any pending message remains, `Esc` does not interrupt the running agent, and only after all pending messages are gone does `Esc` interrupt the agent:
   - If still in the inbox, it is successfully removed;
   - If already taken by DSH, it shows `That message was already sent; it cannot be undone.`;
   - If undo fails, an error notice is displayed.
@@ -86,4 +86,3 @@ The `send while running` setting determines submission behavior while the Agent 
 - On session restore, if the DSH inbox still contains pending user messages, they reappear as pending with their actual `interject` / `queue` status.
 
 ---
-

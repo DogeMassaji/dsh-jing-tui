@@ -135,7 +135,7 @@ function renderUserHeader(
   const time = entry.time === undefined ? '' : formatMessageTime(entry.time, now)
   let pending = ''
   if (entry.pending !== undefined && i18n !== undefined) {
-    const state = `${i18n.t(PENDING_MODE_KEYS[entry.pending.mode])} · ${i18n.t('transcript.pending.status')} · ${i18n.t('transcript.pending.undo', { key: 'ctrl+z' })}`
+    const state = `${i18n.t(PENDING_MODE_KEYS[entry.pending.mode])} · ${i18n.t('transcript.pending.status')} · ${i18n.t('transcript.pending.undo', { key: 'esc' })}`
     pending = ` ${theme.muted(`· ${state}`)}`
   }
   const prefix = ` ${theme.userLabel(` ${label} `)}`

@@ -1347,10 +1347,16 @@ export class TuiApp {
 
     if (matchesKey(data, 'escape') && this.started && this.editor.editor.focused) {
       // Popup lists and approval/question dialogs own esc first; only when
-      // nothing else consumes it does esc interrupt a running agent.
+      // nothing else consumes it does esc cancel pending input or interrupt
+      // a running agent.
       if (this.editor.editor.isShowingAutocomplete()) {
         this.branchController.clearEscape()
         return undefined
+      }
+      if (!this.quitting && !this.coordinator.busy && this.presentation.pendingSubmissions.length > 0) {
+        this.branchController.clearEscape()
+        this.undoPending()
+        return { consume: true }
       }
       if (!this.quitting && !this.coordinator.busy && this.isCurrentAgentBusy()) {
         this.branchController.clearEscape()
@@ -1362,11 +1368,6 @@ export class TuiApp {
       return this.branchController.handleEditorEscape(this.clock()) === 'consume' ? { consume: true } : undefined
     }
 
-    if (matchesKey(data, 'ctrl+z')) {
-      if (this.quitting || this.coordinator.busy || this.presentation.pendingSubmissions.length === 0) return undefined
-      this.undoPending()
-      return { consume: true }
-    }
     if (matchesKey(data, 'alt+h')) {
       const hidden = this.fileCompletion.toggleHidden()
       this.pushNotice('info', hidden ? 'completion.file.hiddenOn' : 'completion.file.hiddenOff')
@@ -1536,7 +1537,7 @@ export class TuiApp {
     this.editor.setDisabled(this.quitting || this.coordinator.busy || this.dialogs.hasOpen)
   }
 
-  /** ctrl+z: remove the newest message DSH still holds in the inbox. */
+  /** esc: remove the newest message DSH still holds in the inbox. */
   private undoPending(): void {
     const adapter = this.coordinator.current
     const latest = this.presentation.pendingSubmissions.at(-1)

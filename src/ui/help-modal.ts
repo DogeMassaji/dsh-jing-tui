@@ -26,7 +26,6 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
       { keys: 'pgup / pgdn', descriptionKey: 'modal.help.item.scrollTranscript' },
       { keys: 'ctrl+v', descriptionKey: 'modal.help.item.paste' },
       { keys: 'tab / shift+tab', descriptionKey: 'modal.help.item.quickSwitch' },
-      { keys: 'ctrl+z', descriptionKey: 'modal.help.item.undoPending' },
       { keys: 'ctrl+t', descriptionKey: 'modal.help.item.thinking' },
       { keys: 'ctrl+o', descriptionKey: 'modal.help.item.tools' },
       { keys: 'ctrl+e', descriptionKey: 'modal.help.item.steps' },

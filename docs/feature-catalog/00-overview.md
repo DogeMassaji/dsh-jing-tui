@@ -18,7 +18,7 @@ dsh-jing-tui is a full-screen terminal frontend for DSH. It brings DSH Agent con
 | Reading controls | Three-mode step visibility, `Ctrl+E`, `Ctrl+L`, `Ctrl+T`, `Ctrl+O`, mouse-click folding, scroll following, Jump to latest, scrollbar, copy buttons |
 | Input | Multi-line editing, IME, history, clipboard paste, `/` command and skill completion, `@` file completion, argument placeholder hints |
 | Images | Clipboard image attachments (up to 4), attachment bar management, Kitty thumbnails and inline display, submitted with the message, model capability validation, temporary-file fallback |
-| Running submissions | `interject` / `queue`, pending status bar, `Ctrl+Z` undo |
+| Running submissions | `interject` / `queue`, pending status bar, `Esc` undo |
 | Human confirmation | Approval modal, multi-question modal (single-select/multi-select/custom answer) |
 | Sessions | Session created on startup, `/new`, `/resume` recent sessions, naming, automatic empty-session reclamation, background parking and switching |
 | Session browsing and branching | `/tree` session tree jump, `/fork` and double `Esc` to fork a new session from a user/assistant message |
@@ -29,4 +29,3 @@ dsh-jing-tui is a full-screen terminal frontend for DSH. It brings DSH Agent con
 | Terminal compatibility | 80×24 and 120×40 supported; wide characters/CJK/emoji handled by display width; truecolor and 256 colors; color/character safety sanitization; incremental updates for long sessions |
 
 ---
-

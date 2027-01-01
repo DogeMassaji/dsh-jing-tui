@@ -78,7 +78,7 @@
 - **`queue`**：提交的消息排到下一轮处理。
 - Agent 空闲时的提交始终按普通新一轮发送，不受该设置影响。
 - 运行中提交后，消息立即以 pending 用户行显示在 transcript 中，头行标出 `Interjection` 或 `Queued` 状态与 `pending`；DSH 消费该消息后 pending 行消失，并进入正常消息位置。
-- `Ctrl+Z` 撤销最新一条仍处于 pending 的消息：
+- `Esc` 优先取消最新一条仍处于 pending 的消息（可连续按，按 FILO 顺序逐条取消更早的消息）；只要还有 pending 消息，`Esc` 不会中断当前正在运行的 agent，全部清空后再按 `Esc` 才中断主进程：
   - 尚在 inbox 中时成功移除；
   - 已经被 DSH 取走时提示 `That message was already sent; it cannot be undone.`；
   - 撤销失败时显示错误 notice。
@@ -86,4 +86,3 @@
 - 会话恢复时，若 DSH inbox 中仍有待处理用户消息，会按实际的 `interject` / `queue` 状态重新显示为 pending。
 
 ---
-

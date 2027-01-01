@@ -96,7 +96,7 @@ This is equivalent to `dsh --profile dsh-jing-tui`. Start it from the project di
 | `ctrl+t` / `ctrl+o` | Toggle thinking / tool output |
 | `ctrl+e` / `ctrl+l` | Toggle current turn steps / all Todo blocks |
 | `ctrl+end` | Jump to latest and resume following |
-| `esc` | Close overlay or completion; interrupt a running turn; double-press when idle for branching |
+| `esc` | Close overlay or completion; cancel the newest pending message first; interrupt a running turn; double-press when idle for branching |
 | `ctrl+c` | Cancel/clear, or enter exit flow |
 | `ctrl+d` | Exit (double-press when input or work is present) |
 | `pgup` / `pgdn` | Scroll transcript |

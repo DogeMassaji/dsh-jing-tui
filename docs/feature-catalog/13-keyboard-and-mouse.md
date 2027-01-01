@@ -16,7 +16,6 @@
 | `Tab` / `Shift+Tab` | Input box empty, no overlay, no pending images | Quickly switch to next / previous session in `/resume` fixed order (skip current and wrap around) |
 | `Shift+Tab` | In editor when pending images exist | Enter attachment bar; in `/bg` switch to previous tab |
 | `Backspace` / `Delete` | Attachment bar | Delete selected image |
-| `Ctrl+Z` | No overlay, pending interject/queued messages exist | Undo the latest pending message not yet consumed |
 | `Ctrl+T` | Main UI (no overlay) | Toggle thinking body collapse/expand and persist `thinking view` |
 | `Ctrl+O` | Main UI (no overlay) | Toggle tool body collapse/expand and persist `tools view` |
 | `Ctrl+E` | Main UI, editor empty | Toggle step collapse/expand for the most recent ended turn that has steps (not persisted) |
@@ -32,8 +31,9 @@
 | `Ctrl+D` | Main UI, input (text/images) or working agent exists | First press shows a/b hint; exits only if the same key is pressed again within 2 seconds; no longer passed to the editor to delete characters |
 | `Esc` | Overlay open (including approval, question) | Cancel/close current overlay (in custom-answer mode exits input first), does not interrupt current agent |
 | `Esc` | Main UI, `/` or `@` autocomplete list open | Close completion list without interrupting current agent; input retained |
-| `Esc` | No overlay, no completion list, editor focused, current agent running/cancelling/compacting | Interrupt current agent (including subagents), regardless of whether text exists; keeps draft |
-| `Esc` | No overlay, no completion list, editor focused, current agent idle | Single press keeps editor semantics; two consecutive presses within 400 ms while idle, no text/images, and no overlay open `/fork` branch selection |
+| `Esc` | No overlay, no completion list, editor focused, pending interject/queued messages exist | Cancel the newest pending message (FILO; repeat until none remain) without interrupting the current agent or starting the branch gesture |
+| `Esc` | No overlay, no completion list, editor focused, no pending messages, current agent running/cancelling/compacting | Interrupt current agent (including subagents), regardless of whether text exists; keeps draft |
+| `Esc` | No overlay, no completion list, editor focused, no pending messages, current agent idle | Single press keeps editor semantics; two consecutive presses within 400 ms while idle, no text/images, and no overlay open `/fork` branch selection |
 | `Alt+H` | Main UI (no overlay) | Toggle whether `@` completion includes hidden and ignored files, with a hint |
 | `Tab` / `Shift+Tab` | `/bg` | Switch to next/previous tab |
 | `Ctrl+Z` | `/bg` (any tab) | Toggle the overlay between the normal dock modal and fullscreen; preserves the active tab, search text, cursor, expansion and session paging |
@@ -84,4 +84,3 @@
 - Mouse events are used only for the above hit regions and existing scrolling/selection; when the terminal does not support the mouse, folding/expanding and `/tree` jumping can still be done entirely via keyboard (`Ctrl+E`, `Ctrl+O`, `Ctrl+T`, `/tree`, etc.), and body copying can use the terminal's own selection copy.
 
 ---
-

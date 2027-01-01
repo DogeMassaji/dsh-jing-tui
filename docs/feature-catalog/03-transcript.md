@@ -17,7 +17,7 @@
   - a `[copy]` button after the time when copyable.
 - The body is the rendered Markdown result, with one column of left padding; blank lines carry no prefix.
 - Image attachments are displayed inline after the body (or alone when there are only images), or fall back to a text placeholder depending on terminal capability; when there are only images and no text, the `You` header is still displayed, but no copy button is shown.
-- Messages submitted while running but not yet consumed by DSH are displayed with the same header, with `Interjection · pending · Ctrl+Z undo` or `Queued · pending · Ctrl+Z undo` appended after the time; after the message is consumed, the line is replaced by the formal user message and the pending marker disappears.
+- Messages submitted while running but not yet consumed by DSH are displayed with the same header, with `Interjection · pending · Esc undo` or `Queued · pending · Esc undo` appended after the time; after the message is consumed, the line is replaced by the formal user message and the pending marker disappears.
 - User message blocks remain separated by blank lines.
 
 ## 3.3 Assistant Messages and Thinking Blocks
@@ -93,7 +93,7 @@ Tool calls are displayed as borderless, backgroundless plain-text cards, with on
 - `Completed` lines include the local time when the turn ended (`HH:MM:SS` for the same day, full date across days); `Stopped` and `Failed` do not append a time.
 - A failed turn additionally displays an error notice before the turn footer, including the failure reason.
 - Successful context compaction only appends a dim `Session compacted.` notice at the corresponding position; compaction failures are reported by the `/compact` command result without duplicating lines; the compaction process `start` / `summary` / `prune` events each do not get their own line. While compaction is in progress the status line shows `Compacting context…` and `esc interrupt`, and pressing `esc` invokes cancellation (which can abort an idle manual compaction's maintenance or the current turn).
-- Command output from user-executed commands, command failures, unparseable events, orphaned tool results, assistant attempts producing no visible message, workspace/rename/Provider operation results, etc. are all presented as notice lines; local notices stay tightly adjacent to the event that produced them and do not drift to the bottom of the session.
+- Command output from user-executed commands, command failures, unparseable events, orphaned tool results, assistant attempts producing no visible message, workspace/rename/Provider operation results, etc. are all presented as notice lines; local notices stay tightly adjacent to the event that produced them and do not drift to the bottom of the session. Local notices and pending rows anchored to the same fold point are ordered by creation time, so a pending row created earlier stays above notices produced later.
 
 ## 3.6 Step Visibility and Folding
 
