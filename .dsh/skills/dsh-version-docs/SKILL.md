@@ -26,7 +26,7 @@ This skill is documentation-only. Use `dsh-upgrade-notes` for actual upgrade imp
 2. **Build the official checklist**
    - Number every official bullet in its original section order.
    - Keep the official wording as the `官方条目` column, or a faithful translation if only another language is available.
-   - Split a bullet into multiple table rows only when its parts have different statuses or applicability. Keep the same official number and order for every split row.
+   - Split a bullet into multiple table rows only when its parts have different statuses or applicability. Keep the official bullet number and order: non-split rows use the bare number (`2`), while split rows append a sub-number (`1.1`, `1.2`, …; for example official item 14 in section 4 split into two rows uses `14.1` and `14.2`).
    - Never drop an item, merge two official numbers, or renumber the official list.
 
 3. **Detect experimental features**
@@ -68,14 +68,14 @@ This skill is documentation-only. Use `dsh-upgrade-notes` for actual upgrade imp
 6. **Update the document as a whole**
    - Name each DSH version document `dsh-v<version>.md` under `docs/version-changes/<release>/` (for example `dsh-v0.2.3-alpha.1.md` and `dsh-v0.2.3-alpha.2.md`); keep `README.md` index links in sync when adding, renaming, or deleting a document.
    - Keep the document structure: title, date/status/source links, `结论与判定口径`, runnable baseline table, `实验性功能一览`, then the four official sections in order.
-   - Use numeric section headings `## 1. 新增功能`, `## 2. 体验优化`, `## 3. 问题修复`, `## 4. 其他变更` so items can be referenced as `1.1`, `2.14`, and use those references in the overview's `所在章节` column and prose.
+   - Use numeric section headings `## 1. 新增功能`, `## 2. 体验优化`, `## 3. 问题修复`, `## 4. 其他变更` so items can be referenced as `1.1`, `2.14`; for split rows use `<section>.<official-number>.<part>` (for example `4.9.1`, `4.14.2`). Use those references in the overview's `所在章节` column and prose.
    - Use the section table columns `| 序号 | 官方条目 | 状态 | 当前实际情况 |` and the overview columns `| 所在章节 | 条目 | 官方标注 | 状态 |`.
    - Put `🧪` at the start of the `官方条目` text for every experimental row.
    - Re-check and update the top conclusion, legend, experimental overview, and counts whenever statuses or experimental classification change.
    - Record verification limits beside the claim that needs them, rather than burying them in the summary.
 
 7. **Verify**
-   - Confirm every official bullet is present in order, with splits sharing their original number.
+   - Confirm every official bullet is present in order, with split rows carrying the official item number plus `.1`, `.2`, … sub-numbers and preserving official order.
    - Confirm every 🧪 row is ⏸️ and appears in `实验性功能一览`.
    - Confirm ✅/🟨/🟥/⏸️ match the legend: an unverified host-inherited item is 🟨, not ✅; an experimental item is ⏸️, not 🟥.
    - Check concrete references against installed package sources and TUI code; use `--dump-config` with the versioned `dsh` for composition claims.
