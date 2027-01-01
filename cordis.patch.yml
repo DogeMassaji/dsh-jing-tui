@@ -39,6 +39,23 @@
       config:
         pythonEnvironment: !!js "ctx.get('profileContext')?.name === 'desktop' && process.env.DSH_PRIMARY_RUNTIME ? 'workspace-dependencies' : 'user'"
       disabled: !!js "[...ctx.loader.entries()].some(entry => entry.options.id === 'skill-office' && entry.options.name === '@deepseek-ai/dsh-skill-office' && !entry.disabled)"
+    # Subagent model-selection settings: host-owned opt-in setting for explicit
+    # child routes and route discovery. The row resolves from the host
+    # installation (not a TUI-pinned copy), disables itself when the installed
+    # host lacks the subpath, and yields to an active official row in mixed
+    # profiles.
+    - id: dsh-jing-tui-subagent-model-selection-settings
+      name: '@deepseek-ai/dsh-tool-subagent/model-selection-settings'
+      disabled: !!js >-
+        (() => {
+          const require = process.getBuiltinModule('node:module').createRequire(ctx.baseUrl)
+          try {
+            require.resolve('@deepseek-ai/dsh-tool-subagent/model-selection-settings')
+          } catch {
+            return true
+          }
+          return [...ctx.loader.entries()].some(entry => entry.options.id === 'subagent-model-selection-settings' && entry.options.name === '@deepseek-ai/dsh-tool-subagent/model-selection-settings' && !entry.disabled)
+        })()
     - id: preset-host
       name: './dist/plugin/preset-host/host.js'
       config:

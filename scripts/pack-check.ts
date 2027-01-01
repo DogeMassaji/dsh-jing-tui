@@ -42,8 +42,15 @@ export const ALLOWED_DSH_DEPENDENCIES: Readonly<Record<string, string>> = {
   '@deepseek-ai/dsh-skill-office': 'inserted skill office row for office skills',
 }
 
-/** Signature-only stub for host-installation rows; behavior lands in the implementation commit. */
-export const HOST_INSTALLATION_PATCH_ROWS: Readonly<Record<string, string>> = {}
+/**
+ * Optional host rows whose package resolves from the DSH installation scope,
+ * so the published bundle follows the installed host version instead of
+ * pinning a second copy in the TUI manifest.
+ */
+export const HOST_INSTALLATION_PATCH_ROWS: Readonly<Record<string, string>> = {
+  '@deepseek-ai/dsh-tool-subagent/model-selection-settings':
+    'optional subagent model-selection settings row supplied by the DSH installation',
+}
 
 /**
  * Emitted modules allowed to resolve host modules dynamically. Each module
@@ -247,13 +254,14 @@ export function validatePatchDependencies(patchText: string, manifest: PackageMa
   for (const name of names) {
     if (name.startsWith('.') || name.startsWith('/') || name === manifest.name) continue
     const pkg = packageName(name)
+    const hostProvided = HOST_INSTALLATION_PATCH_ROWS[name] !== undefined
     if (name.startsWith('@deepseek-ai/')) {
-      const allowed = name === pkg && ALLOWED_DSH_DEPENDENCIES[pkg] !== undefined
+      const allowed = (name === pkg && ALLOWED_DSH_DEPENDENCIES[pkg] !== undefined) || hostProvided
       if (!allowed) {
         errors.push(`cordis.patch.yml: inserted host package ${name} is not in the dependency allowlist`)
       }
     }
-    if (manifest.dependencies?.[pkg] === undefined) {
+    if (!hostProvided && manifest.dependencies?.[pkg] === undefined) {
       errors.push(`cordis.patch.yml: inserted package ${name} is not declared in dependencies`)
     }
   }
