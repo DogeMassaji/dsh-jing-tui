@@ -370,7 +370,7 @@ test('a cold continuable subagent accepts a prompt through the subagent route an
   h.setPromptHandler((request) => {
     const resumed = h.registry.liveAgent('c-cold', { parentSession: 'root' })
     for (const event of coldEvents) resumed.log.push(event)
-    const text = request.content.map((part) => part.text).join('')
+    const text = request.content.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('')
     resumed.log.push(userMessage(`continued: ${text}`))
   })
 
@@ -408,7 +408,7 @@ test('a live continuable subagent rebinds when a continuation resumes a fresh ag
   ])
   let resumed = 0
   h.setPromptHandler((request) => {
-    const text = request.content.map((part) => part.text).join('')
+    const text = request.content.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('')
     // DSH disposes the settled activation and cold-resumes a fresh Agent on
     // the next prompt; the old adapter's event subscription cannot see it.
     const next = h.registry.liveAgent('c-live', { parentSession: 'root' })

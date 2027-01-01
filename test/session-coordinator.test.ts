@@ -16,6 +16,7 @@ import type {
   SubagentOpenTarget,
   TuiSessionHost,
 } from '../src/core/ports/session.js'
+import type { ModelSelectionChoice } from '../src/core/provider/model-catalog.js'
 import { createStreamDraft } from '../src/core/transcript/stream-draft.js'
 import type { TranscriptState } from '../src/core/transcript/types.js'
 
@@ -114,6 +115,9 @@ class FakeFeed implements SessionFeed {
 
   async send(): Promise<void> {}
   cancel(): void {}
+  async selectModel(_selection: ModelSelectionChoice): Promise<boolean> {
+    return true
+  }
   modelChanged(): void {}
   removePending(): boolean {
     return false

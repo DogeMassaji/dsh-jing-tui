@@ -1,12 +1,31 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import type { OutgoingImage } from '../src/core/attachment/types.js'
-import { SubagentAttachmentUnsupportedError, SubagentReadOnlyError } from '../src/core/errors.js'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
-import { SubagentHistoryAdapter } from '../src/adapters/dsh/subagent-history-adapter.js'
+import {
+  SubagentHistoryAdapter,
+  type SubagentHistoryAdapterOptions,
+} from '../src/adapters/dsh/subagent-history-adapter.js'
+import type { OutgoingImage } from '../src/core/attachment/types.js'
+import { SubagentReadOnlyError } from '../src/core/errors.js'
+import type { ModelSelectionChoice } from '../src/core/provider/model-catalog.js'
+import type { StatusSnapshot } from '../src/core/transcript/status.js'
+import type { TranscriptState } from '../src/core/transcript/types.js'
 import { FakeAgent } from './fake-dsh.js'
 import { resetFixtureSeq, userMessage } from './fixtures/events.js'
-import type { StatusSnapshot } from '../src/core/transcript/status.js'
+
+type ColdPromptHook = (text: string, images: readonly OutgoingImage[], delivery: 'queue' | 'steer') => Promise<void>
+
+function sessionModelSelector(adapter: SubagentHistoryAdapter): (selection: ModelSelectionChoice) => Promise<boolean> {
+  const target = adapter as unknown as { selectModel?: (selection: ModelSelectionChoice) => Promise<boolean> }
+  assert.equal(typeof target.selectModel, 'function', 'SessionFeed exposes selectModel')
+  if (target.selectModel === undefined) throw new Error('unreachable')
+  const method = target.selectModel
+  return (selection) => method.call(target, selection)
+}
+
+async function selectSessionModel(adapter: SubagentHistoryAdapter, selection: ModelSelectionChoice): Promise<boolean> {
+  return sessionModelSelector(adapter)(selection)
+}
 
 function sequence(events: readonly SessionEvent[], seq: number): SessionEvent[] {
   return events.map((event, index) => ({ ...event, seq: seq + index }) as unknown as SessionEvent)
@@ -16,7 +35,8 @@ function harness(
   options: {
     events?: readonly SessionEvent[]
     readOnly?: boolean
-    prompt?: (text: string, delivery: 'queue' | 'steer') => Promise<void>
+    prompt?: ColdPromptHook
+    selectModel?: (selection: ModelSelectionChoice) => Promise<void>
     onPromptAccepted?: () => void
     submissionMode?: () => 'interject' | 'queue'
     loadChunkSize?: number
@@ -29,7 +49,7 @@ function harness(
   let drafts = 0
   let yields = 0
   let closed = 0
-  const adapter = new SubagentHistoryAdapter({
+  const adapterOptions = {
     agent: agent.asAgent(),
     sessionId: 'child-cold',
     header: {
@@ -42,6 +62,7 @@ function harness(
     events: options.events ?? sequence([userMessage('from history')], 1),
     readOnly: options.readOnly ?? false,
     ...(options.prompt === undefined ? {} : { prompt: options.prompt }),
+    ...(options.selectModel === undefined ? {} : { selectModel: options.selectModel }),
     ...(options.onPromptAccepted === undefined ? {} : { onPromptAccepted: options.onPromptAccepted }),
     ...(options.submissionMode === undefined ? {} : { submissionMode: options.submissionMode }),
     ...(options.loadChunkSize === undefined ? {} : { loadChunkSize: options.loadChunkSize }),
@@ -49,16 +70,17 @@ function harness(
     yieldToLoop: async () => {
       yields += 1
     },
-    onState: (state) => {
+    onState: (state: TranscriptState) => {
       states.push(state.entries.length)
     },
     onDraft: () => {
       drafts += 1
     },
-    onStatus: (status) => {
+    onStatus: (status: StatusSnapshot) => {
       statuses.push(status)
     },
-  })
+  } as unknown as SubagentHistoryAdapterOptions
+  const adapter = new SubagentHistoryAdapter(adapterOptions)
   adapter.setInteractions({
     close: () => {
       closed += 1
@@ -115,11 +137,11 @@ test('emits hydration frames when enabled and yields between chunks', async () =
 
 test('continues a cold child through the prompt hook and maps delivery modes', async () => {
   let mode: 'interject' | 'queue' = 'interject'
-  const calls: Array<{ text: string; delivery: 'queue' | 'steer' }> = []
+  const calls: Array<{ text: string; images: readonly OutgoingImage[]; delivery: 'queue' | 'steer' }> = []
   let accepted = 0
   const h = harness({
-    prompt: async (text, delivery) => {
-      calls.push({ text, delivery })
+    prompt: async (text, images, delivery) => {
+      calls.push({ text, images, delivery })
     },
     onPromptAccepted: () => {
       accepted += 1
@@ -131,14 +153,98 @@ test('continues a cold child through the prompt hook and maps delivery modes', a
   mode = 'queue'
   await h.adapter.send('later')
   assert.deepEqual(calls, [
-    { text: 'follow up', delivery: 'steer' },
-    { text: 'later', delivery: 'queue' },
+    { text: 'follow up', images: [], delivery: 'steer' },
+    { text: 'later', images: [], delivery: 'queue' },
   ])
   assert.equal(accepted, 2)
+})
 
-  const image = { data: new Uint8Array([1]), mediaType: 'image/png' } as unknown as OutgoingImage
-  await assert.rejects(h.adapter.send('', [image]), SubagentAttachmentUnsupportedError)
-  assert.equal(calls.length, 2, 'attachments never reach the prompt hook')
+test('cold prompt hook forwards ordered images and image-only sends', async () => {
+  const calls: Array<{ text: string; images: readonly OutgoingImage[]; delivery: 'queue' | 'steer' }> = []
+  const h = harness({
+    prompt: async (text, images, delivery) => {
+      calls.push({ text, images, delivery })
+    },
+  })
+  await h.adapter.load()
+  const images: OutgoingImage[] = [
+    { data: new Uint8Array([1, 2, 3]), mediaType: 'image/png', name: 'a.png' },
+    { data: new Uint8Array([4, 5]), mediaType: 'image/jpeg' },
+  ]
+  const failures: unknown[] = []
+  try {
+    await h.adapter.send('look', images)
+    await h.adapter.send('', [images[1]!])
+  } catch (error) {
+    failures.push(error)
+  }
+  assert.deepEqual(failures, [], 'cold image sends reach the prompt hook')
+  assert.deepEqual(calls, [
+    { text: 'look', images, delivery: 'steer' },
+    { text: '', images: [images[1]!], delivery: 'steer' },
+  ])
+})
+
+test('cold status starts from the facade current model and modelChanged updates and emits status', async () => {
+  const h = harness()
+  h.agent.currentModel = { provider: 'p1', model: 'm1', reasoningEffort: 'high' }
+  await h.adapter.load()
+  assert.equal(h.adapter.currentStatus.model, 'm1')
+  const before = h.statuses.length
+  h.adapter.modelChanged('m2', true)
+  assert.equal(h.adapter.currentStatus.model, 'm2')
+  assert.equal(h.adapter.currentStatus.modelPending, true)
+  assert.ok(h.statuses.length > before, 'modelChanged emits a status update')
+  assert.equal(h.statuses.at(-1)?.model, 'm2')
+  assert.equal(h.statuses.at(-1)?.modelPending, true)
+
+  h.adapter.modelChanged('m3', false)
+  assert.equal(h.adapter.currentStatus.model, 'm3')
+  assert.notEqual(h.adapter.currentStatus.modelPending, true)
+  assert.equal(h.statuses.at(-1)?.model, 'm3')
+  assert.notEqual(h.statuses.at(-1)?.modelPending, true)
+})
+
+test('cold model selection delegates to the selectModel hook and reports no global default save', async () => {
+  const selections: ModelSelectionChoice[] = []
+  const h = harness({
+    selectModel: async (selection) => {
+      selections.push(selection)
+    },
+  })
+  await h.adapter.load()
+  const selection: ModelSelectionChoice = { provider: 'p2', model: 'm2', reasoningEffort: 'low' }
+  const persist = await selectSessionModel(h.adapter, selection)
+  assert.equal(persist, false)
+  assert.deepEqual(selections, [selection])
+  assert.equal(h.agent.selections.length, 0, 'cold model selection never calls the snapshot facade model directly')
+})
+
+test('cold model selection without a hook rejects explicitly and read-only rejects before hooks', async () => {
+  const missing = harness()
+  await missing.adapter.load()
+  const missingSelectModel = sessionModelSelector(missing.adapter)
+  await assert.rejects(missingSelectModel({ provider: 'p2', model: 'm2' }))
+  assert.equal(missing.agent.selections.length, 0)
+
+  let modelSelections = 0
+  const readOnly = harness({
+    readOnly: true,
+    prompt: async () => {},
+    selectModel: async () => {
+      modelSelections += 1
+    },
+  })
+  await readOnly.adapter.load()
+  const readOnlySelectModel = sessionModelSelector(readOnly.adapter)
+  await assert.rejects(
+    readOnlySelectModel({ provider: 'p2', model: 'm2', reasoningEffort: 'low' }),
+    SubagentReadOnlyError,
+  )
+  const image: OutgoingImage = { data: new Uint8Array([1]), mediaType: 'image/png' }
+  await assert.rejects(readOnly.adapter.send('', [image]), SubagentReadOnlyError)
+  assert.equal(modelSelections, 0)
+  assert.equal(readOnly.agent.selections.length, 0)
 })
 
 test('read-only cold history rejects input and cancel without calling host routes', async () => {
@@ -151,6 +257,10 @@ test('read-only cold history rejects input and cancel without calling host route
   })
   await h.adapter.load()
   await assert.rejects(h.adapter.send('nope'), SubagentReadOnlyError)
+  await assert.rejects(
+    h.adapter.send('', [{ data: new Uint8Array([1]), mediaType: 'image/png' }]),
+    SubagentReadOnlyError,
+  )
   h.adapter.cancel()
   assert.equal(prompts, 0)
   assert.equal(h.agent.cancels.length, 0)

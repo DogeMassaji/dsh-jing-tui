@@ -8,7 +8,7 @@ import { PromptService } from '../src/app/prompt-service.js'
 import { ProviderController, type ProviderControllerDeps } from '../src/app/provider-controller.js'
 import type { LlmLike } from '../src/core/ports/services.js'
 import type { ProviderFlowView, ProviderRouteView, ProviderSnapshot } from '../src/core/provider/admin.js'
-import { applyModelSelection } from '../src/core/provider/model-catalog.js'
+import { applyModelSelection, type ModelSelectionChoice } from '../src/core/provider/model-catalog.js'
 import type {
   ProviderApplyOptions,
   ProviderApplyOutcome,
@@ -103,8 +103,17 @@ interface Harness {
   hostChanges: number
 }
 
+type ExtendedProviderControllerDeps = Omit<ProviderControllerDeps, 'applySessionModel'> & {
+  applySessionModel: (selection: ModelSelectionChoice, model: string) => boolean | Promise<boolean>
+}
+
 function harness(
-  options: { agent?: FakeAgent; providerHost?: ProviderGateway | null; llm?: LlmLike | null } = {},
+  options: {
+    agent?: FakeAgent
+    providerHost?: ProviderGateway | null
+    llm?: LlmLike | null
+    applySessionModel?: (selection: ModelSelectionChoice, model: string) => boolean | Promise<boolean>
+  } = {},
 ): Harness {
   const host = new DialogHost()
   const scheduler = new FakeScheduler(1_000)
@@ -215,7 +224,7 @@ function harness(
     modalMaxRows: () => 20,
     dockWindowSize: () => 8,
   })
-  const deps: ProviderControllerDeps = {
+  const deps: ExtendedProviderControllerDeps = {
     dialogs: host,
     prompts,
     notices: new NoticeService({
@@ -236,8 +245,10 @@ function harness(
     isQuitting: () => false,
     canRunFlow: () => true,
     applySessionModel: (selection, model) => {
+      if (options.applySessionModel !== undefined) return options.applySessionModel(selection, model)
       applyModelSelection(agent.asAgent(), selection)
       applied.push({ selection: selection as unknown as Record<string, unknown>, model })
+      return true
     },
     onStatusChanged: () => {
       state.statusChanges += 1
@@ -246,7 +257,7 @@ function harness(
       state.hostChanges += 1
     },
   }
-  state.controller = new ProviderController(deps)
+  state.controller = new ProviderController(deps as unknown as ProviderControllerDeps)
   return state
 }
 
@@ -580,4 +591,135 @@ test('cancelling a hanging discovery closes the busy modal without waiting for t
   await waitFor(() => topText(h.host).includes('Add provider'))
   h.host.top?.view.handleInput('\u001b')
   await pending
+})
+
+test('showModel waits for the async apply result and saves the default only when it returns true', async () => {
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const applied: ModelSelectionChoice[] = []
+  const h = harness({
+    applySessionModel: async (selection) => {
+      applied.push(selection)
+      await gate
+      return true
+    },
+  })
+  const pending = h.controller.showModel()
+  await waitFor(() => topText(h.host).includes('m1'))
+  const modal = h.host.top?.view
+  assert.ok(modal !== undefined)
+  modal.handleInput('\r')
+  await tick()
+  assert.match(topText(h.host), /Reasoning effort/u)
+  modal.handleInput('\r')
+  await waitFor(() => applied.length === 1)
+  assert.equal(h.saved.length, 0, 'the default is persisted only after the async apply resolves')
+  let settled = false
+  void pending.then(() => {
+    settled = true
+  })
+  await tick()
+  assert.equal(settled, false, 'showModel waits for the session apply result')
+  release()
+  await pending
+  assert.deepEqual(h.saved.at(-1), { provider: 'fake', model: 'm1', reasoningEffort: 'high' })
+  assert.equal(h.host.size, 0)
+})
+
+test('showModel skips the global default save when the async apply returns false', async () => {
+  const h = harness({ applySessionModel: async () => false })
+  const pending = h.controller.showModel()
+  await waitFor(() => topText(h.host).includes('m1'))
+  const modal = h.host.top?.view
+  assert.ok(modal !== undefined)
+  modal.handleInput('\r')
+  await tick()
+  assert.match(topText(h.host), /Reasoning effort/u)
+  modal.handleInput('\r')
+  await pending
+  assert.equal(h.saved.length, 0, 'a subagent session must not write the global default')
+  assert.equal(h.host.size, 0)
+})
+
+test('showModel reports a failed apply and keeps the current model and default', async () => {
+  const rejected = Promise.reject(new Error('model unavailable'))
+  rejected.catch(() => {})
+  const h = harness({ applySessionModel: () => rejected })
+  const pending = h.controller.showModel()
+  await waitFor(() => topText(h.host).includes('m1'))
+  const modal = h.host.top?.view
+  assert.ok(modal !== undefined)
+  modal.handleInput('\r')
+  await tick()
+  assert.match(topText(h.host), /Reasoning effort/u)
+  modal.handleInput('\r')
+  await pending
+  assert.equal(h.host.size, 0)
+  assert.equal(h.agent.selections.length, 0)
+  assert.equal(h.saved.length, 0)
+  assert.deepEqual(h.notices.at(-1), {
+    level: 'error',
+    key: 'modal.model.applyFailed',
+    params: { reason: 'model unavailable' },
+  })
+})
+
+test('showEffort waits for the async apply result and skips the default save when it returns false', async () => {
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const applied: ModelSelectionChoice[] = []
+  const h = harness({
+    applySessionModel: async (selection) => {
+      applied.push(selection)
+      await gate
+      return false
+    },
+  })
+  h.agent.currentModel = { provider: 'fake', model: 'm1', reasoningEffort: 'low' }
+  const pending = h.controller.showEffort()
+  await waitFor(() => topText(h.host).includes('Reasoning effort'))
+  const modal = h.host.top?.view
+  assert.ok(modal !== undefined)
+  modal.handleInput('\u001b[B')
+  modal.handleInput('\r')
+  await waitFor(() => applied.length === 1)
+  assert.equal(h.saved.length, 0, 'the default is persisted only after the async apply resolves')
+  let settled = false
+  void pending.then(() => {
+    settled = true
+  })
+  await tick()
+  assert.equal(settled, false, 'showEffort waits for the session apply result')
+  release()
+  await pending
+  assert.equal(h.saved.length, 0, 'a subagent session must not write the global default')
+  assert.equal(h.agent.currentModel?.reasoningEffort, 'low')
+  assert.equal(h.host.size, 0)
+})
+
+test('showEffort reports a failed apply and keeps the previous effort and default', async () => {
+  const rejected = Promise.reject(new Error('effort unavailable'))
+  rejected.catch(() => {})
+  const h = harness({ applySessionModel: () => rejected })
+  h.agent.currentModel = { provider: 'fake', model: 'm1', reasoningEffort: 'low' }
+  const pending = h.controller.showEffort()
+  await waitFor(() => topText(h.host).includes('Reasoning effort'))
+  const modal = h.host.top?.view
+  assert.ok(modal !== undefined)
+  modal.handleInput('\u001b[B')
+  modal.handleInput('\r')
+  await pending
+  assert.equal(h.saved.length, 0)
+  assert.equal(h.agent.selections.length, 0)
+  assert.equal(h.agent.currentModel?.reasoningEffort, 'low')
+  assert.equal(h.host.size, 0)
+  assert.deepEqual(h.notices.at(-1), {
+    level: 'error',
+    key: 'command.effort.failed',
+    params: { reason: 'effort unavailable' },
+  })
 })

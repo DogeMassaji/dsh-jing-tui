@@ -8,6 +8,12 @@ import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import { type AgentRegistryLike, DshRuntime, type RuntimeServices } from '../src/adapters/dsh/session-host.js'
 import { SessionStatusStore } from '../src/adapters/dsh/session-status.js'
 import { DefaultsStore } from '../src/adapters/platform/preferences.js'
+import {
+  ImageAttachmentsUnavailableError,
+  ImageRejectedError,
+  ImageUnsupportedError,
+  type OutgoingImage,
+} from '../src/core/attachment/types.js'
 import type {
   AgentPresetsLike,
   JobLike,
@@ -18,9 +24,11 @@ import type {
   WorkspaceEntityLike,
   WorkspaceRegistryLike,
 } from '../src/core/ports/services.js'
+import type { SessionFeed } from '../src/core/ports/session.js'
+import type { ModelSelectionChoice } from '../src/core/provider/model-catalog.js'
 import { FakeAgent, FakeSessionQuery } from './fake-dsh.js'
 import { FakeTerminal } from './fake-terminal.js'
-import { userMessage } from './fixtures/events.js'
+import { event, userMessage } from './fixtures/events.js'
 
 const IANA_AREA_LOCATION = /^[A-Za-z][A-Za-z0-9_+.-]*(?:\/[A-Za-z0-9_+.-]+)+$/
 
@@ -46,12 +54,50 @@ function expectedLocalTimeZone(): string | undefined {
   }
 }
 
+type SubagentPromptContentPart =
+  | { readonly type: 'text'; readonly text: string }
+  | { readonly type: 'image'; readonly mediaType: string; readonly data: string; readonly name?: string }
+
 type SubagentPromptRequestWithZone = {
   requestId: string
   childSessionId: string
   delivery: 'queue' | 'steer'
-  content: readonly { readonly type: 'text'; readonly text: string }[]
+  content: readonly SubagentPromptContentPart[]
   clientTimeZone?: string
+}
+
+type ModelSelectByUserRequest = {
+  readonly childSessionId: string
+  readonly provider: string
+  readonly model: string
+  readonly reasoningEffort?: string
+}
+
+type ExtendedSubagents = Omit<SubagentsLike, 'prompt'> & {
+  prompt(request: SubagentPromptRequestWithZone, signal?: AbortSignal): Promise<{ messageId?: string }>
+  selectModelByUser?(request: ModelSelectByUserRequest, signal?: AbortSignal): Promise<{ selected?: unknown }>
+}
+
+function sessionModelSelector(feed: SessionFeed): (selection: ModelSelectionChoice) => Promise<boolean> {
+  const target = feed as unknown as { selectModel?: (selection: ModelSelectionChoice) => Promise<boolean> }
+  assert.equal(typeof target.selectModel, 'function', 'SessionFeed exposes selectModel')
+  if (target.selectModel === undefined) throw new Error('unreachable')
+  const method = target.selectModel
+  return (selection) => method.call(target, selection)
+}
+
+async function selectSessionModel(feed: SessionFeed, selection: ModelSelectionChoice): Promise<boolean> {
+  return sessionModelSelector(feed)(selection)
+}
+
+async function sendWithoutError(send: Promise<void>, label: string): Promise<void> {
+  const failures: unknown[] = []
+  try {
+    await send
+  } catch (error) {
+    failures.push(error)
+  }
+  assert.deepEqual(failures, [], label)
 }
 
 function assertSubagentClientTimeZone(request: { clientTimeZone?: string }, label: string): void {
@@ -2008,6 +2054,7 @@ test('read-only live subagent adapter exposes no prompt or interrupt route', asy
   })
   const adapter = runtime.createSessionAdapter(prepared, adapterCallbacks())
   await assert.rejects(adapter.send('nope'), /read-only/u)
+  await assert.rejects(adapter.send('', [{ data: new Uint8Array([1]), mediaType: 'image/png' }]), /read-only/u)
   adapter.cancel()
   assert.deepEqual(promptCalls, [])
   assert.deepEqual(interruptCalls, [])
@@ -2034,6 +2081,459 @@ test('a committed cold snapshot keeps the parent parked and leaves no owned hand
   await runtime.rollback(back)
   await runtime.dispose()
   assert.equal(agents.disposed, 1)
+})
+
+test('live continuable subagent prompt forwards ordered text and base64 images', async () => {
+  const agents = new FakeRegistry()
+  const live = fakeAgent('child-live')
+  ;(live.session as unknown as { header: { origin?: string; parentSession?: string } }).header.origin = 'subagent'
+  ;(live.session as unknown as { header: { parentSession?: string } }).header.parentSession = 'root'
+  agents.live.set('child-live', live)
+  const promptCalls: SubagentPromptRequestWithZone[] = []
+  const subagents: ExtendedSubagents = {
+    listDescendants: async () => [],
+    prompt: async (request) => {
+      promptCalls.push(request)
+      return {}
+    },
+  }
+  const runtime = new DshRuntime({ agents, subagents: subagents as unknown as SubagentsLike })
+  const prepared = await runtime.prepareSubagent({
+    sessionId: 'child-live',
+    parentId: 'root',
+    mode: 'continuable',
+  })
+  let mode: 'interject' | 'queue' = 'interject'
+  const adapter = runtime.createSessionAdapter(prepared, {
+    ...adapterCallbacks(),
+    submissionMode: () => mode,
+  })
+  const image1: OutgoingImage = { data: new Uint8Array([1, 2, 3]), mediaType: 'image/png', name: 'a.png' }
+  const image2: OutgoingImage = { data: new Uint8Array([4, 5]), mediaType: 'image/jpeg' }
+  await sendWithoutError(adapter.send('look', [image1, image2]), 'live subagent image prompt succeeds')
+  mode = 'queue'
+  await sendWithoutError(adapter.send('', [image1]), 'live subagent image-only prompt succeeds')
+
+  assert.equal(promptCalls.length, 2)
+  const [first, second] = promptCalls
+  assert.ok(first !== undefined && second !== undefined)
+  assert.equal(first.childSessionId, 'child-live')
+  assert.equal(first.delivery, 'steer')
+  assert.equal(second.delivery, 'queue')
+  assert.equal(typeof first.requestId, 'string')
+  assert.ok(first.requestId.length > 0)
+  assert.notEqual(first.requestId, second.requestId)
+  assert.deepEqual(first.content, [
+    { type: 'text', text: 'look' },
+    { type: 'image', mediaType: 'image/png', data: Buffer.from([1, 2, 3]).toString('base64'), name: 'a.png' },
+    { type: 'image', mediaType: 'image/jpeg', data: Buffer.from([4, 5]).toString('base64') },
+  ])
+  assert.deepEqual(second.content, [
+    { type: 'image', mediaType: 'image/png', data: Buffer.from([1, 2, 3]).toString('base64'), name: 'a.png' },
+  ])
+  assertSubagentClientTimeZone(first, 'live image continuation')
+  assertSubagentClientTimeZone(second, 'live image-only continuation')
+})
+
+test('cold continuable subagent prompt forwards images through the same host route', async () => {
+  const agents = new FakeRegistry()
+  const { query } = subagentHistoryQuery({
+    id: 'child-cold',
+    events: [userMessage('from cold history')],
+  })
+  const promptCalls: SubagentPromptRequestWithZone[] = []
+  const subagents: ExtendedSubagents = {
+    listDescendants: async () => [],
+    prompt: async (request) => {
+      promptCalls.push(request)
+      return {}
+    },
+  }
+  const runtime = new DshRuntime({ agents, sessionQuery: query, subagents: subagents as unknown as SubagentsLike })
+  const prepared = await runtime.prepareSubagent({
+    sessionId: 'child-cold',
+    parentId: 'root',
+    mode: 'continuable',
+  })
+  let continued = 0
+  const adapter = runtime.createSessionAdapter(prepared, {
+    ...adapterCallbacks(),
+    onSubagentContinued: () => {
+      continued += 1
+    },
+    submissionMode: () => 'queue',
+  })
+  await adapter.load()
+  const image: OutgoingImage = { data: new Uint8Array([9, 8, 7]), mediaType: 'image/png', name: 'c.png' }
+  await sendWithoutError(adapter.send('cold look', [image]), 'cold subagent image prompt succeeds')
+
+  assert.equal(promptCalls.length, 1)
+  const request = promptCalls[0]
+  assert.ok(request !== undefined)
+  assert.equal(request.childSessionId, 'child-cold')
+  assert.equal(request.delivery, 'queue')
+  assert.equal(typeof request.requestId, 'string')
+  assert.ok(request.requestId.length > 0)
+  assert.deepEqual(request.content, [
+    { type: 'text', text: 'cold look' },
+    { type: 'image', mediaType: 'image/png', data: Buffer.from([9, 8, 7]).toString('base64'), name: 'c.png' },
+  ])
+  assertSubagentClientTimeZone(request, 'cold image continuation')
+  assert.equal(continued, 1)
+  assert.equal(agents.resumed.length, 0)
+  assert.equal(agents.created.length, 0)
+})
+
+test('cold subagent snapshots reflect the latest durable model selection and ignore malformed records', async () => {
+  const agents = new FakeRegistry()
+  const { query } = subagentHistoryQuery({
+    id: 'child-modeled',
+    events: [
+      userMessage('modeled child'),
+      event('model/selection', { provider: 'p2', model: 'm2', reasoningEffort: 'low' }),
+    ],
+  })
+  const runtime = new DshRuntime({ agents, sessionQuery: query })
+  const prepared = await runtime.prepareSubagent({
+    sessionId: 'child-modeled',
+    parentId: 'root',
+    mode: 'continuable',
+  })
+  assert.deepEqual(prepared.agent.model.current(), { provider: 'p2', model: 'm2', reasoningEffort: 'low' })
+  const adapter = runtime.createSessionAdapter(prepared, adapterCallbacks())
+  await adapter.load()
+  assert.equal(adapter.currentStatus.model, 'm2')
+
+  const malformed = subagentHistoryQuery({
+    id: 'child-malformed',
+    events: [
+      userMessage('modeled child'),
+      event('model/selection', { provider: 'p1', model: 'm1' }),
+      event('model/selection', { provider: 'p3' }),
+    ],
+  })
+  const malformedRuntime = new DshRuntime({ agents, sessionQuery: malformed.query })
+  const malformedPrepared = await malformedRuntime.prepareSubagent({
+    sessionId: 'child-malformed',
+    parentId: 'root',
+    mode: 'continuable',
+  })
+  assert.deepEqual(malformedPrepared.agent.model.current(), { provider: 'p1', model: 'm1' })
+})
+
+test('cold snapshot model selection delegates to selectModelByUser and updates the snapshot selection', async () => {
+  const agents = new FakeRegistry()
+  const { query } = subagentHistoryQuery({
+    id: 'child-cold',
+    events: [userMessage('cold'), event('model/selection', { provider: 'p1', model: 'm1', reasoningEffort: 'high' })],
+  })
+  const selections: ModelSelectByUserRequest[] = []
+  const subagents: ExtendedSubagents = {
+    listDescendants: async () => [],
+    prompt: async () => ({}),
+    selectModelByUser: async (request) => {
+      selections.push(request)
+      return {
+        selected: {
+          provider: request.provider,
+          model: request.model,
+          ...(request.reasoningEffort === undefined ? {} : { reasoningEffort: request.reasoningEffort }),
+        },
+      }
+    },
+  }
+  const runtime = new DshRuntime({ agents, sessionQuery: query, subagents: subagents as unknown as SubagentsLike })
+  const prepared = await runtime.prepareSubagent({
+    sessionId: 'child-cold',
+    parentId: 'root',
+    mode: 'continuable',
+  })
+  const adapter = runtime.createSessionAdapter(prepared, adapterCallbacks())
+  await adapter.load()
+  const selection: ModelSelectionChoice = { provider: 'p2', model: 'm2', reasoningEffort: 'low' }
+  const persist = await selectSessionModel(adapter, selection)
+  assert.equal(persist, false)
+  assert.equal(selections.length, 1)
+  const request = selections[0]
+  assert.ok(request !== undefined)
+  assert.equal(request.childSessionId, 'child-cold')
+  assert.equal(request.provider, 'p2')
+  assert.equal(request.model, 'm2')
+  assert.equal(request.reasoningEffort, 'low')
+  assert.deepEqual(prepared.agent.model.current(), selection)
+})
+
+test('live subagent model selection delegates to selectModelByUser without mutating the borrowed Agent', async () => {
+  const agents = new FakeRegistry()
+  const live = fakeAgent('child-live')
+  ;(live.session as unknown as { header: { origin?: string; parentSession?: string } }).header.origin = 'subagent'
+  ;(live.session as unknown as { header: { parentSession?: string } }).header.parentSession = 'root'
+  const directSelections: unknown[] = []
+  const model = live.model as unknown as {
+    current: () => { provider: string; model: string; reasoningEffort?: string } | undefined
+    select?: (selection: unknown) => void
+  }
+  model.current = () => ({ provider: 'p1', model: 'm1' })
+  model.select = (selection) => {
+    directSelections.push(selection)
+  }
+  agents.live.set('child-live', live)
+  const selections: ModelSelectByUserRequest[] = []
+  const subagents: ExtendedSubagents = {
+    listDescendants: async () => [],
+    prompt: async () => ({}),
+    selectModelByUser: async (request) => {
+      selections.push(request)
+      return { selected: request }
+    },
+  }
+  const runtime = new DshRuntime({ agents, subagents: subagents as unknown as SubagentsLike })
+  const prepared = await runtime.prepareSubagent({
+    sessionId: 'child-live',
+    parentId: 'root',
+    mode: 'continuable',
+  })
+  const adapter = runtime.createSessionAdapter(prepared, adapterCallbacks())
+  await adapter.load()
+  const persist = await selectSessionModel(adapter, { provider: 'p2', model: 'm2' })
+  assert.equal(persist, false)
+  assert.equal(selections.length, 1)
+  const request = selections[0]
+  assert.ok(request !== undefined)
+  assert.equal(request.childSessionId, 'child-live')
+  assert.equal(request.provider, 'p2')
+  assert.equal(request.model, 'm2')
+  assert.equal(request.reasoningEffort, undefined)
+  assert.deepEqual(directSelections, [], 'the TUI never calls the child Agent model.select directly')
+  assert.deepEqual(model.current(), { provider: 'p1', model: 'm1' })
+})
+
+test('subagent model selection fails when selectModelByUser is missing or rejects, and read-only rejects before host calls', async () => {
+  const agents = new FakeRegistry()
+  const live = fakeAgent('child-live')
+  ;(live.session as unknown as { header: { origin?: string; parentSession?: string } }).header.origin = 'subagent'
+  ;(live.session as unknown as { header: { parentSession?: string } }).header.parentSession = 'root'
+  agents.live.set('child-live', live)
+  const missingRuntime = new DshRuntime({
+    agents,
+    subagents: { listDescendants: async () => [] } as SubagentsLike,
+  })
+  const missingPrepared = await missingRuntime.prepareSubagent({
+    sessionId: 'child-live',
+    parentId: 'root',
+    mode: 'continuable',
+  })
+  const missingAdapter = missingRuntime.createSessionAdapter(missingPrepared, adapterCallbacks())
+  await missingAdapter.load()
+  const missingSelectModel = sessionModelSelector(missingAdapter)
+  await assert.rejects(missingSelectModel({ provider: 'p2', model: 'm2' }))
+
+  const failure = Object.assign(new Error('model unavailable'), { code: 'subagent/model-unavailable' })
+  const rejectingSubagents: ExtendedSubagents = {
+    listDescendants: async () => [],
+    prompt: async () => ({}),
+    selectModelByUser: async () => {
+      throw failure
+    },
+  }
+  const rejectingRuntime = new DshRuntime({
+    agents,
+    subagents: rejectingSubagents as unknown as SubagentsLike,
+  })
+  const rejectingPrepared = await rejectingRuntime.prepareSubagent({
+    sessionId: 'child-live',
+    parentId: 'root',
+    mode: 'continuable',
+  })
+  const rejectingAdapter = rejectingRuntime.createSessionAdapter(rejectingPrepared, adapterCallbacks())
+  await rejectingAdapter.load()
+  const rejectingSelectModel = sessionModelSelector(rejectingAdapter)
+  await assert.rejects(rejectingSelectModel({ provider: 'p2', model: 'm2' }), /model unavailable/u)
+
+  const readOnlyLive = fakeAgent('child-one-shot')
+  ;(readOnlyLive.session as unknown as { header: { origin?: string; parentSession?: string } }).header.origin =
+    'subagent'
+  ;(readOnlyLive.session as unknown as { header: { parentSession?: string } }).header.parentSession = 'root'
+  agents.live.set('child-one-shot', readOnlyLive)
+  const calls: ModelSelectByUserRequest[] = []
+  const readOnlySubagents: ExtendedSubagents = {
+    listDescendants: async () => [],
+    prompt: async () => ({}),
+    selectModelByUser: async (request) => {
+      calls.push(request)
+      return { selected: request }
+    },
+  }
+  const readOnlyRuntime = new DshRuntime({
+    agents,
+    subagents: readOnlySubagents as unknown as SubagentsLike,
+  })
+  const readOnlyPrepared = await readOnlyRuntime.prepareSubagent({
+    sessionId: 'child-one-shot',
+    parentId: 'root',
+    mode: 'one-shot',
+  })
+  const readOnlyAdapter = readOnlyRuntime.createSessionAdapter(readOnlyPrepared, adapterCallbacks())
+  await readOnlyAdapter.load()
+  const readOnlySelectModel = sessionModelSelector(readOnlyAdapter)
+  await assert.rejects(readOnlySelectModel({ provider: 'p2', model: 'm2', reasoningEffort: 'low' }), /read-only/u)
+  assert.deepEqual(calls, [])
+  assert.deepEqual((readOnlyLive as unknown as { model: { current: () => unknown } }).model.current(), undefined)
+})
+
+test('subagent image prompt errors map to image domain errors and other host errors propagate', async () => {
+  const agents = new FakeRegistry()
+  const live = fakeAgent('child-live')
+  ;(live.session as unknown as { header: { origin?: string; parentSession?: string } }).header.origin = 'subagent'
+  ;(live.session as unknown as { header: { parentSession?: string } }).header.parentSession = 'root'
+  agents.live.set('child-live', live)
+  let failure: unknown
+  let promptCalls = 0
+  let admissionCalls = 0
+  const subagents: ExtendedSubagents = {
+    listDescendants: async () => [],
+    prompt: async () => {
+      promptCalls += 1
+      throw failure
+    },
+  }
+  const runtime = new DshRuntime({
+    agents,
+    subagents: subagents as unknown as SubagentsLike,
+    attachments: {
+      readImage: async (ref) => ({ ref, data: new Uint8Array([1]) }),
+      admitPromptContent: async () => {
+        admissionCalls += 1
+        return []
+      },
+    },
+  })
+  const prepared = await runtime.prepareSubagent({
+    sessionId: 'child-live',
+    parentId: 'root',
+    mode: 'continuable',
+  })
+  const adapter = runtime.createSessionAdapter(prepared, adapterCallbacks())
+  const image = { data: new Uint8Array([1]), mediaType: 'image/png' as const }
+
+  failure = Object.assign(new Error('does not support images'), {
+    code: 'subagent/attachment-invalid',
+    details: { reason: 'MODEL_DOES_NOT_SUPPORT_IMAGES' },
+  })
+  await assert.rejects(adapter.send('look', [image]), (error: unknown) => error instanceof ImageUnsupportedError)
+
+  failure = Object.assign(new Error('too many images'), {
+    code: 'subagent/attachment-invalid',
+    details: { reason: 'TOO_MANY_IMAGES' },
+  })
+  await assert.rejects(
+    adapter.send('look', [image]),
+    (error: unknown) => error instanceof ImageRejectedError && error.reason === 'too many images',
+  )
+
+  const other = Object.assign(new Error('not resumable'), { code: 'subagent/not-resumable' })
+  failure = other
+  let caught: unknown
+  try {
+    await adapter.send('look', [image])
+  } catch (error) {
+    caught = error
+  }
+  assert.equal(caught, other)
+  assert.equal(promptCalls, 3)
+  assert.equal(admissionCalls, 0, 'subagent images are admitted by the host, not the local store')
+})
+
+test('cold subagent image prompt errors map to the same image domain errors', async () => {
+  const agents = new FakeRegistry()
+  const { query } = subagentHistoryQuery({ id: 'child-cold', events: [userMessage('cold')] })
+  let failure: unknown
+  let promptCalls = 0
+  const subagents: ExtendedSubagents = {
+    listDescendants: async () => [],
+    prompt: async () => {
+      promptCalls += 1
+      throw failure
+    },
+  }
+  const runtime = new DshRuntime({
+    agents,
+    sessionQuery: query,
+    subagents: subagents as unknown as SubagentsLike,
+    attachments: {
+      readImage: async (ref) => ({ ref, data: new Uint8Array([1]) }),
+      admitPromptContent: async (parts) => parts as unknown as never,
+    },
+  })
+  const prepared = await runtime.prepareSubagent({
+    sessionId: 'child-cold',
+    parentId: 'root',
+    mode: 'continuable',
+  })
+  const adapter = runtime.createSessionAdapter(prepared, adapterCallbacks())
+  await adapter.load()
+  const image = { data: new Uint8Array([1]), mediaType: 'image/png' as const }
+
+  failure = Object.assign(new Error('does not support images'), {
+    code: 'subagent/attachment-invalid',
+    details: { reason: 'MODEL_DOES_NOT_SUPPORT_IMAGES' },
+  })
+  await assert.rejects(adapter.send('look', [image]), (error: unknown) => error instanceof ImageUnsupportedError)
+
+  failure = Object.assign(new Error('unsupported image type'), {
+    code: 'subagent/attachment-invalid',
+    details: { reason: 'UNSUPPORTED_IMAGE_TYPE' },
+  })
+  await assert.rejects(
+    adapter.send('look', [image]),
+    (error: unknown) => error instanceof ImageRejectedError && error.reason === 'unsupported image type',
+  )
+  assert.equal(promptCalls, 2)
+})
+
+test('subagent image sends without an attachments service fail before calling host prompt', async () => {
+  const agents = new FakeRegistry()
+  const live = fakeAgent('child-live')
+  ;(live.session as unknown as { header: { origin?: string; parentSession?: string } }).header.origin = 'subagent'
+  ;(live.session as unknown as { header: { parentSession?: string } }).header.parentSession = 'root'
+  agents.live.set('child-live', live)
+  let promptCalls = 0
+  const subagents: ExtendedSubagents = {
+    listDescendants: async () => [],
+    prompt: async () => {
+      promptCalls += 1
+      return {}
+    },
+  }
+  const { query } = subagentHistoryQuery({ id: 'child-cold', events: [userMessage('cold')] })
+  const runtime = new DshRuntime({
+    agents,
+    sessionQuery: query,
+    subagents: subagents as unknown as SubagentsLike,
+  })
+  const livePrepared = await runtime.prepareSubagent({
+    sessionId: 'child-live',
+    parentId: 'root',
+    mode: 'continuable',
+  })
+  const liveAdapter = runtime.createSessionAdapter(livePrepared, adapterCallbacks())
+  const coldPrepared = await runtime.prepareSubagent({
+    sessionId: 'child-cold',
+    parentId: 'root',
+    mode: 'continuable',
+  })
+  const coldAdapter = runtime.createSessionAdapter(coldPrepared, adapterCallbacks())
+  await coldAdapter.load()
+  const image = { data: new Uint8Array([1]), mediaType: 'image/png' as const }
+  await assert.rejects(
+    liveAdapter.send('look', [image]),
+    (error: unknown) => error instanceof ImageAttachmentsUnavailableError,
+  )
+  await assert.rejects(
+    coldAdapter.send('', [image]),
+    (error: unknown) => error instanceof ImageAttachmentsUnavailableError,
+  )
+  assert.equal(promptCalls, 0)
 })
 
 function setTimeoutPromise(ms: number): Promise<void> {

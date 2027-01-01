@@ -8,9 +8,11 @@ import {
   SessionAdapter,
   type SessionAdapterOptions,
 } from '../src/adapters/dsh/session-adapter.js'
-import { SubagentAttachmentUnsupportedError, SubagentReadOnlyError } from '../src/core/errors.js'
+import type { OutgoingImage } from '../src/core/attachment/types.js'
+import { SubagentReadOnlyError } from '../src/core/errors.js'
 import type { AdmittedPromptContentPartLike, AttachmentsLike } from '../src/core/ports/services.js'
 import type { SendWhileRunning } from '../src/core/preferences/settings.js'
+import type { ModelSelectionChoice } from '../src/core/provider/model-catalog.js'
 import { FakeAgent, FakeSessionQuery } from './fake-dsh.js'
 import {
   compactionEnd,
@@ -40,6 +42,31 @@ function fakeMessage(id: string, text: string): UserMessage {
 
 type WorkspaceAwareAdapterOptions = Partial<SessionAdapterOptions> & {
   onWorkspaceRootChange?: (cwd: string) => void
+}
+
+type SubagentPromptHook = (text: string, images: readonly OutgoingImage[], delivery: 'queue' | 'steer') => Promise<void>
+
+interface ExtendedSubagentHooks {
+  readonly readOnly: boolean
+  readonly prompt?: SubagentPromptHook
+  readonly interrupt?: () => void
+  readonly selectModel?: (selection: ModelSelectionChoice) => Promise<void>
+}
+
+function subagentHooks(hooks: ExtendedSubagentHooks): NonNullable<SessionAdapterOptions['subagent']> {
+  return hooks as unknown as NonNullable<SessionAdapterOptions['subagent']>
+}
+
+function sessionModelSelector(adapter: SessionAdapter): (selection: ModelSelectionChoice) => Promise<boolean> {
+  const target = adapter as unknown as { selectModel?: (selection: ModelSelectionChoice) => Promise<boolean> }
+  assert.equal(typeof target.selectModel, 'function', 'SessionFeed exposes selectModel')
+  if (target.selectModel === undefined) throw new Error('unreachable')
+  const method = target.selectModel
+  return (selection) => method.call(target, selection)
+}
+
+async function selectSessionModel(adapter: SessionAdapter, selection: ModelSelectionChoice): Promise<boolean> {
+  return sessionModelSelector(adapter)(selection)
 }
 
 function workspaceRootOf(adapter: SessionAdapter): string | undefined {
@@ -1371,40 +1398,100 @@ test('live continuable subagent sends through the prompt hook and cancels throug
   const agent = new FakeAgent()
   agent.status = 'running'
   let submissionMode: SendWhileRunning = 'interject'
-  const prompts: Array<{ text: string; delivery: 'queue' | 'steer' }> = []
+  const prompts: Array<{ text: string; images: readonly OutgoingImage[]; delivery: 'queue' | 'steer' }> = []
   let interrupts = 0
   const { adapter } = createAdapter(agent, undefined, undefined, {
     submissionMode: () => submissionMode,
-    subagent: {
+    subagent: subagentHooks({
       readOnly: false,
-      prompt: async (text, delivery) => {
-        prompts.push({ text, delivery })
+      prompt: async (text, images, delivery) => {
+        prompts.push({ text, images, delivery })
       },
       interrupt: () => {
         interrupts += 1
       },
-    },
+    }),
   })
   await adapter.send('follow up')
-  assert.deepEqual(prompts, [{ text: 'follow up', delivery: 'steer' }])
+  assert.deepEqual(prompts, [{ text: 'follow up', images: [], delivery: 'steer' }])
   assert.equal(agent.followups.length, 0)
   assert.equal(agent.steers.length, 0)
 
   submissionMode = 'queue'
   await adapter.send('later')
-  assert.deepEqual(prompts.at(-1), { text: 'later', delivery: 'queue' })
+  assert.deepEqual(prompts.at(-1), { text: 'later', images: [], delivery: 'queue' })
 
   adapter.cancel()
   assert.equal(interrupts, 1)
   assert.equal(agent.cancels.length, 0, 'subagent cancel uses the subagent interrupt route')
 })
 
+test('subagent prompt hook receives text, ordered images and the delivery mode', async () => {
+  const agent = new FakeAgent()
+  const images: OutgoingImage[] = [
+    { data: new Uint8Array([1, 2, 3]), mediaType: 'image/png', name: 'a.png' },
+    { data: new Uint8Array([4, 5]), mediaType: 'image/jpeg' },
+  ]
+  const prompts: Array<{ text: string; images: readonly OutgoingImage[]; delivery: 'queue' | 'steer' }> = []
+  let admissionCalls = 0
+  let submissionMode: SendWhileRunning = 'interject'
+  const { adapter } = createAdapter(agent, undefined, undefined, {
+    submissionMode: () => submissionMode,
+    llm: () => imageLLM(['text']),
+    attachments: () => ({
+      readImage: async (ref) => ({ ref, data: new Uint8Array([1]) }),
+      admitPromptContent: async (parts) => {
+        admissionCalls += 1
+        return parts.map((part, index): AdmittedPromptContentPartLike => {
+          if (part.type !== 'image' || 'attachment' in part) return part
+          return {
+            type: 'image',
+            attachment: {
+              attachmentId: `a-${index}` as ImageAttachmentRef['attachmentId'],
+              mediaType: part.mediaType,
+              bytes: part.data.length,
+              width: 1,
+              height: 1,
+              ...(part.name === undefined ? {} : { name: part.name }),
+            },
+          }
+        })
+      },
+    }),
+    subagent: subagentHooks({
+      readOnly: false,
+      prompt: async (text, received, delivery) => {
+        prompts.push({ text, images: received, delivery })
+      },
+    }),
+  })
+
+  const failures: unknown[] = []
+  try {
+    await adapter.send('look', images)
+    submissionMode = 'queue'
+    await adapter.send('', [images[0]!])
+  } catch (error) {
+    failures.push(error)
+  }
+  assert.deepEqual(failures, [], 'subagent image sends reach the prompt hook')
+  assert.deepEqual(prompts, [
+    { text: 'look', images, delivery: 'steer' },
+    { text: '', images: [images[0]!], delivery: 'queue' },
+  ])
+  assert.equal(admissionCalls, 0, 'subagent images are admitted by the host, not by the local attachment store')
+  assert.equal(agent.followups.length, 0)
+  assert.equal(agent.steers.length, 0)
+})
+
 test('read-only subagent rejects input and cancel without touching prompt or agent', async () => {
   const agent = new FakeAgent()
   let prompts = 0
   let interrupts = 0
+  let modelSelections = 0
+  const image: OutgoingImage = { data: new Uint8Array([1]), mediaType: 'image/png', name: 'a.png' }
   const { adapter } = createAdapter(agent, undefined, undefined, {
-    subagent: {
+    subagent: subagentHooks({
       readOnly: true,
       prompt: async () => {
         prompts += 1
@@ -1412,34 +1499,62 @@ test('read-only subagent rejects input and cancel without touching prompt or age
       interrupt: () => {
         interrupts += 1
       },
-    },
+      selectModel: async () => {
+        modelSelections += 1
+      },
+    }),
   })
   await assert.rejects(adapter.send('nope'), SubagentReadOnlyError)
+  await assert.rejects(adapter.send('look', [image]), SubagentReadOnlyError)
+  const selectModel = sessionModelSelector(adapter)
+  await assert.rejects(selectModel({ provider: 'p2', model: 'm2', reasoningEffort: 'low' }), SubagentReadOnlyError)
   adapter.cancel()
   assert.equal(prompts, 0)
+  assert.equal(modelSelections, 0)
   assert.equal(interrupts, 0)
   assert.equal(agent.cancels.length, 0)
   assert.equal(agent.followups.length, 0)
+  assert.equal(agent.selections.length, 0)
 })
 
-test('subagent attachment sends are rejected before reaching the prompt hook', async () => {
+test('main session model selection applies to the Agent and reports a global default save', async () => {
   const agent = new FakeAgent()
-  let prompts = 0
+  const { adapter } = createAdapter(agent)
+  const selection: ModelSelectionChoice = { provider: 'p2', model: 'm2', reasoningEffort: 'low' }
+  const persist = await selectSessionModel(adapter, selection)
+  assert.equal(persist, true)
+  assert.deepEqual(agent.selections, [selection])
+  assert.deepEqual(agent.currentModel, selection)
+})
+
+test('subagent model selection delegates to the subagent hook and never saves the global default', async () => {
+  const agent = new FakeAgent()
+  const selections: ModelSelectionChoice[] = []
   const { adapter } = createAdapter(agent, undefined, undefined, {
-    subagent: {
+    subagent: subagentHooks({
       readOnly: false,
-      prompt: async () => {
-        prompts += 1
+      selectModel: async (selection) => {
+        selections.push(selection)
       },
-    },
+    }),
   })
-  const image = { data: 'AA==', mediaType: 'image/png', name: 'a.png' } as unknown as Parameters<
-    SessionAdapter['send']
-  >[1] extends readonly (infer T)[] | undefined
-    ? T
-    : never
-  await assert.rejects(adapter.send('', [image]), SubagentAttachmentUnsupportedError)
-  assert.equal(prompts, 0)
+  const selection: ModelSelectionChoice = { provider: 'p2', model: 'm2', reasoningEffort: 'low' }
+  const persist = await selectSessionModel(adapter, selection)
+  assert.equal(persist, false)
+  assert.deepEqual(selections, [selection])
+  assert.equal(agent.selections.length, 0, 'live subagent selection never calls the Agent model directly')
+  assert.deepEqual(agent.currentModel, { provider: 'fake', model: 'fake-model' })
+})
+
+test('subagent model selection fails explicitly without a subagent hook and keeps the old model', async () => {
+  const agent = new FakeAgent()
+  const { adapter } = createAdapter(agent, undefined, undefined, {
+    subagent: subagentHooks({ readOnly: false }),
+  })
+  const selectModel = sessionModelSelector(adapter)
+  await assert.rejects(selectModel({ provider: 'p2', model: 'm2', reasoningEffort: 'low' }))
+  assert.equal(agent.selections.length, 0)
+  assert.deepEqual(agent.currentModel, { provider: 'fake', model: 'fake-model' })
 })
 
 test('hydrates the latest workspace root and notifies without losing transcript folding', async () => {
