@@ -873,6 +873,50 @@ test('a busy exit warning renders after a pending row created at the same fold p
   await h.quit(0)
 })
 
+test('esc clears pending so ctrl+q exits the session without the busy warning', async () => {
+  resetFixtureSeq()
+  const h = createAppHarness({ columns: 120, rows: 40, app: { startupHintMs: 0 } })
+  await h.start()
+  const agent = await h.live()
+  agent.emitSession(userMessage('durable history'))
+  agent.mirrorInbox = true
+  agent.emitStatus('running')
+  h.input('pending before exit')
+  h.input('\r')
+  await h.settle()
+  h.render()
+  assert.equal(agent.inbox.nextStep.length, 1)
+  assert.match(h.screen(), /pending before exit/u)
+
+  agent.emitStatus('idle')
+  await h.settle()
+  h.render()
+  assert.equal(agent.inbox.nextStep.length, 1, 'the pending message outlives the running turn')
+  assert.match(h.screen(), /pending before exit/u)
+
+  h.input('\u001b')
+  await h.settle()
+  h.render()
+  assert.equal(agent.inbox.nextStep.length, 0, 'main-screen esc cancels the pending message')
+  assert.equal(agent.cancels.length, 0, 'esc cancels pending without interrupting the idle agent')
+  assert.doesNotMatch(h.screen(), /pending before exit/u)
+
+  const metasBeforeExit = h.registry.metas.length
+  h.input('\u0011')
+  await h.settle()
+  h.render()
+  assert.doesNotMatch(
+    h.screen(),
+    /Cannot exit the current session while it is still working\./u,
+    'ctrl+q does not refuse after the pending message was cancelled',
+  )
+  assert.ok(
+    h.registry.metas.length > metasBeforeExit || h.registry.agent !== agent,
+    'ctrl+q leaves the current session once pending is cleared',
+  )
+  await h.quit(0)
+})
+
 test('ctrl+c clears an idle draft and ctrl+d needs two presses when input remains', async () => {
   resetFixtureSeq()
   const terminal = new FakeTerminal()
