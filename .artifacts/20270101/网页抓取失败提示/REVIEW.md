@@ -66,16 +66,31 @@ none。渲染期仅一次常量查表与一次 `i18n.t`，摘要折行与既有�
 
 ### Important
 
-- [ ] `src/ui/tool-card-view.ts:490` - 展开卡片在摘要无法与状态同行时，该行拼接为 `${baseHeader}${theme.error(' ·')}${toggleHint}`；根工具卡的 `toggleHint` 本身以 ` · ` 开头（`tool-card-view.ts:460`），两者叠加导致常见的 80 列展开输出出现双重分隔符并把 `ctrl+o` 提示夹在空分隔符后：实际渲染为 `" ✗ web_fetch · 0.0s · failed · · ctrl+o"`，下一行才是缩进摘要（PTC 子卡因无 `toggleHint` 表现为行尾单独 `failed ·`）。这不符合 PLAN §2“标题行保持耗时 · 状态词，随后追加 ` · <摘要>`”的格式，也影响该任务核心的展开态失败卡片观感。建议：在摘要独立成块的窄宽度分支中，`toggleHint` 非空时直接折行 `${baseHeader}${toggleHint}`（得到 `failed · ctrl+o`），仅在无 `toggleHint` 时保留单个续行分隔符（或把分隔符移到摘要块行首），确保不出现 `· ·`；修复后确认 80 列展开根卡与 PTC 子卡的标题/摘要对齐与宽度边界仍通过现有测试。
+- [x] `src/ui/tool-card-view.ts:490` - 展开卡片在摘要无法与状态同行时，该行拼接为 `${baseHeader}${theme.error(' ·')}${toggleHint}`；根工具卡的 `toggleHint` 本身以 ` · ` 开头（`tool-card-view.ts:460`），两者叠加导致常见的 80 列展开输出出现双重分隔符并把 `ctrl+o` 提示夹在空分隔符后：实际渲染为 `" ✗ web_fetch · 0.0s · failed · · ctrl+o"`，下一行才是缩进摘要（PTC 子卡因无 `toggleHint` 表现为行尾单独 `failed ·`）。这不符合 PLAN §2“标题行保持耗时 · 状态词，随后追加 ` · <摘要>`”的格式，也影响该任务核心的展开态失败卡片观感。建议：在摘要独立成块的窄宽度分支中，`toggleHint` 非空时直接折行 `${baseHeader}${toggleHint}`（得到 `failed · ctrl+o`），仅在无 `toggleHint` 时保留单个续行分隔符（或把分隔符移到摘要块行首），确保不出现 `· ·`；修复后确认 80 列展开根卡与 PTC 子卡的标题/摘要对齐与宽度边界仍通过现有测试。
+
+**FIX（`796209b`）**：摘要独立成块分支仅在 `toggleHint === ''` 时追加单个 ` ·`，根卡保留 `failed · ctrl+o`；独立测试作者在 `3a19008` 补充 80 列展开根卡/PTC 子卡不出现 `· ·` 的回归断言（修复前根卡断言红，退出码 1）。
 
 ### Suggestion
 
-- [ ] `src/ui/tool-card-view.ts:49` - `WEB_FETCH_ERROR_KEYS` 是普通对象字面量，`WEB_FETCH_ERROR_KEYS[tool.errorCode]` 会命中 `Object.prototype` 上的继承属性。实测 `errorCode: 'constructor'`（未知码）时渲染出 `failed · function Object() { [native code] } · ctrl+o`，违反共享契约 3“未知错误码不显示该摘要”。建议改用 `Object.hasOwn(WEB_FETCH_ERROR_KEYS, tool.errorCode)` 守卫、`Object.create(null)` 字典或 `ReadonlyMap`；未知码边界用例可在修复轮后由独立测试作者补充 `constructor` / `toString` / `__proto__` 之类键名（见下条）。
-- [ ] `test/web-fetch-failure.test.ts:116` - 展开态断言先把所有行 `normalize` 并拼接，只断言 `expandedText.includes(summary)` 与行宽上限，未断言标题行分隔符和 `ctrl+o` 提示位置，因此没有捕获上述 Important 的 `failed · · ctrl+o` 输出；未知码测试也只覆盖大写业务码（`test/web-fetch-failure.test.ts:150` 附近），未覆盖原型键。建议按 TDD 约定由独立测试作者在修复轮后补充展开态标题行格式断言（如不出现 `· ·`、提示位于标题行尾）以及原型键未知码负向用例。
+- [x] `src/ui/tool-card-view.ts:49` - `WEB_FETCH_ERROR_KEYS` 是普通对象字面量，`WEB_FETCH_ERROR_KEYS[tool.errorCode]` 会命中 `Object.prototype` 上的继承属性。实测 `errorCode: 'constructor'`（未知码）时渲染出 `failed · function Object() { [native code] } · ctrl+o`，违反共享契约 3“未知错误码不显示该摘要”。建议改用 `Object.hasOwn(WEB_FETCH_ERROR_KEYS, tool.errorCode)` 守卫、`Object.create(null)` 字典或 `ReadonlyMap`；未知码边界用例可在修复轮后由独立测试作者补充 `constructor` / `toString` / `__proto__` 之类键名（见下条）。
+
+**FIX（`796209b`）**：查表前使用 `Object.hasOwn(WEB_FETCH_ERROR_KEYS, tool.errorCode)` 守卫；独立测试作者在 `3a19008` 补充 `constructor` / `toString` / `__proto__` 原型键未知码负向用例（修复前泄漏断言红，退出码 1）。
+- [x] `test/web-fetch-failure.test.ts:116` - 展开态断言先把所有行 `normalize` 并拼接，只断言 `expandedText.includes(summary)` 与行宽上限，未断言标题行分隔符和 `ctrl+o` 提示位置，因此没有捕获上述 Important 的 `failed · · ctrl+o` 输出；未知码测试也只覆盖大写业务码（`test/web-fetch-failure.test.ts:150` 附近），未覆盖原型键。建议按 TDD 约定由独立测试作者在修复轮后补充展开态标题行格式断言（如不出现 `· ·`、提示位于标题行尾）以及原型键未知码负向用例。
+
+**FIX（`3a19008`）**：独立测试作者补充 3 条回归用例（80 列展开根卡与 PTC 子卡无 `· ·`、原型键未知码不泄漏 `[native code]` / `[object Object]`），修复前 `node --import tsx --test test/web-fetch-failure.test.ts` 退出码 1（10 tests / 8 pass / 2 fail 断言），修复后 10/10 通过。
+
+## FIX 记录
+
+| 项 | 状态 | 证据 |
+|----|------|------|
+| 单轮 FIX：Important 展开态分隔符/`ctrl+o` 位置；Suggestion 原型键查表与测试覆盖缺口 | fixed | `3a19008` test（仅 `test/web-fetch-failure.test.ts`，红：10 tests / 8 pass / 2 fail）；`796209b` fix（仅 `src/ui/tool-card-view.ts`）后目标测试 10/10 退出码 0；主线程复跑 `npm run typecheck`、`npm run lint`、`npm run format:check`、`npm run arch:check`、`npm test`（1841 tests / 1841 pass / 0 fail）全部退出码 0 |
+
+- 修复后 80 列展开根卡标题行为 `failed · ctrl+o`，摘要以缩进块完整显示；PTC 子卡保持单个续行分隔符。
+- 未知原型键 `constructor` / `toString` / `__proto__` 不再命中摘要，负向测试覆盖所有宽度与折叠/展开状态。
 
 ## Verdict
 
 - [ ] Approve (no items to fix)
 - [x] Request changes (Critical or Important items exist)
 
-结论：Request changes。存在 1 项 Important（展开态窄宽度标题分隔符/`ctrl+o` 位置错误）与 2 项 Suggestion；进入单轮 FIX 修复实现后按约定不再复审。
+结论：Request changes。存在 1 项 Important（展开态窄宽度标题分隔符/`ctrl+o` 位置错误）与 2 项 Suggestion；按约定执行单轮 FIX 后不再复审。FIX 后 1 项 Important 与 2 项 Suggestion 均已修复/补齐测试并由主线程复跑全部门禁通过，无剩余待办项。
