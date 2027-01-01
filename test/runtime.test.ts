@@ -2090,6 +2090,7 @@ test('live continuable subagent prompt forwards ordered text and base64 images',
   ;(live.session as unknown as { header: { parentSession?: string } }).header.parentSession = 'root'
   agents.live.set('child-live', live)
   const promptCalls: SubagentPromptRequestWithZone[] = []
+  let admissionCalls = 0
   const subagents: ExtendedSubagents = {
     listDescendants: async () => [],
     prompt: async (request) => {
@@ -2097,7 +2098,17 @@ test('live continuable subagent prompt forwards ordered text and base64 images',
       return {}
     },
   }
-  const runtime = new DshRuntime({ agents, subagents: subagents as unknown as SubagentsLike })
+  const runtime = new DshRuntime({
+    agents,
+    subagents: subagents as unknown as SubagentsLike,
+    attachments: {
+      readImage: async (ref) => ({ ref, data: new Uint8Array([1]) }),
+      admitPromptContent: async () => {
+        admissionCalls += 1
+        return []
+      },
+    },
+  })
   const prepared = await runtime.prepareSubagent({
     sessionId: 'child-live',
     parentId: 'root',
@@ -2131,6 +2142,7 @@ test('live continuable subagent prompt forwards ordered text and base64 images',
   assert.deepEqual(second.content, [
     { type: 'image', mediaType: 'image/png', data: Buffer.from([1, 2, 3]).toString('base64'), name: 'a.png' },
   ])
+  assert.equal(admissionCalls, 0, 'subagent images are admitted by the host, not the local store')
   assertSubagentClientTimeZone(first, 'live image continuation')
   assertSubagentClientTimeZone(second, 'live image-only continuation')
 })
@@ -2142,6 +2154,7 @@ test('cold continuable subagent prompt forwards images through the same host rou
     events: [userMessage('from cold history')],
   })
   const promptCalls: SubagentPromptRequestWithZone[] = []
+  let admissionCalls = 0
   const subagents: ExtendedSubagents = {
     listDescendants: async () => [],
     prompt: async (request) => {
@@ -2149,7 +2162,18 @@ test('cold continuable subagent prompt forwards images through the same host rou
       return {}
     },
   }
-  const runtime = new DshRuntime({ agents, sessionQuery: query, subagents: subagents as unknown as SubagentsLike })
+  const runtime = new DshRuntime({
+    agents,
+    sessionQuery: query,
+    subagents: subagents as unknown as SubagentsLike,
+    attachments: {
+      readImage: async (ref) => ({ ref, data: new Uint8Array([1]) }),
+      admitPromptContent: async () => {
+        admissionCalls += 1
+        return []
+      },
+    },
+  })
   const prepared = await runtime.prepareSubagent({
     sessionId: 'child-cold',
     parentId: 'root',
@@ -2178,6 +2202,7 @@ test('cold continuable subagent prompt forwards images through the same host rou
     { type: 'text', text: 'cold look' },
     { type: 'image', mediaType: 'image/png', data: Buffer.from([9, 8, 7]).toString('base64'), name: 'c.png' },
   ])
+  assert.equal(admissionCalls, 0, 'subagent images are admitted by the host, not the local store')
   assertSubagentClientTimeZone(request, 'cold image continuation')
   assert.equal(continued, 1)
   assert.equal(agents.resumed.length, 0)
