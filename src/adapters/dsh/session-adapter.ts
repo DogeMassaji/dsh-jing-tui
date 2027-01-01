@@ -12,11 +12,13 @@ import {
   ImageAttachmentsUnavailableError,
   ImageRejectedError,
   ImageUnsupportedError,
+  mapSubagentPromptError,
   type OutgoingImage,
 } from './attachments.js'
 import { JobHistory, type JobHistoryRow } from './jobs.js'
 import { contentImages, contentText } from '../../core/transcript/messages.js'
-import { SubagentAttachmentUnsupportedError, SubagentReadOnlyError } from '../../core/errors.js'
+import { SubagentReadOnlyError } from '../../core/errors.js'
+import { applyModelSelection, type ModelSelectionChoice } from '../../core/provider/model-catalog.js'
 import type { AdmittedPromptContentPartLike, AttachmentsLike, LlmLike } from './services.js'
 import { applyStatusEvent } from '../dsh/status-projector.js'
 import {
@@ -82,7 +84,9 @@ export interface PendingSubmission {
 export interface SubagentAdapterHooks {
   readonly readOnly: boolean
   /** Continuable follow-up routed through DSH's subagent continuation entry. */
-  readonly prompt?: (text: string, delivery: 'queue' | 'steer') => Promise<void>
+  readonly prompt?: (text: string, images: readonly OutgoingImage[], delivery: 'queue' | 'steer') => Promise<void>
+  /** Model/effort selection routed through DSH's subagent control entry. */
+  readonly selectModel?: (selection: ModelSelectionChoice) => Promise<void>
   /** Stop the child's active turn through DSH's user interrupt entry. */
   readonly interrupt?: () => void
 }
@@ -342,11 +346,14 @@ export class SessionAdapter {
     const subagent = this.options.subagent
     if (subagent !== undefined) {
       if (subagent.readOnly) throw new SubagentReadOnlyError()
-      if (images.length > 0) throw new SubagentAttachmentUnsupportedError()
       if (subagent.prompt === undefined) throw new Error('subagent continuation is unavailable')
       const requested = this.options.submissionMode?.() ?? 'interject'
       const delivery: 'queue' | 'steer' = requested === 'queue' ? 'queue' : 'steer'
-      await subagent.prompt(text, delivery)
+      try {
+        await subagent.prompt(text, images, delivery)
+      } catch (error) {
+        throw mapSubagentPromptError(error, this.currentModelName())
+      }
       return
     }
     if (images.length === 0) {
@@ -503,6 +510,23 @@ export class SessionAdapter {
     if (this.status.phase === 'running' || this.status.phase === 'cancelling' || this.agent.status === 'running') {
       this.status = markCancelling(markRunning(this.status))
     }
+  }
+
+  /**
+   * Apply a model/effort selection. Ordinary sessions update the Agent and ask
+   * the caller to persist the global default; subagent children route through
+   * the host control entry and never touch the global default.
+   */
+  async selectModel(selection: ModelSelectionChoice): Promise<boolean> {
+    const subagent = this.options.subagent
+    if (subagent === undefined) {
+      applyModelSelection(this.agent, selection)
+      return true
+    }
+    if (subagent.readOnly) throw new SubagentReadOnlyError()
+    if (subagent.selectModel === undefined) throw new Error('subagent model selection is unavailable')
+    await subagent.selectModel(selection)
+    return false
   }
 
   /** Reflect a model selection and whether it applies from the next request. */
@@ -768,6 +792,14 @@ export class SessionAdapter {
       this.status = setModel(this.status, selection?.model ?? this.options.defaultModel)
     } catch {
       // Leave the model unknown.
+    }
+  }
+
+  private currentModelName(): string | undefined {
+    try {
+      return this.agent.model.current()?.model
+    } catch {
+      return undefined
     }
   }
 

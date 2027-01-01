@@ -69,8 +69,11 @@ export interface ProviderControllerDeps {
   readonly isRunning: () => boolean
   readonly isQuitting: () => boolean
   readonly canRunFlow: () => boolean
-  /** Apply a model/effort selection to the live session adapter. */
-  readonly applySessionModel: (selection: ModelSelectionChoice, model: string) => void
+  /**
+   * Apply a model/effort selection to the current session adapter; resolves
+   * true when the caller should persist the DSH global default model.
+   */
+  readonly applySessionModel: (selection: ModelSelectionChoice, model: string) => boolean | Promise<boolean>
   /** Called when the provider/model presentation state may have changed. */
   readonly onStatusChanged: () => void
   readonly onHostChanged?: () => void
@@ -228,6 +231,7 @@ export class ProviderController {
     const defaultSelection = global?.reasoningEffort === undefined ? undefined : global
     const controller = new AbortController()
     let active = true
+    let applying = false
     let modal: ModelModal | undefined
     const picker = this.dialogs.open<'applied' | 'back' | 'cancelled'>({
       id: 'model-picker',
@@ -238,17 +242,30 @@ export class ProviderController {
           handlers.resolve(outcome)
         }
         const finish = (choice: ModelChoice, selection: ModelSelectionChoice): void => {
-          settle('applied')
-          try {
-            this.deps.applySessionModel(selection, choice.model)
-            this.models.resolveEffectiveEffort()
-            this.refreshStatus()
-            // Choosing model+effort is the explicit default-setting action; the
-            // store stays empty until the user does this once.
-            this.persistDefaultSelection(selection)
-          } catch (error) {
-            this.pushNotice('error', 'modal.model.applyFailed', { reason: errorMessage(error) })
-          }
+          if (applying) return
+          applying = true
+          void (async () => {
+            let persistDefault = false
+            let failed = false
+            try {
+              persistDefault = await this.deps.applySessionModel(selection, choice.model)
+            } catch (error) {
+              failed = true
+              this.pushNotice('error', 'modal.model.applyFailed', { reason: errorMessage(error) })
+            }
+            if (failed) {
+              this.requestRender()
+            } else {
+              this.models.resolveEffectiveEffort()
+              this.refreshStatus()
+              this.requestRender()
+              // Choosing model+effort is the explicit default-setting action; the
+              // store stays empty until the user does this once, and subagent
+              // sessions ask the caller not to persist a global default.
+              if (persistDefault) this.persistDefaultSelection(selection)
+            }
+            settle('applied')
+          })()
         }
         const cancel = (): void => settle(options.backOnCancel === true ? 'back' : 'cancelled')
         modal = new ModelModal({
@@ -1258,30 +1275,31 @@ export class ProviderController {
     if (selected === undefined) return
     const effort = efforts.find((candidate) => candidate.id === selected)
     if (effort === undefined) return
-    this.applyEffort(selection, effort)
+    await this.applyEffort(selection, effort)
   }
 
   /** Apply an effort-only change in-session and persist it as the global setting. */
-  private applyEffort(selection: ModelSelectionChoice, effort: LlmReasoningEffortLike): void {
+  private async applyEffort(selection: ModelSelectionChoice, effort: LlmReasoningEffortLike): Promise<void> {
     const next: ModelSelectionChoice = {
       provider: selection.provider,
       model: selection.model,
       reasoningEffort: effort.id,
     }
+    if (this.deps.currentAgent() === undefined) {
+      this.pushNotice('warn', 'command.effort.noModel')
+      return
+    }
+    let persistDefault: boolean
     try {
-      if (this.deps.currentAgent() === undefined) {
-        this.pushNotice('warn', 'command.effort.noModel')
-        return
-      }
-      this.deps.applySessionModel(next, selection.model)
-      this.models.resolveEffectiveEffort()
-      this.refreshStatus()
-      this.requestRender()
+      persistDefault = await this.deps.applySessionModel(next, selection.model)
     } catch (error) {
       this.pushNotice('error', 'command.effort.failed', { reason: errorMessage(error) })
       return
     }
-    this.persistDefaultSelection(next)
+    this.models.resolveEffectiveEffort()
+    this.refreshStatus()
+    this.requestRender()
+    if (persistDefault) this.persistDefaultSelection(next)
   }
 
   /** Persist a model route as the global default; failures surface as a notice. */

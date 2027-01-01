@@ -37,6 +37,7 @@ import type { BackgroundData } from '../../core/session/background.js'
 import { buildForkSeed, SessionLogOffset, SessionSeq } from './fork-seed.js'
 import { decidePark, type JobsFact, type OpenTurnFact, type SubagentsFact } from '../../core/session/park-decision.js'
 import type { ProviderGateway } from '../../core/provider/plan.js'
+import type { ModelSelectionChoice } from '../../core/provider/model-catalog.js'
 import type { NoticeMessageKey } from '../../core/transcript/types.js'
 import type {
   AgentPresetsLike,
@@ -62,6 +63,8 @@ import { SubagentHistoryAdapter } from './subagent-history-adapter.js'
 import type { SessionStatusStore } from './session-status.js'
 import type { ToolRegistryLike } from './tool-presenters.js'
 import { localTimeZone } from './time-zone.js'
+import { ImageAttachmentsUnavailableError, type OutgoingImage } from '../../core/attachment/types.js'
+import { buildPromptParts } from './attachments.js'
 
 export interface AgentRegistryLike {
   create(options: {
@@ -253,11 +256,45 @@ function sessionOrigin(agent: Agent): string | undefined {
   return (agent.session as { header?: { origin?: string } }).header?.origin
 }
 
+interface SubagentModelState {
+  selection: ModelSelectionChoice | undefined
+}
+
+function normalizeModelSelection(value: unknown): ModelSelectionChoice | undefined {
+  if (typeof value !== 'object' || value === null) return undefined
+  const selection = value as {
+    readonly provider?: unknown
+    readonly model?: unknown
+    readonly reasoningEffort?: unknown
+  }
+  if (typeof selection.provider !== 'string' || selection.provider === '') return undefined
+  if (typeof selection.model !== 'string' || selection.model === '') return undefined
+  return {
+    provider: selection.provider,
+    model: selection.model,
+    ...(typeof selection.reasoningEffort === 'string' && selection.reasoningEffort !== ''
+      ? { reasoningEffort: selection.reasoningEffort }
+      : {}),
+  }
+}
+
+/** Latest well-formed durable `model/selection`; malformed records are ignored. */
+function lastModelSelection(events: readonly SessionEventLike[]): ModelSelectionChoice | undefined {
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const event = events[index]
+    if (event?.type !== 'model/selection') continue
+    const selection = normalizeModelSelection(event.data)
+    if (selection !== undefined) return selection
+  }
+  return undefined
+}
+
 /**
  * Minimal idle Agent shape used only to let views/commands inspect a cold
- * subagent snapshot. It owns no inbox, model or live event stream.
+ * subagent snapshot. It owns no inbox or live event stream; its model face
+ * exposes the selection recorded in history and is updated by the host route.
  */
-function subagentFacade(header: PreparedSessionSnapshot['header']): Agent {
+function subagentFacade(header: PreparedSessionSnapshot['header'], modelState: SubagentModelState): Agent {
   return {
     id: header.id,
     status: 'idle',
@@ -273,7 +310,7 @@ function subagentFacade(header: PreparedSessionSnapshot['header']): Agent {
       remove: () => false,
     },
     model: {
-      current: () => undefined,
+      current: () => modelState.selection,
       select: () => {},
     },
     ctx: {
@@ -321,6 +358,8 @@ export class DshSessionHost implements TuiSessionHost {
   private readonly used = new Set<string>()
   /** Adapters waiting for commit, keyed by their prepared handle for used-marking. */
   private readonly pendingAdapters = new Map<AgentHandle, SessionFeed>()
+  /** Mutable model selection behind each cold snapshot facade. */
+  private readonly snapshotModelStates = new WeakMap<Agent, SubagentModelState>()
   /** Sessions this process attached to a workspace, for detach on reclaim. */
   private readonly attached = new Map<string, WorkspaceEntityLike>()
   /** Created sessions waiting for a late workspace registry. */
@@ -623,7 +662,9 @@ export class DshSessionHost implements TuiSessionHost {
         ...(header.agentPreset === undefined ? {} : { agentPreset: header.agentPreset }),
       }
       const events = observation.events.map((event) => event as unknown as SessionEventLike)
-      const facade = subagentFacade(snapshotHeader)
+      const modelState: SubagentModelState = { selection: lastModelSelection(events) }
+      const facade = subagentFacade(snapshotHeader, modelState)
+      this.snapshotModelStates.set(facade, modelState)
       const parentId = base.parentId ?? snapshotHeader.parentSession
       return {
         agent: facade,
@@ -1018,27 +1059,61 @@ export class DshSessionHost implements TuiSessionHost {
     return loadDshBackgroundData(options)
   }
 
-  /** Deliver one text follow-up through DSH's subagent continuation service. */
-  private continueSubagent(sessionId: string, text: string, delivery: 'queue' | 'steer'): Promise<void> {
+  /** Deliver one follow-up with text and ordered images through DSH's subagent continuation service. */
+  private async continueSubagent(
+    sessionId: string,
+    text: string,
+    images: readonly OutgoingImage[],
+    delivery: 'queue' | 'steer',
+  ): Promise<void> {
     const service = this.subagents
     const prompt = service?.prompt
     if (service === undefined || typeof prompt !== 'function') {
-      return Promise.reject(new Error('subagent continuation is unavailable'))
+      throw new Error('subagent continuation is unavailable')
+    }
+    if (images.length > 0 && this.attachments === undefined) {
+      throw new ImageAttachmentsUnavailableError()
     }
     const clientTimeZone = localTimeZone()
-    return Promise.resolve(
-      prompt.call(
-        service,
-        {
-          requestId: randomUUID(),
-          childSessionId: sessionId,
-          delivery,
-          content: [{ type: 'text', text }],
-          ...(clientTimeZone === undefined ? {} : { clientTimeZone }),
-        },
-        new AbortController().signal,
-      ),
-    ).then(() => undefined)
+    await prompt.call(
+      service,
+      {
+        requestId: randomUUID(),
+        childSessionId: sessionId,
+        delivery,
+        content: buildPromptParts(text, images),
+        ...(clientTimeZone === undefined ? {} : { clientTimeZone }),
+      },
+      new AbortController().signal,
+    )
+  }
+
+  /**
+   * Route one child model/effort selection through DSH's subagent control
+   * entry. Missing methods fail explicitly; host errors propagate unchanged.
+   */
+  private async selectSubagentModel(sessionId: string, selection: ModelSelectionChoice): Promise<ModelSelectionChoice> {
+    const service = this.subagents
+    const select = service?.selectModelByUser
+    if (service === undefined || typeof select !== 'function') {
+      throw new Error('subagent model selection is unavailable')
+    }
+    const requested: ModelSelectionChoice = {
+      provider: selection.provider,
+      model: selection.model,
+      ...(selection.reasoningEffort === undefined ? {} : { reasoningEffort: selection.reasoningEffort }),
+    }
+    const receipt = await select.call(
+      service,
+      { childSessionId: sessionId, ...requested },
+      new AbortController().signal,
+    )
+    return normalizeModelSelection(receipt?.selected) ?? requested
+  }
+
+  private updateSnapshotModel(agent: Agent, selection: ModelSelectionChoice): void {
+    const state = this.snapshotModelStates.get(agent)
+    if (state !== undefined) state.selection = selection
   }
 
   /** Interrupt one live child through DSH's trusted user authority. */
@@ -1065,7 +1140,15 @@ export class DshSessionHost implements TuiSessionHost {
     if (snapshot !== undefined) {
       const prompt =
         subagent !== undefined && !subagent.readOnly
-          ? (text: string, delivery: 'queue' | 'steer') => this.continueSubagent(subagent.sessionId, text, delivery)
+          ? (text: string, images: readonly OutgoingImage[], delivery: 'queue' | 'steer') =>
+              this.continueSubagent(subagent.sessionId, text, images, delivery)
+          : undefined
+      const selectModel =
+        subagent !== undefined && !subagent.readOnly
+          ? async (selection: ModelSelectionChoice): Promise<void> => {
+              const selected = await this.selectSubagentModel(subagent.sessionId, selection)
+              this.updateSnapshotModel(prepared.agent, selected)
+            }
           : undefined
       const adapter = new SubagentHistoryAdapter({
         agent: prepared.agent as unknown as LiveAgentLike,
@@ -1080,6 +1163,7 @@ export class DshSessionHost implements TuiSessionHost {
         ...(options.yieldToLoop === undefined ? {} : { yieldToLoop: options.yieldToLoop }),
         ...(options.submissionMode === undefined ? {} : { submissionMode: options.submissionMode }),
         ...(prompt === undefined ? {} : { prompt }),
+        ...(selectModel === undefined ? {} : { selectModel }),
         ...(options.onSubagentContinued === undefined ? {} : { onPromptAccepted: options.onSubagentContinued }),
         onState: options.onState,
         onDraft: options.onDraft,
@@ -1098,14 +1182,17 @@ export class DshSessionHost implements TuiSessionHost {
             ...(subagent.readOnly
               ? {}
               : {
-                  prompt: async (text: string, delivery: 'queue' | 'steer') => {
-                    await this.continueSubagent(subagent.sessionId, text, delivery)
+                  prompt: async (text: string, images: readonly OutgoingImage[], delivery: 'queue' | 'steer') => {
+                    await this.continueSubagent(subagent.sessionId, text, images, delivery)
                     // A settled activation is disposed by the host; the next
                     // prompt resumes a fresh live Agent, so the UI must rebind
                     // its event subscription instead of watching the old one.
                     if (this.agents.get(subagent.sessionId as SessionId) !== prepared.agent) {
                       options.onSubagentContinued?.()
                     }
+                  },
+                  selectModel: async (selection: ModelSelectionChoice) => {
+                    await this.selectSubagentModel(subagent.sessionId, selection)
                   },
                   interrupt: () => this.interruptSubagent(subagent.sessionId),
                 }),

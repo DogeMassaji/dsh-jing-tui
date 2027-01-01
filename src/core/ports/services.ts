@@ -324,17 +324,33 @@ export interface SubagentDescendantLike {
  * Declared structurally for the same reason as {@link AgentTeamsLike}; a
  * composition without the service shows an empty tab instead of failing.
  */
+/** One text or base64-image segment in a subagent follow-up prompt. */
+export type SubagentPromptContentPartLike =
+  | { readonly type: 'text'; readonly text: string }
+  | { readonly type: 'image'; readonly mediaType: string; readonly data: string; readonly name?: string }
+
 export interface SubagentPromptInputLike {
   readonly requestId: string
   readonly childSessionId: string
   readonly delivery: 'queue' | 'steer'
-  readonly content: readonly { readonly type: 'text'; readonly text: string }[]
+  readonly content: readonly SubagentPromptContentPartLike[]
   /** Canonical local IANA time zone; omitted when the runtime cannot resolve one. */
   readonly clientTimeZone?: string
 }
 
 export interface SubagentPromptReceiptLike {
   readonly messageId?: string
+}
+
+export interface SubagentSelectModelRequestLike {
+  readonly childSessionId: string
+  readonly provider: string
+  readonly model: string
+  readonly reasoningEffort?: string
+}
+
+export interface SubagentSelectModelReceiptLike {
+  readonly selected?: unknown
 }
 
 export interface SubagentsLike {
@@ -345,6 +361,14 @@ export interface SubagentsLike {
    * and view subagents; missing support degrades continuation to an error.
    */
   prompt?(request: SubagentPromptInputLike, signal?: AbortSignal): Promise<SubagentPromptReceiptLike>
+  /**
+   * Select the model/reasoning effort for one child without changing the DSH
+   * global default. Optional so older compositions fail explicitly.
+   */
+  selectModelByUser?(
+    request: SubagentSelectModelRequestLike,
+    signal?: AbortSignal,
+  ): Promise<SubagentSelectModelReceiptLike>
   /**
    * Interrupt the active turn/activation of one descendant session. DSH takes
    * a trusted user authority; the TUI always passes `{ kind: 'user' }` and

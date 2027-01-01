@@ -77,7 +77,6 @@ export const en = {
   'notice.orphanToolResult': 'Tool result arrived without a matching call.',
   'notice.turnError': 'Turn failed: {reason}',
   'notice.subagent.readOnly': 'This subagent is read-only; only a continuable subagent accepts follow-ups.',
-  'notice.subagent.attachmentsUnsupported': 'Subagent follow-ups accept text only; images and files are not supported.',
   'notice.subagent.openUnavailable': 'Subagent navigation is unavailable in this profile.',
   'notice.subagent.ancestryUnavailable':
     'Could not resolve this subagent’s parent from the catalog. Refresh /subagents and try again.',

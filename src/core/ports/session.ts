@@ -29,7 +29,7 @@ import type { JobHistoryRowLike, JobSummaryLike } from './background-types.js'
 import type { ObservedSession, SessionRunState, SessionStatusSource } from '../session/status.js'
 import type { SessionRow } from '../session/catalog.js'
 import type { SubagentMode } from '../session/subagent-navigation.js'
-import type { ModelAgentLike } from '../provider/model-catalog.js'
+import type { ModelAgentLike, ModelSelectionChoice } from '../provider/model-catalog.js'
 
 export type { AgentLike, SessionLike } from './services.js'
 export type { JobHistoryRowLike, JobSummaryLike }
@@ -244,6 +244,11 @@ export interface SessionFeed {
   readonly pendingSubmissions: readonly PendingSubmission[]
   load(): Promise<void>
   send(text: string, images?: readonly OutgoingImage[]): Promise<void>
+  /**
+   * Apply a model/effort selection to the bound session. Returns true when the
+   * caller should persist it as the DSH global default model.
+   */
+  selectModel(selection: ModelSelectionChoice): Promise<boolean>
   cancel(): void
   modelChanged(model: string, pending: boolean): void
   detach(): void

@@ -26,8 +26,8 @@ import {
   MAX_PENDING_IMAGES,
   type PendingImage,
 } from '../core/attachment/types.js'
-import { SubagentAttachmentUnsupportedError, SubagentReadOnlyError } from '../core/errors.js'
-import { applyModelSelection, currentSelection } from '../core/provider/model-catalog.js'
+import { SubagentReadOnlyError } from '../core/errors.js'
+import { currentSelection } from '../core/provider/model-catalog.js'
 import type { JobLike } from '../core/ports/services.js'
 import { nextResumeSession, orderResumeRows, type SessionRow } from '../core/session/catalog.js'
 import { validateSessionTitle } from '../core/session/title.js'
@@ -369,11 +369,12 @@ export class TuiApp {
       isRunning: () => this.isRunning(),
       isQuitting: () => this.quitting,
       canRunFlow: () => !this.quitting && !this.coordinator.busy,
-      applySessionModel: (selection, model) => {
+      applySessionModel: async (selection, model) => {
         const adapter = this.coordinator.current
         if (adapter === undefined) throw new Error('No live session')
-        applyModelSelection(adapter.agent, selection)
+        const persistDefault = await adapter.selectModel(selection)
         adapter.modelChanged(model, this.isRunning())
+        return persistDefault
       },
       onStatusChanged: () => this.refreshStatus(),
       onHostChanged: () => {
@@ -1051,10 +1052,6 @@ export class TuiApp {
     }
     if (error instanceof SubagentReadOnlyError) {
       this.pushNotice('warn', 'notice.subagent.readOnly')
-      return
-    }
-    if (error instanceof SubagentAttachmentUnsupportedError) {
-      this.pushNotice('warn', 'notice.subagent.attachmentsUnsupported')
       return
     }
     this.pushNotice('error', 'error.submit', { reason: errorMessage(error) })

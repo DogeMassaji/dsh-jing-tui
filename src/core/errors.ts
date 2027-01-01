@@ -53,11 +53,3 @@ export class SubagentReadOnlyError extends Error {
     this.name = 'SubagentReadOnlyError'
   }
 }
-
-/** v1 subagent continuation supports text only; images and files are rejected. */
-export class SubagentAttachmentUnsupportedError extends Error {
-  constructor() {
-    super('subagent continuation does not accept attachments')
-    this.name = 'SubagentAttachmentUnsupportedError'
-  }
-}

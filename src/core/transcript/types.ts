@@ -462,7 +462,6 @@ export type NoticeMessageKey =
   | 'notice.session.unarchived'
   | 'notice.session.unpinned'
   | 'notice.subagent.readOnly'
-  | 'notice.subagent.attachmentsUnsupported'
   | 'notice.subagent.openUnavailable'
   | 'notice.subagent.ancestryUnavailable'
   | 'notice.turnError'

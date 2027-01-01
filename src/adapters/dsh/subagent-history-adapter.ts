@@ -8,23 +8,28 @@
  */
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type { OutgoingImage } from '../../core/attachment/types.js'
-import { SubagentAttachmentUnsupportedError, SubagentReadOnlyError } from '../../core/errors.js'
+import { SubagentReadOnlyError } from '../../core/errors.js'
 import type {
   LiveAgentLike,
   PreparedSessionSnapshot,
   SessionEventLike,
   SessionInteractionsLike,
 } from '../../core/ports/session.js'
+import type { ModelSelectionChoice } from '../../core/provider/model-catalog.js'
 import type { PendingSubmission } from './session-adapter.js'
 import type { SendWhileRunning } from '../../core/preferences/settings.js'
 import { createStreamDraft, type StreamDraft } from '../../core/transcript/stream-draft.js'
 import {
+  clearModelPending,
   createStatusState,
+  markModelPending,
+  setModel,
   type StatusSnapshot,
   snapshotStatus,
   type StatusState,
 } from '../../core/transcript/status.js'
 import type { TranscriptState } from '../../core/transcript/types.js'
+import { mapSubagentPromptError } from './attachments.js'
 import { emptyTranscriptState, applySessionEvents } from './transcript-fold.js'
 import { createToolResolvers, type ToolRegistryLike } from './tool-presenters.js'
 
@@ -40,7 +45,8 @@ export interface SubagentHistoryAdapterOptions {
   readonly yieldToLoop?: () => Promise<void>
   readonly submissionMode?: () => SendWhileRunning
   readonly readOnly: boolean
-  readonly prompt?: (text: string, delivery: 'queue' | 'steer') => Promise<void>
+  readonly prompt?: (text: string, images: readonly OutgoingImage[], delivery: 'queue' | 'steer') => Promise<void>
+  readonly selectModel?: (selection: ModelSelectionChoice) => Promise<void>
   readonly onPromptAccepted?: () => void
   readonly onState: (state: TranscriptState) => void
   readonly onDraft: (draft: StreamDraft | undefined) => void
@@ -79,6 +85,7 @@ export class SubagentHistoryAdapter {
     this.emitHydrationFrames = options.emitHydrationFrames ?? true
     this.yieldToLoop = options.yieldToLoop ?? ((): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0)))
     this.interactions = undefined
+    this.refreshModel()
   }
 
   get session(): unknown {
@@ -130,6 +137,7 @@ export class SubagentHistoryAdapter {
     this.events = []
     this.hydrated = true
     this.contentSeen = this.transcript.entries.some((entry) => entry.kind !== 'notice')
+    this.refreshModel()
     this.emit()
   }
 
@@ -143,12 +151,15 @@ export class SubagentHistoryAdapter {
     if (this.stopped) throw new Error('session is closed')
     if (text === '' && images.length === 0) throw new Error('empty message')
     if (this.options.readOnly) throw new SubagentReadOnlyError()
-    if (images.length > 0) throw new SubagentAttachmentUnsupportedError()
     const prompt = this.options.prompt
     if (prompt === undefined) throw new Error('subagent continuation is unavailable')
     const requested = this.options.submissionMode?.() ?? 'interject'
     const delivery: 'queue' | 'steer' = requested === 'queue' ? 'queue' : 'steer'
-    await prompt(text, delivery)
+    try {
+      await prompt(text, images, delivery)
+    } catch (error) {
+      throw mapSubagentPromptError(error, this.currentModelName())
+    }
     this.options.onPromptAccepted?.()
   }
 
@@ -156,7 +167,18 @@ export class SubagentHistoryAdapter {
     // A durable snapshot has no active activation to interrupt.
   }
 
-  modelChanged(_model: string, _pending: boolean): void {}
+  async selectModel(selection: ModelSelectionChoice): Promise<boolean> {
+    if (this.options.readOnly) throw new SubagentReadOnlyError()
+    if (this.options.selectModel === undefined) throw new Error('subagent model selection is unavailable')
+    await this.options.selectModel(selection)
+    return false
+  }
+
+  modelChanged(model: string, pending: boolean): void {
+    this.status = setModel(this.status, model)
+    this.status = pending ? markModelPending(this.status, model) : clearModelPending(this.status)
+    this.emit()
+  }
 
   removePending(_messageId: string): boolean {
     return false
@@ -179,6 +201,22 @@ export class SubagentHistoryAdapter {
 
   shutdown(): void {
     this.detach()
+  }
+
+  private refreshModel(): void {
+    try {
+      this.status = setModel(this.status, this.agent.model.current()?.model)
+    } catch {
+      // Leave the model unknown.
+    }
+  }
+
+  private currentModelName(): string | undefined {
+    try {
+      return this.agent.model.current()?.model
+    } catch {
+      return undefined
+    }
   }
 
   private emit(): void {
