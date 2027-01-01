@@ -225,7 +225,13 @@ test('version baseline statuses reflect completed dependency, preset, verificati
   const overallDesc = overall.cells[2] ?? ''
   assert.match(overallDesc, /TUI/)
   assert.match(overallDesc, /缺口|未完成|未实现|后续|剩余/)
-  assert.doesNotMatch(overallDesc, /2\.2/, 'alpha.3 升级影响整体 description must not list 2.2 as a remaining TUI gap')
+  assert.doesNotMatch(
+    overallDesc,
+    /(?<![\d.])2\.2(?:\.\d+)*(?!\d)/,
+    'alpha.3 升级影响整体 description must not list 2.2 as a remaining TUI gap',
+  )
+  assert.match(overallDesc, /4\.12\.1/, 'alpha.3 升级影响整体 description should retain the 4.12.1 reference')
+  assert.match(overallDesc, /4\.12\.2/, 'alpha.3 升级影响整体 description should retain the 4.12.2 reference')
 })
 
 test('version changes README alpha.3 summary no longer lists 2.2 among remaining TUI gaps', async () => {

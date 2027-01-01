@@ -3,9 +3,9 @@ import test from 'node:test'
 import {
   type CancelReason,
   type DialogHandlers,
+  DialogHost,
   type DialogOutcome,
   type DialogPriority,
-  DialogHost,
   type DialogRequest,
   type DockModalView,
 } from '../src/app/dialog-host.js'
@@ -28,7 +28,12 @@ function dialog<T>(
   id: string,
   priority: DialogPriority,
   cancel: (reason: CancelReason) => DialogOutcome<T>,
-  options: { owner?: object; sessionId?: string; dispose?: () => void } = {},
+  options: {
+    owner?: object
+    sessionId?: string
+    dispose?: () => void
+    canCancel?: (reason: CancelReason) => boolean
+  } = {},
 ): TestDialog<T> {
   let handlers: DialogHandlers<T> | undefined
   const record: TestDialog<T> = {
@@ -55,7 +60,8 @@ function dialog<T>(
         record.disposed += 1
         options.dispose?.()
       },
-    },
+      ...(options.canCancel === undefined ? {} : { canCancel: options.canCancel }),
+    } as DialogRequest<T>,
     handlers: undefined as never,
     cancels: [],
     disposed: 0,
@@ -179,6 +185,96 @@ test('closeOwner, closeSession and closeAll cancel matching entries top-down onc
   assert.equal(await pb1, 'shutdown:b1')
   assert.equal(host.size, 0)
   assert.equal(a1.disposed + a2.disposed + b1.disposed + s2.disposed, 4)
+})
+
+test('canCancel refuses top and scoped closes until the guard allows cancellation', async () => {
+  const changes: number[] = []
+  const host = new DialogHost({ onChange: () => changes.push(host.size) })
+  const ownerA = {}
+  const ownerB = {}
+  let cancellable = false
+  const guarded = dialog<string>('guarded', 'picker', (reason) => ({ ok: true, value: `guarded:${reason}` }), {
+    owner: ownerA,
+    sessionId: 'shared',
+    canCancel: () => cancellable,
+  })
+  const other = dialog<string>('other', 'picker', (reason) => ({ ok: true, value: `other:${reason}` }), {
+    owner: ownerA,
+  })
+  const session = dialog<string>('session', 'picker', (reason) => ({ ok: true, value: `session:${reason}` }), {
+    owner: ownerB,
+    sessionId: 'shared',
+  })
+  const last = dialog<string>('last', 'picker', (reason) => ({ ok: true, value: `last:${reason}` }), {
+    owner: ownerB,
+  })
+
+  const pOther = host.open(other.request)
+  const pGuarded = host.open(guarded.request)
+  assert.equal(host.top?.request.id, 'guarded')
+  assert.deepEqual(changes, [1, 2])
+  let guardedSettled = false
+  void pGuarded.then(() => {
+    guardedSettled = true
+  })
+  await Promise.resolve()
+
+  assert.equal(host.cancelTop('escape'), false)
+  assert.deepEqual(guarded.cancels, [])
+  assert.equal(guarded.disposed, 0)
+  assert.equal(host.size, 2)
+  assert.equal(host.top?.request.id, 'guarded')
+  assert.deepEqual(changes, [1, 2])
+  await Promise.resolve()
+  assert.equal(guardedSettled, false)
+
+  assert.equal(host.closeOwner(ownerA, 'scope'), 1)
+  assert.equal(await pOther, 'other:scope')
+  assert.deepEqual(other.cancels, ['scope'])
+  assert.equal(other.disposed, 1)
+  assert.deepEqual(guarded.cancels, [])
+  assert.equal(guarded.disposed, 0)
+  assert.equal(host.size, 1)
+  assert.equal(host.top?.request.id, 'guarded')
+  assert.deepEqual(changes, [1, 2, 1])
+  await Promise.resolve()
+  assert.equal(guardedSettled, false)
+
+  const pSession = host.open(session.request)
+  assert.equal(host.top?.request.id, 'session')
+  assert.equal(host.closeSession('shared', 'session-switch'), 1)
+  assert.equal(await pSession, 'session:session-switch')
+  assert.deepEqual(session.cancels, ['session-switch'])
+  assert.equal(session.disposed, 1)
+  assert.deepEqual(guarded.cancels, [])
+  assert.equal(guarded.disposed, 0)
+  assert.equal(host.size, 1)
+  assert.equal(host.top?.request.id, 'guarded')
+  assert.deepEqual(changes, [1, 2, 1, 2, 1])
+  await Promise.resolve()
+  assert.equal(guardedSettled, false)
+
+  const pLast = host.open(last.request)
+  assert.equal(host.top?.request.id, 'last')
+  assert.equal(host.closeAll('shutdown'), 1)
+  assert.equal(await pLast, 'last:shutdown')
+  assert.deepEqual(last.cancels, ['shutdown'])
+  assert.equal(last.disposed, 1)
+  assert.deepEqual(guarded.cancels, [])
+  assert.equal(guarded.disposed, 0)
+  assert.equal(host.size, 1)
+  assert.equal(host.top?.request.id, 'guarded')
+  assert.deepEqual(changes, [1, 2, 1, 2, 1, 2, 1])
+  await Promise.resolve()
+  assert.equal(guardedSettled, false)
+
+  cancellable = true
+  assert.equal(host.cancelTop('ctrl-c'), true)
+  assert.equal(await pGuarded, 'guarded:ctrl-c')
+  assert.deepEqual(guarded.cancels, ['ctrl-c'])
+  assert.equal(guarded.disposed, 1)
+  assert.equal(host.size, 0)
+  assert.deepEqual(changes, [1, 2, 1, 2, 1, 2, 1, 0])
 })
 
 test('closeSession rejects with a cancel error when the request asks to abort', async () => {

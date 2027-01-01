@@ -628,6 +628,73 @@ test('showModel waits for the async apply result and saves the default only when
   assert.equal(h.host.size, 0)
 })
 
+test('model picker ignores escape and external cancellation while an async apply is in flight', async () => {
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const requested: ModelSelectionChoice[] = []
+  const agent = new FakeAgent()
+  const h = harness({
+    agent,
+    applySessionModel: async (selection) => {
+      requested.push(selection)
+      await gate
+      applyModelSelection(agent.asAgent(), selection)
+      return true
+    },
+  })
+  const pending = h.controller.openModelPicker({ backOnCancel: true })
+  await waitFor(() => topText(h.host).includes('m1'))
+  const modal = h.host.top?.view
+  assert.ok(modal !== undefined)
+  modal.handleInput('\r')
+  await tick()
+  assert.match(topText(h.host), /Reasoning effort/u)
+  modal.handleInput('\r')
+  await waitFor(() => requested.length === 1)
+
+  let settlements = 0
+  let outcome: 'applied' | 'back' | 'cancelled' | undefined
+  void pending.then((value) => {
+    settlements += 1
+    outcome = value
+  })
+  await tick()
+  assert.equal(settlements, 0, 'the picker must stay unsettled while the async apply is pending')
+  assert.equal(h.host.size, 1)
+  assert.equal(h.host.top?.request.id, 'model-picker')
+
+  modal.handleInput('\u001b')
+  await tick()
+  assert.equal(settlements, 0, 'Escape must not settle the picker while the apply is in flight')
+  assert.equal(h.host.size, 1, 'Escape must leave the picker modal open while applying')
+  assert.equal(h.host.top?.request.id, 'model-picker')
+  assert.equal(outcome, undefined)
+
+  assert.equal(h.host.cancelTop('ctrl-c'), false, 'Ctrl+C must be refused while applying')
+  assert.equal(h.host.closeAll('shutdown'), 0, 'external close must skip the picker while applying')
+  await tick()
+  assert.equal(settlements, 0)
+  assert.equal(h.host.size, 1)
+  assert.equal(h.host.top?.request.id, 'model-picker')
+  assert.equal(h.saved.length, 0, 'the default must not be saved while apply is pending')
+  assert.equal(agent.selections.length, 0, 'the session model must not update before apply resolves')
+  assert.equal(h.statusChanges, 0, 'status must not refresh while apply is pending')
+
+  release()
+  const result = await pending
+  assert.equal(result, 'applied')
+  await tick()
+  assert.equal(settlements, 1, 'the picker must settle exactly once')
+  assert.equal(outcome, 'applied')
+  assert.equal(h.host.size, 0)
+  assert.equal(requested.length, 1)
+  assert.deepEqual(agent.selections, [{ provider: 'fake', model: 'm1', reasoningEffort: 'high' }])
+  assert.deepEqual(h.saved, [{ provider: 'fake', model: 'm1', reasoningEffort: 'high' }])
+  assert.equal(h.statusChanges, 1, 'status refreshes exactly once after the apply settles')
+})
+
 test('showModel skips the global default save when the async apply returns false', async () => {
   const h = harness({ applySessionModel: async () => false })
   const pending = h.controller.showModel()
