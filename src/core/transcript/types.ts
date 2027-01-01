@@ -220,6 +220,8 @@ export interface ToolCardData {
   /** Durable image blocks returned by the tool (for example `read_image`). */
   images?: readonly ImageAttachmentRef[]
   error?: string
+  /** Structured DSH error code retained from `error.code` for presentation. */
+  errorCode?: string
   /** Nested PTC dispatches, in submission order; absent until the first child. */
   subCalls?: ToolCardData[]
 }

@@ -41,7 +41,7 @@ Tool calls are displayed as borderless, backgroundless plain-text cards, with on
 - Prefix + title + metadata:
   - Prefix: spinner while running, `✓` for `ok`, `✗` for `failed` / `rejected`, `⊘` for `cancelled`;
   - Title priority: terminal tool presenter `description` (summary) > title provided by the presenter (terminal tools prefixed with `$ `) > when there is no presenter, "tool name + argument summary" (`key=value` summary, at most about 100 characters when collapsed);
-  - Metadata: duration + status word, in the form `1.3s · ok`;
+  - Metadata: duration + status word, in the form `1.3s · ok`; for a failed `web_fetch` whose structured error code is one of the 7 transport failure codes, the localized readable reason and guidance is appended in the error color after the status word, in the form `failed · <summary>` (collapsed rows truncate by width; expanded headers show the full summary, wrapping to an indented continuation when it cannot share the status line);
   - Root tool card header lines end with a dim ` · ctrl+o` hint (not shown for PTC child calls and for a tool card currently displayed in progress under `always fold`).
 - Status words and colors:
   - `running`: gray spinner + gray `running`;
@@ -68,7 +68,7 @@ Tool calls are displayed as borderless, backgroundless plain-text cards, with on
 | search | Path list, or "line number + matching line" grouped by file; ends with `N matches` |
 | web | fetch shows `URL (status code)`; search shows answer summary and source title/URL/summary, ending with `N sources` |
 | generic | Raw result text in dim color |
-| Error | Error text displayed in the error color before the result |
+| Error | Error text displayed in the error color before the result; failed `web_fetch` transport failures also show the localized readable reason and guidance in the header for their error code, while this area keeps the raw diagnostic/error code |
 | Image | Image attachments returned by the tool displayed inline below the card title or result, or falling back to a text placeholder |
 
 **PTC child calls**
@@ -192,4 +192,3 @@ Tool calls are displayed as borderless, backgroundless plain-text cards, with on
 - Present blocks do not count toward the step count, are not hidden when step groups collapse, and do not enter `/tree`, `/fork` branch lists, or label copy candidates.
 
 ---
-

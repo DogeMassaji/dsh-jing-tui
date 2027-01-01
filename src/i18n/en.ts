@@ -90,6 +90,14 @@ export const en = {
   'tool.matches': '{count} matches',
   'tool.sources': '{count} sources',
   'tool.result': 'result',
+  'tool.webFetchError.dnsFailed': "Couldn't resolve the host name. Check your network, proxy, or DNS settings.",
+  'tool.webFetchError.connectionRefused': 'Connection refused. Check the address, port, or proxy.',
+  'tool.webFetchError.connectionTimeout': 'Connection timed out. Check your network or proxy, then retry.',
+  'tool.webFetchError.certificateInvalid':
+    'Certificate verification failed. Check the system clock, proxy, or certificates.',
+  'tool.webFetchError.connectionInterrupted': 'Connection interrupted. Try again later.',
+  'tool.webFetchError.networkUnreachable': 'Network or host unreachable. Check your network connection or proxy.',
+  'tool.webFetchError.networkError': 'Network request failed. See the output for details.',
 
   'attachment.headingOne': '🖼 1 image',
   'attachment.headingMany': '🖼 {count} images',

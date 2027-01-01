@@ -25,7 +25,7 @@
 | DSH 与 Cordis 依赖对齐 | ✅ | `package.json`、`package-lock.json`、`@deepseek-ai/cordis`（4.2.1）及全部 `@deepseek-ai/dsh-*` 已对齐 `0.2.3-alpha.2` |
 | 使用可启动的 `alpha.2` 作为基线 | ✅ | 已用隔离安装的 `dsh-0.2.3-alpha.2` 跑通 contract、PTY smoke 和 `--dump-config` |
 | 文档 / README / CI 同步 Node 与 DSH 版本 | ✅ | 已完成 |
-| `alpha.2` 升级影响整体 | 🟨 | Node / DSH / Cordis / 启动基线已完成；`alpha.1` 的破坏性变更仍有未完成项，见 [dsh-v0.2.3-alpha.1.md](./dsh-v0.2.3-alpha.1.md) 各表状态 |
+| `alpha.2` 升级影响整体 | ✅ | Node / DSH / Cordis / 启动基线已完成；`alpha.1` 的破坏性变更与待验收项（含 4.3、4.5、4.9 的人工验证）均已完成，见 [dsh-v0.2.3-alpha.1.md](./dsh-v0.2.3-alpha.1.md) 各表状态 |
 
 ### 实验性功能一览
 

@@ -7,13 +7,15 @@
 
 ## 结论与判定口径
 
-当前已完成 `0.2.3-alpha.2` 的版本基线，并按官方条目核对了 `0.2.3-alpha.1` 的新增功能、体验优化、问题修复和其他变更。复核后，问题修复与其他变更多数随 DSH 宿主继承、TUI 已有正确行为或不属于 TUI 场景；新增功能和体验优化中仍有多项未实现或未验收，TUI 侧明确需要处理的缺口见各表 🟥 项。所有官方发布说明标注为实验性，以及实现包/组合包明确以 `experimental` 提供的功能均标为 ⏸️（不做）。之前的交付只能算完成了一部分升级兼容底座，不能算“实现了文档中的功能”。
+当前已完成 `0.2.3-alpha.2` 的版本基线，并按官方条目核对了 `0.2.3-alpha.1` 的新增功能、体验优化、问题修复和其他变更。复核后，问题修复与其他变更多数随 DSH 宿主继承、TUI 已有正确行为或不属于 TUI 场景；新增功能和体验优化中仍有多项未实现或未验收；此前待运行态验收的 4.3、4.5、4.9 已完成人工验证并标为 ✅。所有官方发布说明标注为实验性，以及实现包/组合包明确以 `experimental` 提供的功能均标为 ⏸️（不做）。之前的交付只能算完成了一部分升级兼容底座，不能算“实现了文档中的功能”。
 
 - ✅ 已完成：本项目代码/配置/测试/验收完成
 - 🟨 部分完成：有部分改动，但文档要求未全部满足或未完成运行态验收
 - 🟥 未完成：未实现、未接入或未验证
 - ⏸️ 不做：当前项目不实现该场景，本次不改动
 - 🧪 实验性：DSH 官方发布说明标注为实验性的功能，或实现包/组合包明确以 `experimental` 提供的功能（在本项目中统一标为 ⏸️ 不做）
+
+> 章节表中的「序号」沿用官方发布说明的条目编号，不按表格行重新编号；同一官方条目拆分为多行时（本表中为 4.1、4.9、4.14、4.18、4.20），拆分行共享同一个官方序号。
 
 ---
 
@@ -27,7 +29,7 @@
 | DSH 与 Cordis 依赖对齐 | ✅ | `package.json`、`package-lock.json`、`@deepseek-ai/cordis`（4.2.1）及全部 `@deepseek-ai/dsh-*` 已对齐 `0.2.3-alpha.2` |
 | 使用可启动的 `alpha.2` 作为基线 | ✅ | 已用隔离安装的 `dsh-0.2.3-alpha.2` 跑通 contract、PTY smoke 和 `--dump-config` |
 | 文档 / README / CI 同步 Node 与 DSH 版本 | ✅ | 已完成 |
-| `alpha.2` 升级影响整体 | 🟨 | Node / DSH / Cordis / 启动基线已完成；其中“必须同时处理 `alpha.1` 的破坏性变更”只完成了一部分（见 4. 其他变更） |
+| `alpha.2` 升级影响整体 | ✅ | Node / DSH / Cordis / 启动基线已完成；`alpha.1` 的破坏性变更与需验收项（含 4.3、4.5、4.9）已人工验证通过（见 4. 其他变更） |
 
 ### 实验性功能一览
 
@@ -78,7 +80,7 @@
 | 5 | 优化搜索列表的模糊与跨语言匹配，例如输入 `cpt` 可找到 `/compact`；新建会话时可按名称或目录路径搜索工作区 | ⏸️ | 未做 |
 | 6 | 优化自动化任务的推荐、删除确认和会话标记，新增「每周回顾」推荐 | ⏸️ | 未做 |
 | 7 | 优化 DeepSeek 图片上传，多张图片并发上传，遇到限流时自动重试 | ✅ | 由 DSH 宿主 `dsh-llm-deepseek` 实现：`fileUploadConcurrency` 默认 3、`fileUploadMaxRetries` 默认 2，HTTP 429 按 `Retry-After` 重试，超时回退内联图片。TUI 只通过 `ctx.attachments` 提交图片并交由 Agent 上传，无自有上传逻辑，无需 TUI 兼容；未另做真实限流网络验收 |
-| 8 | 改善 `web_fetch` 网络失败时的提示，显示可读的失败原因和处理建议 | 🟨 | 宿主 `dsh-web-fetch-http` 已将网络故障分类为 `WEB_FETCH_*` 错误码并在消息中给出可读原因，TUI 展开失败卡片能看到 `WebError (WEB_FETCH_*)` 和原始消息；但 Web 端的本地化“原因 + 处理建议”摘要由 `dsh-client-ui-tool` 实现，TUI 折叠行只显示 `failed`，无本地化建议，需要 TUI 为 7 种 `WEB_FETCH_*` 错误码补 i18n 摘要 |
+| 8 | 改善 `web_fetch` 网络失败时的提示，显示可读的失败原因和处理建议 | ✅ | 宿主 `dsh-web-fetch-http` 已将网络故障分类为 7 种 `WEB_FETCH_*` 错误码；TUI 在普通与 PTC 工具卡中保留结构化错误码，对失败的 `web_fetch` 在标题行状态词后以错误色显示对应本地化“原因 + 处理建议”摘要（折叠行单行截断，展开行完整显示），展开结果区保留原始诊断/错误码；未知码与其他工具不显示该摘要 |
 | 9 | 🧪 优化代码审阅与工作树体验，变更请求列表更紧凑、可折叠，GitHub PR 状态更新更及时，变更浏览更清晰；工作树可自定义分支名、从远端分支创建，并在首条消息发出后创建 | ⏸️ | 由实验性 `dsh-experimental-forge-bundle` 与 `dsh-experimental-worktree` / `dsh-experimental-tool-worktree` 提供；代码审阅体验改进与工作树分支/创建时机调整本次不做 |
 | 10 | 改善长会话中流式输出、轮次导航和拖动右侧栏时的响应，减少大型 Markdown 表格和列表在对话与文档预览中的卡顿 | ⏸️ | 未做 |
 | 11 | 优化界面显示与列表交互，统一图标、对齐和间距，改善侧栏滚动与拖动排序，修复多处显示问题 | ⏸️ | 未做 |
@@ -130,13 +132,13 @@
 | 1 | 调整系统提示词：系统指令按来源增量更新，压缩后重建 | ✅ | 由宿主 `dsh-system-prompt` / `dsh-agent-loop` 负责增量更新与压缩后重建；TUI 不组装系统提示词、不消费系统章节，只渲染会话事件，随 DSH 升级继承 |
 | 1 | SDK 时区处理：普通提示可逐条指定时区，未指定时使用可识别的运行时时区，自定义集成需按升级指南适配 | ✅ | TUI 提交普通消息（空闲 followup、运行中 steer/queue、图片消息）与子代理续聊时已上报规范本地时区：消息 `source` 携带唯一 `rpcId` 与 `clientTimeZone`，子代理请求携带 `clientTimeZone`；本地时区不可用时省略且不阻塞提交。标准/PTC/Creator preset 的 `dsh-time-context` 可按请求时区输出，不再显示 `Browser time zone ... unavailable`；单元测试与全量门禁已覆盖，未另做真实模型端到端验收 |
 | 2 | 同步 Cordis 上游至 4.0.0-rc.12，并更新 Loader 与 Include；调整相关 API、YAML 解析和配置校验，插件与自定义配置需按升级指南迁移 | ✅ | 实际依赖为 `@deepseek-ai/cordis` 4.2.1；Include `parseEntryYaml` 已适配，`0.2.3-alpha.2` 预设与 `--dump-config` 已验证 |
-| 3 | 调整 Cordis 检查工具，将创造模式的多个工具合并为 `cordis_inspect`，并在标准模式默认启用，支持查询运行中的 DSH 版本 | 🟨 | 已补齐 TUI-only profile 的 `cordis-host-runner` 与 `cordis-inspect-providers` 行，standard/creator 预设均含 `tool-cordis`，`--dump-config`/contract 通过；未做真实模型调用 `cordis_inspect` 查询 DSH 版本的端到端验收 |
+| 3 | 调整 Cordis 检查工具，将创造模式的多个工具合并为 `cordis_inspect`，并在标准模式默认启用，支持查询运行中的 DSH 版本 | ✅ | 已补齐 TUI-only profile 的 `cordis-host-runner` 与 `cordis-inspect-providers` 行，standard/creator 预设均含 `tool-cordis`，`--dump-config`/contract 通过；已在 `dsh-0.2.3-alpha.2` 上通过真实模型调用 `cordis_inspect` 验证 provider 目录与 `Runtime.getVersion` 返回运行中的 `0.2.3-alpha.2` |
 | 4 | 原 Cordis 插件配置由仅支持后端读取调整为同时支持前端读取，并对 `volatile` 类型配置支持实时同步 | ⏸️ | 该能力面向 Web/Cordis 前端插件；TUI 不是前端插件，不读取前端 Cordis 配置，也没有 volatile 配置界面，不做对应适配 |
-| 5 | 启用 HMR 时，`--patch` 覆盖文件修改后无需重启即可生效 | 🟨 | TUI profile 的 `dsh-hmr` 随 base 启用，overlay 监听与重组合由宿主 HMR 负责，TUI 无额外实现；未做修改 `--patch` overlay 后运行中 TUI 热更新的验收 |
+| 5 | 启用 HMR 时，`--patch` 覆盖文件修改后无需重启即可生效 | ✅ | TUI profile 的 `dsh-hmr` 随 base 启用，overlay 监听与重组合由宿主 HMR 负责，TUI 无额外实现；已在 `dsh-0.2.3-alpha.2` 上人工验证运行中修改 `--patch` overlay 后配置生效，TUI 进程无需重启 |
 | 6 | 调整插件设置与启停入口，插件页可直接打开设置，「内置插件」设置跳转到插件管理 | ⏸️ | 插件页入口属于 Web/Desktop；TUI 没有插件管理页，继续通过 profile patch 与模型侧 `plugin_manager` 工具管理，不做 Web 入口 |
 | 7 | 🧪 调整 Computer Use，macOS 统一系统键鼠输入授权，Windows 新增实验性支持；并改善操作稳定性与设置指引 | ⏸️ | Computer Use 组合包为 Web/Desktop 可选实验性插件，TUI profile 未挂载、没有相关设置页；Windows 部分按官方标注记为实验性 ⏸️ |
 | 8 | 🧪 调整 Computer Use 的接入方式，可通过 `cua-mcp` 以 MCP 服务器形式提供外部调用，标准模式以及 SDK、headless 等接入也默认可用 `cua_run_code` | ⏸️ | `dsh-cua-mcp` README 明确称其为实验性组合包，Computer Use bundle 也在实验性插件列表中；`cua-mcp` 是独立 profile，`cua_run_code` 仅在挂载 CUA 组合包时注册，TUI 标准/PTC/Creator preset 未包含，不做 |
-| 9 | 调整 PTC 运行与结果展示：Node PTC 默认在调用间保留变量，支持重复声明、用 `inspect` 展示文本、图片和工具结果，并截断超限输出 | 🟨 | 宿主 `dsh-ptc-runtime-node` 已随 base 挂载，TUI PTC preset 启用 `tool-executor-ptc`；变量保留、重复声明、`inspect` 与超限截断由宿主运行时处理，TUI 既有 PTC 子调用折叠与工具图片渲染可承载文本/图片结果；未做真实 PTC 会话的端到端验收 |
+| 9 | 调整 PTC 运行与结果展示：Node PTC 默认在调用间保留变量，支持重复声明、用 `inspect` 展示文本、图片和工具结果，并截断超限输出 | ✅ | 宿主 `dsh-ptc-runtime-node` 已随 base 挂载，TUI PTC preset 启用 `tool-executor-ptc`；已在 `dsh-0.2.3-alpha.2` 上通过真实 PTC 会话人工验证变量跨调用保留、重复声明、`inspect` 展示文本/工具结果/图片、输出超限截断，以及 TUI 的 PTC 子调用与图片展示 |
 | 9 | 移除 Python PTC 支持 | ⏸️ | TUI 本来就没有 Python PTC 实现，无需删除；也未做替代功能验收 |
 | 10 | 调整各类工具的失败结果，统一携带结构化错误名与错误码，部分已有错误码按升级指南改名 | ✅ | TUI 原有展示已读取 `error.name`/`error.code`；本地附件错误码已补 `IMAGE_REQUEST_TOO_LARGE` 并通过宿主对照测试 |
 | 11 | 规范模块的导出入口，移除仅供测试的导出和旧子路径，类型改从 `/types` 或包根导入 | ✅ | 当前依赖版本下 `typecheck` 通过，无旧子路径破坏 |

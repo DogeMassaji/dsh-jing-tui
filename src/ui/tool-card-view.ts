@@ -12,7 +12,7 @@ import type {
   WebResultView,
 } from '../core/transcript/types.js'
 import { MAX_SUB_CALL_DEPTH } from '../core/transcript/types.js'
-import type { I18n } from '../i18n/index.js'
+import type { I18n, MessageKey } from '../i18n/index.js'
 import { type ImageBlockRenderer, renderImageFallback } from './image-render.js'
 import { IMAGE_LINE_PREFIX, sanitizeLine } from '../core/text/sanitize.js'
 import type { Theme } from './theme.js'
@@ -20,6 +20,17 @@ import type { Theme } from './theme.js'
 /** Collapsed fallback titles keep at most this many characters of arguments. */
 const COLLAPSED_ARGS_CHARS = 100
 const PADDING_X = 1
+
+/** Readable summaries for DSH `web_fetch` transport failure codes. */
+const WEB_FETCH_ERROR_KEYS: Readonly<Record<string, MessageKey>> = {
+  WEB_FETCH_DNS_FAILED: 'tool.webFetchError.dnsFailed',
+  WEB_FETCH_CONNECTION_REFUSED: 'tool.webFetchError.connectionRefused',
+  WEB_FETCH_CONNECTION_TIMEOUT: 'tool.webFetchError.connectionTimeout',
+  WEB_FETCH_CERTIFICATE_INVALID: 'tool.webFetchError.certificateInvalid',
+  WEB_FETCH_CONNECTION_INTERRUPTED: 'tool.webFetchError.connectionInterrupted',
+  WEB_FETCH_NETWORK_UNREACHABLE: 'tool.webFetchError.networkUnreachable',
+  WEB_FETCH_NETWORK_ERROR: 'tool.webFetchError.networkError',
+}
 
 /** pi-tui Loader's default frames; the transcript drives the frame from its clock. */
 export const SPINNER_FRAMES = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'] as const
@@ -30,6 +41,13 @@ export const SPINNER_FRAME_MS = 80
 export function spinnerFrame(now: number): string {
   const index = Math.floor(now / SPINNER_FRAME_MS) % SPINNER_FRAMES.length
   return SPINNER_FRAMES[index] ?? SPINNER_FRAMES[0]
+}
+
+/** Localized readable summary for a failed `web_fetch` transport error. */
+function webFetchFailureSummary(tool: ToolCardData, i18n: I18n): string | undefined {
+  if (tool.status !== 'failed' || tool.name !== 'web_fetch' || tool.errorCode === undefined) return undefined
+  const key = Object.hasOwn(WEB_FETCH_ERROR_KEYS, tool.errorCode) ? WEB_FETCH_ERROR_KEYS[tool.errorCode] : undefined
+  return key === undefined ? undefined : i18n.t(key)
 }
 
 function statusLabel(i18n: I18n, status: ToolStatus): string {
@@ -76,8 +94,9 @@ function statusPrefix(theme: Theme, status: ToolStatus, frame: string): string {
   }
 }
 
-function fit(value: string, width: number): string {
-  return truncateToWidth(sanitizeLine(value), Math.max(1, width), '…')
+function fit(value: string, width: number, color: boolean): string {
+  const fitted = truncateToWidth(sanitizeLine(value), Math.max(1, width), '…')
+  return color ? fitted : fitted.replace(/\u001b\[[0-9;]*m/gu, '')
 }
 
 function wrap(value: string, width: number): string[] {
@@ -295,7 +314,14 @@ function valueCoveredByTitle(value: unknown, title: string): boolean {
   return text !== '' && title.includes(text)
 }
 
-function headerText(tool: ToolCardData, i18n: I18n, theme: Theme, now: number, inlineArgs: string): string {
+function headerText(
+  tool: ToolCardData,
+  i18n: I18n,
+  theme: Theme,
+  now: number,
+  inlineArgs: string,
+  summary: string | undefined,
+): string {
   const description = terminalDescription(tool)
   const presented = presentedTitle(tool)
   const rawTitle =
@@ -311,7 +337,8 @@ function headerText(tool: ToolCardData, i18n: I18n, theme: Theme, now: number, i
   const duration = durationMs >= 0 ? theme.muted(formatDuration(durationMs)) : ''
   const status = statusColor(theme, tool.status)(statusLabel(i18n, tool.status))
   const meta = [duration, status].filter((part) => part !== '').join(theme.muted(' · '))
-  return `${title}${inlineArgs === '' ? '' : ` ${theme.muted(inlineArgs)}`}${meta === '' ? '' : `${theme.muted(' · ')}${meta}`}`
+  const summaryText = summary === undefined ? '' : theme.error(` · ${summary}`)
+  return `${title}${inlineArgs === '' ? '' : ` ${theme.muted(inlineArgs)}`}${meta === '' ? '' : `${theme.muted(' · ')}${meta}`}${summaryText}`
 }
 
 /**
@@ -422,7 +449,8 @@ export function renderToolCard(
   // Only the fallback card has no presenter line; its folded title carries the
   // muted argument summary. Every other card lists arguments when expanded.
   const inlineArgs = !expanded && fallback ? collapsedArguments(entries) : ''
-  const header = headerText(tool, i18n, theme, now, inlineArgs)
+  const summary = webFetchFailureSummary(tool, i18n)
+  const header = headerText(tool, i18n, theme, now, inlineArgs, summary)
   const prefix = statusPrefix(theme, tool.status, frame)
   const prefixText = `${prefix} `
   const titleWidth = Math.max(1, contentWidth - visibleWidth(prefixText))
@@ -432,25 +460,44 @@ export function renderToolCard(
   const toggleHint = depth === 0 && showToggleHint ? theme.muted(` · ${i18n.t('tool.toggleKey')}`) : ''
   const hintWidth = visibleWidth(toggleHint)
 
-  if (width < 8) return [fit(` ${prefixText}${header}${toggleHint}`, width)]
+  if (width < 8) return [fit(` ${prefixText}${header}${toggleHint}`, width, theme.color)]
 
   const imageRows = renderImageBlocks(tool.images, width, theme, images)
 
   if (!expanded) {
     const fitted =
       toggleHint === ''
-        ? fit(header, titleWidth)
+        ? fit(header, titleWidth, theme.color)
         : titleWidth > hintWidth
-          ? `${fit(header, titleWidth - hintWidth)}${toggleHint}`
-          : fit(`${header}${toggleHint}`, titleWidth)
+          ? `${fit(header, titleWidth - hintWidth, theme.color)}${toggleHint}`
+          : fit(`${header}${toggleHint}`, titleWidth, theme.color)
     return [` ${prefixText}${fitted}`, ...(imageRows.length === 0 ? [] : ['', ...imageRows])]
   }
 
-  const headerRows = wrap(`${header}${toggleHint}`, titleWidth)
+  const headerRows: string[] = []
+  const summaryRows: string[] = []
+  const continuationIndent = '   '
+  if (summary === undefined) {
+    headerRows.push(...wrap(`${header}${toggleHint}`, titleWidth))
+  } else {
+    const baseHeader = headerText(tool, i18n, theme, now, '', undefined)
+    const combined = `${baseHeader}${theme.error(` · ${summary}`)}${toggleHint}`
+    if (visibleWidth(combined) <= titleWidth) {
+      headerRows.push(...wrap(combined, titleWidth))
+    } else {
+      // Keep the summary as its own wrapped block when it cannot fit beside
+      // the status, so a narrow expanded card still shows the full text.
+      const continuationSeparator = toggleHint === '' ? theme.error(' ·') : ''
+      headerRows.push(...wrap(`${baseHeader}${continuationSeparator}${toggleHint}`, titleWidth))
+      const continuationWidth = Math.max(1, width - visibleWidth(continuationIndent))
+      summaryRows.push(...wrap(theme.error(summary), continuationWidth).map((row) => `${continuationIndent}${row}`))
+    }
+  }
   const rows: string[] = []
   const firstHeader = headerRows[0] ?? ''
   rows.push(` ${prefixText}${firstHeader}`)
-  for (const continuation of headerRows.slice(1)) rows.push(`   ${continuation}`)
+  for (const continuation of headerRows.slice(1)) rows.push(`${continuationIndent}${continuation}`)
+  rows.push(...summaryRows)
 
   const output: string[] = []
   let footer: string[] = []
