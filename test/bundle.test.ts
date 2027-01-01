@@ -278,13 +278,16 @@ test('bundle patch inserts workspace services, host runner, Office/skill rows, t
         getBuiltinModule: (id: string) => {
           assert.equal(id, 'node:module')
           return {
-            createRequire: () => ({
-              resolve: (specifier: string) => {
-                assert.equal(specifier, subagentSettingsName)
-                if (!resolvable) throw new Error('subpath missing')
-                return '/host/model-selection-settings.js'
-              },
-            }),
+            createRequire: (baseUrl: unknown) => {
+              assert.equal(baseUrl, 'file:///profile/')
+              return {
+                resolve: (specifier: string) => {
+                  assert.equal(specifier, subagentSettingsName)
+                  if (!resolvable) throw new Error('subpath missing')
+                  return '/host/model-selection-settings.js'
+                },
+              }
+            },
           }
         },
       },
