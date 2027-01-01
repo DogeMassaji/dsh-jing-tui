@@ -44,13 +44,21 @@
 - none
 
 ### Important
-- [ ] `AGENTS.md:25` - 该条仍声称更新全局 `jing-tui` 包不会迁移已有 profile，且“the launcher skips bootstrap when a profile manifest already exists”，与本任务新行为（`src/cli/launcher.ts:265-279` 在已安装版本与 launcher 版本不一致或不可读时先执行 `dsh plugin --profile dsh-jing-tui add dsh-jing-tui@<version>`，失败或校验不通过则退出 1）直接矛盾；仓库级开发约束保留过时描述会误导后续代理和排障。建议改为：已安装版本与 launcher 版本一致时直接启动并跳过安装；版本不一致或不可读时启动前自动同步 profile 包且不改用户 `cordis.patch.yml`；仅同版本 `link:` 依赖仍需手动执行 `dsh plugin --profile dsh-jing-tui add dsh-jing-tui@<version>` 迁移。
+- [x] `AGENTS.md:25` - 该条仍声称更新全局 `jing-tui` 包不会迁移已有 profile，且“the launcher skips bootstrap when a profile manifest already exists”，与本任务新行为（`src/cli/launcher.ts:265-279` 在已安装版本与 launcher 版本不一致或不可读时先执行 `dsh plugin --profile dsh-jing-tui add dsh-jing-tui@<version>`，失败或校验不通过则退出 1）直接矛盾；仓库级开发约束保留过时描述会误导后续代理和排障。建议改为：已安装版本与 launcher 版本一致时直接启动并跳过安装；版本不一致或不可读时启动前自动同步 profile 包且不改用户 `cordis.patch.yml`；仅同版本 `link:` 依赖仍需手动执行 `dsh plugin --profile dsh-jing-tui add dsh-jing-tui@<version>` 迁移。**FIX（`ff22fe2`）**：`AGENTS.md:25` 已改为版本一致跳过、版本不一致/不可读自动同步并保留用户 `cordis.patch.yml`，同时注明同版本 `link:` 依赖仍需手动迁移。
 
 ### Suggestion
-- [ ] `docs/feature-catalog/01-runtime-and-startup.md:8`（及 `docs/feature-catalog/zh-CN/01-runtime-and-startup.md:8`、`docs/feature-catalog/14-compatibility-and-maintenance.md:6`、`docs/feature-catalog/zh-CN/14-compatibility-and-maintenance.md:6`、`docs/feature-catalog/15-architecture-and-maintenance-summary.md:18`、`docs/feature-catalog/zh-CN/15-architecture-and-maintenance-summary.md:18`）- 功能基线仍只描述首次初始化/初始化能力，未描述已有 profile 版本不一致时启动前自动同步（15 仍只写 “profile bootstrap”）；README 将 feature catalog 标为完整行为基线。建议同步补充版本不一致时自动同步且保留用户 `cordis.patch.yml` 的说明。
-- [ ] `test/bundle.test.ts:281` - 守卫测试的 `createRequire` 桩忽略传入参数，未验证实现把 `ctx.baseUrl` 交给 `createRequire`；若实现误用其他基准路径，本测试仍会通过而真实 profile 解析会失效。建议在桩中断言 `createRequire` 收到 `'file:///profile/'`，或改用临时目录真实 `createRequire` 与 `node_modules` 夹具验证从 `ctx.baseUrl` 解析。
-- [ ] `src/cli/launcher.ts:228` - help 文案 “When the global launcher package or its version changes” 暗示同版本内容变化也会同步，但触发条件仅为版本不一致（`src/cli/launcher.ts:265-267`）。建议改为 “When the installed profile package version differs from the launcher version, …”。
+- [x] `docs/feature-catalog/01-runtime-and-startup.md:8`（及 `docs/feature-catalog/zh-CN/01-runtime-and-startup.md:8`、`docs/feature-catalog/14-compatibility-and-maintenance.md:6`、`docs/feature-catalog/zh-CN/14-compatibility-and-maintenance.md:6`、`docs/feature-catalog/15-architecture-and-maintenance-summary.md:18`、`docs/feature-catalog/zh-CN/15-architecture-and-maintenance-summary.md:18`）- 功能基线仍只描述首次初始化/初始化能力，未描述已有 profile 版本不一致时启动前自动同步（15 仍只写 “profile bootstrap”）；README 将 feature catalog 标为完整行为基线。建议同步补充版本不一致时自动同步且保留用户 `cordis.patch.yml` 的说明。**FIX（`ff22fe2`）**：6 处中英文功能基线已补充启动器版本不一致时自动同步 profile 包并保留用户 `cordis.patch.yml`、版本一致直接启动的行为。
+- [x] `test/bundle.test.ts:281` - 守卫测试的 `createRequire` 桩忽略传入参数，未验证实现把 `ctx.baseUrl` 交给 `createRequire`；若实现误用其他基准路径，本测试仍会通过而真实 profile 解析会失效。建议在桩中断言 `createRequire` 收到 `'file:///profile/'`，或改用临时目录真实 `createRequire` 与 `node_modules` 夹具验证从 `ctx.baseUrl` 解析。**FIX（`a801f35`，独立测试作者）**：桩现在断言 `createRequire` 收到 `'file:///profile/'`；`test/bundle.test.ts`、`test/pack-check.test.ts` 22/22 通过。
+- [x] `src/cli/launcher.ts:228` - help 文案 “When the global launcher package or its version changes” 暗示同版本内容变化也会同步，但触发条件仅为版本不一致（`src/cli/launcher.ts:265-267`）。建议改为 “When the installed profile package version differs from the launcher version, …”。**FIX（`ff22fe2`）**：help 文案已收窄为已安装 profile 包版本与 launcher 版本不一致时自动同步。
 
 ## Verdict
 - [ ] Approve (no items to fix)
 - [x] Request changes (Critical or Important items exist)
+
+## FIX 记录
+
+| 项 | 状态 | 证据 |
+| --- | --- | --- |
+| 单轮 FIX：Important `AGENTS.md:25` 过时说明；3 项 Suggestion（功能目录中英文基线、守卫 `createRequire` 基准路径断言、help 文案口径） | fixed | 测试提交 `a801f35`（仅 `test/bundle.test.ts`，22/22 定向测试通过）；修复提交 `ff22fe2`（`AGENTS.md`、`src/cli/launcher.ts`、6 个功能目录中英文文档）。主线程复跑 `npm run typecheck`、`npm run lint`、`npm run format:check`、`npm run arch:check` 均 exit 0；`npm test` -> EXIT=0，tests 1940 / pass 1940 / fail 0；`npm run pack:check` -> EXIT=0（dist imports resolved in minimal profile, tarball clean） |
+
+结论：所有 Critical/Important/Suggestion 均已关闭；按 TDD 约定单轮 FIX 后不再复审，门禁与全量测试全部通过。
