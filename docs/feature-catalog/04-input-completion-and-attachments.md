@@ -67,6 +67,8 @@
   - If the current model does not support image input, shows `The current model does not support image input.`;
   - Missing attachment storage, rejected format/size/count, etc. are all reported as specific error notices, without sending or losing the draft;
   - After successful sending, only images in this send snapshot are removed; images newly pasted during admission are left for the next message.
+- In an entered continuable subagent conversation, sending images follows the same rules as the main session: text comes first and images in attachment-bar order are delivered through the host `subagents.prompt` route, where the host admits image content and validates model image capability (the TUI does not locally admit subagent images); the same error notices are shown for rejected images, non-image-capable models, or unavailable attachment storage; on failure the draft and pending images are retained, and after success only images in the send snapshot are removed.
+- Read-only subagents (`one-shot` or unknown-mode) still reject images before any host call, keeping the draft and pending images and showing the existing read-only notice.
 - If a `/` command is being executed while pending images remain, after the command executes it shows `Images stay attached for the next message.`, keeping the images for the next message.
 - Clipboard read failures, control characters in paths, etc. show error hints; image reads support timeout and cancellation, and triggering `Ctrl+V` again cancels the previous unfinished read.
 

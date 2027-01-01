@@ -13,18 +13,20 @@
   - The initial cursor prefers the effort recorded by the current session for that model, then the model's declared default effort, then the first item;
   - The effort recorded by the current session for that model is marked `[current]`, and the global default item is marked `(default)`; `↑` / `↓` select, `Enter` applies, `Esc` returns to the model list (within `/provider`'s "Choose model" entry, `Esc` returns to the provider list);
   - Models without reasoning levels apply directly on `Enter` without entering the second step.
-- Applying model + effort:
+- Applying model + effort (main session):
   - Immediately updates the current session's model and effort, and refreshes the status bar synchronously;
   - Also writes the DSH global default model (for future new sessions);
   - If the current session is running, the current turn is not interrupted, and the status bar shows `next request` next to the model; the marker disappears after the next request uses the new model;
   - If the selection is exactly the same as the current selection, close directly without modification; application or save failures show a notice and retain the original model.
+- In an entered subagent conversation (live or cold continuable snapshot), `/model` and `/provider`'s Choose model entry apply the selection only to the child session through the host's `subagents.selectModelByUser` and do not write the DSH global default model; the status bar, reasoning effort display, and model picker `[current]` marker reflect the child's selection, a running child shows `next request`, and a failed selection keeps the previous model and effort and shows a notice.
 - Loading, empty, unavailable, or error states of the model catalog display corresponding statuses; the model catalog automatically invalidates and reloads after provider changes.
 - `/provider`'s "Choose model" entry reuses this overlay but lists only models of the selected provider.
 
 ## 9.2 `/effort`: Current Model Reasoning Effort
 
 - `/effort` directly lists the reasoning efforts available for the current model, with the currently effective item marked `[current]` and the global default item marked `(default)`; `↑` / `↓` select, `Enter` applies, `Esc` cancels.
-- It only changes effort, not provider/model; after successful application it immediately updates the current session and writes the DSH global default model (while retaining the current provider/model).
+- For the main session, it only changes effort, not provider/model; after successful application it immediately updates the current session and writes the DSH global default model (while retaining the current provider/model).
+- In an entered subagent conversation, `/effort` commits the route through the host's `subagents.selectModelByUser` for the child session only, does not write the DSH global default model, updates the child's status bar and effort `[current]` marker (showing `next request` while the child is running), and on failure keeps the previous effort and shows a notice; for the main session, `/effort` continues to update the DSH global default model.
 - When there is no current model it prompts to choose one with `/model` first; when the current model has no reasoning levels it shows `This model has no reasoning efforts.`; when the catalog is unavailable or saving fails it shows a notice.
 
 ## 9.3 `/provider`: Provider Management
@@ -135,4 +137,3 @@ Full editing is provided only for profile-type pi-ai routes; native routes only 
 - Sign-in/sign-out both refresh the Provider list and model catalog cache; related window events also trigger automatic refresh.
 
 ---
-

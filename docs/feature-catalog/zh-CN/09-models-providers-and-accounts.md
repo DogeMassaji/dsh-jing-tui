@@ -13,18 +13,20 @@
   - 初始光标优先落在当前会话对该模型记录的 effort，其次模型声明默认 effort，再次第一项；
   - 当前会话对该模型记录的 effort 标 `[current]`，全局默认项标 `(default)`；`↑` / `↓` 选择，`Enter` 应用，`Esc` 返回模型列表（在 `/provider` 的“选择模型”入口中，`Esc` 返回 provider 列表）；
   - 没有推理等级的模型按 `Enter` 直接应用，不再进入第二步。
-- 应用模型+effort：
+- 应用模型+effort（主会话）：
   - 立即更新当前会话的模型与 effort，状态栏同步刷新；
   - 同时写入 DSH 全局默认模型（供以后的新会话使用）；
   - 若当前会话正在运行，不打断本轮，状态栏模型旁显示 `next request`，下一次请求使用新模型后标记消失；
   - 如果选中的就是当前完全相同的选择，直接关闭不做修改；应用或保存失败显示 notice，保留原模型。
+- 在已进入的子智能体会话（live 或冷可续聊快照）中，`/model` 与 `/provider` 的「Choose model」选择模型入口通过宿主 `subagents.selectModelByUser` 只作用于当前子智能体会话，不写入 DSH 全局默认模型；状态栏、推理强度显示与模型选择器 `[current]` 当前标记反映子智能体选择，运行中的子智能体显示 `next request`；失败时保留原模型与推理强度并显示提示。
 - 模型目录加载中、为空、不可用或出错会显示对应状态；模型目录在 provider 变更后自动失效并重新读取。
 - `/provider` 的“选择模型”入口也复用这个弹层，但只列出所选 provider 的模型。
 
 ## 9.2 `/effort`：当前模型推理强度
 
 - `/effort` 直接列出当前模型可选的推理强度，当前生效项标 `[current]`，全局默认项标 `(default)`；`↑` / `↓` 选择，`Enter` 应用，`Esc` 取消。
-- 只修改 effort，不改变 provider/model；应用成功后立即更新当前会话并写入 DSH 全局默认模型（同时保留当前 provider/model）。
+- 主会话下只修改 effort，不改变 provider/model；应用成功后立即更新当前会话并写入 DSH 全局默认模型（同时保留当前 provider/model）。
+- 在已进入的子智能体会话中，`/effort` 通过宿主 `subagents.selectModelByUser` 只作用于当前子智能体（不写入 DSH 全局默认模型），成功后会更新子智能体的状态栏与推理强度 `[current]` 当前标记（运行中显示 `next request`），失败时保留原推理强度并显示提示；主会话的 `/effort` 仍保持写入 DSH 全局默认模型的行为不变。
 - 没有当前模型时提示先用 `/model` 选择；当前模型没有推理等级时提示 `This model has no reasoning efforts.`；目录不可用或保存失败时给出 notice。
 
 ## 9.3 `/provider`：Provider 管理
@@ -135,4 +137,3 @@
 - 登录/登出都会刷新 Provider 列表和模型目录缓存；相关窗口事件也会触发自动刷新。
 
 ---
-

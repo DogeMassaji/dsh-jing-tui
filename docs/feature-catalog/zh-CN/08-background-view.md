@@ -119,8 +119,11 @@
   - 运行中/驻留子代理只借用宿主已有的 live Agent（`owned=false`）；冷子代理通过 `sessionQuery` 只读历史快照打开，不激活 Agent，也不调用通用 `agents.resume` / `agents.create`；普通会话恢复入口拒绝 `origin: 'subagent'` 的会话。
   - 进入后主界面显示子代理路径/名称与只读说明；底部提示显示 `↳ <path>`（只读含 `read-only`）与 `ctrl+q parent · /parent`，运行中/压缩中合并为 `ctrl+q parent · /parent · esc interrupt`。运行/压缩中按 `esc` 中断当前子代理（保留编辑器草稿；只读子代理不触发中断接口）。当前子代理内再次打开 `/subagents` 以该子代理为根列出其后代；支持直接进入孙代理时按目录 `parentId` 构建祖先链，逐层返回。
   - 无弹层且已进入子代理时，按 `ctrl+q` 或输入 `/parent` 返回直接父 agent；有弹层时 `ctrl+q` 不触发返回。根会话中输入 `/parent` 只提示 `Not inside a subagent.` 且不切换会话，而 `ctrl+q` 会退出当前空闲且非新的会话（见 §6.3），不会触发子代理返回路径，也不改写 `/resume` 历史。普通会话切换（`/new`、`/resume`、`/fork`、`/bg` workspace 打开会话等）成功后清空返回链。
-  - `one-shot` 与未知模式子代理只读：普通文本提交被拦截并保留草稿，提示 `This subagent is read-only; only a continuable subagent accepts follow-ups.`，不调用任何 Agent/续聊/中断接口。
-  - `continuable` 子代理允许文本续聊：通过 DSH 的 `subagents.prompt` 投递（`interject` 映射 `steer`，`queue` 映射 `queue`），不直接写入 Agent inbox；冷子代理首次续聊被接受后重绑 live 视图并继续显示更新。子代理续聊不接受图片/文件附件，给出明确提示。
+  - `one-shot` 与未知模式子代理只读：在调用任何宿主接口前拒绝文本/图片输入与模型/推理强度切换（不调用 Agent、续聊、中断或模型选择接口）；保留草稿与待发送图片，输入显示既有只读提示（`This subagent is read-only; only a continuable subagent accepts follow-ups.`），模型切换显示失败提示。
+  - `continuable` 子智能体支持文本与图片续聊：文本在前、图片按附件条顺序经 DSH 的 `subagents.prompt` 投递（`interject` 映射 `steer`，`queue` 映射 `queue`），不直接写入 Agent inbox；由宿主完成图片准入与模型图片能力校验，TUI 不先做本地附件准入（附件服务缺失时直接给出附件不可用错误）。
+  - 图片失败映射为与主会话一致的提示（模型不支持图片、附件被拒绝或附件不可用），失败时保留草稿与待发送图片，仅成功发送快照中的图片被移除。
+  - 在子智能体会话中，`/model`、`/provider` 的「Choose model」与 `/effort` 通过宿主 `subagents.selectModelByUser` 切换模型/推理强度：只作用于当前子智能体会话，不写入 DSH 全局默认模型；状态栏、推理强度显示与模型选择器 `[current]` 当前标记反映子智能体选择，运行中的子智能体显示 `next request`；宿主调用失败或缺少 `selectModelByUser` 时保留原模型/推理强度并显示失败提示。
+  - 冷历史快照/冷子智能体从持久化历史读取最近一次 `model/selection`（忽略畸形记录），进入后状态栏与模型选择器 `[current]` 当前标记即显示该持久化选择；可通过同一 `subagents.selectModelByUser` 路由切换模型/推理强度并持久化到子智能体，冷快照首次续聊被接受后仍重绑 live 视图。
   - 进入/退出沿用普通会话切换事务：先加载成功才提交，失败保留原会话/链路/草稿并提示；父会话仍有运行中工作或子代理时按现有 park 规则驻留，退出只 detach 借用的子代理，不 dispose/drain 子代理树；父会话挂起的 approval/question 不泄漏到子代理界面，后台路由与返回后的行为与普通会话切换一致。
 - 列表保留全部子代理条目，通过窗口滚动、翻页与 `(n/N)` 浏览；运行中行存在时每秒刷新。
 - 服务缺失显示 `The subagent service is not available.`；无当前会话显示 `No live session yet.`；空列表显示 `No subagents in this session.`；所需只读/续聊能力缺失时降级并明确提示，不把未知模式当成 continuable。
@@ -138,4 +141,3 @@
 - 服务缺失显示 `The Team service is not available.`；无当前会话显示 `No live session yet.`；空列表显示 `No Team tasks in this session.`。
 
 ---
-
