@@ -244,6 +244,19 @@ test('version changes README alpha.3 summary no longer lists 2.2 among remaining
   }
 })
 
+test('version changes README alpha.3 summary references the split 2.6.1.2 remaining gap', async () => {
+  const readme = await readFile(README_DOC_URL, 'utf8')
+  const summary = readmeAlpha3Summary(readme)
+  const gapClause = summary.match(/剩余[^。；\n]*|缺口[^。；\n]*/)?.[0] ?? summary
+  assert.match(summary, /2\.6\.1\.2/, 'README alpha.3 summary should reference remaining gap 2.6.1.2')
+  assert.doesNotMatch(
+    gapClause,
+    /2\.6\.1(?!\.\d)/,
+    'README alpha.3 summary must not keep the unsplit 2.6.1 remaining-gap reference',
+  )
+  assert.doesNotMatch(gapClause, /2\.2/, 'README alpha.3 summary remaining-gap list must not include 2.2')
+})
+
 test('item 4.1 records the completed apply_patch preset migration and presentation coverage', async () => {
   const document = await readFile(DOC_URL, 'utf8')
   const row = itemRow(document, SECTION_4, '1', /apply_patch/, 'section 4 item 4.1 apply_patch')
@@ -404,6 +417,58 @@ test('unimplemented TUI feature rows remain 🟥', async () => {
   }
 })
 
+test('section 2 splits 6.1 into an implemented retry notice and the remaining unified display gap', async () => {
+  const document = await readFile(DOC_URL, 'utf8')
+  const rows = tableRows(section(document, SECTION_2))
+
+  const retryNotice = findRow(
+    rows,
+    (row) => normalize(row.cells[0] ?? '') === '6.1.1',
+    'section 2 item 6.1.1 llm/retry-started retry notice',
+  )
+  expectStatus(retryNotice, '✅', 'item 6.1.1')
+  const retryTitle = normalize(retryNotice.cells[1] ?? '')
+  const retryDescription = retryNotice.cells[3] ?? ''
+  const retryText = `${retryTitle}\n${retryDescription}`
+  assert.match(retryText, /llm\/retry-started/, 'item 6.1.1 should mention llm/retry-started')
+  assert.match(retryText, /notice|提示/i, 'item 6.1.1 should describe the retry notice/prompt')
+  assert.match(
+    retryDescription,
+    /test\/transcript-retry\.test\.ts|测试|test/i,
+    'item 6.1.1 description should cite automated test evidence',
+  )
+
+  const remaining = findRow(
+    rows,
+    (row) => normalize(row.cells[0] ?? '') === '6.1.2',
+    'section 2 item 6.1.2 remaining unified display/view gap',
+  )
+  expectStatus(remaining, '🟥', 'item 6.1.2')
+  const remainingText = `${normalize(remaining.cells[1] ?? '')}\n${remaining.cells[3] ?? ''}`
+  assert.match(remainingText, /统一交付|重试/, 'item 6.1.2 should mention unified delivery or retry rows')
+  assert.match(
+    remainingText,
+    /工具行|查看|Inspect/i,
+    'item 6.1.2 should mention tool-row display/view or Inspect entry points',
+  )
+  assert.match(
+    remainingText,
+    /未实现|不实现|未做|保持现状|缺失|仍需|剩余|未统一/,
+    'item 6.1.2 should state that the remaining unified display/view work is not implemented',
+  )
+
+  const unsplit = rows.filter((row) => normalize(row.cells[0] ?? '') === '6.1')
+  assert.equal(unsplit.length, 0, 'section 2 must not retain the old unsplit 6.1 row')
+
+  const trajectory = findRow(
+    rows,
+    (row) => normalize(row.cells[0] ?? '') === '6.2',
+    'section 2 item 6.2 trajectory from retry history',
+  )
+  expectStatus(trajectory, '⏸', 'item 6.2')
+  assert.match(normalize(trajectory.cells[1] ?? ''), /轨迹/, 'item 6.2 title should mention trajectory/轨迹')
+})
+
 test('item 2.2 records subagent model switching and image attachments as implemented', async () => {
   const document = await readFile(DOC_URL, 'utf8')
   const row = itemRow(
@@ -503,6 +568,37 @@ test('conclusion TUI gap statement no longer lists 2.2', async () => {
   }
 })
 
+test('gap references use 2.6.1.2 for the remaining unified display gap after splitting 6.1', async () => {
+  const document = await readFile(DOC_URL, 'utf8')
+
+  const overall = baselineRow(document, 'alpha.3 升级影响整体')
+  const overallDescription = overall.cells[2] ?? ''
+  assert.match(
+    overallDescription,
+    /2\.6\.1\.2/,
+    'alpha.3 升级影响整体 description should reference the split remaining gap 2.6.1.2',
+  )
+  assert.doesNotMatch(
+    overallDescription,
+    /2\.6\.1(?!\.\d)/,
+    'alpha.3 升级影响整体 description must not keep the old unsplit 2.6.1 reference',
+  )
+
+  const gapStatements = tuiGapStatements(document)
+  assert.ok(gapStatements.length > 0, 'expected a conclusion statement for TUI 明确缺口')
+  assert.ok(
+    gapStatements.some((statement) => /2\.6\.1\.2/.test(statement)),
+    'at least one TUI 明确缺口 statement should reference the split remaining gap 2.6.1.2',
+  )
+  assert.ok(
+    gapStatements.some((statement) => /2\.6\.1\.2/.test(statement) && /统一|工具行|查看|Inspect|显示/.test(statement)),
+    'the 2.6.1.2 gap statement should still describe the remaining unified display/view gap',
+  )
+  for (const statement of gapStatements) {
+    assert.doesNotMatch(statement, /2\.6\.1(?!\.\d)/, 'TUI 明确缺口 must not keep the old unsplit 2.6.1 reference')
+  }
+})
+
 test('feature catalog documents system prompt updates', async () => {
   const english = await readFile(EN_TRANSCRIPT_DOC, 'utf8')
   assert.match(english, /system prompt update/i, 'English transcript catalog should mention System prompt update')
@@ -519,6 +615,80 @@ test('feature catalog documents system prompt updates', async () => {
   assert.match(chinese, /来源/, 'Chinese transcript catalog should mention update sources')
   assert.match(chinese, /折叠/, 'Chinese transcript catalog should mention collapsed presentation')
   assert.match(chinese, /展开/, 'Chinese transcript catalog should mention expanded presentation')
+})
+
+test('feature catalog 03 EN documents the retry notice and collapsed-thinking tool-tail reservation', async () => {
+  const document = await readFile(EN_TRANSCRIPT_DOC, 'utf8')
+  const behavior = `${section(document, /^##\s+3\.5\b/)}\n${section(document, /^##\s+3\.6\b/)}`
+
+  assert.match(behavior, /llm\/retry-started/, '03 EN §3.5/§3.6 should mention llm/retry-started')
+  assert.match(behavior, /Retrying model request/, '03 EN §3.5/§3.6 should document the retry notice copy')
+  assert.match(behavior, /notice/i, '03 EN §3.5/§3.6 should describe the retry event as a notice')
+
+  assert.match(
+    behavior,
+    /(?:(?:collapsed|folded)[^.\n]{0,80}(?:thinking|reasoning)|(?:thinking|reasoning)[^.\n]{0,80}(?:collapsed|folded))/i,
+    '03 EN §3.5/§3.6 should describe collapsed/folded thinking',
+  )
+  assert.match(behavior, /tool/i, '03 EN §3.5/§3.6 should mention the tool row')
+  assert.match(
+    behavior,
+    /(?:(?:two|2)\s+(?:trailing\s+)?(?:blank|empty)\s+(?:rows?|lines?)|(?:two|2)\s+(?:trailing\s+)?rows?\s+of\s+(?:blank|empty)|two[-\s]row\s+placeholder|placeholder)[\s\S]{0,400}?(?:tool|thinking)|(?:tool|thinking)[\s\S]{0,400}?(?:(?:two|2)\s+(?:trailing\s+)?(?:blank|empty)\s+(?:rows?|lines?)|(?:two|2)\s+(?:trailing\s+)?rows?\s+of\s+(?:blank|empty)|two[-\s]row\s+placeholder|placeholder)/i,
+    '03 EN §3.5/§3.6 should describe two trailing blank rows or a placeholder after an active tool row',
+  )
+
+  const noReservationPrefix =
+    '(?:\\bdoes\\s+not\\b|\\bdo\\s+not\\b|\\bis\\s+not\\b|\\bare\\s+not\\b|doesn[\\x27\\u2019]?t|don[\\x27\\u2019]?t|isn[\\x27\\u2019]?t|aren[\\x27\\u2019]?t|\\bnot\\b|\\bnever\\b|\\bwithout\\b|\\bno\\b)'
+  const reservationTerm =
+    '(?:reserv[a-z]*|placehold[a-z]*|blank\\s+rows?|empty\\s+rows?|trailing\\s+(?:blank|empty)\\s+(?:rows?|lines?))'
+  const noReservationClause = `(?:${noReservationPrefix}[^.\\n]{0,100}?${reservationTerm}|${reservationTerm}[^.\\n]{0,100}?${noReservationPrefix})`
+  const enNoReservation = (subject: string): RegExp =>
+    new RegExp(
+      `(?:${subject})[\\s\\S]{0,240}?${noReservationClause}|${noReservationClause}[\\s\\S]{0,240}?(?:${subject})`,
+      'i',
+    )
+
+  assert.match(
+    behavior,
+    enNoReservation('\\bexpand(?:ed|ing)?\\b'),
+    '03 EN §3.5/§3.6 should state expanded thinking does not reserve trailing blank rows',
+  )
+  assert.match(
+    behavior,
+    enNoReservation('\\b(?:settled|settles?|ended|finished|completed|ends?)\\b'),
+    '03 EN §3.5/§3.6 should state settled turns do not reserve trailing blank rows',
+  )
+})
+
+test('feature catalog 03 ZH documents the retry notice and collapsed-thinking tool-tail reservation', async () => {
+  const document = await readFile(ZH_TRANSCRIPT_DOC, 'utf8')
+  const behavior = `${section(document, /^##\s+3\.5\b/)}\n${section(document, /^##\s+3\.6\b/)}`
+
+  assert.match(behavior, /llm\/retry-started/, '03 ZH §3.5/§3.6 应提及 llm/retry-started')
+  assert.match(behavior, /Retrying model request/, '03 ZH §3.5/§3.6 应记录重试提示文案')
+  assert.match(behavior, /notice|提示|通知/, '03 ZH §3.5/§3.6 应说明重试提示的 notice/提示形式')
+
+  assert.match(behavior, /折叠[^。\n]{0,40}思考|思考[^。\n]{0,40}折叠/, '03 ZH §3.5/§3.6 应描述折叠思考')
+  assert.match(behavior, /工具行|工具卡/, '03 ZH §3.5/§3.6 应提及工具行/工具卡')
+  assert.match(
+    behavior,
+    /(?:(?:两行|两(?:个|条))[^。\n]{0,30}(?:空行|空白|占位|空字符串)|(?:空行|空白|占位|空字符串)[^。\n]{0,30}(?:两行|两(?:个|条)))/,
+    '03 ZH §3.5/§3.6 应描述两行空行或占位行为',
+  )
+
+  const zhNoReservationClause =
+    '(?:(?:不|不会|不再|未|没有|无)[^。\\n]{0,40}?(?:预留|保留|占位|追加|空行|空白|生效|适用)|(?:预留|保留|占位|追加|空行|空白)[^。\\n]{0,40}?(?:不|不会|不再|未|没有|无|除外))'
+  const zhNoReservation = (subject: string): RegExp =>
+    new RegExp(
+      `(?:${subject})[^。\\n]{0,80}?${zhNoReservationClause}|${zhNoReservationClause}[^。\\n]{0,80}?(?:${subject})`,
+    )
+
+  assert.match(behavior, zhNoReservation('展开(?:思考)?|思考展开'), '03 ZH §3.5/§3.6 应说明展开思考时不预留空行')
+  assert.match(
+    behavior,
+    zhNoReservation('已结束|结束(?:后|的轮|轮)|落定|完成'),
+    '03 ZH §3.5/§3.6 应说明已结束轮不预留空行',
+  )
 })
 
 test('feature catalog 08 EN documents subagent model switching and image continuation', async () => {
