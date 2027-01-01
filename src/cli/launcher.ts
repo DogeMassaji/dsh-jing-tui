@@ -117,6 +117,19 @@ export function isProfileReady(paths: ProfilePaths, deps: Pick<LauncherDeps, 'ex
   }
 }
 
+/** Read the installed bundle's package version, or undefined when missing or unreadable. */
+function readInstalledVersion(paths: ProfilePaths, deps: Pick<LauncherDeps, 'readFile'> = {}): string | undefined {
+  const readFile = deps.readFile ?? ((path: string) => readFileSync(path, 'utf8'))
+  try {
+    const parsed: unknown = JSON.parse(readFile(paths.installedManifest))
+    if (typeof parsed !== 'object' || parsed === null) return undefined
+    const version = (parsed as { version?: unknown }).version
+    return typeof version === 'string' && version !== '' ? version : undefined
+  } catch {
+    return undefined
+  }
+}
+
 /** Arguments for booting the dedicated DSH profile with app arguments appended verbatim. */
 export function launchArgs(args: readonly string[]): string[] {
   return ['--profile', PROFILE_NAME, ...args]
@@ -141,7 +154,13 @@ function combinedOutput(result: ProcessResult): string {
   return `${result.stdout}\n${result.stderr}`
 }
 
-async function bootstrapProfile(spec: string, run: ProcessRunner, stdout: Writer, stderr: Writer): Promise<boolean> {
+async function installProfilePackage(
+  action: 'initialize' | 'update',
+  spec: string,
+  run: ProcessRunner,
+  stdout: Writer,
+  stderr: Writer,
+): Promise<boolean> {
   let result = await run('dsh', bootstrapArgs(spec), 'capture')
   if (result.error !== undefined) {
     stderr(`${describeDshFailure(result.error)}\n`)
@@ -160,10 +179,33 @@ async function bootstrapProfile(spec: string, run: ProcessRunner, stdout: Writer
     const signal = result.signal === null ? '' : ` (${result.signal})`
     stderr(
       [
-        `${BIN_NAME}: failed to initialize the ${PROFILE_NAME} profile (exit ${code}${signal}). Retry manually:`,
+        `${BIN_NAME}: failed to ${action} the ${PROFILE_NAME} profile (exit ${code}${signal}). Retry manually:`,
         `  dsh plugin --profile ${PROFILE_NAME} add ${spec}`,
         '',
       ].join('\n'),
+    )
+    return false
+  }
+  return true
+}
+
+function verifyInstalledProfile(
+  version: string | undefined,
+  paths: ProfilePaths,
+  deps: Pick<LauncherDeps, 'exists' | 'readFile'>,
+  stderr: Writer,
+): boolean {
+  if (!isProfileReady(paths, deps)) {
+    stderr(
+      `${BIN_NAME}: dsh reported success, but the ${PROFILE_NAME} profile is still missing ${paths.installedManifest}.\n`,
+    )
+    return false
+  }
+  if (version === undefined) return true
+  const installed = readInstalledVersion(paths, deps)
+  if (installed !== version) {
+    stderr(
+      `${BIN_NAME}: dsh reported success, but the ${PROFILE_NAME} profile still has ${PACKAGE_NAME}@${installed ?? 'an unreadable version'} (expected ${version}).\n`,
     )
     return false
   }
@@ -182,6 +224,11 @@ export function helpText(): string {
     'On first run, the profile is initialized through:',
     '',
     `  dsh plugin --profile ${PROFILE_NAME} add ${PACKAGE_NAME}@<version>`,
+    '',
+    'When the global launcher package or its version changes, starting the launcher',
+    `automatically synchronizes the ${PROFILE_NAME} profile package to the launcher`,
+    "version without modifying the profile's cordis.patch.yml or user settings.",
+    'The dsh plugin command above is only needed for manual installation or recovery.',
     '',
     'This requires dsh in PATH; first-run setup also requires pnpm.',
     '',
@@ -215,16 +262,18 @@ export async function runLauncher(argv: readonly string[], deps: LauncherDeps = 
   const paths = resolveProfilePaths(env, deps.homeDir)
   const run = deps.run ?? spawnProcess
 
-  if (!isProfileReady(paths, deps)) {
+  const profileReady = isProfileReady(paths, deps)
+  const installedVersion = profileReady ? readInstalledVersion(paths, deps) : undefined
+  const isUpdate = profileReady && version !== undefined && installedVersion !== version
+
+  if (!profileReady || isUpdate) {
+    const action = isUpdate ? 'update' : 'initialize'
     const spec = `${PACKAGE_NAME}@${version ?? 'latest'}`
-    stdout(`${BIN_NAME}: setting up the ${PROFILE_NAME} profile (${spec})…\n`)
-    if (!(await bootstrapProfile(spec, run, stdout, stderr))) {
+    stdout(`${BIN_NAME}: ${isUpdate ? 'updating' : 'setting up'} the ${PROFILE_NAME} profile (${spec})…\n`)
+    if (!(await installProfilePackage(action, spec, run, stdout, stderr))) {
       return { kind: 'exit', code: 1 }
     }
-    if (!isProfileReady(paths, deps)) {
-      stderr(
-        `${BIN_NAME}: dsh reported success, but the ${PROFILE_NAME} profile is still missing ${paths.installedManifest}.\n`,
-      )
+    if (!verifyInstalledProfile(version, paths, deps, stderr)) {
       return { kind: 'exit', code: 1 }
     }
   }

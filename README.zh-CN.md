@@ -32,11 +32,11 @@ npm install -g @deepseek-ai/dsh@0.2.3-alpha.3 dsh-jing-tui
 jing-tui
 ```
 
-`jing-tui` 启动独立的 `dsh-jing-tui` profile，并把所有参数转发给 `dsh --profile dsh-jing-tui`。首次运行会自动通过 DSH 插件管理器执行 `dsh plugin --profile dsh-jing-tui add dsh-jing-tui@<version>` 初始化 profile（需要 `dsh` 在 `PATH` 中，首次初始化需要 `pnpm`）；不需要手动创建 profile 或编辑 profile 清单。`jing-tui --help` 和 `jing-tui --version` 只描述启动器本身。
+`jing-tui` 启动独立的 `dsh-jing-tui` profile，并把所有参数转发给 `dsh --profile dsh-jing-tui`。首次运行会自动通过 DSH 插件管理器执行 `dsh plugin --profile dsh-jing-tui add dsh-jing-tui@<version>` 初始化 profile（需要 `dsh` 在 `PATH` 中，首次初始化需要 `pnpm`）；更新全局 `dsh-jing-tui` npm 包后，再次启动一次 `jing-tui` 就会自动把已有 profile 内的包同步到启动器版本，无需手动执行 `dsh plugin`，也不会改动 profile 的用户 `cordis.patch.yml`。不需要手动创建 profile 或编辑 profile 清单。`jing-tui --help` 和 `jing-tui --version` 只描述启动器本身。
 
 ### 手动安装 profile（可选）
 
-只有不使用 `jing-tui` 启动器、直接运行 `dsh --profile dsh-jing-tui`，或首次自动初始化失败时，才需要手动安装：
+只有不使用 `jing-tui` 启动器、直接运行 `dsh --profile dsh-jing-tui`，或自动初始化/更新失败时，才需要手动安装：
 
 ```sh
 dsh plugin --profile dsh-jing-tui add dsh-jing-tui@0.1.0
@@ -182,7 +182,7 @@ jing-tui-dev
 dsh plugin --profile dsh-jing-tui add dsh-jing-tui@0.1.0
 ```
 
-全局 `jing-tui` 首次运行也会自动初始化该 profile。发布新版本后，用 `dsh plugin --profile dsh-jing-tui add dsh-jing-tui@<version>` 更新。
+全局 `jing-tui` 首次运行会自动初始化该 profile；更新全局 npm 包后，下次启动会自动把已有 profile 内的包同步到启动器版本，不会改动 profile 的用户 `cordis.patch.yml`。手动执行 `dsh plugin --profile dsh-jing-tui add dsh-jing-tui@<version>` 仅为可选，仅用于故障恢复或不使用启动器时安装。
 
 完整行为基线：[功能目录](https://github.com/DogeMassaji/dsh-jing-tui/blob/main/docs/feature-catalog/zh-CN/README.md) · [视觉样式规范](https://github.com/DogeMassaji/dsh-jing-tui/blob/main/docs/visual-style-guide/zh-CN/README.md) · [English docs](https://github.com/DogeMassaji/dsh-jing-tui/blob/main/docs/feature-catalog/README.md)
 

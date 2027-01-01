@@ -32,11 +32,11 @@ npm install -g @deepseek-ai/dsh@0.2.3-alpha.3 dsh-jing-tui
 jing-tui
 ```
 
-`jing-tui` boots the dedicated `dsh-jing-tui` profile and forwards every argument to `dsh --profile dsh-jing-tui`. On first run it initializes the profile automatically through the DSH plugin manager (`dsh plugin --profile dsh-jing-tui add dsh-jing-tui@<version>`); this requires `dsh` on `PATH` and `pnpm` for the first-run setup. No manual profile creation or manifest editing is needed. `jing-tui --help` and `jing-tui --version` describe the launcher itself.
+`jing-tui` boots the dedicated `dsh-jing-tui` profile and forwards every argument to `dsh --profile dsh-jing-tui`. On first run it initializes the profile automatically through the DSH plugin manager (`dsh plugin --profile dsh-jing-tui add dsh-jing-tui@<version>`); this requires `dsh` on `PATH` and `pnpm` for the first-run setup. After updating the global `dsh-jing-tui` npm package, starting `jing-tui` once automatically synchronizes the existing profile package to the launcher version without a manual `dsh plugin` command and without changing the profile's user `cordis.patch.yml`. No manual profile creation or manifest editing is needed. `jing-tui --help` and `jing-tui --version` describe the launcher itself.
 
 ### Manual profile installation (optional)
 
-You only need this when launching `dsh --profile dsh-jing-tui` directly without the `jing-tui` launcher, or when automatic first-run setup fails:
+You only need this when launching `dsh --profile dsh-jing-tui` directly without the `jing-tui` launcher, or when automatic setup or update fails:
 
 ```sh
 dsh plugin --profile dsh-jing-tui add dsh-jing-tui@0.1.0
@@ -182,7 +182,7 @@ To run the published npm package alongside the development profile:
 dsh plugin --profile dsh-jing-tui add dsh-jing-tui@0.1.0
 ```
 
-The global `jing-tui` launcher also initializes this profile on first run. After publishing a new version, update it with `dsh plugin --profile dsh-jing-tui add dsh-jing-tui@<version>`.
+The global `jing-tui` launcher also initializes this profile on first run, and after the global npm package is updated it automatically synchronizes the existing profile package to the launcher version on the next start without changing the profile's user `cordis.patch.yml`. Running `dsh plugin --profile dsh-jing-tui add dsh-jing-tui@<version>` manually is optional and only needed for recovery or installation without the launcher.
 
 Full behavior baseline: [Feature Catalog](https://github.com/DogeMassaji/dsh-jing-tui/blob/main/docs/feature-catalog/README.md) · [Visual Style Guide](https://github.com/DogeMassaji/dsh-jing-tui/blob/main/docs/visual-style-guide/README.md) · [中文文档](https://github.com/DogeMassaji/dsh-jing-tui/blob/main/docs/feature-catalog/zh-CN/README.md)
 
