@@ -8,7 +8,7 @@
 |---|---|---|
 | DIAGNOSE | completed | `3bd5b09` 新增 `.artifacts/20270101/排队消息打断与排序/DIAGNOSE.md`：现象、复现、根因（`src/app/tui-app.ts:1348-1369`、`src/ui/message-view.ts:138`、`src/ui/help-modal.ts:29`、`src/app/session-presentation-store.ts:388-393`）、修复方案、测试契约、影响面齐全，与基线代码一致。 |
 | TEST | completed | `1698c5c` 仅改 6 个测试文件，先于实现提交。覆盖 DIAGNOSE 测试契约 5 项；RED 复验 exit 1，131 tests / 121 pass / 10 fail，全部为断言失败、无编译/导入错误。 |
-| FIX | completed | `d451279` 改 5 个源码文件与 10 个文档文件，无测试文件改动。定向 9 文件 197 pass / 0 fail；typecheck/lint/format exit 0；全量 `npm test` exit 1，仅剩 3 项基线失败（见下）。文档同步存在 `07-session-tree-and-branching.md` 残留，见 Important。 |
+| FIX | completed | `d451279` 改 5 个源码文件与 10 个文档文件，无测试文件改动。定向 9 文件 197 pass / 0 fail；typecheck/lint/format exit 0；全量 `npm test` exit 1，仅剩 3 项基线失败（见下）。文档同步存在 `07-session-tree-and-branching.md` 残留，见 Important；FIX 轮已在 `31f33b0` 修复并由测试作者在 `33dddf4` 补齐回归覆盖。 |
 
 ### 验收与 Test contract 映射
 
@@ -64,14 +64,25 @@
 
 ### Important
 
-- [ ] `docs/feature-catalog/07-session-tree-and-branching.md:27,38`（及中文 `docs/feature-catalog/zh-CN/07-session-tree-and-branching.md:27,38`）— 行为说明与修复后实现不一致：第 38 行仍写“当前会话运行中或仍有 pending 插话/排队消息时，`/fork` 与双击 `Esc` 均不打开列表，并提示 `Finish or interrupt the current turn before branching.`”，但修复后 `src/app/tui-app.ts:1356-1360` 在主界面存在 pending 时优先消费 `Esc` 并按 FILO 取消最新一条 pending，既不进入 `BranchController.handleEditorEscape()` 的 busy 提示，也不启动双击计时；只有 `/fork` 仍保留该分支忙碌提示。第 27 行列举双击 `Esc` 打开分支的条件时也未写明“无 pending 消息”，会与已更新的 `docs/feature-catalog/13-keyboard-and-mouse.md:34`、`docs/feature-catalog/04-input-completion-and-attachments.md:81` 矛盾。建议：同步更新中英文 07 文档 §7.2，在第 27 行条件补充无 pending 消息，并将第 38 行拆分说明：`/fork` 在运行中/有 pending 时仍提示 `Finish or interrupt...`；主界面有 pending 时按 `Esc` 是逐条取消 pending（FILO），不展示该提示、需 pending 清空后才进入原有中断/双击分支逻辑。
+- [x] `docs/feature-catalog/07-session-tree-and-branching.md:27,38`（及中文 `docs/feature-catalog/zh-CN/07-session-tree-and-branching.md:27,38`）— 行为说明与修复后实现不一致：第 38 行仍写“当前会话运行中或仍有 pending 插话/排队消息时，`/fork` 与双击 `Esc` 均不打开列表，并提示 `Finish or interrupt the current turn before branching.`”，但修复后 `src/app/tui-app.ts:1356-1360` 在主界面存在 pending 时优先消费 `Esc` 并按 FILO 取消最新一条 pending，既不进入 `BranchController.handleEditorEscape()` 的 busy 提示，也不启动双击计时；只有 `/fork` 仍保留该分支忙碌提示。第 27 行列举双击 `Esc` 打开分支的条件时也未写明“无 pending 消息”，会与已更新的 `docs/feature-catalog/13-keyboard-and-mouse.md:34`、`docs/feature-catalog/04-input-completion-and-attachments.md:81` 矛盾。建议：同步更新中英文 07 文档 §7.2，在第 27 行条件补充无 pending 消息，并将第 38 行拆分说明：`/fork` 在运行中/有 pending 时仍提示 `Finish or interrupt...`；主界面有 pending 时按 `Esc` 是逐条取消 pending（FILO），不展示该提示、需 pending 清空后才进入原有中断/双击分支逻辑。（已修复：`31f33b0` 同步中英文 07 §7.2。）
 
 ### Suggestion
 
-- [ ] `src/app/session-presentation-store.ts:391-393` — 比较器 `a.afterSeq - b.afterSeq || b.entry.seq - a.entry.seq` 依赖 `seq = -localSeq`（越早创建 `seq` 越大）这一非直观约定，当前无注释说明为何是降序相减，后续重构容易写反导致排序回归；建议补一行注释（如 `// seq = -localSeq, so descending seq keeps creation order`），便于维护。非阻塞。
-- [ ] `test/app-e2e-core.test.ts:843` — 新增的 busy 警告顺序测试只验证了“仍有 pending 时 `ctrl+q` 会被拒绝并显示警告”，未验证 DIAGNOSE 根因中所述的“按 `esc` 取消 pending 后 `ctrl+q` 恢复可退出/不再被该 pending 拦截”的端到端闭环（现有 `test/app-exit-session.test.ts:573` 覆盖的是 pending 被 claim 后的恢复路径）；建议由独立测试作者补充该断言（先 `esc` 清空 pending 再按 `ctrl+q` 验证不再出现 busy 警告并可退出），不要由修复者内联修改测试。非阻塞。
+- [x] `src/app/session-presentation-store.ts:391-393` — 比较器 `a.afterSeq - b.afterSeq || b.entry.seq - a.entry.seq` 依赖 `seq = -localSeq`（越早创建 `seq` 越大）这一非直观约定，当前无注释说明为何是降序相减，后续重构容易写反导致排序回归；建议补一行注释（如 `// seq = -localSeq, so descending seq keeps creation order`），便于维护。非阻塞。（已修复：`31f33b0` 补充说明注释。）
+- [x] `test/app-e2e-core.test.ts:843` — 新增的 busy 警告顺序测试只验证了“仍有 pending 时 `ctrl+q` 会被拒绝并显示警告”，未验证 DIAGNOSE 根因中所述的“按 `esc` 取消 pending 后 `ctrl+q` 恢复可退出/不再被该 pending 拦截”的端到端闭环（现有 `test/app-exit-session.test.ts:573` 覆盖的是 pending 被 claim 后的恢复路径）；建议由独立测试作者补充该断言（先 `esc` 清空 pending 再按 `ctrl+q` 验证不再出现 busy 警告并可退出），不要由修复者内联修改测试。非阻塞。（已修复：测试作者独立提交 `33dddf4` 新增回归用例 `esc clears pending so ctrl+q exits the session without the busy warning`。）
+
+## FIX 记录（单轮 FIX，无二次 REVIEW）
+
+| 项 | 状态 | 证据 |
+|---|---|---|
+| 单轮 FIX：Important 文档 07、Suggestion 排序注释、Suggestion 缺失回归测试 | fixed | `31f33b0`（仅 3 个 docs/src 文件，无测试改动）+ 测试作者独立提交 `33dddf4`（仅 `test/app-e2e-core.test.ts`）；FIX 后门禁复跑见下 |
+
+- Important：`docs/feature-catalog/07-session-tree-and-branching.md` 与 `docs/feature-catalog/zh-CN/07-session-tree-and-branching.md` §7.2 第 27 行补齐“无 pending 消息”，第 38 行拆分 `/fork` 忙碌提示与主界面 `Esc` 优先按 FILO 取消 pending 的说明。
+- Suggestion 1：`src/app/session-presentation-store.ts:391-393` 增加 `seq = -localSeq` 降序比较注释。
+- Suggestion 2：测试作者在 `33dddf4` 向 `test/app-e2e-core.test.ts` 新增 `esc clears pending so ctrl+q exits the session without the busy warning`，覆盖 pending 清空后 `ctrl+q` 退出且不再出现 busy 警告；定向 `test/app-e2e-core.test.ts` 20/20 通过、exit 0。
+- FIX 后验证（主线程复跑）：`./node_modules/.bin/tsx --test test/app-shortcuts.test.ts test/app-e2e-core.test.ts test/app-e2e-background.test.ts test/help-modal.test.ts test/transcript-view.test.ts test/session-presentation-store.test.ts test/i18n.test.ts test/app-exit-session.test.ts test/session-adapter.test.ts` exit 0（`tests 198` / `pass 198` / `fail 0`）；`npm run typecheck` / `npm run lint` / `npm run format:check` 均 exit 0；全量 `npm test` exit 1（`tests 1866` / `pass 1863` / `fail 3`），仍仅剩前述范围外基线问题，其余 1863 项通过。
 
 ## Verdict
 
-- [ ] Approve (no items to fix)
-- [x] Request changes (Critical or Important items exist)
+- [x] Approve (no items to fix after one FIX round)
+- [ ] Request changes (Critical or Important items exist)
