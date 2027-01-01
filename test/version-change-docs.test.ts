@@ -3,8 +3,18 @@ import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 
 const DOC_URL = new URL('../docs/version-changes/v0.1.1/dsh-v0.2.3-alpha.3.md', import.meta.url)
+const README_DOC_URL = new URL('../docs/version-changes/v0.1.1/README.md', import.meta.url)
 const EN_TRANSCRIPT_DOC = new URL('../docs/feature-catalog/03-transcript.md', import.meta.url)
 const ZH_TRANSCRIPT_DOC = new URL('../docs/feature-catalog/zh-CN/03-transcript.md', import.meta.url)
+const EN_ATTACHMENTS_DOC = new URL('../docs/feature-catalog/04-input-completion-and-attachments.md', import.meta.url)
+const ZH_ATTACHMENTS_DOC = new URL(
+  '../docs/feature-catalog/zh-CN/04-input-completion-and-attachments.md',
+  import.meta.url,
+)
+const EN_BACKGROUND_DOC = new URL('../docs/feature-catalog/08-background-view.md', import.meta.url)
+const ZH_BACKGROUND_DOC = new URL('../docs/feature-catalog/zh-CN/08-background-view.md', import.meta.url)
+const EN_MODELS_DOC = new URL('../docs/feature-catalog/09-models-providers-and-accounts.md', import.meta.url)
+const ZH_MODELS_DOC = new URL('../docs/feature-catalog/zh-CN/09-models-providers-and-accounts.md', import.meta.url)
 
 const SECTION_2 = /^##\s+2\.\s*体验优化/
 const SECTION_4 = /^##\s+4\.\s*其他变更/
@@ -125,6 +135,36 @@ function assertRuntimeAcceptance(description: string, status: string | undefined
   }
 }
 
+function tuiGapStatements(document: string): string[] {
+  const intro = section(document, /^##\s+结论与判定口径/)
+  const lines = intro.split('\n')
+  const statements: string[] = []
+  for (let i = 0; i < lines.length; i++) {
+    if (!lines[i]!.includes('TUI 明确缺口')) continue
+    let end = i + 1
+    while (
+      end < lines.length &&
+      lines[end]!.trim() !== '' &&
+      !/^\s*(?:[-*+]|\d+\.)\s/.test(lines[end]!) &&
+      !/^#/.test(lines[end]!.trim())
+    ) {
+      end++
+    }
+    statements.push(lines.slice(i, end).join('\n'))
+  }
+  return statements
+}
+
+function readmeAlpha3Summary(readme: string): string {
+  const rows = tableRows(section(readme, /^##\s+1\.\s*概述/))
+  const row = findRow(
+    rows,
+    (candidate) => normalize(candidate.cells[0] ?? '').includes('v0.2.3-alpha.3'),
+    'version changes README row for v0.2.3-alpha.3',
+  )
+  return row.cells[row.cells.length - 1] ?? ''
+}
+
 test('conclusion no longer claims a documentation-only branch or alpha.2 pins', async () => {
   const document = await readFile(DOC_URL, 'utf8')
   const intro = section(document, /^##\s+结论与判定口径/)
@@ -185,6 +225,17 @@ test('version baseline statuses reflect completed dependency, preset, verificati
   const overallDesc = overall.cells[2] ?? ''
   assert.match(overallDesc, /TUI/)
   assert.match(overallDesc, /缺口|未完成|未实现|后续|剩余/)
+  assert.doesNotMatch(overallDesc, /2\.2/, 'alpha.3 升级影响整体 description must not list 2.2 as a remaining TUI gap')
+})
+
+test('version changes README alpha.3 summary no longer lists 2.2 among remaining TUI gaps', async () => {
+  const readme = await readFile(README_DOC_URL, 'utf8')
+  const summary = readmeAlpha3Summary(readme)
+  const gapClause = summary.match(/剩余[^。；\n]*|缺口[^。；\n]*/)?.[0] ?? summary
+  assert.doesNotMatch(gapClause, /2\.2/, 'README alpha.3 summary remaining-gap list must not include 2.2')
+  for (const item of ['2.6', '2.10', '2.12']) {
+    assert.ok(summary.includes(item), `README alpha.3 summary should still mention remaining gap ${item}`)
+  }
 })
 
 test('item 4.1 records the completed apply_patch preset migration and presentation coverage', async () => {
@@ -322,11 +373,6 @@ test('unimplemented TUI feature rows remain 🟥', async () => {
   const rows = tableRows(section(document, SECTION_2))
   const expected: Array<{ label: string; number: string; matches: (row: TableRow) => boolean }> = [
     {
-      label: '2.2 image/model subagent input',
-      number: '2',
-      matches: (row) => /图片附件|模型切换/.test(normalize(row.cells[1] ?? '')),
-    },
-    {
       label: '2.6 unified delivery/retry/tool display',
       number: '6',
       matches: (row) => /统一交付|工具行/.test(normalize(row.cells[1] ?? '')),
@@ -349,6 +395,52 @@ test('unimplemented TUI feature rows remain 🟥', async () => {
       `section 2 item ${entry.label}`,
     )
     assert.equal(statusOf(row.cells[2] ?? ''), '🟥', `${entry.label} should remain 🟥`)
+  }
+})
+
+test('item 2.2 records subagent model switching and image attachments as implemented', async () => {
+  const document = await readFile(DOC_URL, 'utf8')
+  const row = itemRow(
+    document,
+    SECTION_2,
+    '2',
+    /图片附件|模型切换/,
+    'section 2 item 2.2 subagent model switching and image attachments',
+  )
+  const status = statusOf(row.cells[2] ?? '')
+  assert.ok(status === '✅' || status === '🟨', `item 2.2 status should be ✅ or 🟨, got ${status}`)
+  const desc = row.cells[3] ?? ''
+  assert.match(
+    desc,
+    /selectModelByUser|子智能体[^。；\n]*(?:模型|推理强度)[^。；\n]*(?:切换|选择)|(?:模型|推理强度)[^。；\n]*(?:切换|选择)[^。；\n]*子智能体/,
+    'item 2.2 description should mention host selectModelByUser or subagent model selection',
+  )
+  assert.match(desc, /prompt/i, 'item 2.2 description should mention image routing through prompt')
+  assert.match(
+    desc,
+    /(?:图片|图像)[^。；\n]*(?:附件|发送|输入|prompt)|(?:prompt|宿主)[^。；\n]*(?:图片|图像)|图片附件/,
+    'item 2.2 description should mention image attachments',
+  )
+  assert.match(desc, /live|运行中|实时/i, 'item 2.2 description should mention live subagents')
+  assert.match(desc, /冷|快照|continuable|可续聊/i, 'item 2.2 description should mention cold/continuable subagents')
+  assert.match(desc, /只读|read-only/i, 'item 2.2 description should mention read-only rejection')
+  assert.match(
+    desc,
+    /(?:不|不会|不写|不写入|不保存|不修改|不改|不影响|保持|未)[^。；\n]*(?:全局默认|默认模型)|(?:全局默认|默认模型)[^。；\n]*(?:不变|保持|不写|不保存|不修改|不受影响)/,
+    'item 2.2 description should state the global default model is not written',
+  )
+  assert.match(desc, /测试|test|覆盖/i, 'item 2.2 description should cite test evidence')
+  assert.doesNotMatch(
+    desc,
+    /需要接入模型切换并允许图片附件|未调用宿主|SubagentAttachmentUnsupportedError|Subagent follow-ups accept text only|TUI 只发送纯文本|仅支持纯文本|子智能体[^。；\n]*(?:只接受文本|只支持文本|不接受图片|不接受文件附件)|仅调用[^。；\n]*model\.select/,
+    'item 2.2 description should drop the old gap wording',
+  )
+  if (status === '🟨') {
+    assert.match(
+      desc,
+      /(未做|尚未|未进行|未完成|仍需|待做|待补|待验证|待验收|剩余)[^。；]*(运行|真实|模型|验收)|(运行|真实|模型|验收)[^。；]*(未|待|剩余|尚|仍需)/,
+      'item 2.2: 🟨 status must state the remaining runtime acceptance',
+    )
   }
 })
 
@@ -389,25 +481,19 @@ test('item 2.1.1 records source-attributed system prompt updates in the TUI', as
 
 test('conclusion TUI gap statement no longer lists 2.1.1', async () => {
   const document = await readFile(DOC_URL, 'utf8')
-  const intro = section(document, /^##\s+结论与判定口径/)
-  const lines = intro.split('\n')
-  const gapStatements: string[] = []
-  for (let i = 0; i < lines.length; i++) {
-    if (!lines[i]!.includes('TUI 明确缺口')) continue
-    let end = i + 1
-    while (
-      end < lines.length &&
-      lines[end]!.trim() !== '' &&
-      !/^\s*(?:[-*+]|\d+\.)\s/.test(lines[end]!) &&
-      !/^#/.test(lines[end]!.trim())
-    ) {
-      end++
-    }
-    gapStatements.push(lines.slice(i, end).join('\n'))
-  }
+  const gapStatements = tuiGapStatements(document)
   assert.ok(gapStatements.length > 0, 'expected a conclusion statement for TUI 明确缺口')
   for (const statement of gapStatements) {
     assert.doesNotMatch(statement, /2\.1\.1/, 'TUI 明确缺口 must not list 2.1.1 as an unimplemented gap')
+  }
+})
+
+test('conclusion TUI gap statement no longer lists 2.2', async () => {
+  const document = await readFile(DOC_URL, 'utf8')
+  const gapStatements = tuiGapStatements(document)
+  assert.ok(gapStatements.length > 0, 'expected a conclusion statement for TUI 明确缺口')
+  for (const statement of gapStatements) {
+    assert.doesNotMatch(statement, /2\.2/, 'TUI 明确缺口 must not list 2.2 or 2.2.2 as an unimplemented gap')
   }
 })
 
@@ -427,6 +513,295 @@ test('feature catalog documents system prompt updates', async () => {
   assert.match(chinese, /来源/, 'Chinese transcript catalog should mention update sources')
   assert.match(chinese, /折叠/, 'Chinese transcript catalog should mention collapsed presentation')
   assert.match(chinese, /展开/, 'Chinese transcript catalog should mention expanded presentation')
+})
+
+test('feature catalog 08 EN documents subagent model switching and image continuation', async () => {
+  const document = await readFile(EN_BACKGROUND_DOC, 'utf8')
+  const subagents = section(document, /^##\s+8\.4\b/)
+
+  assert.match(subagents, /model/i, '08 EN §8.4 should mention model selection')
+  assert.match(subagents, /effort/i, '08 EN §8.4 should mention reasoning effort selection')
+  assert.match(
+    subagents,
+    /selectModelByUser|subagent[^.\n]*(?:model|effort)[^.\n]*(?:switch|select|change)|(?:model|effort)[^.\n]*(?:switch|select|change)[^.\n]*subagent/i,
+    '08 EN §8.4 should route subagent model/effort changes through host selectModelByUser or subagent model selection',
+  )
+  assert.match(
+    subagents,
+    /(?:model|effort)[^.\n]*(?:only|scoped|confined|limited|restricted|apply|applies|affect|affects)[^.\n]*(?:child|subagent)|(?:only|scoped|confined|limited|restricted)[^.\n]*(?:child|subagent)[^.\n]*(?:model|effort)|(?:child|subagent)[^.\n]*(?:model|effort)[^.\n]*(?:only|scoped|confined|limited|restricted)/i,
+    '08 EN §8.4 should state subagent model/effort changes apply only to the child session',
+  )
+  assert.match(
+    subagents,
+    /(?:does not|do not|doesn't|don't|never|not|without)[^.\n]*(?:write|save|change|update|modify|affect|set)[^.\n]*(?:global default|default model)|(?:global default|default model)[^.\n]*(?:is not|isn't|not|never|unchanged|remains|stays|left untouched|untouched|unaffected)/i,
+    '08 EN §8.4 should state subagent model/effort changes do not write the global default model',
+  )
+  assert.match(
+    subagents,
+    /images?[^.\n]*(?:via|through|using|prompt|host[^.\n]*prompt|subagents\.prompt)|(?:via|through|using|prompt|subagents\.prompt)[^.\n]*images?/i,
+    '08 EN §8.4 should state images are delivered through the host prompt route',
+  )
+  assert.match(
+    subagents,
+    /admi(?:t|ss)|host[^.\n]*(?:validat|check|accept|reject)[^.\n]*(?:image|attachment|content)/i,
+    '08 EN §8.4 should mention host admission for subagent image attachments',
+  )
+  assert.match(
+    subagents,
+    /capabilit|model[^.\n]*(?:support|accept|reject)[^.\n]*image|image[^.\n]*(?:support|capabilit)/i,
+    '08 EN §8.4 should mention the model image capability check',
+  )
+  assert.match(
+    subagents,
+    /live[^.\n]*(?:model|effort|image|switch|select|prompt)|(?:model|effort|image|switch|select|prompt)[^.\n]*live/i,
+    '08 EN §8.4 should state live continuable subagents support model/effort switching and images',
+  )
+  assert.match(
+    subagents,
+    /cold[^.\n]*(?:snapshot|continuable)?[^.\n]*(?:persist|model|selection|switch|change)/i,
+    '08 EN §8.4 should describe cold continuable snapshot model selection',
+  )
+  assert.match(
+    subagents,
+    /persist(?:ed)?[^.\n]*(?:model|selection)|model\/selection/i,
+    '08 EN §8.4 should mention the persisted model selection read by cold snapshots',
+  )
+  assert.match(
+    subagents,
+    /cold[^.\n]*(?:switch|change|select)[^.\n]*(?:model|effort)|(?:switch|change|select)[^.\n]*cold/i,
+    '08 EN §8.4 should state cold continuable snapshots can switch model/effort',
+  )
+  assert.match(
+    subagents,
+    /read[- ]only[^.\n]*(?:reject|refuse|block|deny|disallow|cannot|can't|not allow)[^.\n]*(?:input|text|image|attachment|message|follow[- ]up)/i,
+    '08 EN §8.4 should state read-only subagents reject input',
+  )
+  assert.match(
+    subagents,
+    /read[- ]only[^.\n]*(?:reject|refuse|block|deny|disallow|cannot|can't|not allow)[^.\n]*(?:model|effort|switch)|(?:model|effort|switch)[^.\n]*(?:reject|refuse|block|deny|disallow)[^.\n]*read[- ]only|read[- ]only[^.\n]*cannot[^.\n]*(?:switch|change)[^.\n]*(?:model|effort)/i,
+    '08 EN §8.4 should state read-only subagents reject model switching',
+  )
+  assert.doesNotMatch(
+    subagents,
+    /does not accept image\/file attachments|continuation[^.\n]*(?:does not|doesn't|not|never)[^.\n]*(?:accept|support)[^.\n]*(?:image|file|attachment)|accepts? text only|only accepts? text|text[- ]only/i,
+    '08 EN §8.4 must not claim continuable subagents reject image/file attachments or accept text only',
+  )
+})
+
+test('feature catalog 08 ZH documents subagent model switching and image continuation', async () => {
+  const document = await readFile(ZH_BACKGROUND_DOC, 'utf8')
+  const subagents = section(document, /^##\s+8\.4\b/)
+
+  assert.match(subagents, /子智能体|子代理/, '08 ZH §8.4 should mention subagents')
+  assert.match(subagents, /模型/, '08 ZH §8.4 should mention model selection')
+  assert.match(subagents, /推理强度|强度|effort/i, '08 ZH §8.4 should mention reasoning effort selection')
+  assert.match(
+    subagents,
+    /selectModelByUser|模型[^。\n]*(?:切换|选择)|推理强度[^。\n]*(?:切换|选择)/,
+    '08 ZH §8.4 should route subagent model/effort changes through host selectModelByUser or model selection',
+  )
+  assert.match(subagents, /图片/, '08 ZH §8.4 should mention image attachments')
+  assert.match(subagents, /prompt/, '08 ZH §8.4 should mention the host prompt route')
+  assert.match(subagents, /全局默认/, '08 ZH §8.4 should mention the global default model')
+  assert.match(
+    subagents,
+    /(?:不|不会|不写|不写入|不保存|不修改|不改|不影响)[^。\n]*全局默认|全局默认[^。\n]*(?:不变|保持不变|不写|不保存|不修改|不受影响|不会被修改)/,
+    '08 ZH §8.4 should state subagent model/effort changes do not write the global default model',
+  )
+  assert.match(subagents, /只读/, '08 ZH §8.4 should mention read-only subagents')
+  assert.match(
+    subagents,
+    /(?:只读[^。\n]*(?:子智能体|子代理)|(?:子智能体|子代理)[^。\n]*只读)[^。\n]*(?:拒绝|拦截|不接受|不允许|不能)[^。\n]*(?:输入|文本|消息|图片|附件)|(?:只读[^。\n]*(?:子智能体|子代理)|(?:子智能体|子代理)[^。\n]*只读)[^。\n]*图片[^。\n]*(?:拒绝|拦截|不接受|不允许|不能)/,
+    '08 ZH §8.4 should state read-only subagents reject input and images',
+  )
+  assert.match(
+    subagents,
+    /(?:只读[^。\n]*(?:子智能体|子代理)|(?:子智能体|子代理)[^。\n]*只读)[^。\n]*(?:拒绝|拦截|不允许|不能|无法)[^。\n]*(?:模型|推理强度|切换)|(?:只读[^。\n]*(?:子智能体|子代理)|(?:子智能体|子代理)[^。\n]*只读)[^。\n]*(?:模型|推理强度)[^。\n]*(?:拒绝|拦截|不允许|不能|无法|不支持)/,
+    '08 ZH §8.4 should state read-only subagents reject model switching',
+  )
+  assert.match(
+    subagents,
+    /冷快照|冷子智能体|冷子代理|冷历史快照/,
+    '08 ZH §8.4 should mention cold continuable snapshots/subagents',
+  )
+  assert.match(
+    subagents,
+    /selectModelByUser|prompt/,
+    '08 ZH §8.4 should mention selectModelByUser or the host prompt route',
+  )
+  assert.doesNotMatch(
+    subagents,
+    /续聊不接受|不接受图片\/文件附件|(?:仅|只)(?:支持|接受|发送)文本|text[- ]only/i,
+    '08 ZH §8.4 must not keep the old claim that subagent continuation rejects image/file attachments',
+  )
+})
+
+test('feature catalog 04 EN documents image sending in entered continuable subagents', async () => {
+  const document = await readFile(EN_ATTACHMENTS_DOC, 'utf8')
+  const attachments = section(document, /^##\s+4\.4\b/)
+
+  assert.match(attachments, /subagent/i, '04 EN §4.4 should mention subagent conversations')
+  assert.match(attachments, /continuable/i, '04 EN §4.4 should mention continuable subagents')
+  assert.match(
+    attachments,
+    /(?:subagent|continuable)[^.\n]*(?:follow|same|reuse|share|main[- ]session|like the main)|(?:follow|same|reuse|share|main[- ]session|like the main)[^.\n]*(?:subagent|continuable)/i,
+    '04 EN §4.4 should state subagent image sending follows main-session rules',
+  )
+  assert.match(
+    attachments,
+    /(?:text)[^.\n]*(?:first|before)[^.\n]*images?|attachment order|order[^.\n]*attachment/i,
+    '04 EN §4.4 should describe text-first ordering and attachment order',
+  )
+  assert.match(
+    attachments,
+    /error notice|error message|does not support image|rejected|unsupported/i,
+    '04 EN §4.4 should describe error notices for unsupported or rejected images',
+  )
+  assert.match(
+    attachments,
+    /draft[^.\n]*(?:retain|retention|keep|preserve|intact|unchanged)|(?:retain|retention|keep|preserve|intact|unchanged)[^.\n]*draft/i,
+    '04 EN §4.4 should describe retaining the draft on failure',
+  )
+  assert.match(
+    attachments,
+    /images?[^.\n]*(?:retain|retention|keep|preserve|intact|unchanged)|(?:retain|retention|keep|preserve|intact|unchanged)[^.\n]*images?/i,
+    '04 EN §4.4 should describe retaining images on failure',
+  )
+  assert.match(
+    attachments,
+    /subagents\.prompt|host[^.\n]*(?:admi|prompt|validat)|admi(?:t|ss)[^.\n]*host/i,
+    '04 EN §4.4 should state subagent image sending relies on host admission or subagents.prompt',
+  )
+  assert.match(
+    attachments,
+    /read[- ]only[^.\n]*(?:subagent|subagents)[^.\n]*(?:reject|refuse|block|deny|not accept|does not accept|doesn't accept)[^.\n]*images?|read[- ]only[^.\n]*(?:subagent|subagents)[^.\n]*images?[^.\n]*(?:reject|refuse|block|deny|not accepted|unsupported)|images?[^.\n]*(?:reject|refuse|block|deny|not accepted|unsupported)[^.\n]*read[- ]only/i,
+    '04 EN §4.4 should state read-only subagents still reject images',
+  )
+  assert.doesNotMatch(
+    attachments,
+    /does not accept image\/file attachments|subagent continuation[^.\n]*(?:does not|doesn't|never)[^.\n]*(?:accept|support)[^.\n]*(?:image|file|attachment)|continuable[^.\n]*(?:does not|doesn't|never)[^.\n]*(?:accept|support)[^.\n]*(?:image|file|attachment)|(?:accepts?|supports?) text only|only accepts? text|text[- ]only/i,
+    '04 EN §4.4 should drop old text-only subagent attachment wording',
+  )
+})
+
+test('feature catalog 04 ZH documents image sending in entered continuable subagents', async () => {
+  const document = await readFile(ZH_ATTACHMENTS_DOC, 'utf8')
+  const attachments = section(document, /^##\s+4\.4\b/)
+
+  assert.match(attachments, /子智能体|子代理/, '04 ZH §4.4 should mention subagent conversations')
+  assert.match(attachments, /continuable|可续聊/, '04 ZH §4.4 should mention continuable subagents')
+  assert.match(
+    attachments,
+    /(?:沿用|遵循|按照|参照)[^。\n]*(?:主会话|主对话)|与主会话(?:一致|相同)|主会话[^。\n]*(?:规则|顺序|一致|相同)/,
+    '04 ZH §4.4 should state subagent image sending follows main-session rules',
+  )
+  assert.match(attachments, /文本在前|顺序/, '04 ZH §4.4 should describe text-first ordering and attachment order')
+  assert.match(attachments, /错误|提示|notice/i, '04 ZH §4.4 should describe error notices')
+  assert.match(
+    attachments,
+    /草稿[^。\n]*(?:保留|保持|恢复|不丢)|(?:保留|保持|恢复|不丢)[^。\n]*草稿/,
+    '04 ZH §4.4 should describe retaining the draft on failure',
+  )
+  assert.match(
+    attachments,
+    /图片[^。\n]*(?:保留|保持|恢复)|(?:保留|保持)[^。\n]*图片/,
+    '04 ZH §4.4 should describe retaining images on failure',
+  )
+  assert.match(
+    attachments,
+    /(?:宿主|subagents\.prompt)[^。\n]*(?:准入|校验|发送|prompt)|(?:准入|校验)[^。\n]*(?:宿主|subagents\.prompt)/,
+    '04 ZH §4.4 should state subagent image sending relies on host admission or subagents.prompt',
+  )
+  assert.match(
+    attachments,
+    /(?:只读[^。\n]*(?:子智能体|子代理)|(?:子智能体|子代理)[^。\n]*只读)[^。\n]*(?:拒绝|拦截|不接受|不允许)[^。\n]*图片|(?:只读[^。\n]*(?:子智能体|子代理)|(?:子智能体|子代理)[^。\n]*只读)[^。\n]*图片[^。\n]*(?:拒绝|拦截|不接受|不允许)|图片[^。\n]*(?:拒绝|拦截|不接受|不允许)[^。\n]*只读/,
+    '04 ZH §4.4 should state read-only subagents still reject images',
+  )
+  assert.doesNotMatch(
+    attachments,
+    /子智能体续聊不接受|续聊不接受|continuable[^。\n]*(?:只接受文本|仅接受文本|只支持文本|不接受图片|不接受文件附件)|(?:只接受文本|仅支持文本)[^。\n]*子智能体/,
+    '04 ZH §4.4 should drop old text-only subagent attachment wording',
+  )
+})
+
+test('feature catalog 09 EN documents subagent model and effort changes without writing the global default', async () => {
+  const document = await readFile(EN_MODELS_DOC, 'utf8')
+  const models = `${section(document, /^##\s+9\.1\b/)}\n${section(document, /^##\s+9\.2\b/)}`
+
+  assert.match(models, /\/model/, '09 EN §9.1–§9.2 should mention /model')
+  assert.match(models, /Choose model/i, '09 EN §9.1–§9.2 should mention the Choose model entry')
+  assert.match(models, /\/effort/, '09 EN §9.1–§9.2 should mention /effort')
+  assert.match(models, /subagent/i, '09 EN §9.1–§9.2 should mention subagent conversations')
+  assert.match(
+    models,
+    /(?:model|effort|switch|change|selection)[^.\n]*(?:only|exclusively|scoped|confined|limited|restricted)[^.\n]*(?:child|subagent)|(?:only|exclusively|scoped|confined|limited|restricted)[^.\n]*(?:child|subagent)[^.\n]*(?:model|effort|session)|(?:child|subagent)[^.\n]*(?:only|exclusively|scoped|confined|limited|restricted)/i,
+    '09 EN §9.1–§9.2 should state subagent model/effort changes apply only to the child session',
+  )
+  assert.match(
+    models,
+    /(?:does not|do not|doesn't|don't|never|not|without|no longer)[^.\n]*(?:write|save|change|update|modify|affect|set)[^.\n]*(?:global default|default model)|(?:global default|default model)[^.\n]*(?:is not|isn't|not|never|unchanged|remains|stays|left untouched|untouched|unaffected)/i,
+    '09 EN §9.1–§9.2 should state subagent model/effort changes do not write the DSH global default model',
+  )
+  assert.match(
+    models,
+    /(?:subagent|child)[\s\S]{0,240}?(?:global default|default model)|(?:global default|default model)[\s\S]{0,240}?(?:subagent|child)/i,
+    '09 EN §9.1–§9.2 should tie subagent conversations to not writing the global default model',
+  )
+  assert.match(
+    models,
+    /(?:status bar|picker|model picker|\[current\]|marker)[^.\n]*(?:reflect|show|display|indicate|mark|update|updates|sync|present)[^.\n]*(?:child|subagent)|(?:child|subagent)[^.\n]*(?:status bar|picker|\[current\]|marker)/i,
+    '09 EN §9.1–§9.2 should state the status bar and picker current marker reflect the child selection',
+  )
+  assert.match(
+    models,
+    /(?:fail|failed|failure|error|reject|rejected)[^.\n]*(?:keep|keeps|retain|retains|preserve|preserves|unchanged|original|remaining?)/i,
+    '09 EN §9.1–§9.2 should state a failed subagent selection keeps the original model/effort',
+  )
+  assert.match(
+    models,
+    /(?:main[- ]session|normal session|root session)[^.\n]*(?:still|also|continues? to|keep|remain)?[^.\n]*(?:writes?|write|saves?|save|updates?|update)[^.\n]*(?:global default|default model)|(?:writes?|write|saves?|save)[^.\n]*(?:global default|default model)[^.\n]*(?:for future new sessions|main[- ]session)|(?:main[- ]session|normal session)[^.\n]*unchanged/i,
+    '09 EN §9.1–§9.2 should keep the main-session global-default behavior documented',
+  )
+})
+
+test('feature catalog 09 ZH documents subagent model and effort changes without writing the global default', async () => {
+  const document = await readFile(ZH_MODELS_DOC, 'utf8')
+  const models = `${section(document, /^##\s+9\.1\b/)}\n${section(document, /^##\s+9\.2\b/)}`
+
+  assert.match(models, /\/model/, '09 ZH §9.1–§9.2 should mention /model')
+  assert.match(models, /选择模型|Choose model/i, '09 ZH §9.1–§9.2 should mention the Choose model entry')
+  assert.match(models, /\/effort/, '09 ZH §9.1–§9.2 should mention /effort')
+  assert.match(models, /子智能体|子代理/, '09 ZH §9.1–§9.2 should mention subagent conversations')
+  assert.match(
+    models,
+    /(?:只|仅)[^。\n]*(?:作用|影响|适用|针对|改变|写入|对)[^。\n]*(?:子智能体|子代理)|(?:子智能体|子代理)[^。\n]*(?:只|仅)[^。\n]*(?:作用|影响|适用|生效|改变)/,
+    '09 ZH §9.1–§9.2 should state subagent model/effort changes apply only to the child session',
+  )
+  assert.match(
+    models,
+    /(?:子智能体|子代理)[^。\n]*(?:不|不会|不写入|不保存|不修改|不改|未)[^。\n]*全局默认|(?:子智能体|子代理)[^。\n]*全局默认[^。\n]*(?:不|不会|不写入|不保存|不修改|不改|不变|保持|不受)|(?:不|不会|不写入|不保存|不修改|不改)[^。\n]*全局默认[^。\n]*(?:子智能体|子代理)|全局默认[^。\n]*(?:不会|不|未)[^。\n]*(?:修改|改变|写入|保存|影响)[^。\n]*(?:子智能体|子代理)/,
+    '09 ZH §9.1–§9.2 should state subagent model/effort changes do not write the DSH global default model',
+  )
+  assert.match(
+    models,
+    /(?:不|不会|不写入|不保存|不修改|不改|不影响)[^。\n]*全局默认|全局默认[^。\n]*(?:不变|保持不变|不写|不保存|不修改|不受影响|不会|不会被修改)/,
+    '09 ZH §9.1–§9.2 should state the global default model is not written',
+  )
+  assert.match(
+    models,
+    /(?:状态栏|模型选择器|选择器|\[current\]|当前标记)[^。\n]*(?:反映|显示|标记|标出|展示|呈现|同步|更新)[^。\n]*(?:子智能体|子代理)|(?:子智能体|子代理)[^。\n]*(?:状态栏|模型选择器|\[current\]|当前标记)/,
+    '09 ZH §9.1–§9.2 should state the status bar and current marker reflect the child selection',
+  )
+  assert.match(
+    models,
+    /(?:失败|出错|错误|拒绝)[^。\n]*(?:保留|保持|维持|不变|原模型|原选择|原强度)/,
+    '09 ZH §9.1–§9.2 should state a failed subagent selection keeps the original model/effort',
+  )
+  assert.match(
+    models,
+    /(?:主会话|普通会话|主对话)[^。\n]*(?:仍|继续|保持|写入|保存)[^。\n]*(?:全局默认|默认模型)|(?:写入|保存)[^。\n]*全局默认[^。\n]*(?:供以后的新会话|主会话)|(?:主会话|普通会话)[^。\n]*不变/,
+    '09 ZH §9.1–§9.2 should keep the main-session global-default behavior documented',
+  )
 })
 
 test('experimental entries remain ⏸️', async () => {
