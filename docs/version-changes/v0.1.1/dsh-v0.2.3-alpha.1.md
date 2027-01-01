@@ -78,7 +78,7 @@
 | 5 | 优化搜索列表的模糊与跨语言匹配，例如输入 `cpt` 可找到 `/compact`；新建会话时可按名称或目录路径搜索工作区 | ⏸️ | 未做 |
 | 6 | 优化自动化任务的推荐、删除确认和会话标记，新增「每周回顾」推荐 | ⏸️ | 未做 |
 | 7 | 优化 DeepSeek 图片上传，多张图片并发上传，遇到限流时自动重试 | ✅ | 由 DSH 宿主 `dsh-llm-deepseek` 实现：`fileUploadConcurrency` 默认 3、`fileUploadMaxRetries` 默认 2，HTTP 429 按 `Retry-After` 重试，超时回退内联图片。TUI 只通过 `ctx.attachments` 提交图片并交由 Agent 上传，无自有上传逻辑，无需 TUI 兼容；未另做真实限流网络验收 |
-| 8 | 改善 `web_fetch` 网络失败时的提示，显示可读的失败原因和处理建议 | 🟨 | 宿主 `dsh-web-fetch-http` 已将网络故障分类为 `WEB_FETCH_*` 错误码并在消息中给出可读原因，TUI 展开失败卡片能看到 `WebError (WEB_FETCH_*)` 和原始消息；但 Web 端的本地化“原因 + 处理建议”摘要由 `dsh-client-ui-tool` 实现，TUI 折叠行只显示 `failed`，无本地化建议，需要 TUI 为 7 种 `WEB_FETCH_*` 错误码补 i18n 摘要 |
+| 8 | 改善 `web_fetch` 网络失败时的提示，显示可读的失败原因和处理建议 | ✅ | 宿主 `dsh-web-fetch-http` 已将网络故障分类为 7 种 `WEB_FETCH_*` 错误码；TUI 在普通与 PTC 工具卡中保留结构化错误码，对失败的 `web_fetch` 在标题行状态词后以错误色显示对应本地化“原因 + 处理建议”摘要（折叠行单行截断，展开行完整显示），展开结果区保留原始诊断/错误码；未知码与其他工具不显示该摘要 |
 | 9 | 🧪 优化代码审阅与工作树体验，变更请求列表更紧凑、可折叠，GitHub PR 状态更新更及时，变更浏览更清晰；工作树可自定义分支名、从远端分支创建，并在首条消息发出后创建 | ⏸️ | 由实验性 `dsh-experimental-forge-bundle` 与 `dsh-experimental-worktree` / `dsh-experimental-tool-worktree` 提供；代码审阅体验改进与工作树分支/创建时机调整本次不做 |
 | 10 | 改善长会话中流式输出、轮次导航和拖动右侧栏时的响应，减少大型 Markdown 表格和列表在对话与文档预览中的卡顿 | ⏸️ | 未做 |
 | 11 | 优化界面显示与列表交互，统一图标、对齐和间距，改善侧栏滚动与拖动排序，修复多处显示问题 | ⏸️ | 未做 |
