@@ -174,6 +174,7 @@ function settledPatch(
     resultText: contentText(data.content),
     ...(images.length === 0 ? {} : { images }),
     ...(errorText === undefined ? {} : { error: errorText }),
+    ...(code === undefined ? {} : { errorCode: code }),
     ...(resultView === undefined ? {} : { resultView }),
   }
 }
@@ -666,6 +667,7 @@ function foldOne(state: TranscriptState, event: SessionEvent, resolvers: ToolRes
             resultText,
             ...(images.length === 0 ? {} : { images }),
             ...(errorText === undefined ? {} : { error: errorText }),
+            ...(errorCode === undefined ? {} : { errorCode }),
             ...(resultView === undefined ? {} : { resultView }),
           })
         } else {
