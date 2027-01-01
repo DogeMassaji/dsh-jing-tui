@@ -3,6 +3,8 @@ import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 
 const DOC_URL = new URL('../docs/version-changes/v0.1.1/dsh-v0.2.3-alpha.3.md', import.meta.url)
+const EN_TRANSCRIPT_DOC = new URL('../docs/feature-catalog/03-transcript.md', import.meta.url)
+const ZH_TRANSCRIPT_DOC = new URL('../docs/feature-catalog/zh-CN/03-transcript.md', import.meta.url)
 
 const SECTION_2 = /^##\s+2\.\s*体验优化/
 const SECTION_4 = /^##\s+4\.\s*其他变更/
@@ -14,6 +16,11 @@ interface TableRow {
 
 function normalize(text: string): string {
   return text.replace(/`/g, '').replace(/\s+/g, ' ').trim()
+}
+
+function matchesNumber(cell: string, number: string): boolean {
+  const normalized = normalize(cell)
+  return normalized === number || normalized.startsWith(`${number}.`)
 }
 
 function splitRow(line: string): string[] {
@@ -93,7 +100,7 @@ function itemRow(
   const rows = tableRows(section(document, sectionPattern))
   return findRow(
     rows,
-    (row) => normalize(row.cells[0] ?? '') === number && titlePattern.test(normalize(row.cells[1] ?? '')),
+    (row) => matchesNumber(row.cells[0] ?? '', number) && titlePattern.test(normalize(row.cells[1] ?? '')),
     description,
   )
 }
@@ -315,14 +322,6 @@ test('unimplemented TUI feature rows remain 🟥', async () => {
   const rows = tableRows(section(document, SECTION_2))
   const expected: Array<{ label: string; number: string; matches: (row: TableRow) => boolean }> = [
     {
-      label: '2.1 system instructions display',
-      number: '1',
-      matches: (row) => {
-        const title = normalize(row.cells[1] ?? '')
-        return /系统指令更新/.test(title) && !/轨迹/.test(title)
-      },
-    },
-    {
       label: '2.2 image/model subagent input',
       number: '2',
       matches: (row) => /图片附件|模型切换/.test(normalize(row.cells[1] ?? '')),
@@ -346,11 +345,88 @@ test('unimplemented TUI feature rows remain 🟥', async () => {
   for (const entry of expected) {
     const row = findRow(
       rows,
-      (candidate) => normalize(candidate.cells[0] ?? '') === entry.number && entry.matches(candidate),
+      (candidate) => matchesNumber(candidate.cells[0] ?? '', entry.number) && entry.matches(candidate),
       `section 2 item ${entry.label}`,
     )
     assert.equal(statusOf(row.cells[2] ?? ''), '🟥', `${entry.label} should remain 🟥`)
   }
+})
+
+test('item 2.1.1 records source-attributed system prompt updates in the TUI', async () => {
+  const document = await readFile(DOC_URL, 'utf8')
+  const row = itemRow(
+    document,
+    SECTION_2,
+    '1',
+    /^(?!.*轨迹).*系统指令更新/,
+    'section 2 item 2.1.1 system instructions update',
+  )
+  const status = statusOf(row.cells[2] ?? '')
+  assert.ok(status === '✅' || status === '🟨', `item 2.1.1 status should be ✅ or 🟨, got ${status}`)
+  const desc = row.cells[3] ?? ''
+  assert.match(
+    desc,
+    /系统指令更新|系统提示词更新|系统提示词/,
+    'item 2.1.1 description should mention system prompt updates',
+  )
+  assert.match(desc, /来源/, 'item 2.1.1 description should mention update sources')
+  assert.match(desc, /折叠/, 'item 2.1.1 description should describe collapsed presentation')
+  assert.match(desc, /展开/, 'item 2.1.1 description should describe expanded presentation')
+  assert.match(desc, /测试|覆盖|test/i, 'item 2.1.1 description should cite tests')
+  assert.doesNotMatch(
+    desc,
+    /TUI 对话会忽略|需要新增折叠与渲染|未实现/,
+    'item 2.1.1 description should drop the old gap wording',
+  )
+  if (status === '🟨') {
+    assert.match(
+      desc,
+      /(未做|尚未|未进行|未完成|仍需|待做|待补|待验证|待验收|剩余)[^。；]*(运行|真实|模型|验收)|(运行|真实|模型|验收)[^。；]*(未|待|剩余|尚|仍需)/,
+      'item 2.1.1: 🟨 status must state the remaining runtime acceptance',
+    )
+  }
+})
+
+test('conclusion TUI gap statement no longer lists 2.1.1', async () => {
+  const document = await readFile(DOC_URL, 'utf8')
+  const intro = section(document, /^##\s+结论与判定口径/)
+  const lines = intro.split('\n')
+  const gapStatements: string[] = []
+  for (let i = 0; i < lines.length; i++) {
+    if (!lines[i]!.includes('TUI 明确缺口')) continue
+    let end = i + 1
+    while (
+      end < lines.length &&
+      lines[end]!.trim() !== '' &&
+      !/^\s*(?:[-*+]|\d+\.)\s/.test(lines[end]!) &&
+      !/^#/.test(lines[end]!.trim())
+    ) {
+      end++
+    }
+    gapStatements.push(lines.slice(i, end).join('\n'))
+  }
+  assert.ok(gapStatements.length > 0, 'expected a conclusion statement for TUI 明确缺口')
+  for (const statement of gapStatements) {
+    assert.doesNotMatch(statement, /2\.1\.1/, 'TUI 明确缺口 must not list 2.1.1 as an unimplemented gap')
+  }
+})
+
+test('feature catalog documents system prompt updates', async () => {
+  const english = await readFile(EN_TRANSCRIPT_DOC, 'utf8')
+  assert.match(english, /system prompt update/i, 'English transcript catalog should mention System prompt update')
+  assert.match(english, /source/i, 'English transcript catalog should mention update sources')
+  assert.match(english, /collapsed|fold/i, 'English transcript catalog should mention collapsed presentation')
+  assert.match(english, /expand/i, 'English transcript catalog should mention expanded presentation')
+
+  const chinese = await readFile(ZH_TRANSCRIPT_DOC, 'utf8')
+  assert.match(
+    chinese,
+    /系统提示词更新|系统指令更新/,
+    'Chinese transcript catalog should mention system prompt updates',
+  )
+  assert.match(chinese, /来源/, 'Chinese transcript catalog should mention update sources')
+  assert.match(chinese, /折叠/, 'Chinese transcript catalog should mention collapsed presentation')
+  assert.match(chinese, /展开/, 'Chinese transcript catalog should mention expanded presentation')
 })
 
 test('experimental entries remain ⏸️', async () => {
