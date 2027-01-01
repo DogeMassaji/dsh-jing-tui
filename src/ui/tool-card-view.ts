@@ -46,7 +46,7 @@ export function spinnerFrame(now: number): string {
 /** Localized readable summary for a failed `web_fetch` transport error. */
 function webFetchFailureSummary(tool: ToolCardData, i18n: I18n): string | undefined {
   if (tool.status !== 'failed' || tool.name !== 'web_fetch' || tool.errorCode === undefined) return undefined
-  const key = WEB_FETCH_ERROR_KEYS[tool.errorCode]
+  const key = Object.hasOwn(WEB_FETCH_ERROR_KEYS, tool.errorCode) ? WEB_FETCH_ERROR_KEYS[tool.errorCode] : undefined
   return key === undefined ? undefined : i18n.t(key)
 }
 
@@ -487,7 +487,8 @@ export function renderToolCard(
     } else {
       // Keep the summary as its own wrapped block when it cannot fit beside
       // the status, so a narrow expanded card still shows the full text.
-      headerRows.push(...wrap(`${baseHeader}${theme.error(' ·')}${toggleHint}`, titleWidth))
+      const continuationSeparator = toggleHint === '' ? theme.error(' ·') : ''
+      headerRows.push(...wrap(`${baseHeader}${continuationSeparator}${toggleHint}`, titleWidth))
       const continuationWidth = Math.max(1, width - visibleWidth(continuationIndent))
       summaryRows.push(...wrap(theme.error(summary), continuationWidth).map((row) => `${continuationIndent}${row}`))
     }
