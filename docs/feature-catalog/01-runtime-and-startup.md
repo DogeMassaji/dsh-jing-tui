@@ -5,7 +5,7 @@
 ## 1.1 Integration
 
 - Integrates into a profile as a DSH bundle / Cordis plugin and starts through DSH; using a dedicated `dsh-jing-tui` profile alongside DSH Web or other TUIs is recommended.
-- Ships a global `jing-tui` command (`package.json` `bin`) equivalent to `dsh --profile dsh-jing-tui`; every argument other than the launcher's own `--help` / `--version` is forwarded to `dsh --profile dsh-jing-tui`. On first run, a missing or incomplete dedicated profile is initialized through `dsh plugin --profile dsh-jing-tui add dsh-jing-tui@<version>` (requires `pnpm`), then booted; `--help` / `--version` only describe the launcher and do not initialize or boot anything.
+- Ships a global `jing-tui` command (`package.json` `bin`) equivalent to `dsh --profile dsh-jing-tui`; every argument other than the launcher's own `--help` / `--version` is forwarded to `dsh --profile dsh-jing-tui`. On first run, a missing or incomplete dedicated profile is initialized through `dsh plugin --profile dsh-jing-tui add dsh-jing-tui@<version>` (requires `pnpm`), then booted. On later starts, if the installed `dsh-jing-tui` version differs from the launcher version or is unreadable, the launcher runs the same plugin-manager command before booting to synchronize the profile package while preserving the profile's user `cordis.patch.yml`; matching versions boot directly without running the plugin manager. `--help` / `--version` only describe the launcher and do not initialize or boot anything.
 - Model routing, session storage, credentials, and workspace data all come from the DSH profile; the TUI itself only stores a small number of UI preferences and preset/permission defaults.
 - All UI copy is in English, and every visible string comes from the i18n message catalog.
 - Startup requires an interactive TTY; in non-TTY environments it reports an error and exits directly instead of entering a blank UI.
@@ -44,4 +44,3 @@
 - Before display, external text (session titles, tool output, error messages, workspace names, paths, model names, etc.) has newlines, tabs, and control sequences that could interfere with the terminal removed, retaining only normal SGR styles and trusted inline image lines.
 
 ---
-

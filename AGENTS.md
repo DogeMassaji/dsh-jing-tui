@@ -22,7 +22,7 @@ The published and development TUI must never share a profile or a DSH runtime:
   - `readlink -f "${DSH_HOME:-$HOME/.dsh}/profiles/dsh-jing-tui/node_modules/dsh-jing-tui"` resolves to an npm-installed package, not this checkout;
   - `readlink -f "${DSH_HOME:-$HOME/.dsh}/profiles/dsh-jing-tui-dev/node_modules/dsh-jing-tui"` resolves to this checkout;
   - the `dsh` executable used matches the DSH version the loaded jing-tui package targets (see `package.json` and README). If the default `dsh` is a different version, use the matching `dsh-<version>` binary instead of `dsh`.
-- Installing or updating the global `jing-tui` npm package does not migrate an existing profile. Re-run `dsh plugin --profile dsh-jing-tui add dsh-jing-tui@<version>` to replace a `link:` dependency; the launcher skips bootstrap when a profile manifest already exists.
+- Updating the global `jing-tui` npm package to a new version automatically synchronizes an existing profile package to the launcher version on the next launch without touching the profile's user `cordis.patch.yml`; when the installed version already matches, the launcher skips installation. A same-version `link:` dependency is not detected as a version change, so replace it manually with `dsh plugin --profile dsh-jing-tui add dsh-jing-tui@<version>`.
 - Never point `dsh-jing-tui-dev` at the published package, and never make `dsh-jing-tui` depend on a local checkout. Each profile keeps its own `cordis.patch.yml`; `$DSH_HOME` sessions, workspaces, and credentials stay shared by design.
 - When a profile/version problem appears, fix the profile separation and runtime selection first; do not paper over a version mismatch only in code.
 

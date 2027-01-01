@@ -3,7 +3,7 @@
 [← Back to index](README.md)
 
 - **Runtime environment**: Node `^24.22.3 || >=26.13.1` (verified environment `v24.22.3`); DSH `0.2.3-alpha.3` (verified version; re-check host interfaces and preset data after upgrades); requires an interactive TTY.
-- **Installation isolation**: the TUI is an independent bundle; using a dedicated `dsh-jing-tui` profile is recommended; uninstalling only requires removing it from profile dependencies and `dsh.profile.bundles`, without modifying DSH source or leaving patches behind. The global `jing-tui` launcher is an independent npm bin removed separately with `npm uninstall -g dsh-jing-tui`; first-run profile initialization only calls DSH's plugin manager.
+- **Installation isolation**: the TUI is an independent bundle; using a dedicated `dsh-jing-tui` profile is recommended; uninstalling only requires removing it from profile dependencies and `dsh.profile.bundles`, without modifying DSH source or leaving patches behind. The global `jing-tui` launcher is an independent npm bin removed separately with `npm uninstall -g dsh-jing-tui`; profile initialization and version synchronization only call DSH's plugin manager and preserve the profile's user `cordis.patch.yml`.
 - **Shared data**: sessions, workspace registry, and file search services are shared with DSH Web, etc.; `/bg` workspace changes (rename, register, remove, archive, pin) are reflected in the same workspace data.
 - **Persistence**:
   - Preset/permission defaults, four `settings`, and `/resume` visit history (session ids only, up to 20 entries) are stored in `$DSH_HOME/dsh-jing-tui.defaults.json`; cross-process safe read-merge-write preserves unknown top-level/nested fields, and concurrent writes to the same field use last-writer-wins;
@@ -36,4 +36,3 @@
 - **Maintenance verification**: the default gate runs offline (typecheck/lint/format/architecture/packaging/tests); real DSH contract and temporary profile/PTY smoke tests are explicit opt-in, not part of default tests and do not modify real profiles; locally run via `npm run test:contract`/`npm run test:smoke`, and CI runs them on push/pull_request (and manual triggers) via `.github/workflows/smoke.yml`; upgrade and supported version ranges are described in the architecture and maintenance summary below and in the README. User-visible behavior is described in the sections above and does not change due to maintenance verification methods.
 
 ---
-

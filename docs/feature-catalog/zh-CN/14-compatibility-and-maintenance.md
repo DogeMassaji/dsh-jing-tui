@@ -3,7 +3,7 @@
 [← 返回目录](README.md)
 
 - **运行环境**：Node `^24.22.3 || >=26.13.1`（验证环境 `v24.22.3`）；DSH `0.2.3-alpha.3`（已验证版本，升级后需复核宿主接口与预设数据）；需要可交互 TTY。
-- **安装隔离**：TUI 是独立 bundle；推荐使用单独的 `dsh-jing-tui` profile；卸载时从 profile 依赖与 `dsh.profile.bundles` 中移除即可，不修改 DSH 源码、不残留 patch。全局 `jing-tui` 启动器是独立 npm bin，另用 `npm uninstall -g dsh-jing-tui` 卸载；首次运行的 profile 初始化只调用 DSH 插件管理器。
+- **安装隔离**：TUI 是独立 bundle；推荐使用单独的 `dsh-jing-tui` profile；卸载时从 profile 依赖与 `dsh.profile.bundles` 中移除即可，不修改 DSH 源码、不残留 patch。全局 `jing-tui` 启动器是独立 npm bin，另用 `npm uninstall -g dsh-jing-tui` 卸载；profile 初始化与版本同步只调用 DSH 插件管理器，并保留 profile 的用户 `cordis.patch.yml`。
 - **共享数据**：会话、工作区注册表与文件搜索服务与 DSH Web 等共享；`/bg` 的 workspace 变更（重命名、登记、移除、归档、置顶）会反映到同一份工作区数据中。
 - **持久化**：
   - 预设/权限默认值、四项 `settings`、`/resume` 访问历史（仅会话 id，最多 20 条）存放在 `$DSH_HOME/dsh-jing-tui.defaults.json`；跨进程安全 read-merge-write，保留未知顶层/嵌套字段，同字段并发写后写者胜；
@@ -36,4 +36,3 @@
 - **维护验证**：默认门禁离线运行（typecheck/lint/format/架构/打包/测试）；真实 DSH 契约与临时 profile/PTY 冒烟为显式 opt-in，不进入默认测试且不修改真实 profile，本地通过 `npm run test:contract`/`npm run test:smoke` 运行，CI 由 `.github/workflows/smoke.yml` 在 push/pull_request（及手动触发）上执行；升级与支持版本范围见下文架构与维护摘要及 README。用户可感知行为见上文各节，不因维护验证方式改变。
 
 ---
-
