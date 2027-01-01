@@ -1034,6 +1034,7 @@ test('system prompt updates stay visible across steps views and stay out of step
   ])
   for (const mode of ['afterTurn', 'fold', 'expand'] as const) {
     const view = new TranscriptView(i18n, plainTheme)
+    view.setToolsExpanded(true)
     view.setStepsView(mode)
     view.setState(state, undefined)
     const lines = view.render(100)
@@ -1058,6 +1059,7 @@ test('system prompt updates stay visible across steps views and stay out of step
   }
 
   const togglingView = new TranscriptView(i18n, plainTheme)
+  togglingView.setToolsExpanded(true)
   togglingView.setState(state, undefined)
   let lines = togglingView.render(100)
   let summaryRow = rowOf(lines, 'Show steps (1)')
