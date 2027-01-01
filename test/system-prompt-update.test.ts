@@ -416,6 +416,51 @@ test('surface replacements never render updates but decide whether later appends
   assert.match(textOf(allLines), /System prompt update · one/u)
 })
 
+test('a replace with endpoints outside the folding window stays uncertain and hides later appends', () => {
+  resetSeq()
+  const uncertainReplace = event(
+    'system/message',
+    {
+      turn: 1,
+      step: 1,
+      message: {
+        id: 'system-10',
+        role: 'system',
+        content: [textBlock('replacement prompt')],
+        source: { kind: 'system-prompt' },
+      },
+    },
+    { seq: 10, surfaceOp: { op: 'replace', startSeq: 2, endSeq: 5 } },
+  )
+  const view = new TranscriptView(i18n, plainTheme)
+  let state = emptyTranscriptState()
+  assert.doesNotThrow(() => {
+    state = applySessionEvent(state, uncertainReplace)
+  })
+  view.setState(state, undefined)
+  assert.doesNotMatch(textOf(view.render(100)), /System prompt update/u)
+
+  const appendWhileUncertain = event(
+    'system/message',
+    {
+      turn: 1,
+      step: 1,
+      message: {
+        id: 'system-11',
+        role: 'system',
+        content: [textBlock('later appended prompt')],
+        source: { kind: 'system-prompt' },
+      },
+    },
+    { seq: 11, surfaceOp: 'append' },
+  )
+  assert.doesNotThrow(() => {
+    state = applySessionEvent(state, appendWhileUncertain)
+  })
+  view.setState(state, undefined)
+  assert.doesNotMatch(textOf(view.render(100)), /System prompt update/u)
+})
+
 test('sectioned updates keep source actions, order, notices, reset, and text in expanded order', () => {
   const state = allActionsState()
   const view = new TranscriptView(i18n, plainTheme)
@@ -676,6 +721,41 @@ test('malformed and empty system messages never throw or add empty update blocks
           role: 'system',
           content: [textBlock('')],
           source: { kind: 'system-prompt', sections: {} },
+        },
+      },
+      { surfaceOp: 'append' },
+    ),
+    systemMessage({
+      content: [textBlock('')],
+      sections: [{ name: '', state: 'active', order: 0, contentIndex: 0 }],
+    }),
+    systemMessage({
+      content: [textBlock('')],
+      sections: [{ name: '   ', state: 'active', order: 0, contentIndex: 0 }],
+    }),
+    systemMessage({
+      content: [textBlock('')],
+      sections: [{ name: '', state: 'retired' }],
+    }),
+    event(
+      'system/message',
+      {
+        turn: 1,
+        step: 1,
+        message: {
+          id: 'bad-7',
+          role: 'system',
+          content: [textBlock('')],
+          source: {
+            kind: 'system-prompt',
+            sections: [
+              {
+                name: 'B',
+                state: 'retired',
+                noticeIndex: Array.from({ length: 150_000 }, () => 0),
+              },
+            ],
+          },
         },
       },
       { surfaceOp: 'append' },
