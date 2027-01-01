@@ -42,6 +42,9 @@ export const ALLOWED_DSH_DEPENDENCIES: Readonly<Record<string, string>> = {
   '@deepseek-ai/dsh-skill-office': 'inserted skill office row for office skills',
 }
 
+/** Signature-only stub for host-installation rows; behavior lands in the implementation commit. */
+export const HOST_INSTALLATION_PATCH_ROWS: Readonly<Record<string, string>> = {}
+
 /**
  * Emitted modules allowed to resolve host modules dynamically. Each module
  * lists the exact package/module specifiers it may resolve, with the reason.

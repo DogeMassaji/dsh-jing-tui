@@ -263,6 +263,49 @@ test('bundle patch inserts workspace services, host runner, Office/skill rows, t
     assert.ok(indexOfId(String(row.id)) < presetHostIndex, `${expected.name} row is inserted before preset-host`)
   }
 
+  const subagentSettingsName = '@deepseek-ai/dsh-tool-subagent/model-selection-settings'
+  const subagentSettings = rowByName(subagentSettingsName)
+  assert.equal(subagentSettings.id, 'dsh-jing-tui-subagent-model-selection-settings')
+  assert.ok(
+    indexOfId(String(subagentSettings.id)) < presetHostIndex,
+    `${subagentSettingsName} row is inserted before preset-host`,
+  )
+  const subagentSettingsDisabled = jsExpression(subagentSettings.disabled, `${subagentSettingsName} disabled`)
+  const isSubagentSettingsDisabled = (entries: readonly LoaderEntry[], resolvable: boolean): unknown =>
+    runInNewContext(subagentSettingsDisabled, {
+      ctx: { baseUrl: 'file:///profile/', loader: { entries: () => entries } },
+      process: {
+        getBuiltinModule: (id: string) => {
+          assert.equal(id, 'node:module')
+          return {
+            createRequire: () => ({
+              resolve: (specifier: string) => {
+                assert.equal(specifier, subagentSettingsName)
+                if (!resolvable) throw new Error('subpath missing')
+                return '/host/model-selection-settings.js'
+              },
+            }),
+          }
+        },
+      },
+    })
+  assert.equal(isSubagentSettingsDisabled([], false), true, 'a host without the subpath disables the row')
+  assert.equal(isSubagentSettingsDisabled([], true), false, 'a TUI-only host with the subpath enables the row')
+  const activeOfficialRow = {
+    options: { id: 'subagent-model-selection-settings', name: subagentSettingsName },
+    disabled: false,
+  }
+  assert.equal(
+    isSubagentSettingsDisabled([activeOfficialRow], true),
+    true,
+    'an active official row disables the TUI duplicate',
+  )
+  assert.equal(
+    isSubagentSettingsDisabled([{ ...activeOfficialRow, disabled: true }], true),
+    false,
+    'an inactive official row keeps the TUI row enabled',
+  )
+
   const workspaceIndex = indexOfId('dsh-jing-tui-workspace')
   const workspaceFilesIndex = indexOfId('dsh-jing-tui-workspace-files')
   const runnerIndex = indexOfId('dsh-jing-tui-cordis-host-runner')

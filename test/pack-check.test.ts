@@ -10,6 +10,7 @@ import {
   type DistImports,
   DYNAMIC_HOST_ALLOW,
   dynamicHostReferences,
+  HOST_INSTALLATION_PATCH_ROWS,
   linkDynamicHostDependencies,
   type PackageManifest,
   validateDistImports,
@@ -125,6 +126,12 @@ test('DSH dependency allowlist names exactly the inserted runtime rows', () => {
   assert.deepEqual(Object.keys(ALLOWED_DSH_DEPENDENCIES).sort(), [...DSH_PACKAGES].sort())
 })
 
+test('host installation patch rows are explicit and need no duplicated dependency', () => {
+  assert.deepEqual(Object.keys(HOST_INSTALLATION_PATCH_ROWS), [
+    '@deepseek-ai/dsh-tool-subagent/model-selection-settings',
+  ])
+})
+
 test('dynamic host allowlist names exact per-file modules', () => {
   assert.deepEqual(Object.keys(DYNAMIC_HOST_ALLOW['plugin/preset-host/host.js'] ?? {}).sort(), [
     '@deepseek-ai/cordis-plugin-include',
@@ -186,6 +193,14 @@ test('host dependencies enforce the explicit allowlist and reject duplicates in 
 
 test('patch rows must declare inserted packages and stay inside the host allowlist', () => {
   const patchRow = (name: string, id = 'tui-row'): string => `    - id: ${id}\n      name: '${name}'\n`
+  for (const name of Object.keys(HOST_INSTALLATION_PATCH_ROWS)) {
+    assert.deepEqual(validatePatchDependencies(patchRow(name), manifest), [], `${name} row is host-provided`)
+    assert.deepEqual(
+      validatePatchDependencies(patchRow(name), { name: 'dsh-jing-tui', dependencies: {} }),
+      [],
+      `${name} needs no duplicated manifest dependency`,
+    )
+  }
   for (const name of DSH_PACKAGES) {
     assert.deepEqual(validatePatchDependencies(patchRow(name), manifest), [], `${name} row is accepted`)
   }
