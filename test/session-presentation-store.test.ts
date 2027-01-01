@@ -101,6 +101,50 @@ test('pending rows interleave at their fold point and share the turn-anchor cach
   assert.equal(store.stats.turnIndexBuildCount, anchorsOnce)
 })
 
+test('pending rows created before notices stay first at the same afterSeq and notices keep creation order', () => {
+  const store = new SessionPresentationStore()
+  const base = runnableState()
+  store.setBaseState(base)
+  store.syncPending([pending('m1', 'hold on')])
+  store.appendNotice('warn', 'notice.exitSession.busy')
+  store.appendNotice('info', 'notice.attempt', { value: 1 })
+  store.appendTextNotice('tail notice')
+
+  const entries = store.state?.entries ?? []
+  const pendingIndex = entries.findIndex((entry) => entry.kind === 'user' && entry.key === 'pending:m1')
+  const busyIndex = entries.findIndex(
+    (entry) => entry.kind === 'notice' && entry.messageKey === 'notice.exitSession.busy',
+  )
+  const attemptIndex = entries.findIndex(
+    (entry) => entry.kind === 'notice' && entry.messageKey === 'notice.attempt' && entry.params?.value === 1,
+  )
+  const tailIndex = entries.findIndex((entry) => entry.kind === 'notice' && entry.text === 'tail notice')
+  assert.ok(pendingIndex >= 0, 'the pending row is visible')
+  assert.ok(busyIndex >= 0, 'the busy warning notice is visible')
+  assert.ok(attemptIndex >= 0, 'the second notice is visible')
+  assert.ok(tailIndex >= 0, 'the final notice is visible')
+  assert.ok(pendingIndex < busyIndex, 'a later notice must render after the pending row at the same afterSeq')
+  assert.ok(busyIndex < attemptIndex, 'notices stay in creation order')
+  assert.ok(attemptIndex < tailIndex, 'later notices stay below earlier ones')
+})
+
+test('a notice created before a pending row keeps its place at the same afterSeq', () => {
+  const store = new SessionPresentationStore()
+  const base = runnableState()
+  store.setBaseState(base)
+  store.appendNotice('warn', 'notice.exitSession.busy')
+  store.syncPending([pending('m1', 'hold on')])
+
+  const entries = store.state?.entries ?? []
+  const noticeIndex = entries.findIndex(
+    (entry) => entry.kind === 'notice' && entry.messageKey === 'notice.exitSession.busy',
+  )
+  const pendingIndex = entries.findIndex((entry) => entry.kind === 'user' && entry.key === 'pending:m1')
+  assert.ok(noticeIndex >= 0, 'the notice is visible')
+  assert.ok(pendingIndex >= 0, 'the pending row is visible')
+  assert.ok(noticeIndex < pendingIndex, 'creation order is preserved when a notice comes before the pending row')
+})
+
 test('overlay reset clears local and pending rows and starts the new base clean', () => {
   const store = new SessionPresentationStore()
   const oldBase = runnableState()

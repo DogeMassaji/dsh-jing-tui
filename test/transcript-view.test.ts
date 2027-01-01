@@ -135,7 +135,7 @@ test('renders pending metadata on the You header', () => {
   }
   for (const width of [80, 120]) {
     const lines = renderUserEntry(entry, width, theme, new Map(), NOW, undefined, i18n)
-    assert.equal(plain(lines)[0]?.trim(), 'You  20:26:01 [copy] · Interjection · pending · ctrl+z undo')
+    assert.equal(plain(lines)[0]?.trim(), 'You  20:26:01 [copy] · Interjection · pending · esc undo')
     assert.ok(visibleWidth(lines[0] ?? '') <= width)
     assert.match(lines[0] ?? '', /\u001b\[48;/, 'the You badge has a background')
     assert.equal(plain(lines)[1], '')
@@ -155,7 +155,7 @@ test('renders queued pending images below the You header and keeps colourless ou
   }
   const noColor = createTheme('256color', false)
   const lines = renderUserEntry(entry, 80, noColor, new Map(), NOW, () => ['[image]'], i18n)
-  assert.equal(plain(lines)[0]?.trim(), 'You  20:26:01 · Queued · pending · ctrl+z undo')
+  assert.equal(plain(lines)[0]?.trim(), 'You  20:26:01 · Queued · pending · esc undo')
   assert.deepEqual(plain(lines).slice(1), ['', '[image]'])
   for (const line of lines) assert.doesNotMatch(line, /\u001b/u)
 })

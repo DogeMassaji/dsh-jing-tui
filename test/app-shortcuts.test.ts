@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import test from 'node:test'
 import { SessionStatusStore } from '../src/adapters/dsh/session-status.js'
+import { DefaultsStore } from '../src/adapters/platform/preferences.js'
 import { EXIT_CONFIRM_MS } from '../src/app/tui-app.js'
-import { compactionEnd, compactionStart, resetFixtureSeq, turnEnd, turnStart } from './fixtures/events.js'
+import { compactionEnd, compactionStart, resetFixtureSeq, turnEnd, turnStart, userMessage } from './fixtures/events.js'
 import { tick } from './harness/app-harness.js'
 import { createAppHarness } from './harness/app-harness.js'
 import { FakeScheduler } from './fake-scheduler.js'
@@ -479,5 +483,147 @@ test('approval and question dialogs consume esc before interrupting a running tu
   h.input('\u001b')
   await tick()
   assert.equal(agent.cancels.length, 1, 'esc interrupts once no dialog or list owns it')
+  await h.quit(0)
+})
+
+test('esc cancels pending interjections in FILO order before interrupting a running agent', async () => {
+  resetFixtureSeq()
+  const scheduler = new FakeScheduler(10_000)
+  const h = createAppHarness({ columns: 120, rows: 40, app: { scheduler, startupHintMs: 0 } })
+  await h.start()
+  const agent = await h.live()
+  agent.mirrorInbox = true
+  agent.emitStatus('running')
+
+  h.input('first pending')
+  h.input('\r')
+  await h.settle()
+  h.input('second pending')
+  h.input('\r')
+  await h.settle()
+  h.render()
+  assert.equal(agent.inbox.nextStep.length, 2)
+  assert.match(h.screen(), /Interjection · pending · esc undo/u)
+  assert.match(h.screen(), /first pending/u)
+  assert.match(h.screen(), /second pending/u)
+
+  h.input('\u001b')
+  await h.settle()
+  h.render()
+  assert.equal(agent.inbox.nextStep.length, 1, 'the first esc removes only the newest pending message')
+  assert.equal(agent.cancels.length, 0, 'cancelling pending does not interrupt the agent')
+  assert.match(h.screen(), /first pending/u)
+  assert.doesNotMatch(h.screen(), /second pending/u)
+
+  h.input('\u001b')
+  await h.settle()
+  h.render()
+  assert.equal(agent.inbox.nextStep.length, 0)
+  assert.equal(agent.cancels.length, 0, 'cancelling the last pending message still does not interrupt the agent')
+  assert.doesNotMatch(h.screen(), /Interjection · pending/u)
+
+  h.input('\u001b')
+  await h.settle()
+  assert.equal(agent.cancels.length, 1, 'esc interrupts the running agent once pending is empty')
+  await h.quit(0)
+})
+
+test('esc cancels idle queued pending messages and then restores double-esc branching', async () => {
+  resetFixtureSeq()
+  const dir = mkdtempSync(join(tmpdir(), 'jing-pending-esc-'))
+  try {
+    const defaults = new DefaultsStore({ path: join(dir, 'defaults.json') })
+    defaults.setSettings({ sendWhileRunning: 'queue' })
+    const now = { value: 1_000 }
+    const scheduler = new FakeScheduler(10_000)
+    const h = createAppHarness({
+      columns: 120,
+      rows: 40,
+      services: { defaults },
+      app: { scheduler, startupHintMs: 0, clock: () => now.value },
+    })
+    await h.start()
+    const agent = await h.live()
+    agent.emitSession(userMessage('durable question'))
+    agent.mirrorInbox = true
+    agent.emitStatus('running')
+
+    h.input('queued one')
+    h.input('\r')
+    await h.settle()
+    h.input('queued two')
+    h.input('\r')
+    await h.settle()
+    agent.emitStatus('idle')
+    await h.settle()
+    h.render()
+    assert.equal(agent.inbox.nextTurn.length, 2, 'the agent stopped while its queued messages stayed pending')
+    assert.match(h.screen(), /Queued · pending · esc undo/u)
+    assert.match(h.screen(), /queued one/u)
+    assert.match(h.screen(), /queued two/u)
+
+    now.value = 1_000
+    h.input('\u001b')
+    await h.settle()
+    h.render()
+    assert.equal(agent.inbox.nextTurn.length, 1, 'esc removes the newest pending message while the agent is idle')
+    assert.equal(agent.cancels.length, 0)
+    assert.match(h.screen(), /queued one/u)
+    assert.doesNotMatch(h.screen(), /queued two/u)
+    assert.doesNotMatch(h.screen(), /Branch session/u)
+
+    now.value = 1_100
+    h.input('\u001b')
+    await h.settle()
+    h.render()
+    assert.equal(agent.inbox.nextTurn.length, 0)
+    assert.equal(agent.cancels.length, 0)
+    assert.doesNotMatch(h.screen(), /Queued · pending/u)
+    assert.doesNotMatch(h.screen(), /Branch session/u)
+
+    now.value = 1_200
+    h.input('\u001b')
+    await h.settle()
+    h.render()
+    assert.doesNotMatch(
+      h.screen(),
+      /Branch session/u,
+      'a lone esc after pending is cleared only arms the branch gesture',
+    )
+
+    now.value = 1_300
+    h.input('\u001b')
+    await h.settle()
+    h.render()
+    assert.match(h.screen(), /Branch session/u, 'double esc still opens the branch picker once pending is empty')
+    await h.quit(0)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('ctrl+z on the main screen leaves pending submissions alone and the pending row advertises esc undo', async () => {
+  resetFixtureSeq()
+  const scheduler = new FakeScheduler(10_000)
+  const h = createAppHarness({ columns: 120, rows: 40, app: { scheduler, startupHintMs: 0 } })
+  await h.start()
+  const agent = await h.live()
+  agent.mirrorInbox = true
+  agent.emitStatus('running')
+
+  h.input('pending stays')
+  h.input('\r')
+  await h.settle()
+  h.render()
+  assert.equal(agent.inbox.nextStep.length, 1)
+  assert.match(h.screen(), /Interjection · pending · esc undo/u)
+
+  h.input('\u001a')
+  await h.settle()
+  h.render()
+  assert.equal(agent.inbox.nextStep.length, 1, 'ctrl+z no longer removes pending on the main screen')
+  assert.equal(agent.cancels.length, 0)
+  assert.match(h.screen(), /pending stays/u)
+  assert.match(h.screen(), /Interjection · pending · esc undo/u)
   await h.quit(0)
 })

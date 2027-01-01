@@ -714,7 +714,7 @@ test('/settings persists a view preference and restores it on startup', async ()
   }
 })
 
-test('running sends show pending rows and ctrl+z follows the interjection setting', async () => {
+test('running sends show pending rows with esc undo and ctrl+z leaves them untouched', async () => {
   resetFixtureSeq()
   const dir = mkdtempSync(join(tmpdir(), 'jing-interject-'))
   const path = join(dir, 'defaults.json')
@@ -754,11 +754,17 @@ test('running sends show pending rows and ctrl+z follows the interjection settin
     await settle()
     tui.renderNow(true)
     assert.equal(agent.steers.length, 1)
-    assert.match(screen(), /You  20:26:01 \[copy\] · Interjection · pending · ctrl\+z undo/u)
-    assert.match(screen(), /Interjection · pending · ctrl\+z undo/u)
+    assert.match(screen(), /You  20:26:01 \[copy\] · Interjection · pending · esc undo/u)
+    assert.match(screen(), /Interjection · pending · esc undo/u)
     assert.match(screen(), /interject one/u)
 
     terminal.input('\u001a')
+    await settle()
+    tui.renderNow(true)
+    assert.equal(agent.inbox.nextStep.length, 1, 'ctrl+z no longer undoes pending on the main screen')
+    assert.match(screen(), /Interjection · pending · esc undo/u)
+
+    terminal.input('\u001b')
     await settle()
     tui.renderNow(true)
     assert.equal(agent.inbox.nextStep.length, 0)
@@ -776,9 +782,14 @@ test('running sends show pending rows and ctrl+z follows the interjection settin
     terminal.input('\u001a')
     await settle()
     tui.renderNow(true)
+    assert.equal(agent.inbox.nextStep.length, 2, 'ctrl+z leaves both pending messages alone')
+
+    terminal.input('\u001b')
+    await settle()
+    tui.renderNow(true)
     assert.equal(agent.inbox.nextStep.length, 1)
     assert.match(screen(), /first/u)
-    assert.doesNotMatch(screen(), /second/u)
+    assert.doesNotMatch(screen(), /second/u, 'esc cancels the newest pending message first')
 
     const claimed = agent.inbox.nextStep[0]
     assert.ok(claimed !== undefined)
@@ -805,11 +816,17 @@ test('running sends show pending rows and ctrl+z follows the interjection settin
     await settle()
     tui.renderNow(true)
     assert.equal(agent.followups.length, 1)
-    assert.match(screen(), /You  20:26:01 \[copy\] · Queued · pending · ctrl\+z undo/u)
-    assert.match(screen(), /Queued · pending · ctrl\+z undo/u)
+    assert.match(screen(), /You  20:26:01 \[copy\] · Queued · pending · esc undo/u)
+    assert.match(screen(), /Queued · pending · esc undo/u)
     assert.match(screen(), /queued next/u)
 
     assert.equal(agent.inbox.nextTurn.length, 1)
+
+    terminal.input('\u001a')
+    await settle()
+    tui.renderNow(true)
+    assert.equal(agent.inbox.nextTurn.length, 1, 'ctrl+z leaves a queued pending message alone')
+    assert.match(screen(), /Queued · pending · esc undo/u)
 
     terminal.input('/new')
     terminal.input('\r')
@@ -821,6 +838,39 @@ test('running sends show pending rows and ctrl+z follows the interjection settin
     await app.quit(0)
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('a busy exit warning renders after a pending row created at the same fold point', async () => {
+  resetFixtureSeq()
+  const h = createAppHarness({ columns: 120, rows: 40, app: { startupHintMs: 0 } })
+  await h.start()
+  const agent = await h.live()
+  agent.emitSession(userMessage('durable history'))
+  agent.mirrorInbox = true
+  agent.emitStatus('running')
+  h.input('pending after stop')
+  h.input('\r')
+  await h.settle()
+  h.render()
+  assert.equal(agent.inbox.nextStep.length, 1)
+  assert.match(h.screen(), /pending after stop/u)
+
+  agent.emitStatus('idle')
+  await h.settle()
+  h.render()
+  assert.match(h.screen(), /pending after stop/u)
+
+  h.input('\u0011')
+  await h.settle()
+  h.render()
+  const text = h.screen()
+  const warning = 'Cannot exit the current session while it is still working.'
+  const pendingIndex = text.indexOf('pending after stop')
+  const warningIndex = text.indexOf(warning)
+  assert.ok(pendingIndex >= 0, 'the pending row stays visible')
+  assert.ok(warningIndex >= 0, `busy warning missing: ${text}`)
+  assert.ok(pendingIndex < warningIndex, `the pending row must render before the warning: ${text}`)
+  await h.quit(0)
 })
 
 test('ctrl+c clears an idle draft and ctrl+d needs two presses when input remains', async () => {

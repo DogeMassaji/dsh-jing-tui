@@ -121,7 +121,7 @@ test('help lists every keyboard shortcut in named sections and only shortcuts', 
   }
 })
 
-test('help lists the background fullscreen shortcut while keeping undo pending', () => {
+test('help lists the background fullscreen shortcut and esc covers pending cancellation and interrupting', () => {
   const background = HELP_SECTIONS.find((section) => section.titleKey === 'modal.help.section.background')
   assert.ok(background !== undefined)
   const fullscreen = background.rows.find((row) => row.keys === 'ctrl+z')
@@ -132,14 +132,21 @@ test('help lists the background fullscreen shortcut while keeping undo pending',
 
   const global = HELP_SECTIONS.find((section) => section.titleKey === 'modal.help.section.global')
   assert.ok(global !== undefined)
-  const undo = global.rows.find((row) => row.keys === 'ctrl+z')
-  assert.ok(undo !== undefined, 'Global & editor keeps the ctrl+z undo entry')
-  assert.equal(undo.descriptionKey, 'modal.help.item.undoPending')
-  assert.match(i18n.t(undo.descriptionKey), /undo/iu)
-  assert.match(i18n.t(undo.descriptionKey), /pending/iu)
+  assert.equal(
+    global.rows.some((row) => row.keys === 'ctrl+z'),
+    false,
+    'Global & editor no longer lists ctrl+z for undo pending',
+  )
+  const escRow = global.rows.find((row) => row.keys === 'esc')
+  assert.ok(escRow !== undefined, 'Global & editor keeps the esc row')
+  const escapeText = i18n.t(escRow.descriptionKey)
+  assert.match(escapeText, /pending/iu)
+  assert.match(escapeText, /interrupt|interrupting/iu)
 
   const text = plain(make())
-  assert.match(text, /ctrl\+z\s+Undo pending/u)
+  assert.doesNotMatch(text, /ctrl\+z\s+Undo pending/u)
+  assert.match(text, /esc\s+.*pending/iu)
+  assert.match(text, /esc\s+.*interrupt/iu)
   assert.match(text, /ctrl\+z\s+.*(?:fullscreen|full-screen|full screen|maximize)/iu)
 })
 

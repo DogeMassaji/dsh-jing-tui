@@ -1662,7 +1662,7 @@ test('Ctrl+Z preserves workspace search, cursor, expansion and pagination', asyn
   }
 })
 
-test('Ctrl+Z inside /bg does not undo pending while the main screen still does', async () => {
+test('Ctrl+Z inside /bg toggles fullscreen and never undoes pending; esc closes /bg while main esc cancels pending', async () => {
   resetFixtureSeq()
   const h = createAppHarness({
     columns: 100,
@@ -1682,7 +1682,7 @@ test('Ctrl+Z inside /bg does not undo pending while the main screen still does',
   await settle()
   tui.renderNow(true)
   assert.equal(agent.inbox.nextStep.length, 1)
-  assert.match(screen(), /Interjection · pending/u)
+  assert.match(screen(), /Interjection · pending · esc undo/u)
 
   terminal.input('/bg')
   terminal.input('\r')
@@ -1707,11 +1707,19 @@ test('Ctrl+Z inside /bg does not undo pending while the main screen still does',
   await settle()
   tui.renderNow(true)
   assert.doesNotMatch(screen(), /Background/u)
-  assert.equal(agent.inbox.nextStep.length, 1)
+  assert.equal(agent.inbox.nextStep.length, 1, 'esc closes /bg without cancelling pending')
+  assert.match(screen(), /Interjection · pending/u)
+
   terminal.input('\u001a')
   await settle()
   tui.renderNow(true)
+  assert.equal(agent.inbox.nextStep.length, 1, 'ctrl+z on the main screen leaves pending alone')
+
+  terminal.input('\u001b')
+  await settle()
+  tui.renderNow(true)
   assert.equal(agent.inbox.nextStep.length, 0)
+  assert.equal(agent.cancels.length, 0, 'main esc cancels pending before interrupting the running agent')
   assert.doesNotMatch(screen(), /Interjection · pending/u)
   await h.quit(0)
 })
