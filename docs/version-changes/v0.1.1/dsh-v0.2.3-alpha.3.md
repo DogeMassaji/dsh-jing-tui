@@ -12,7 +12,7 @@
 本版本升级的当前状态如下：
 
 - **alpha.3 兼容性迁移已完成**：`package.json`/`package-lock.json` 全部 `@deepseek-ai/dsh-*` 已升级到 `0.2.3-alpha.3`，`@deepseek-ai/cordis` 4.2.1 与宿主一致；`presets/{standard,ptc,cordis}` 已移除 `tool-fs.applyPatch: false`（4.1）；`standard`/`ptc` 已迁移为挂载 `dsh-tool-document`，`cordis.patch.yml` 补齐 `office-kit`、`skill-office` 宿主行（4.12.1）；`ptc` 已迁移到 `dsh-tool-registry-ptc`（4.18、4.19）；`cordis.patch.yml` 已移除 alpha.3 删除的 `@deepseek-ai/dsh-tool-cordis/host` 行（4.8.1）。对应测试、README、功能目录与 CI smoke 已同步到 `0.2.3-alpha.3`。
-- **TUI 明确缺口**：对话未显示系统指令更新（2.1.1）；子智能体图片附件与模型切换未接入宿主 API（2.2.2）；交付/重试/工具行未统一显示与查看（2.6.1）；无复制当前会话 ID 入口（2.10）；`@` 只补全文件，无插件引用查找与展示（2.12）。
+- **TUI 明确缺口**：子智能体图片附件与模型切换未接入宿主 API（2.2.2）；交付/重试/工具行未统一显示与查看（2.6.1）；无复制当前会话 ID 入口（2.10）；`@` 只补全文件，无插件引用查找与展示（2.12）。
 - **部分完成 / 待运行态验收**：待办提醒宿主已支持但 TUI 无开启入口（2.9）；PTC 新交互未适配（2.7）；`apply_patch`、Office 文档工具与 PTC 新注册表已完成预设、组合与展示契约迁移，但未做真实模型/Office/PTC 会话运行验收（4.1、4.12.1、4.18）；若干宿主继承修复已核对源码但未做 alpha.3 实机验收（3.x、4.7、4.16 等）。
 - **实验性与非 TUI 场景**：13 条实验性条目统一标 🧪 且 ⏸️（见下表）；Web/Desktop 专属 UI、SDK/Desktop 专属组合及可选能力未接入的条目按 ⏸️ 处理。
 
@@ -37,7 +37,7 @@
 | 使用隔离安装的 `dsh-0.2.3-alpha.3` 核对 | ✅ | 已安装 `$HOME/.local/dsh/0.2.3-alpha.3`，`dsh-0.2.3-alpha.3 --version` 输出 `0.2.3-alpha.3`；以隔离 alpha.3 运行真实 contract 与 PTY smoke 测试（`DSH_TUI_REAL_DSH=1 npm run test:contract`、`DSH_TUI_PTY_SMOKE=1 npm run test:smoke`）均通过；`dsh-0.2.3-alpha.3 --profile dsh-jing-tui-dev --dump-config` 退出码 0，包含新组合行且无旧 inspect 行 |
 | 预设与组合迁移 | ✅ | `presets/standard`、`presets/ptc` 已迁移为挂载 `tool-document`（`@deepseek-ai/dsh-tool-document`），`presets/ptc` 已迁移到 `tool-registry-ptc`（`@deepseek-ai/dsh-tool-registry-ptc`）；`presets/{standard,ptc,cordis}` 的 `tool-fs` 已移除 `applyPatch: false`；`cordis.patch.yml` 已移除 alpha.3 删除的 `@deepseek-ai/dsh-tool-cordis/host` 行，并补齐带条件禁用的 `office-kit`、`skill-office` 宿主行；预设来源注释已更新为 `0.2.3-alpha.3`，相关测试通过。见 4.1、4.8.1、4.12.1、4.18 |
 | 文档 / README / CI 同步 DSH 版本 | ✅ | README、README.zh-CN、功能目录 14/15 中英文文档、CI（`.github/workflows/smoke.yml`）与测试中的 DSH 版本声明已同步到 `0.2.3-alpha.3`；隔离 alpha.3 contract/PTY smoke 已验证 |
-| `alpha.3` 升级影响整体 | 🟨 | 官方 63 条已逐项核对并给出状态；依赖对齐、预设/组合迁移与文档/CI 同步已完成并通过 alpha.3 真实 contract/PTY smoke；TUI 功能缺口（2.1.1、2.2.2、2.6.1、2.10、2.12）及部分运行态验收（2.7、2.9、3.x、4.1、4.12.1、4.12.2、4.18 等）仍为后续工作 |
+| `alpha.3` 升级影响整体 | 🟨 | 官方 63 条已逐项核对并给出状态；依赖对齐、预设/组合迁移与文档/CI 同步已完成并通过 alpha.3 真实 contract/PTY smoke；TUI 功能缺口（2.2.2、2.6.1、2.10、2.12）及部分运行态验收（2.7、2.9、3.x、4.1、4.12.1、4.12.2、4.18 等）仍为后续工作 |
 
 ### 实验性功能一览
 
@@ -77,7 +77,7 @@
 
 | 序号 | 官方条目 | 状态 | 当前实际情况 |
 |---|---|---|---|
-| 1.1 | 对话按来源显示系统指令更新 | 🟥 | 宿主 Web 侧已由 `dsh-client-ui-conversation` 的 `inspectSystemPrompt` 与 `dsh-client-ui-chat` 的 `system-prompt` 节点按 `system/message` 来源渲染更新；TUI `src/adapters/dsh/transcript-fold.ts` 的 `affectsTranscript` 不含 `system/message`、`developer/message`，`src/core/transcript/types.ts` 也没有系统提示词条目，TUI 对话会忽略系统指令更新事件，需要新增折叠与渲染 |
+| 1.1 | 对话按来源显示系统指令更新 | ✅ | 宿主按 `system/message` 来源发出的系统提示词更新已接入 TUI：`src/adapters/dsh/transcript-fold.ts` 将系统提示词更新折叠为 `systemPrompt` 条目，仅显示已保留非空提示词之后的会话内追加更新（初始完整系统提示词与 compaction 等 surface 替换不显示）；默认折叠，标题为本地化的 `System prompt update` 并附来源摘要（按变更顺序显示 1–2 个来源名，超过 2 个显示 `N sections`，无元数据时不显示）；鼠标左键点击标题行可展开/折叠，展开后显示 `reset` 提示（`Replaces all earlier instructions`）、顶层通知以及按来源的 Added/Updated/Cleared/Reordered/Removed/Unchanged 变更、来源通知与非空来源文本，无 section 元数据的旧式更新展开为完整提示词文本；折叠状态为会话内临时视图状态，视图重置后清空；该块在所有 steps view 下可见、不计入步骤数、不进入复制候选。`test/system-prompt-update.test.ts`（14 项测试）覆盖折叠/渲染/鼠标/i18n/宽度/隔离，`npm run typecheck`、`npm run lint`、`npm run format:check`、`npm run arch:check` 通过 |
 | 1.2 | 轨迹按来源显示系统指令更新，还可查看当时生效的提示词和工具增删 | ⏸️ | 宿主 `dsh-client-ui-trajectory` 已显示系统提示词、按来源更新及 `tool-addition`/`tool-removal` 变更；TUI 没有 Trajectory/轨迹视图（也无对应入口与测试），按 Web/Desktop 视图处理为不做 |
 | 2.1 | 完善子智能体的对话输入支持度，发送与停止入口与主会话保持一致 | ✅ | TUI 已支持可续聊子智能体的文本 follow-up、运行中发送/排队与 Stop：`session-adapter.ts` 通过 `subagent.prompt`/`subagent.interrupt` 路由，`session-host.ts` 的 `continueSubagent`/`interruptSubagent` 调用宿主子智能体服务，冷历史子智能体由 `subagent-history-adapter.ts` 支持只读/续聊；已有 `test/session-adapter.test.ts`、`test/subagent-history-adapter.test.ts` 覆盖 |
 | 2.2 | 完善子智能体的对话输入支持度，支持切换模型和选择图片附件 | 🟥 | 宿主 `dsh-subagent` 已提供 `selectModelByUser` 与图片 prompt 附件准入，但 TUI 只发送纯文本：`session-adapter.ts` 对子智能体携带图片直接抛 `SubagentAttachmentUnsupportedError`（提示“Subagent follow-ups accept text only”），且 `tui-app.ts` 仅调用 `adapter.agent.model.select`，未调用宿主 `subagents.selectModel`（冷子智能体 facade 的 `model.select` 是空操作），需要接入模型切换并允许图片附件 |
