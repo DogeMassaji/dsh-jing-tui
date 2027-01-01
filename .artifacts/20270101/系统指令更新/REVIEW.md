@@ -6,7 +6,7 @@
 
 | Phase | Status | Notes |
 |---|---|---|
-| P1 系统提示词更新折叠、渲染与交互 | partial | 有效事件范围内 A1–A7 全部实现：`transcript-fold.ts` 按宿主 `inspectSystemPrompt` 语义维护保留节点/replace/uncertain/来源分类；`system-prompt-update-view.ts` 完成折叠头部、来源摘要、展开顺序、清洗与宽度限制；`transcript-view.ts` 完成头部命中、临时折叠状态、`reset()`/`dispose()` 清空、步骤/复制隔离；`test/system-prompt-update.test.ts` 14 项测试全绿。与宿主 `inspectSystemPrompt` 独立做了 1200 组、11352 个事件步的随机对齐比对，节点/records/生效来源/update 文本/message 内容均 0 差异。**缺口**：SPEC §5「畸形事件不得使折叠崩溃或产生空更新块」仍有两处边界未覆盖（见 Important #1/#2），故记为 partial。 |
+| P1 系统提示词更新折叠、渲染与交互 | completed | 有效事件范围内 A1–A7 全部实现：`transcript-fold.ts` 按宿主 `inspectSystemPrompt` 语义维护保留节点/replace/uncertain/来源分类；`system-prompt-update-view.ts` 完成折叠头部、来源摘要、展开顺序、清洗与宽度限制；`transcript-view.ts` 完成头部命中、临时折叠状态、`reset()`/`dispose()` 清空、步骤/复制隔离；`test/system-prompt-update.test.ts` 14 项测试全绿。与宿主 `inspectSystemPrompt` 独立做了 1200 组、11352 个事件步的随机对齐比对，节点/records/生效来源/update 文本/message 内容均 0 差异。**缺口**：SPEC §5「畸形事件不得使折叠崩溃或产生空更新块」仍有两处边界未覆盖（见 Important #1/#2），故记为 partial。**FIX 后**：两项 Important 已由 `486b30d`（测试）与 `75aa4f3`（实现）修复，主线程复跑全部门禁通过（`npm test` 1883/1883），P1 已完成。 |
 | P2 功能文档与版本状态同步 | completed | `docs/feature-catalog/03-transcript.md` 与 `zh-CN/03-transcript.md` 新增 3.12 节（显示范围、折叠/展开、摘要规则、交互、步骤/复制隔离、i18n、宽度与清洗）；`docs/version-changes/v0.1.1/dsh-v0.2.3-alpha.3.md` 将 2.1.1 行标为 ✅ 并从结论及整体状态表的 TUI 缺口清单移除，未声称运行态验收；`test/version-change-docs.test.ts` 12/12 通过（含新增的 2.1.1 状态/描述、结论缺口、功能目录 3 项断言），其它未完成项仍保持 🟥/⏸️/🟨。 |
 
 ### 验收标准与 Test contract 映射
@@ -33,6 +33,7 @@
   2. 在 `test/system-prompt-update.test.ts:571` 加入超大 `noticeIndex`（如 150000 个索引）畸形事件，断言不抛异常且不新增条目。
   3. （对应 Suggestion）在 `test/system-prompt-update.test.ts:340` 增加“折叠窗口起始即包含引用窗口外 seq 的 replace（未知端点）”用例，断言进入 uncertain 状态、不产生更新条目且后续追加不会被误判为更新。
   - `3b19a0f` 的两处测试修正合理：`view.setToolsExpanded(true)` 修正测试前置状态（工具正文在默认折叠时本就不渲染，原断言会因错误原因失败，且未删除任何断言）；`test/transcript-fold.test.ts` 给 `label()` 加 `default: return 'other'` 解决新增 `TranscriptEntry` 成员后的穷尽返回编译问题，不跳过/弱化该测试比较。
+  - `486b30d`（仅 `test/system-prompt-update.test.ts`）已在独立 test 提交中补齐上述 3 项：空/空白 section name、150000 项 `noticeIndex` 畸形事件、窗口起点未知端点 replace 的 uncertain 分支；目标测试 15/15。
 - 测试质量/边界另记：`customEnglishCatalog` 用替换英文目录构造新目录验证文案跟随，属于公共 I18n 行为；鼠标测试覆盖了 x=0 与 x=99 整行及全部非触发事件；宽度测试同时覆盖彩色主题与无色主题。
 
 ## 五轴审查
@@ -72,14 +73,22 @@ none
 
 ### Important
 
-- [ ] `src/adapters/dsh/transcript-fold.ts:557` - `parseSystemSections` 只校验 `name` 为 string，未拒绝空字符串/纯空白；宿主会话校验明确要求 `section.name.length > 0`。当畸形事件只有 `{ name: '', state: 'active', order: 0, contentIndex: 0 }` 且 `content[0].text === ''`、无 reset/notice 时，折叠会生成一个 `systemPrompt` 条目：折叠头部为 ` ▸ System prompt update`（无摘要、正文无任何来源名/文本），展开后仅有 `  Added `，违反 SPEC §5「畸形事件不得…产生空更新块」与 PLAN 共享契约 1「存在可展示内容才生成条目」。复现已确认（`entries.length === 1`）。建议：在 `parseSystemSections` 中拒绝 `item.name.trim() === ''` 的 section（整条事件按畸形跳过），或至少在过滤不可展示变化后无可展示内容时不建条目，并同步补输入校验；测试由测试作者在 `test/system-prompt-update.test.ts:571` 的畸形列表加入空/空白 name 用例（期望不新增条目与渲染块）。
-- [ ] `src/adapters/dsh/transcript-fold.ts:650`、`src/adapters/dsh/transcript-fold.ts:665` - `Math.min(...noticeIndex, Infinity)` 与 `Math.min(section.contentIndex, ...noticeIndex)` 把未经长度约束的 `noticeIndex` 展开为函数参数；`parseNoticeIndex` 接受任意长度的数组。构造 150000 个索引的畸形 `system/message`（`sections: [{ name: 'B', state: 'retired', noticeIndex: big }]`）实测抛出 `RangeError: Maximum call stack size exceeded`，违反 SPEC §5「畸形事件不得使折叠崩溃」及 PLAN 共享契约 1「不抛异常」。宿主 `inspectSystemPrompt` 为同构代码，但 TUI 已独立承担畸形持久化事件的解析校验，应避免在 `foldOne` 中向外抛异常。建议：改为循环/reduce 求最小值（如 `noticeIndex.reduce((min, i) => Math.min(min, i), Infinity)`，active 分支同样对 `contentIndex` 与 `noticeIndex` 做循环取最小），或在 `parseNoticeIndex` 限制异常长度；测试由测试作者在 `test/system-prompt-update.test.ts:571` 加入超大 `noticeIndex` 用例，断言不抛异常且不新增条目。
+- [x] `src/adapters/dsh/transcript-fold.ts:557` - `parseSystemSections` 只校验 `name` 为 string，未拒绝空字符串/纯空白；宿主会话校验明确要求 `section.name.length > 0`。当畸形事件只有 `{ name: '', state: 'active', order: 0, contentIndex: 0 }` 且 `content[0].text === ''`、无 reset/notice 时，折叠会生成一个 `systemPrompt` 条目：折叠头部为 ` ▸ System prompt update`（无摘要、正文无任何来源名/文本），展开后仅有 `  Added `，违反 SPEC §5「畸形事件不得…产生空更新块」与 PLAN 共享契约 1「存在可展示内容才生成条目」。复现已确认（`entries.length === 1`）。建议：在 `parseSystemSections` 中拒绝 `item.name.trim() === ''` 的 section（整条事件按畸形跳过），或至少在过滤不可展示变化后无可展示内容时不建条目，并同步补输入校验；测试由测试作者在 `test/system-prompt-update.test.ts:571` 的畸形列表加入空/空白 name 用例（期望不新增条目与渲染块）。**FIX（`486b30d` 测试、`75aa4f3` 实现）**：`parseSystemSections` 现拒绝 `name.trim() === ''`，畸形事件整条跳过；测试加入空/空白/retired 空 name 用例，修复前断言红（`malformed seq 16 adds no entry` / `3 !== 2`），修复后 15/15 绿。
+- [x] `src/adapters/dsh/transcript-fold.ts:650`、`src/adapters/dsh/transcript-fold.ts:665` - `Math.min(...noticeIndex, Infinity)` 与 `Math.min(section.contentIndex, ...noticeIndex)` 把未经长度约束的 `noticeIndex` 展开为函数参数；`parseNoticeIndex` 接受任意长度的数组。构造 150000 个索引的畸形 `system/message`（`sections: [{ name: 'B', state: 'retired', noticeIndex: big }]`）实测抛出 `RangeError: Maximum call stack size exceeded`，违反 SPEC §5「畸形事件不得使折叠崩溃」及 PLAN 共享契约 1「不抛异常」。宿主 `inspectSystemPrompt` 为同构代码，但 TUI 已独立承担畸形持久化事件的解析校验，应避免在 `foldOne` 中向外抛异常。建议：改为循环/reduce 求最小值（如 `noticeIndex.reduce((min, i) => Math.min(min, i), Infinity)`，active 分支同样对 `contentIndex` 与 `noticeIndex` 做循环取最小），或在 `parseNoticeIndex` 限制异常长度；测试由测试作者在 `test/system-prompt-update.test.ts:571` 加入超大 `noticeIndex` 用例，断言不抛异常且不新增条目。**FIX（`486b30d` 测试、`75aa4f3` 实现）**：`readSystemSections` 改用 `minimumBlockIndex()` 循环求最小值；`parseNoticeIndex` 同时拒绝重复块索引（对齐宿主 disjoint-attribution 校验）；150000 项畸形 `noticeIndex` 不再抛出且不新增条目。
 
 ### Suggestion
 
-- [ ] `test/system-prompt-update.test.ts:340` - replace 语义测试只覆盖端点都存在于当前折叠窗口内的 replace，未覆盖窗口起点即遇到引用更早未见 seq 的 replace 的 `uncertain` 分支（`src/adapters/dsh/transcript-fold.ts:713-724`）；该分支目前在仓库测试中零覆盖。建议测试作者补充一个仅折叠窗口后半段（首事件为 `surfaceOp: { op: 'replace', startSeq: 2, endSeq: 5 }` 且事件 seq 更大）的用例，断言不抛异常、不生成更新条目，且 uncertain 状态下后续 append 不会被误判为更新（可在窗口补齐前保持无更新块）。
+- [x] `test/system-prompt-update.test.ts:340` - replace 语义测试只覆盖端点都存在于当前折叠窗口内的 replace，未覆盖窗口起点即遇到引用更早未见 seq 的 replace 的 `uncertain` 分支（`src/adapters/dsh/transcript-fold.ts:713-724`）；该分支目前在仓库测试中零覆盖。建议测试作者补充一个仅折叠窗口后半段（首事件为 `surfaceOp: { op: 'replace', startSeq: 2, endSeq: 5 }` 且事件 seq 更大）的用例，断言不抛异常、不生成更新条目，且 uncertain 状态下后续 append 不会被误判为更新（可在窗口补齐前保持无更新块）。**FIX（`486b30d`）**：新增 `a replace with endpoints outside the folding window stays uncertain and hides later appends` 特征测试，修复前即通过（现有实现正确），补齐零覆盖分支。
+
+## FIX 记录
+
+| 项 | 状态 | 证据 |
+|---|---|---|
+| 单轮 FIX：Important #1 空/空白 section name；Important #2 超大 `noticeIndex` 展开栈溢出；Suggestion uncertain replace 测试覆盖 | fixed | `486b30d` test（仅 `test/system-prompt-update.test.ts`，红：15 tests / 14 pass / 1 fail，空 name 断言失败；150000 noticeIndex 直接探测为 RangeError）；`75aa4f3` fix（仅 `src/adapters/dsh/transcript-fold.ts`）后目标测试 15/15 退出码 0；主线程复跑 `test/version-change-docs.test.ts` 12/12、`npm run typecheck`、`npm test`（1883 tests / 1883 pass / 0 fail）、`npm run lint`、`npm run format:check`、`npm run arch:check` 全部退出码 0 |
 
 ## Verdict
 
 - [ ] Approve (no items to fix)
 - [x] Request changes (Critical or Important items exist)
+
+结论：Request changes。存在 2 项 Important（畸形 section 元数据边界）与 1 项 Suggestion（uncertain replace 覆盖）。已按流程执行单轮 FIX 并由独立测试作者先补测试、独立实现者修复：`486b30d`（仅 `test/system-prompt-update.test.ts`）提前加入 3 项用例，`75aa4f3`（仅 `src/adapters/dsh/transcript-fold.ts`）修复解析与栈溢出并扩展重复索引校验；主线程复跑全部 5 条门禁与两个目标测试均退出码 0。按 TDD 约定单轮 FIX 后不再复审，所有 Findings 已关闭。
