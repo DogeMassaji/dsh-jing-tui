@@ -24,7 +24,7 @@
 
 ## 7.2 `/fork` 与双击 `Esc`：从历史点分出新会话
 
-- `/fork` 与在编辑器聚焦、输入为空、无待发送图片、无弹层、会话空闲时于 400 ms 内连续按两次 `Esc`，都会打开同一个 `Branch session` 扁平列表弹层。
+- `/fork` 与在编辑器聚焦、输入为空、无待发送图片、无 pending 插话/排队消息、无弹层、会话空闲时于 400 ms 内连续按两次 `Esc`，都会打开同一个 `Branch session` 扁平列表弹层。
 - 列表只包含当前会话的用户输入与助手可见正文（不含 thinking、工具、notice、轮尾，也不做轮分组或折叠）：
   - 每行显示标签 `user` / `assistant` 与首行摘要；图片-only 用户消息显示 `[image]`；
   - 空会话或没有可分支消息时显示 `No user or assistant messages to branch from.`。
@@ -35,7 +35,8 @@
 - 子会话继承到切点为止的历史、工作目录、Agent 预设与权限事件；父会话完整保留，不被截断或删除，之后仍可从 `/resume` 或 `/bg` 打开。
 - 子会话切换前会尝试自动命名为 `Fork: <父会话标题>`；父标题缺失时用第一条用户消息首行作为来源；标题已有 `Fork:` 前缀时不重复叠加；命名失败不阻断分支。
 - 保护条件：
-  - 当前会话正在运行、或仍有 pending 插话/排队消息时，`/fork` 与双击 `Esc` 均不打开列表，并提示 `Finish or interrupt the current turn before branching.`；
+  - 当前会话正在运行、或仍有 pending 插话/排队消息时，`/fork` 不打开列表，并提示 `Finish or interrupt the current turn before branching.`；
+  - 主界面存在 pending 插话/排队消息时按 `Esc` 会优先按 FILO 顺序取消最新一条 pending 消息（可连续按直至清空），不显示上述忙碌提示，也不进入双击 `Esc` 分支计时；pending 清空后 `Esc` 才中断运行中的轮或进入双击分支流程；
   - 输入框有未发送文字或待发送图片时，双击 `Esc` 不打开列表、不覆盖输入内容；
   - 分支创建进行中再次按 `Enter` 不会重复创建；
   - 行没有可用切点或切点无效时在提示行显示 `This row has no branch point.`，不关闭弹层。
@@ -44,4 +45,3 @@
 - 关闭弹层：`Esc` / `Ctrl+C`；`↑` / `↓` 与 `PgUp` / `PgDn` 移动。
 
 ---
-

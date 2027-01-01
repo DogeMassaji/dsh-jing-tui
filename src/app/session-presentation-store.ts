@@ -389,6 +389,7 @@ export class SessionPresentationStore {
     if (this.sortedLocalsCache?.localVersion === this.localVersion) return this.sortedLocalsCache.locals
     this.overlaySortCount += 1
     const locals = [...this.localEntriesValue, ...this.pendingEntries.values()].sort(
+      // seq = -localSeq, so descending seq keeps same-fold rows in creation order.
       (a, b) => a.afterSeq - b.afterSeq || b.entry.seq - a.entry.seq,
     )
     this.sortedLocalsCache = { localVersion: this.localVersion, locals }

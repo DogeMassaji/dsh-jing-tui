@@ -24,7 +24,7 @@
 
 ## 7.2 `/fork` and Double `Esc`: Fork a New Session from History
 
-- `/fork`, as well as pressing `Esc` twice within 400 ms while the editor is focused, input is empty, no pending images exist, no overlay is open, and the session is idle, both open the same flat `Branch session` list overlay.
+- `/fork`, as well as pressing `Esc` twice within 400 ms while the editor is focused, input is empty, no pending images exist, no pending interject/queued messages exist, no overlay is open, and the session is idle, both open the same flat `Branch session` list overlay.
 - The list contains only the current session's user input and visible assistant body text (excluding thinking, tools, notices, and turn footer, with no turn grouping or folding):
   - Each row shows a `user` / `assistant` label and a first-line summary; image-only user messages display `[image]`;
   - An empty session or one with no branchable messages shows `No user or assistant messages to branch from.`.
@@ -35,7 +35,8 @@
 - The child session inherits history up to the branch point, the working directory, Agent preset, and permission events; the parent session is kept intact and is not truncated or deleted, and can still be opened later from `/resume` or `/bg`.
 - Before switching to the child session, it attempts to automatically name it `Fork: <parent session title>`; when the parent title is missing, the first line of the first user message is used as the source; if the title already has a `Fork:` prefix it is not stacked again; naming failure does not block branching.
 - Protection conditions:
-  - While the current session is running or still has pending interject/queued messages, neither `/fork` nor double `Esc` opens the list, and `Finish or interrupt the current turn before branching.` is displayed;
+  - While the current session is running or still has pending interject/queued messages, `/fork` does not open the list and displays `Finish or interrupt the current turn before branching.`;
+  - Pressing `Esc` in the main UI while pending interject/queued messages exist cancels the newest pending message first (FILO; repeat until all are cleared) without showing the busy hint or starting the double-`Esc` branch gesture; only after pending messages are cleared does `Esc` interrupt a running turn or enter the double-`Esc` branch flow;
   - When the input box has unsent text or pending images, double `Esc` does not open the list and does not overwrite the input contents;
   - Pressing `Enter` again while branch creation is in progress does not create another branch;
   - When a row has no usable branch point or the branch point is invalid, the hint line shows `This row has no branch point.` and the overlay stays open.
@@ -44,4 +45,3 @@
 - Closing the overlay: `Esc` / `Ctrl+C`; `↑` / `↓` and `PgUp` / `PgDn` move.
 
 ---
-
