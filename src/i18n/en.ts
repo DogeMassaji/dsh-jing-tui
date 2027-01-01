@@ -74,6 +74,7 @@ export const en = {
   'notice.attempt': 'Assistant attempt ended without a visible message.',
   'notice.compaction': 'Session compacted.',
   'notice.command': 'Command: /{name}',
+  'notice.retryStarted': 'Retrying model request (attempt {retry})…',
   'notice.orphanToolResult': 'Tool result arrived without a matching call.',
   'notice.turnError': 'Turn failed: {reason}',
   'notice.subagent.readOnly': 'This subagent is read-only; only a continuable subagent accepts follow-ups.',

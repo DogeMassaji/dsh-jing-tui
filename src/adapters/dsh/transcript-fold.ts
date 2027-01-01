@@ -291,6 +291,7 @@ function affectsTranscript(type: string): boolean {
     case 'turn/end':
     case 'assistant/attempt':
     case 'llm/retry':
+    case 'llm/retry-started':
     case 'session/title':
     case 'tool/ptc-dispatch-start':
     case 'tool/ptc-dispatch':
@@ -1099,6 +1100,13 @@ function foldOne(state: TranscriptState, event: SessionEvent, resolvers: ToolRes
           const data = (event as unknown as { data?: { turn?: unknown; step?: unknown } }).data
           if (typeof data?.turn === 'number' && typeof data?.step === 'number') {
             removeAttemptNotices(state, (turn, step) => turn === data.turn && step === data.step)
+          }
+        } else if (type === 'llm/retry-started') {
+          const data = (event as unknown as { data?: { retry?: unknown } }).data
+          if (typeof data?.retry === 'number' && Number.isSafeInteger(data.retry) && data.retry > 0) {
+            const entry = notice(event.seq, 'info', 'notice.retryStarted', { retry: data.retry })
+            entries.push(entry)
+            if (turnOpen) markTurn(entry.key)
           }
         } else if (type === 'compaction/end') {
           // `compaction/end` closes exactly one compaction attempt: `start` is

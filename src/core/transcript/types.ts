@@ -457,6 +457,7 @@ export type NoticeMessageKey =
   | 'notice.provider.loggedOut'
   | 'notice.provider.loggedOutCurrent'
   | 'notice.rename'
+  | 'notice.retryStarted'
   | 'notice.session.archived'
   | 'notice.session.pinned'
   | 'notice.session.unarchived'
