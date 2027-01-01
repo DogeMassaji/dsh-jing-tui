@@ -543,8 +543,11 @@ function parseNoticeIndex(value: unknown): readonly number[] | undefined {
   if (value === undefined) return []
   if (!Array.isArray(value)) return undefined
   const indices: number[] = []
+  const seen = new Set<number>()
   for (const item of value) {
     if (!isBlockIndex(item)) return undefined
+    if (seen.has(item)) return undefined
+    seen.add(item)
     indices.push(item)
   }
   return indices
@@ -555,6 +558,7 @@ function parseSystemSections(value: unknown): readonly ParsedSystemSection[] | u
   const sections: ParsedSystemSection[] = []
   for (const item of value) {
     if (!isRecord(item) || typeof item.name !== 'string') return undefined
+    if (item.name.trim() === '') return undefined
     const noticeIndex = parseNoticeIndex(item.noticeIndex)
     if (noticeIndex === undefined) return undefined
     if (item.state === 'retired') {
@@ -630,6 +634,14 @@ function extractSystemText(blocks: readonly ParsedContentBlock[]): string {
     .join('\n\n')
 }
 
+function minimumBlockIndex(initial: number, indices: readonly number[]): number {
+  let minimum = initial
+  for (const index of indices) {
+    if (index < minimum) minimum = index
+  }
+  return minimum
+}
+
 function readSystemSections(
   parsed: ParsedSystemMessage,
   baseline: readonly SystemPromptEffectiveSection[] | undefined,
@@ -647,7 +659,7 @@ function readSystemSections(
     if (section.state === 'retired') {
       retired.push(section.name)
       positioned.push({
-        at: Math.min(...noticeIndex, Infinity),
+        at: minimumBlockIndex(Infinity, noticeIndex),
         change: { name: section.name, change: 'removed', text: '', notices },
       })
       continue
@@ -662,7 +674,7 @@ function readSystemSections(
     else change = 'unchanged'
     active.push({ name: section.name, order: section.order, text })
     positioned.push({
-      at: Math.min(section.contentIndex, ...noticeIndex),
+      at: minimumBlockIndex(section.contentIndex, noticeIndex),
       change: { name: section.name, change, text, notices },
     })
   }
