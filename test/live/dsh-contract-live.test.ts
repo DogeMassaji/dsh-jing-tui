@@ -102,7 +102,6 @@ test('real DSH host contracts resolve and compose the bundle (opt-in)', {
       '@deepseek-ai/dsh-cordis-host-runner',
       '@deepseek-ai/dsh-office-kit',
       '@deepseek-ai/dsh-skill-office',
-      '@deepseek-ai/dsh-mcp-manager',
     ]) {
       const escaped = packageName.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')
       assert.match(
@@ -115,6 +114,11 @@ test('real DSH host contracts resolve and compose the bundle (opt-in)', {
       composed,
       /@deepseek-ai\/dsh-tool-cordis\/host/u,
       'dump-config must not include the removed tool-cordis host row',
+    )
+    assert.doesNotMatch(
+      composed,
+      /@deepseek-ai\/dsh-mcp-manager/u,
+      'dump-config must not include the removed mcp-manager host row',
     )
   } finally {
     rmSync(home, { recursive: true, force: true })

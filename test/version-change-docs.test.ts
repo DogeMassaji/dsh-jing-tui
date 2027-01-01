@@ -139,22 +139,17 @@ test('version baseline statuses reflect completed dependency, preset, verificati
   const dependencyDesc = dependency.cells[2] ?? ''
   assert.match(dependencyDesc, /0\.2\.3-alpha\.3/)
   assert.match(dependencyDesc, /4\.2\.1/)
+  assert.doesNotMatch(dependencyDesc, /dsh-mcp-manager/)
   assert.doesNotMatch(dependencyDesc, /仍(?:为|是|锁定|固定|保留|然为)[^。；]*0\.2\.3-alpha\.2/)
   assert.doesNotMatch(dependencyDesc, /0\.2\.3-alpha\.2[^。；]*(?:仍|未升级|未对齐|未更新)/)
 
   const preset = baselineRow(document, '预设与组合迁移')
   expectStatus(preset, '✅', '预设与组合迁移', 1)
   const presetDesc = preset.cells[2] ?? ''
-  for (const term of [
-    'tool-document',
-    'tool-registry-ptc',
-    'office-kit',
-    'skill-office',
-    'mcp-manager',
-    'dsh-tool-cordis/host',
-  ]) {
+  for (const term of ['tool-document', 'tool-registry-ptc', 'office-kit', 'skill-office', 'dsh-tool-cordis/host']) {
     assert.ok(presetDesc.includes(term), `预设与组合迁移 description should mention ${term}`)
   }
+  assert.doesNotMatch(presetDesc, /mcp-manager/)
   assert.match(presetDesc, /applyPatch/)
   assert.match(presetDesc, /移[除出]|删[除去]|去掉|不再/)
 
@@ -223,7 +218,7 @@ test('item 4.6 records the alpha.3 dependency upgrade and dump-config binding ve
   assert.match(desc, /实测|验证|核对|确认|已通过/)
 })
 
-test('item 4.8 reflects cordis_inspect cleanup and adds only the mcp-manager host row', async () => {
+test('item 4.8 reflects cordis_inspect cleanup and the absence of the mcp-manager host row', async () => {
   const document = await readFile(DOC_URL, 'utf8')
 
   const cordis = itemRow(document, SECTION_4, '8', /cordis_inspect/, 'section 4 item 4.8 cordis_inspect')
@@ -250,10 +245,16 @@ test('item 4.8 reflects cordis_inspect cleanup and adds only the mcp-manager hos
   const mcpStatus = statusOf(mcp.cells[2] ?? '')
   assert.ok(mcpStatus === '⏸' || mcpStatus === '🟨', `MCP row status should stay ⏸️ or 🟨, got ${mcpStatus}`)
   const mcpDesc = mcp.cells[3] ?? ''
-  assert.match(mcpDesc, /mcp-manager/)
-  assert.match(mcpDesc, /(?:宿主|host|组合行|cordis\.patch\.yml|bundle)/i)
-  assert.match(mcpDesc, /(?:新增|补齐|补|加入|添加|挂载|已包含|已插入)/)
-  assert.doesNotMatch(mcpDesc, /未挂载[^。；]*mcp-manager|缺[^。；]*mcp-manager|未包含[^。；]*mcp-manager/)
+  assert.doesNotMatch(
+    mcpDesc,
+    /(?:已|补齐|新增|添加|加入|插入)[^。；]{0,40}mcp-manager/,
+    'MCP row must not claim the TUI mounts mcp-manager',
+  )
+  assert.match(
+    mcpDesc,
+    /(?:未挂载|不挂载|未包含|不含)[^。；]{0,40}mcp-manager|mcp-manager[^。；]{0,40}(?:未挂载|不挂载|未包含|不含)/,
+    'MCP row should state that the mcp-manager host row is not mounted',
+  )
   assert.match(
     mcpDesc,
     /(?:无|没有|不做|不实现|未实现|缺少)[^。；]{0,40}MCP|MCP[^。；]{0,40}(?:无|没有|不做|不实现|未实现|缺少|不适用)/i,

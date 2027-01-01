@@ -39,12 +39,6 @@
       config:
         pythonEnvironment: !!js "ctx.get('profileContext')?.name === 'desktop' && process.env.DSH_PRIMARY_RUNTIME ? 'workspace-dependencies' : 'user'"
       disabled: !!js "[...ctx.loader.entries()].some(entry => entry.options.id === 'skill-office' && entry.options.name === '@deepseek-ai/dsh-skill-office' && !entry.disabled)"
-    # MCP manager: exposes MCP servers to the TUI. A mixed profile that already
-    # mounts the official row keeps that one.
-    - id: dsh-jing-tui-mcp-manager
-      name: '@deepseek-ai/dsh-mcp-manager'
-      inject: [credentials]
-      disabled: !!js "[...ctx.loader.entries()].some(entry => entry.options.id === 'mcp-manager' && entry.options.name === '@deepseek-ai/dsh-mcp-manager' && !entry.disabled)"
     - id: preset-host
       name: './dist/plugin/preset-host/host.js'
       config:

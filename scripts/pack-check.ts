@@ -40,7 +40,6 @@ export const ALLOWED_DSH_DEPENDENCIES: Readonly<Record<string, string>> = {
   '@deepseek-ai/dsh-cordis-host-runner': 'inserted cordis host runner row shared with DSH profiles',
   '@deepseek-ai/dsh-office-kit': 'inserted office kit row for shared office outputs',
   '@deepseek-ai/dsh-skill-office': 'inserted skill office row for office skills',
-  '@deepseek-ai/dsh-mcp-manager': 'inserted MCP manager row for MCP servers',
 }
 
 /**

@@ -29,7 +29,6 @@ const DSH_PACKAGES = [
   '@deepseek-ai/dsh-cordis-host-runner',
   '@deepseek-ai/dsh-office-kit',
   '@deepseek-ai/dsh-skill-office',
-  '@deepseek-ai/dsh-mcp-manager',
 ] as const
 
 const manifest: PackageManifest = {

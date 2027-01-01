@@ -97,13 +97,12 @@ test('DSH, Cordis and Node baselines are exact in the manifest and lockfile', as
 const RUNTIME_DSH_DEPENDENCIES = [
   '@deepseek-ai/dsh-api-workspace-files',
   '@deepseek-ai/dsh-cordis-host-runner',
-  '@deepseek-ai/dsh-mcp-manager',
   '@deepseek-ai/dsh-office-kit',
   '@deepseek-ai/dsh-skill-office',
   '@deepseek-ai/dsh-workspace',
 ] as const
 
-test('runtime DSH dependencies are exactly the six allowlisted bundle rows', async () => {
+test('runtime DSH dependencies are exactly the five allowlisted bundle rows', async () => {
   const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')) as {
     dependencies?: Record<string, string>
   }
@@ -186,7 +185,7 @@ function assertHostRowDisabledExpr(row: Record<string, unknown>, officialId: str
   assert.equal(isDisabled([]), false, `${packageName}: an empty loader does not disable the row`)
 }
 
-test('bundle patch inserts workspace services, host runner, Office/skill/MCP rows, the preset host, then the TUI row', async () => {
+test('bundle patch inserts workspace services, host runner, Office/skill rows, the preset host, then the TUI row', async () => {
   const patch = parse(await readFile(new URL('../cordis.patch.yml', import.meta.url), 'utf8'), jsYaml) as Array<
     Record<string, unknown>
   >
@@ -248,7 +247,6 @@ test('bundle patch inserts workspace services, host runner, Office/skill/MCP row
     },
     { name: '@deepseek-ai/dsh-office-kit', officialId: 'office-kit' },
     { name: '@deepseek-ai/dsh-skill-office', officialId: 'skill-office' },
-    { name: '@deepseek-ai/dsh-mcp-manager', officialId: 'mcp-manager' },
   ]
 
   const presetHostIndex = indexOfId('preset-host')
@@ -308,7 +306,10 @@ test('bundle patch inserts workspace services, host runner, Office/skill/MCP row
     'non-desktop profiles use the user Python environment',
   )
 
-  assert.deepEqual(rowByName('@deepseek-ai/dsh-mcp-manager').inject, ['credentials'])
+  const mcpRows = rows.filter(
+    (row) => typeof row.name === 'string' && row.name.startsWith('@deepseek-ai/dsh-mcp-manager'),
+  )
+  assert.deepEqual(mcpRows, [], 'the removed mcp-manager host row is absent')
 
   const toolCordisRows = rows.filter(
     (row) =>
