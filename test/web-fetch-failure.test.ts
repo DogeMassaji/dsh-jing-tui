@@ -84,6 +84,12 @@ function hasErrorStyledSummary(header: string, summary: string): boolean {
   return header.includes(theme.error(summary)) || header.includes(theme.error(` · ${summary}`))
 }
 
+function summaryFor(code: string): string {
+  const entry = ERROR_SUMMARIES.find((item) => item.code === code)
+  assert.ok(entry !== undefined, `missing fixture summary for ${code}`)
+  return entry.summary
+}
+
 function assertNoLocalizedSummary(card: ToolCardData, label: string): void {
   for (const width of [80, 120, 200]) {
     for (const expanded of [false, true]) {
@@ -136,6 +142,22 @@ test('shows every web_fetch transport failure summary in the collapsed and expan
   }
 })
 
+test('does not render a double separator in expanded failed web_fetch headers at 80 columns', () => {
+  for (const code of ['WEB_FETCH_DNS_FAILED', 'WEB_FETCH_CERTIFICATE_INVALID']) {
+    const summary = summaryFor(code)
+    const card = foldWebFetchFailure(code, { reason: `raw ${code}` })
+    const rows = renderToolCard(card, 80, i18n, theme, NOW, true)
+    const plainRows = plain(rows)
+    const text = normalize(plainRows.join(' '))
+    assert.equal(text.includes('· ·'), false, `${code}: expanded header must not contain a double separator`)
+    assert.ok(text.includes(summary), `${code}: expanded header still shows the full summary`)
+    assert.ok(text.includes('ctrl+o'), `${code}: expanded header still shows the ctrl+o toggle hint`)
+    for (const row of rows) {
+      assert.ok(visibleWidth(row) <= 80, `${code}: row of ${visibleWidth(row)} exceeds 80`)
+    }
+  }
+})
+
 test('does not show the localized summary for a non-web_fetch tool with the same error code', () => {
   const card = foldTool('read', JSON.stringify({ path: 'README.md' }), 'failed output', {
     isError: true,
@@ -151,6 +173,33 @@ test('does not show a localized summary for unknown web_fetch error codes', () =
     const card = foldWebFetchFailure(code, { reason: `raw ${code}` })
     assert.equal(card.status, 'failed')
     assertNoLocalizedSummary(card, `web_fetch with ${code}`)
+  }
+})
+
+test('does not leak prototype-key unknown error codes as web_fetch failure summaries', () => {
+  for (const code of ['constructor', 'toString', '__proto__']) {
+    const card = foldTool('web_fetch', WEB_FETCH_ARGS, 'failed output', {
+      isError: true,
+      code,
+      reason: 'raw',
+    })
+    assert.equal(card.status, 'failed')
+    assertNoLocalizedSummary(card, `web_fetch with ${code}`)
+    for (const width of [80, 120, 200]) {
+      for (const expanded of [false, true]) {
+        const text = normalize(plain(renderToolCard(card, width, i18n, theme, NOW, expanded)).join(' '))
+        assert.equal(
+          text.includes('[native code]'),
+          false,
+          `web_fetch with ${code} must not leak a native function at ${width} (expanded: ${expanded})`,
+        )
+        assert.equal(
+          text.includes('[object Object]'),
+          false,
+          `web_fetch with ${code} must not leak a prototype object at ${width} (expanded: ${expanded})`,
+        )
+      }
+    }
   }
 })
 
@@ -218,5 +267,32 @@ test('shows the localized summary on a failed PTC web_fetch child and stays widt
     for (const row of rows) {
       assert.ok(visibleWidth(row) <= width, `PTC row of ${visibleWidth(row)} exceeds ${width}`)
     }
+  }
+})
+
+test('does not render a double separator in an expanded PTC web_fetch child at 80 columns', () => {
+  resetFixtureSeq()
+  const args = { url: 'https://example.invalid' }
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, toolCall('root', 'run_code', '{}'))
+  state = applySessionEvent(state, ptcStart('root', 'sub', 'web_fetch', args))
+  state = applySessionEvent(
+    state,
+    ptcDispatch('root', 'sub', 'web_fetch', args, 'failed output', {
+      isError: true,
+      code: 'WEB_FETCH_DNS_FAILED',
+    }),
+  )
+  const rootEntry = state.entries.find((item) => item.kind === 'tool')
+  if (rootEntry?.kind !== 'tool') throw new Error('expected a root tool card')
+  const summary = summaryFor('WEB_FETCH_DNS_FAILED')
+  const rows = renderToolCard(rootEntry.tool, 80, i18n, theme, NOW, true)
+  const childRows = plain(rows).filter((row) => row.includes('│'))
+  assert.ok(childRows.length > 0, 'child rows are rendered at 80')
+  const childText = normalize(childRows.join(' '))
+  assert.equal(childText.includes('· ·'), false, 'PTC child expanded header must not contain a double separator')
+  assert.ok(childText.includes(summary), 'PTC child still shows the full summary at 80')
+  for (const row of rows) {
+    assert.ok(visibleWidth(row) <= 80, `PTC row of ${visibleWidth(row)} exceeds 80`)
   }
 })
