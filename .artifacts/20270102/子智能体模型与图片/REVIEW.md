@@ -3,8 +3,8 @@
 ## Phase status
 | Phase | Status | Notes |
 |---|---|---|
-| P1 子智能体模型切换与图片附件实现 | completed | 实现提交 `7c1fe90` 仅改 11 个 `src/` 文件；`SessionFeed.selectModel`、`SubagentsLike.selectModelByUser`/图片 `content`、冷快照 `model/selection` 解析与状态投影、只读拒绝、错误映射、旧错误/文案清理均已落地。A1–A6 均有应用层与适配器/运行时层测试。存在 1 个异步取消边界 Important finding（见下），需修复并补测试。 |
-| P2 功能目录与版本状态同步 | completed | 文档提交 `e5e6406` 更新 04/08/09 中英文、版本 README 与 alpha.3 版本记录 2.2 行/结论；文档测试 `0ac0b3d` 先于文档实现并有过红证据；HEAD 21/21 文档测试通过。存在 1 个 Important finding：整体状态行误改无关的 `4.12.1、4.12.2` 引用（见下）。 |
+| P1 子智能体模型切换与图片附件实现 | completed | 实现提交 `7c1fe90` 仅改 11 个 `src/` 文件；`SessionFeed.selectModel`、`SubagentsLike.selectModelByUser`/图片 `content`、冷快照 `model/selection` 解析与状态投影、只读拒绝、错误映射、旧错误/文案清理均已落地。A1–A6 均有应用层与适配器/运行时层测试。**FIX 后**：Important #1 已由 `3ee3040`（测试）与 `cd8285e`（实现）修复，主线程复跑全部门禁通过。 |
+| P2 功能目录与版本状态同步 | completed | 文档提交 `e5e6406` 更新 04/08/09 中英文、版本 README 与 alpha.3 版本记录 2.2 行/结论；文档测试 `0ac0b3d` 先于文档实现并有过红证据；HEAD 21/21 文档测试通过。**FIX 后**：Important #2 已由 `3ee3040`（测试）与 `cd8285e`（文档恢复 `4.12.1、4.12.2`）修复，文档测试 21/21 通过。 |
 
 ### 验收标准映射（SPEC A1–A7）
 | 验收项 | 覆盖测试（均在 `test/`） | 结论 |
@@ -43,7 +43,7 @@
   - 安全预检：`git diff f6bba0a..HEAD -- src/ | grep -nE '^\+.*(api_key|secret|token|exec\(|execSync|spawn|child_process|...)` 无匹配；300 行新增 `src/` 代码中未见硬编码密钥、字符串拼接 SQL/shell、或未校验输入直接使用；新增选择请求来自模型目录/选择器，图片 base64 负载仅在 continuable、非只读且附件服务存在时交给宿主 `subagents.prompt`。
 - Test quality: pass。新增测试通过公开边界断言可观察行为：应用层经 `App` + `FakeTerminal` + `DshRuntime` 假宿主服务观察宿主请求、状态栏、提示与草稿/图片保留；适配器/运行时层经 `prepareSubagent`/`createSessionAdapter`、`send`/`selectModel`/`currentStatus`/facade `model.current()` 断言，不 mock 被测单元、无实现细节字段断言、无 test-only 生产分支；错误映射测试同时覆盖结构化映射与无关宿主错误原样传播。文档测试断言用户可见文档内容与契约关键词，非内部实现细节。定向应用层测试使用固定 `settle` tick 次数，但均为本地确定性异步；本轮全量通过。
 - Overfitting: pass。生产实现无测试专用分支、无测试模型名/路径硬编码；`normalizeModelSelection`、`mapSubagentPromptError`、`lastModelSelection` 均通用处理缺失/畸形输入与结构化错误；主会话路径保持兼容；未新增依赖或越层导入，`arch:check` 通过。
-- Test changes: 需要 1 项测试补充（由独立测试作者提交，实现提交不得改测试）：针对 `ProviderController` 在异步 apply 进行中按 Esc/外部取消的竞争补回归测试（断言取消后不落库/不更新状态，或在 apply 完成前禁止取消并仅结算一次）。修复文档 finding 不要求改测试；如希望防止无关状态引用回归，可另行补充文档断言。
+- Test changes: 已由独立测试作者在 `3ee3040` 补充（仅 `test/dialog-host.test.ts`、`test/provider-controller.test.ts`、`test/version-change-docs.test.ts`）：`DialogRequest.canCancel` 忽略取消守卫、ProviderController apply 在途时 Esc/外部取消被忽略且仅由完成路径结算一次、文档测试改用精确 2.2 边界并断言保留 `4.12.1`/`4.12.2`。测试提交先于修复提交 `cd8285e`；实现提交未改测试。
 
 ## Findings
 ### 五轴审查
@@ -57,8 +57,8 @@
 无。
 
 ### Important
-- [ ] `src/app/provider-controller.ts:244`（相关 `cancel` 在 `:270`） - `finish` 在 `await applySessionModel` 期间保持 picker 可交互，但 `cancel`/外部关闭仍立即 `settle(...)` 使选择器先以 `cancelled`/`back` 结束；在途的宿主选择不会被取消或丢弃，完成后仍会更新状态（主会话还可能执行 `persistDefaultSelection`），且 `/provider` 调用方会提前继续循环并可能并发打开新的选择流程。这使“选择器在应用流程完成后关闭/结算”失效，并留下在应用进行中取消/重开的竞态窗口。建议在 `applying` 为真时忽略取消/外部关闭（或在取消时标记并忽略在途结果/中止宿主请求），只由 apply 完成路径结算一次；同时由独立测试作者补充“apply 在途时按 Esc/关闭”回归测试。
-- [ ] `docs/version-changes/v0.1.1/dsh-v0.2.3-alpha.3.md:40` - 整体状态行把无关的 `4.12.1、4.12.2` 改为不存在的 `4.12`，丢失了 12.1/12.2 两个条目引用；这超出 A7 仅移除 2.2 缺口的要求，违反 PLAN P2“保留其他未完项口径/不误改其他条目”的约束，且现有文档测试未断言该部分。建议恢复为原措辞 `4.12.1、4.12.2`，只保留移除 2.2 的变更。
+- [x] `src/app/provider-controller.ts:244`（相关 `cancel` 在 `:270`） - `finish` 在 `await applySessionModel` 期间保持 picker 可交互，但 `cancel`/外部关闭仍立即 `settle(...)` 使选择器先以 `cancelled`/`back` 结束；在途的宿主选择不会被取消或丢弃，完成后仍会更新状态（主会话还可能执行 `persistDefaultSelection`），且 `/provider` 调用方会提前继续循环并可能并发打开新的选择流程。这使“选择器在应用流程完成后关闭/结算”失效，并留下在应用进行中取消/重开的竞态窗口。建议在 `applying` 为真时忽略取消/外部关闭（或在取消时标记并忽略在途结果/中止宿主请求），只由 apply 完成路径结算一次；同时由独立测试作者补充“apply 在途时按 Esc/关闭”回归测试。**FIX（`3ee3040` 测试、`cd8285e` 实现）**：`DialogRequest` 新增可选 `canCancel(reason)`，`DialogHost.cancelTop`/`closeOwner`/`closeSession`/`closeAll` 对拒绝取消的条目保持打开且不结算/不 dispose/不计数；`openModelPicker` 在 `applying` 期间对 Esc、effort 返回与外部取消均拒绝取消，只由 apply 完成路径 `settle('applied')` 一次；新增 dialog-host 与 provider-controller 回归测试，修复前断言红（`cancelTop` 返回 true、Esc 提前 settle 计数 1），修复后通过。
+- [x] `docs/version-changes/v0.1.1/dsh-v0.2.3-alpha.3.md:40` - 整体状态行把无关的 `4.12.1、4.12.2` 改为不存在的 `4.12`，丢失了 12.1/12.2 两个条目引用；这超出 A7 仅移除 2.2 缺口的要求，违反 PLAN P2“保留其他未完项口径/不误改其他条目”的约束，且现有文档测试未断言该部分。建议恢复为原措辞 `4.12.1、4.12.2`，只保留移除 2.2 的变更。**FIX（`3ee3040` 测试、`cd8285e` 文档）**：整体状态行恢复 `4.12.1、4.12.2`（仍移除 2.2），文档测试改用独立 2.2 边界断言并显式要求保留 `4.12.1`/`4.12.2`；修复前该新增断言红，修复后 `npm test` 1930/1930 通过。
 
 ### Suggestion
 无。
@@ -66,3 +66,11 @@
 ## Verdict
 - [ ] Approve (no items to fix)
 - [x] Request changes (Critical or Important items exist)
+
+## FIX 记录
+
+| 项 | 状态 | 证据 |
+|---|---|---|
+| 单轮 FIX：Important #1 ProviderController apply 进行中取消/结算竞争；Important #2 版本整体状态行 `4.12.1、4.12.2` 引用回归 | fixed | `3ee3040` test（仅 3 个测试文件，红：49 tests / 46 pass / 3 fail，均为断言失败）；`cd8285e` fix（仅 `src/app/dialog-host.ts`、`src/app/provider-controller.ts`、`docs/version-changes/v0.1.1/dsh-v0.2.3-alpha.3.md`）后目标测试 49/49 退出码 0；主线程复跑 `npm run typecheck`、`npm test`（1930 tests / 1930 pass / 0 fail）、`npm run lint`、`npm run format:check`、`npm run arch:check` 全部退出码 0 |
+
+结论：Request changes。存在 2 项 Important（异步模型应用取消竞争、版本整体行无关引用回归）。已按流程执行单轮 FIX 并由独立测试作者先补回归测试、修复者再修复：`3ee3040`（仅测试）先红，`cd8285e`（实现与文档）后绿；主线程复跑全部 5 条门禁与目标测试均退出码 0。按 TDD 约定单轮 FIX 后不再复审，所有 Findings 已关闭。
