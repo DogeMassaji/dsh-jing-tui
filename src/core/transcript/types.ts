@@ -236,6 +236,58 @@ export interface SubCallSlot {
   depth: number
 }
 
+export type SystemPromptSectionChangeKind = 'added' | 'updated' | 'cleared' | 'reordered' | 'removed' | 'unchanged'
+
+/** One source section's reading inside a system prompt update. */
+export interface SystemPromptSectionChange {
+  name: string
+  change: SystemPromptSectionChangeKind
+  text: string
+  notices: readonly string[]
+}
+
+/** Section-attributed reading of an in-session system prompt update. */
+export interface SystemPromptUpdateMessage {
+  reset: boolean
+  notices: readonly string[]
+  changes: readonly SystemPromptSectionChange[]
+}
+
+export interface SystemPromptUpdate {
+  text: string
+  message?: SystemPromptUpdateMessage
+}
+
+/** Effective instructions for one source, used to classify later updates. */
+export interface SystemPromptEffectiveSection {
+  name: string
+  order: number
+  text: string
+}
+
+export interface SystemPromptSectionRecords {
+  reset: boolean
+  active: readonly SystemPromptEffectiveSection[]
+  retired: readonly string[]
+}
+
+/** One retained system prompt node in surface order. */
+export interface SystemPromptRetainedNode {
+  position: number
+  seq: number
+  text: string
+  records?: SystemPromptSectionRecords
+}
+
+/** Fold-owned retained system prompt surface; never rendered directly. */
+export interface SystemPromptFoldState {
+  firstSeq: number
+  uncertain: boolean
+  nodes: readonly SystemPromptRetainedNode[]
+  replacements: ReadonlyMap<number, number>
+  sections?: readonly SystemPromptEffectiveSection[]
+}
+
 export type TranscriptEntry =
   | {
       kind: 'user'
@@ -294,6 +346,13 @@ export type TranscriptEntry =
       key: string
       seq: number
       files: readonly PresentedFile[]
+    }
+  | {
+      /** In-session `system/message` update appended after an existing nonempty prompt. */
+      kind: 'systemPrompt'
+      key: string
+      seq: number
+      update: SystemPromptUpdate
     }
 
 /** Message keys that can appear on a local notice row (app/adapters). */
@@ -446,6 +505,8 @@ export interface TranscriptState {
   todosByTurn?: ReadonlyMap<number, readonly TodoItem[]>
   /** Successful `deliverables/presented` files aggregated by turn. */
   presentedByTurn?: ReadonlyMap<number, readonly PresentedFile[]>
+  /** Retained system prompt surface used to classify later `system/message` updates. */
+  systemPrompt?: SystemPromptFoldState
 }
 
 export interface ToolResolvers {

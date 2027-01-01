@@ -31,6 +31,7 @@ import { buildStepPlan, type StepPlan } from '../core/transcript/step-view.js'
 import type { Theme } from './theme.js'
 import { renderToolCard, SPINNER_FRAME_MS, spinnerFrame } from './tool-card-view.js'
 import { type PresentedFileRow, renderPresentedBlock, renderTodoBlock } from './transcript-extras-view.js'
+import { renderSystemPromptUpdateBlock } from './system-prompt-update-view.js'
 import {
   DRAFT_LABEL_ID,
   hitTestTranscriptMouse,
@@ -92,6 +93,7 @@ interface CachedBlock {
   stepFooterOffset?: number
   toolTitleOffset?: number
   todoHeaderOffset?: number
+  systemPromptHeaderOffset?: number
   presentedRows?: readonly PresentedFileRow[]
   copyButton?: CopyButtonBox
   /** Label row offset used to map hover ranges to their copy label. */
@@ -111,6 +113,7 @@ interface RenderedBlock {
   stepFooterOffset?: number
   toolTitleOffset?: number
   todoHeaderOffset?: number
+  systemPromptHeaderOffset?: number
   presentedRows?: readonly PresentedFileRow[]
   copyButton?: CopyButtonBox
   labelOffset?: number
@@ -252,6 +255,7 @@ export class TranscriptView implements Component {
   private readonly scheduler: Scheduler
   private readonly imageLineCodec: ImageLineCodec | undefined
   private readonly collapsedTodoKeys = new Set<string>()
+  private readonly expandedSystemPromptKeys = new Set<string>()
   private hoveredLabelId: string | undefined
   private hoverClearTimer: ScheduledTimer | undefined
   private readonly pendingHoverEntries = new Set<string>()
@@ -414,6 +418,18 @@ export class TranscriptView implements Component {
     return true
   }
 
+  /** Toggle one system prompt update block's temporary fold state. */
+  toggleSystemPromptEntry(entryKey: string): boolean {
+    if (this.state?.entries.some((entry) => entry.kind === 'systemPrompt' && entry.key === entryKey) !== true) {
+      return false
+    }
+    if (this.expandedSystemPromptKeys.has(entryKey)) this.expandedSystemPromptKeys.delete(entryKey)
+    else this.expandedSystemPromptKeys.add(entryKey)
+    this.invalidateFromEntry(entryKey)
+    this.onExpandChange?.()
+    return true
+  }
+
   /**
    * Reveal one target without changing persisted view settings. A tool or
    * thinking step also opens its turn's step group; the caller still needs to
@@ -507,6 +523,9 @@ export class TranscriptView implements Component {
       case 'todo':
         this.toggleTodoEntry(target.entryKey)
         break
+      case 'systemPrompt':
+        this.toggleSystemPromptEntry(target.entryKey)
+        break
       case 'copyPath':
         if (target.path.trim() !== '') this.onCopyPath?.(target.path)
         break
@@ -580,6 +599,14 @@ export class TranscriptView implements Component {
           xStart: 0,
           xEnd: width,
           target: { kind: 'todo', entryKey: entry.key },
+        })
+      }
+      if (entry.kind === 'systemPrompt' && block.systemPromptHeaderOffset !== undefined) {
+        regions.push({
+          y: block.start + block.systemPromptHeaderOffset,
+          xStart: 0,
+          xEnd: width,
+          target: { kind: 'systemPrompt', entryKey: entry.key },
         })
       }
       if (entry.kind === 'presented' && block.presentedRows !== undefined) {
@@ -838,6 +865,7 @@ export class TranscriptView implements Component {
     this.thinkingOverrides.clear()
     this.toolOverrides.clear()
     this.collapsedTodoKeys.clear()
+    this.expandedSystemPromptKeys.clear()
     this.planCache = undefined
     this.planSignature = ''
     this.previousPlan = undefined
@@ -861,6 +889,7 @@ export class TranscriptView implements Component {
     this.thinkingOverrides.clear()
     this.toolOverrides.clear()
     this.collapsedTodoKeys.clear()
+    this.expandedSystemPromptKeys.clear()
     this.firstEntryTurn.clear()
     this.firstSummaryTurn.clear()
     this.planCache = undefined
@@ -1084,6 +1113,8 @@ export class TranscriptView implements Component {
         oldBlock.stepSummaryOffset !== nextBlock.stepSummaryOffset ||
         oldBlock.stepFooterOffset !== nextBlock.stepFooterOffset ||
         oldBlock.toolTitleOffset !== nextBlock.toolTitleOffset ||
+        oldBlock.todoHeaderOffset !== nextBlock.todoHeaderOffset ||
+        oldBlock.systemPromptHeaderOffset !== nextBlock.systemPromptHeaderOffset ||
         oldBlock.labelOffset !== nextBlock.labelOffset ||
         JSON.stringify(oldBlock.copyButton) !== JSON.stringify(nextBlock.copyButton)
       ) {
@@ -1327,6 +1358,7 @@ export class TranscriptView implements Component {
     const toolsExpanded = forcedCollapsed ? false : this.effectiveToolsExpanded(entry.key)
     const showThinking = entry.kind !== 'assistant' || !plan.hiddenThinking.has(entry.key)
     const todoCollapsed = entry.kind === 'todo' && this.collapsedTodoKeys.has(entry.key)
+    const systemPromptCollapsed = entry.kind === 'systemPrompt' && !this.expandedSystemPromptKeys.has(entry.key)
     const basePlanKey =
       entry.kind === 'user'
         ? 'user'
@@ -1334,11 +1366,13 @@ export class TranscriptView implements Component {
           ? `assistant:${showThinking ? 1 : 0}:${plan.assistantContinuations.has(entry.key) ? 0 : 1}`
           : entry.kind === 'todo'
             ? `todo:${todoCollapsed ? 'fold' : 'open'}`
-            : entry.kind === 'turn'
-              ? turnSummary === undefined
-                ? 'turn'
-                : `turn:${turnSummary.expanded ? 1 : 0}:${turnSummary.count}:${turnSummary.latest ? 1 : 0}`
-              : entry.kind
+            : entry.kind === 'systemPrompt'
+              ? `systemPrompt:${systemPromptCollapsed ? 'fold' : 'open'}`
+              : entry.kind === 'turn'
+                ? turnSummary === undefined
+                  ? 'turn'
+                  : `turn:${turnSummary.expanded ? 1 : 0}:${turnSummary.count}:${turnSummary.latest ? 1 : 0}`
+                : entry.kind
     const planKey =
       summary === undefined
         ? basePlanKey
@@ -1374,6 +1408,9 @@ export class TranscriptView implements Component {
           ...(cached.stepFooterOffset === undefined ? {} : { stepFooterOffset: cached.stepFooterOffset }),
           ...(cached.toolTitleOffset === undefined ? {} : { toolTitleOffset: cached.toolTitleOffset }),
           ...(cached.todoHeaderOffset === undefined ? {} : { todoHeaderOffset: cached.todoHeaderOffset }),
+          ...(cached.systemPromptHeaderOffset === undefined
+            ? {}
+            : { systemPromptHeaderOffset: cached.systemPromptHeaderOffset }),
           ...(cached.presentedRows === undefined ? {} : { presentedRows: cached.presentedRows }),
           ...(cached.copyButton === undefined ? {} : { copyButton: cached.copyButton }),
           ...(cached.labelOffset === undefined ? {} : { labelOffset: cached.labelOffset }),
@@ -1388,6 +1425,7 @@ export class TranscriptView implements Component {
     let stepFooterOffset: number | undefined
     let toolTitleOffset: number | undefined
     let todoHeaderOffset: number | undefined
+    let systemPromptHeaderOffset: number | undefined
     let presentedRows: readonly PresentedFileRow[] | undefined
     let copyButton: CopyButtonBox | undefined
     let labelOffset: number | undefined
@@ -1486,6 +1524,16 @@ export class TranscriptView implements Component {
       })
       todoHeaderOffset = todoLines.length > 0 ? divider.length : undefined
       lines = [...divider, ...todoLines]
+    } else if (entry.kind === 'systemPrompt') {
+      const updateLines = renderSystemPromptUpdateBlock({
+        update: entry.update,
+        collapsed: systemPromptCollapsed,
+        width,
+        i18n: this.i18n,
+        theme: this.theme,
+      })
+      systemPromptHeaderOffset = updateLines.length > 0 ? divider.length : undefined
+      lines = [...divider, ...updateLines]
     } else if (entry.kind === 'presented') {
       const presented = renderPresentedBlock({
         files: entry.files,
@@ -1538,6 +1586,7 @@ export class TranscriptView implements Component {
       if (textOffset !== undefined) textOffset = shift(textOffset)
       if (toolTitleOffset !== undefined) toolTitleOffset = shift(toolTitleOffset)
       if (todoHeaderOffset !== undefined) todoHeaderOffset = shift(todoHeaderOffset)
+      if (systemPromptHeaderOffset !== undefined) systemPromptHeaderOffset = shift(systemPromptHeaderOffset)
       if (stepFooterOffset !== undefined) stepFooterOffset = shift(stepFooterOffset)
       if (labelOffset !== undefined) labelOffset = shift(labelOffset)
       if (copyButton !== undefined) copyButton = { ...copyButton, offset: shift(copyButton.offset) }
@@ -1565,6 +1614,7 @@ export class TranscriptView implements Component {
       ...(stepFooterOffset === undefined ? {} : { stepFooterOffset }),
       ...(toolTitleOffset === undefined ? {} : { toolTitleOffset }),
       ...(todoHeaderOffset === undefined ? {} : { todoHeaderOffset }),
+      ...(systemPromptHeaderOffset === undefined ? {} : { systemPromptHeaderOffset }),
       ...(presentedRows === undefined ? {} : { presentedRows }),
       ...(copyButton === undefined ? {} : { copyButton }),
       ...(labelOffset === undefined ? {} : { labelOffset }),
@@ -1579,6 +1629,7 @@ export class TranscriptView implements Component {
       ...(stepFooterOffset === undefined ? {} : { stepFooterOffset }),
       ...(toolTitleOffset === undefined ? {} : { toolTitleOffset }),
       ...(todoHeaderOffset === undefined ? {} : { todoHeaderOffset }),
+      ...(systemPromptHeaderOffset === undefined ? {} : { systemPromptHeaderOffset }),
       ...(presentedRows === undefined ? {} : { presentedRows }),
       ...(copyButton === undefined ? {} : { copyButton }),
       ...(labelOffset === undefined ? {} : { labelOffset }),

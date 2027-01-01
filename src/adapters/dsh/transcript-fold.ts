@@ -5,6 +5,13 @@ import type {
   NoticeMessageKey,
   PresentedFile,
   SubCallSlot,
+  SystemPromptEffectiveSection,
+  SystemPromptFoldState,
+  SystemPromptRetainedNode,
+  SystemPromptSectionChange,
+  SystemPromptSectionChangeKind,
+  SystemPromptSectionRecords,
+  SystemPromptUpdateMessage,
   TodoItem,
   ToolCallView,
   ToolCardData,
@@ -275,6 +282,7 @@ function affectsTranscript(type: string): boolean {
   switch (type) {
     case 'todo/write':
     case 'deliverables/presented':
+    case 'system/message':
     case 'user/message':
     case 'assistant/message':
     case 'tool/call':
@@ -330,6 +338,7 @@ export function applySessionEvents(
       ...(state.title === undefined ? {} : { title: state.title }),
       ...(state.todosByTurn === undefined ? {} : { todosByTurn: state.todosByTurn }),
       ...(state.presentedByTurn === undefined ? {} : { presentedByTurn: state.presentedByTurn }),
+      ...(state.systemPrompt === undefined ? {} : { systemPrompt: state.systemPrompt }),
     }
   }
 
@@ -348,6 +357,7 @@ export function applySessionEvents(
     ...(state.title === undefined ? {} : { title: state.title }),
     ...(state.todosByTurn === undefined ? {} : { todosByTurn: state.todosByTurn }),
     ...(state.presentedByTurn === undefined ? {} : { presentedByTurn: state.presentedByTurn }),
+    ...(state.systemPrompt === undefined ? {} : { systemPrompt: state.systemPrompt }),
   }
   for (const event of events) foldOne(draft, event, resolvers)
   return draft
@@ -482,6 +492,303 @@ function moveTodoToTail(entries: TranscriptEntry[], turn: number): void {
   }
 }
 
+interface ParsedTextBlock {
+  type: 'text'
+  text: string
+}
+
+interface ParsedOtherBlock {
+  type: string
+}
+
+type ParsedContentBlock = ParsedTextBlock | ParsedOtherBlock
+
+type ParsedSystemSection =
+  | {
+      name: string
+      state: 'active'
+      order: number
+      contentIndex: number
+      noticeIndex: readonly number[]
+    }
+  | { name: string; state: 'retired'; noticeIndex: readonly number[] }
+
+interface ParsedSystemMessage {
+  blocks: readonly ParsedContentBlock[]
+  reset: boolean
+  sections?: readonly ParsedSystemSection[]
+}
+
+type ParsedSurfaceOp = 'append' | { startSeq: number; endSeq: number }
+
+interface ParsedSystemEvent {
+  message: ParsedSystemMessage
+  op: ParsedSurfaceOp
+}
+
+interface ReadSystemSections {
+  message: SystemPromptUpdateMessage
+  records: SystemPromptSectionRecords
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function isBlockIndex(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+}
+
+function parseNoticeIndex(value: unknown): readonly number[] | undefined {
+  if (value === undefined) return []
+  if (!Array.isArray(value)) return undefined
+  const indices: number[] = []
+  const seen = new Set<number>()
+  for (const item of value) {
+    if (!isBlockIndex(item)) return undefined
+    if (seen.has(item)) return undefined
+    seen.add(item)
+    indices.push(item)
+  }
+  return indices
+}
+
+function parseSystemSections(value: unknown): readonly ParsedSystemSection[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const sections: ParsedSystemSection[] = []
+  for (const item of value) {
+    if (!isRecord(item) || typeof item.name !== 'string') return undefined
+    if (item.name.trim() === '') return undefined
+    const noticeIndex = parseNoticeIndex(item.noticeIndex)
+    if (noticeIndex === undefined) return undefined
+    if (item.state === 'retired') {
+      sections.push({ name: item.name, state: 'retired', noticeIndex })
+      continue
+    }
+    if (item.state !== 'active') return undefined
+    if (!isBlockIndex(item.contentIndex)) return undefined
+    if (typeof item.order !== 'number' || !Number.isFinite(item.order)) return undefined
+    sections.push({
+      name: item.name,
+      state: 'active',
+      order: item.order,
+      contentIndex: item.contentIndex,
+      noticeIndex,
+    })
+  }
+  return sections
+}
+
+function parseSystemEvent(event: SessionEvent): ParsedSystemEvent | undefined {
+  const data = (event as unknown as { data?: unknown }).data
+  if (!isRecord(data)) return undefined
+  const message = data.message
+  if (!isRecord(message) || message.role !== 'system') return undefined
+  if (!Array.isArray(message.content)) return undefined
+  const blocks: ParsedContentBlock[] = []
+  for (const candidate of message.content) {
+    if (!isRecord(candidate) || typeof candidate.type !== 'string') return undefined
+    if (candidate.type === 'text') {
+      if (typeof candidate.text !== 'string') return undefined
+      blocks.push({ type: 'text', text: candidate.text })
+    } else {
+      blocks.push({ type: candidate.type })
+    }
+  }
+  const source = message.source
+  if (!isRecord(source) || source.kind !== 'system-prompt') return undefined
+  let sections: readonly ParsedSystemSection[] | undefined
+  if (source.sections !== undefined) {
+    sections = parseSystemSections(source.sections)
+    if (sections === undefined) return undefined
+  }
+  const rawOp = (event as unknown as { surfaceOp?: unknown }).surfaceOp
+  let op: ParsedSurfaceOp
+  if (rawOp === 'append') {
+    op = 'append'
+  } else if (isRecord(rawOp) && rawOp.op === 'replace' && isBlockIndex(rawOp.startSeq) && isBlockIndex(rawOp.endSeq)) {
+    op = { startSeq: rawOp.startSeq, endSeq: rawOp.endSeq }
+  } else {
+    return undefined
+  }
+  return {
+    message: {
+      blocks,
+      reset: source.reset === true,
+      ...(sections === undefined ? {} : { sections }),
+    },
+    op,
+  }
+}
+
+function systemBlockText(blocks: readonly ParsedContentBlock[], index: number): string {
+  const block = blocks[index]
+  return block !== undefined && 'text' in block ? block.text.trim() : ''
+}
+
+function extractSystemText(blocks: readonly ParsedContentBlock[]): string {
+  return blocks
+    .filter((block): block is ParsedTextBlock => block.type === 'text')
+    .map((block) => block.text.trim())
+    .filter((text) => text !== '')
+    .join('\n\n')
+}
+
+function minimumBlockIndex(initial: number, indices: readonly number[]): number {
+  let minimum = initial
+  for (const index of indices) {
+    if (index < minimum) minimum = index
+  }
+  return minimum
+}
+
+function readSystemSections(
+  parsed: ParsedSystemMessage,
+  baseline: readonly SystemPromptEffectiveSection[] | undefined,
+): ReadSystemSections | undefined {
+  if (parsed.sections === undefined) return undefined
+  const before = new Map((baseline ?? []).map((section) => [section.name, section] as const))
+  const attributed = new Set<number>()
+  const active: SystemPromptEffectiveSection[] = []
+  const retired: string[] = []
+  const positioned: Array<{ at: number; change: SystemPromptSectionChange }> = []
+  for (const section of parsed.sections) {
+    const noticeIndex = section.noticeIndex
+    for (const index of noticeIndex) attributed.add(index)
+    const notices = noticeIndex.map((index) => systemBlockText(parsed.blocks, index)).filter((text) => text !== '')
+    if (section.state === 'retired') {
+      retired.push(section.name)
+      positioned.push({
+        at: minimumBlockIndex(Infinity, noticeIndex),
+        change: { name: section.name, change: 'removed', text: '', notices },
+      })
+      continue
+    }
+    attributed.add(section.contentIndex)
+    const text = systemBlockText(parsed.blocks, section.contentIndex)
+    const previous = before.get(section.name)
+    let change: SystemPromptSectionChangeKind
+    if (previous === undefined) change = 'added'
+    else if (previous.text !== text) change = text === '' ? 'cleared' : 'updated'
+    else if (previous.order !== section.order) change = 'reordered'
+    else change = 'unchanged'
+    active.push({ name: section.name, order: section.order, text })
+    positioned.push({
+      at: minimumBlockIndex(section.contentIndex, noticeIndex),
+      change: { name: section.name, change, text, notices },
+    })
+  }
+  const reset = parsed.reset
+  return {
+    message: {
+      reset,
+      notices: parsed.blocks
+        .map((_block, index) => (attributed.has(index) ? '' : systemBlockText(parsed.blocks, index)))
+        .filter((text) => text !== ''),
+      changes: positioned.sort((left, right) => left.at - right.at).map((item) => item.change),
+    },
+    records: { reset, active, retired },
+  }
+}
+
+function effectiveSystemSections(
+  nodes: readonly SystemPromptRetainedNode[],
+): readonly SystemPromptEffectiveSection[] | undefined {
+  let sections: Map<string, SystemPromptEffectiveSection> | undefined = new Map()
+  for (const node of nodes) {
+    if (node.records === undefined) {
+      if (node.text !== '') sections = undefined
+      continue
+    }
+    if (node.records.reset) sections = new Map()
+    if (sections === undefined) continue
+    for (const section of node.records.active) sections.set(section.name, section)
+    for (const name of node.records.retired) sections.delete(name)
+  }
+  if (sections === undefined) return undefined
+  return [...sections.values()].sort(
+    (left, right) => left.order - right.order || (left.name < right.name ? -1 : left.name > right.name ? 1 : 0),
+  )
+}
+
+function foldSystemMessage(
+  previous: SystemPromptFoldState | undefined,
+  event: SessionEvent,
+): { state: SystemPromptFoldState; entry?: TranscriptEntry } | undefined {
+  const parsed = parseSystemEvent(event)
+  if (parsed === undefined) return undefined
+  const firstSeq = previous?.firstSeq ?? event.seq
+  let nodes = previous?.nodes ?? []
+  const previousReplacements = previous?.replacements ?? new Map<number, number>()
+  const op = parsed.op
+  const unknownEndpoint = (seq: number): boolean => seq < firstSeq && !previousReplacements.has(seq)
+  const uncertain =
+    previous?.uncertain === true || (op !== 'append' && (unknownEndpoint(op.startSeq) || unknownEndpoint(op.endSeq)))
+  if (uncertain) {
+    return {
+      state: {
+        firstSeq,
+        uncertain: true,
+        nodes: [],
+        replacements: new Map(),
+      },
+    }
+  }
+
+  let replacements: ReadonlyMap<number, number> = previousReplacements
+  let position: number = event.seq
+  if (op !== 'append') {
+    position = previousReplacements.get(op.startSeq) ?? op.startSeq
+    const end = previousReplacements.get(op.endSeq) ?? op.endSeq
+    nodes = nodes.filter((item) => item.position < position || item.position > end)
+    const retained = new Map([...previousReplacements].filter(([, value]) => value < position || value > end))
+    retained.set(event.seq, position)
+    replacements = retained
+  }
+
+  const read = readSystemSections(parsed.message, previous?.sections)
+  const update = op === 'append' && previous?.nodes.some((item) => item.text !== '') === true
+  const text = extractSystemText(parsed.message.blocks)
+  const node: SystemPromptRetainedNode = {
+    position,
+    seq: event.seq,
+    text,
+    ...(read === undefined ? {} : { records: read.records }),
+  }
+  const nextNodes = [...nodes, node].sort((left, right) => left.position - right.position)
+  const sections = effectiveSystemSections(nextNodes)
+  let entry: TranscriptEntry | undefined
+  if (update) {
+    const hasStructured =
+      read !== undefined &&
+      (read.records.active.length > 0 ||
+        read.records.retired.length > 0 ||
+        read.message.reset ||
+        read.message.notices.length > 0)
+    if (text !== '' || hasStructured) {
+      entry = {
+        kind: 'systemPrompt',
+        key: `system-prompt:${event.seq}`,
+        seq: event.seq,
+        update: {
+          text,
+          ...(read === undefined ? {} : { message: read.message }),
+        },
+      }
+    }
+  }
+  return {
+    state: {
+      firstSeq,
+      uncertain: false,
+      nodes: nextNodes,
+      replacements,
+      ...(sections === undefined ? {} : { sections }),
+    },
+    ...(entry === undefined ? {} : { entry }),
+  }
+}
+
 function foldOne(state: TranscriptState, event: SessionEvent, resolvers: ToolResolvers): void {
   if (state.seenSeq.has(event.seq)) return
   const seenSeq = state.seenSeq as Set<number>
@@ -497,6 +804,7 @@ function foldOne(state: TranscriptState, event: SessionEvent, resolvers: ToolRes
   let title = state.title
   let todosByTurn = state.todosByTurn
   let presentedByTurn = state.presentedByTurn
+  let systemPrompt = state.systemPrompt
   const ensureTurn = (): number => {
     if (!turnOpen) {
       turnCount += 1
@@ -766,6 +1074,19 @@ function foldOne(state: TranscriptState, event: SessionEvent, resolvers: ToolRes
         break
       }
 
+      case 'system/message': {
+        const folded = foldSystemMessage(systemPrompt, event)
+        if (folded !== undefined) {
+          systemPrompt = folded.state
+          if (folded.entry !== undefined) {
+            ensureTurn()
+            entries.push(folded.entry)
+            markTurn(folded.entry.key)
+          }
+        }
+        break
+      }
+
       default: {
         // PTC dispatch events are declared by `dsh-tool-registry-ptc`, which
         // this package does not depend on; narrow the payload locally instead
@@ -813,4 +1134,6 @@ function foldOne(state: TranscriptState, event: SessionEvent, resolvers: ToolRes
   else state.todosByTurn = todosByTurn
   if (presentedByTurn === undefined) delete state.presentedByTurn
   else state.presentedByTurn = presentedByTurn
+  if (systemPrompt === undefined) delete state.systemPrompt
+  else state.systemPrompt = systemPrompt
 }

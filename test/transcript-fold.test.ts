@@ -519,6 +519,8 @@ function label(entry: TranscriptEntry): string {
       return `todo:${entry.todos.map((item) => `${item.status}:${item.content}`).join(',')}`
     case 'presented':
       return `presented:${entry.files.map((file) => file.path).join(',')}`
+    default:
+      return 'other'
   }
 }
 

@@ -191,4 +191,13 @@ Tool calls are displayed as borderless, backgroundless plain-text cards, with on
 - The entire line of each file row is clickable: left-clicking anywhere within the row copies the full absolute path recorded for that file (not the displayed `~`-shortened text), reusing the same clipboard write path and `Copied` / `Copy failed` transient feedback as `[copy]`; it does not steal editor focus, type characters, or write to session or settings files; block headers, other lines, non-left clicks, modified clicks, or drag clicks do not trigger copying.
 - Present blocks do not count toward the step count, are not hidden when step groups collapse, and do not enter `/tree`, `/fork` branch lists, or label copy candidates.
 
+## 3.12 System Prompt Updates
+
+- Only in-session appended `system/message` updates are shown: the initial full system prompt is hidden, and surface replacements (such as compaction rebuilds) never render an entry, only deciding whether a later append counts as an update.
+- An update block is created only when a nonempty retained prompt already exists and the appended system prompt has displayable content; empty or malformed system messages never create an empty block, and duplicate sequences or replays are idempotent and keep the entry at the event's transcript position.
+- Collapsed by default: the header shows the localized `System prompt update` title with a fold marker and a source summary in change order (one or two source names, `N sections` when there are more than two, and no summary separator when there is no section metadata); the body stays hidden while collapsed.
+- Expanded by left-clicking the header line (the unmodified click is consumed and does not steal focus or type into the editor): shows the `reset` notice `Replaces all earlier instructions` when the update resets earlier sections, then top-level notices, then per-source changes in change order with source action labels (`Added` / `Updated` / `Cleared` / `Reordered` / `Removed` / `Unchanged` + source name), source notices, and nonempty source text; legacy updates without section metadata expand to the full prompt text with line breaks; lines stay within terminal width and external ANSI escapes/control characters are sanitized.
+- Collapse state is temporary session-local view state, cleared on view reset/dispose; system prompt update blocks stay visible under all `steps view` modes, do not count toward the step count, and are not copy label candidates (no copy button); all labels go through i18n.
+- Automated coverage lives in `test/system-prompt-update.test.ts` (fold, render, mouse, i18n, width, and isolation cases).
+
 ---
