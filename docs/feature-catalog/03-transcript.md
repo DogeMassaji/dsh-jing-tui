@@ -94,6 +94,7 @@ Tool calls are displayed as borderless, backgroundless plain-text cards, with on
 - A failed turn additionally displays an error notice before the turn footer, including the failure reason.
 - Successful context compaction only appends a dim `Session compacted.` notice at the corresponding position; compaction failures are reported by the `/compact` command result without duplicating lines; the compaction process `start` / `summary` / `prune` events each do not get their own line. While compaction is in progress the status line shows `Compacting context…` and `esc interrupt`, and pressing `esc` invokes cancellation (which can abort an idle manual compaction's maintenance or the current turn).
 - Command output from user-executed commands, command failures, unparseable events, orphaned tool results, assistant attempts producing no visible message, workspace/rename/Provider operation results, etc. are all presented as notice lines; local notices stay tightly adjacent to the event that produced them and do not drift to the bottom of the session. Local notices and pending rows anchored to the same fold point are ordered by creation time, so a pending row created earlier stays above notices produced later.
+- `llm/retry-started` events append a dim info notice line with copy `Retrying model request (attempt {retry})…`, where `retry` comes from the event payload; malformed payloads (missing, non-positive, fractional, or non-numeric `retry`) are ignored and produce no notice. Existing `assistant/attempt` / `llm/retry` attempt-warning collapse is unchanged, and the retry notice is kept across success and turn end.
 
 ## 3.6 Step Visibility and Folding
 
@@ -114,6 +115,10 @@ Tool calls are displayed as borderless, backgroundless plain-text cards, with on
 - `N` counts only root steps in that turn (tool calls + thinking blocks), excluding PTC child calls; turns without steps do not show the collapse line.
 - The `Ctrl+E` for the most recent turn only takes effect when the editor is empty: with text present it is still passed to the editor for end-of-line movement; it does not take effect while a turn is running or in `always show` mode; this expanded state is temporary, is not written to the `steps view` setting, and is cleared after switching sessions.
 - Under `after turn` / `always fold`, historical turns display according to the current setting by default; turn numbers and step collapse are regenerated when resuming a session.
+
+**Reserved rows after an active tool row**
+
+- In an active turn whose last non-empty rendered block is a tool card while thinking is folded, two trailing blank rows are reserved after the tool row. A streaming thinking draft replaces those two trailing blank rows with one blank row followed by a `Thinking…` row, keeping the total line count unchanged. Expanded thinking does not reserve these trailing blank rows, and settled turns do not reserve them either.
 
 **Mouse and per-item overrides**
 

@@ -7,12 +7,12 @@
 
 ## 结论与判定口径
 
-`v0.2.3-alpha.3` 官方发布说明共 63 条（新增功能 5 条、体验优化 14 条、问题修复 21 条、其他变更 23 条），本文按官方顺序逐条核对，拆分混合条目后共 70 行。核对基于隔离安装的 `dsh-0.2.3-alpha.3` 包源码/README、本机 `dsh-0.2.3-alpha.3 --profile dsh-jing-tui-dev --dump-config` 输出和当前 TUI 代码。当前分支已完成 DSH 依赖与 Cordis 基线对齐、内置预设与 TUI bundle 组合迁移、README/功能目录/CI 版本同步，并通过隔离 alpha.3 的 contract 与 PTY smoke 验收；TUI 功能缺口仍需后续实现。
+`v0.2.3-alpha.3` 官方发布说明共 63 条（新增功能 5 条、体验优化 14 条、问题修复 21 条、其他变更 23 条），本文按官方顺序逐条核对，拆分混合条目后共 71 行。核对基于隔离安装的 `dsh-0.2.3-alpha.3` 包源码/README、本机 `dsh-0.2.3-alpha.3 --profile dsh-jing-tui-dev --dump-config` 输出和当前 TUI 代码。当前分支已完成 DSH 依赖与 Cordis 基线对齐、内置预设与 TUI bundle 组合迁移、README/功能目录/CI 版本同步，并通过隔离 alpha.3 的 contract 与 PTY smoke 验收；TUI 功能缺口仍需后续实现。
 
 本版本升级的当前状态如下：
 
 - **alpha.3 兼容性迁移已完成**：`package.json`/`package-lock.json` 全部 `@deepseek-ai/dsh-*` 已升级到 `0.2.3-alpha.3`，`@deepseek-ai/cordis` 4.2.1 与宿主一致；`presets/{standard,ptc,cordis}` 已移除 `tool-fs.applyPatch: false`（4.1）；`standard`/`ptc` 已迁移为挂载 `dsh-tool-document`，`cordis.patch.yml` 补齐 `office-kit`、`skill-office` 宿主行（4.12.1）；`ptc` 已迁移到 `dsh-tool-registry-ptc`（4.18、4.19）；`cordis.patch.yml` 已移除 alpha.3 删除的 `@deepseek-ai/dsh-tool-cordis/host` 行（4.8.1）。对应测试、README、功能目录与 CI smoke 已同步到 `0.2.3-alpha.3`。
-- **TUI 明确缺口**：交付/重试/工具行未统一显示与查看（2.6.1）；无复制当前会话 ID 入口（2.10）；`@` 只补全文件，无插件引用查找与展示（2.12）。
+- **TUI 明确缺口**：交付/重试/工具行未统一显示与查看（2.6.1.2）；无复制当前会话 ID 入口（2.10）；`@` 只补全文件，无插件引用查找与展示（2.12）。
 - **部分完成 / 待运行态验收**：待办提醒宿主已支持但 TUI 无开启入口（2.9）；PTC 新交互未适配（2.7）；`apply_patch`、Office 文档工具与 PTC 新注册表已完成预设、组合与展示契约迁移，但未做真实模型/Office/PTC 会话运行验收（4.1、4.12.1、4.18）；若干宿主继承修复已核对源码但未做 alpha.3 实机验收（3.x、4.7、4.16 等）。
 - **实验性与非 TUI 场景**：13 条实验性条目统一标 🧪 且 ⏸️（见下表）；Web/Desktop 专属 UI、SDK/Desktop 专属组合及可选能力未接入的条目按 ⏸️ 处理。
 
@@ -37,7 +37,7 @@
 | 使用隔离安装的 `dsh-0.2.3-alpha.3` 核对 | ✅ | 已安装 `$HOME/.local/dsh/0.2.3-alpha.3`，`dsh-0.2.3-alpha.3 --version` 输出 `0.2.3-alpha.3`；以隔离 alpha.3 运行真实 contract 与 PTY smoke 测试（`DSH_TUI_REAL_DSH=1 npm run test:contract`、`DSH_TUI_PTY_SMOKE=1 npm run test:smoke`）均通过；`dsh-0.2.3-alpha.3 --profile dsh-jing-tui-dev --dump-config` 退出码 0，包含新组合行且无旧 inspect 行 |
 | 预设与组合迁移 | ✅ | `presets/standard`、`presets/ptc` 已迁移为挂载 `tool-document`（`@deepseek-ai/dsh-tool-document`），`presets/ptc` 已迁移到 `tool-registry-ptc`（`@deepseek-ai/dsh-tool-registry-ptc`）；`presets/{standard,ptc,cordis}` 的 `tool-fs` 已移除 `applyPatch: false`；`cordis.patch.yml` 已移除 alpha.3 删除的 `@deepseek-ai/dsh-tool-cordis/host` 行，并补齐带条件禁用的 `office-kit`、`skill-office` 宿主行；预设来源注释已更新为 `0.2.3-alpha.3`，相关测试通过。见 4.1、4.8.1、4.12.1、4.18 |
 | 文档 / README / CI 同步 DSH 版本 | ✅ | README、README.zh-CN、功能目录 14/15 中英文文档、CI（`.github/workflows/smoke.yml`）与测试中的 DSH 版本声明已同步到 `0.2.3-alpha.3`；隔离 alpha.3 contract/PTY smoke 已验证 |
-| `alpha.3` 升级影响整体 | 🟨 | 官方 63 条已逐项核对并给出状态；依赖对齐、预设/组合迁移与文档/CI 同步已完成并通过 alpha.3 真实 contract/PTY smoke；TUI 功能缺口（2.6.1、2.10、2.12）及部分运行态验收（2.7、2.9、3.x、4.1、4.12.1、4.12.2、4.18 等）仍为后续工作 |
+| `alpha.3` 升级影响整体 | 🟨 | 官方 63 条已逐项核对并给出状态；依赖对齐、预设/组合迁移与文档/CI 同步已完成并通过 alpha.3 真实 contract/PTY smoke；TUI 功能缺口（2.6.1.2、2.10、2.12）及部分运行态验收（2.7、2.9、3.x、4.1、4.12.1、4.12.2、4.18 等）仍为后续工作 |
 
 ### 实验性功能一览
 
@@ -84,7 +84,8 @@
 | 3 | 工作区文件树可展开指向工作区外的目录链接并浏览其中的文件，写入权限不变 | ⏸️ | 宿主 `dsh-api-workspace-files` 的 `list` 已跟随根下目录 symlink 并允许列出解析到工作区外的链接目录，`search` 仍不跟随链接，写入权限仍由 sandbox policy 决定；TUI 没有工作区文件树界面，只有 `@` 路径补全调用 `files.list`/`files.search`。升级依赖后补全对尾 `/` 的目录列举可间接受益，但无文件树展开/浏览视图，不做该项 Web/Desktop 文件树交互 |
 | 4 | 🧪 启用工作树支持后，以链接的 Git 工作树为根目录的会话可以在工作区写入模式下暂存并提交更改 | ⏸️ | 官方未写“实验性”，但授权实现 `dsh-sandbox-policy-git` 位于 `packages/experimental/`，由实验性 `dsh-experimental-worktree` 挂载，在 macOS/Linux 为链接 worktree 注册共享 Git 目录可写根；TUI profile 未启用实验性 worktree/forge 组合，也没有工作树 UI 或启用入口，按实验性不做（若混合 profile 启用该 bundle，宿主授权按 Session 继承，无 TUI 代码） |
 | 5 | 🧪 集中审阅 GitHub PR 和 GitLab 合并请求，支持暂存、还原本地文件和查看其他工作树的改动 | ⏸️ | 由实验性 `dsh-experimental-forge-bundle` / `dsh-experimental-client-ui-forge` 提供（`EXPERIMENTAL_BUNDLES`），GitLab 提供方为 `dsh-forge-gitlab`；TUI 没有代码审阅页面、diff 视图、暂存/还原或其他 worktree 改动浏览入口 |
-| 6.1 | 统一交付、模型重试与工具行的显示和查看入口 | 🟥 | 宿主 Web 已为交付卡片、模型重试行和工具行提供统一显示与 Inspect 入口（`MessageItem` 的 retry inspect、`dsh-client-ui-tool` 的 Inspect 打开 Trajectory）；TUI 仍分三套展示：`presented` 独立文件块只支持点击复制路径，模型重试仅折叠为 `notice.attempt`/`llm/retry` 提示且忽略 `llm/retry-started`，工具卡片只有 ctrl+o 展开，没有统一 Inspect/查看入口，需要统一展示与查看交互 |
+| 6.1.1 | 模型重试提示：将 `llm/retry-started` 折叠为 TUI 重试 notice | ✅ | TUI 已将宿主 `llm/retry-started` 事件折叠为 info 级别的 `notice.retryStarted` 行，文案为 `Retrying model request (attempt {retry})…`，`retry` 参数取自事件载荷；连续重试按顺序保留各自 notice，畸形载荷（缺少、非正、小数或非数字 `retry`）直接忽略且不抛错；原有 `assistant/attempt` / `llm/retry` 的 attempt 提示折叠逻辑保持不变；重试 notice 在助手回复成功与轮结束后仍保留。自动化证据：`test/transcript-retry.test.ts` 覆盖折叠、info 级别、参数与顺序、畸形载荷、attempt 折叠不受干扰、成功/轮结束后保留与宽度受限渲染。统一的重试卡片/Inspect 查看入口尚未实现，见 6.1.2 |
+| 6.1.2 | 剩余的统一交付、重试行与工具行显示和查看入口 | 🟥 | 仅 6.1.1 的模型重试提示已实现，其余 TUI 行为保持现状/未实现：`presented` 独立文件块仍只支持点击复制路径；工具卡片仍只有 ctrl+o 展开；模型重试仅有 notice 提示，没有统一重试行/Inspect；TUI 仍没有统一的交付卡片、重试行与工具行 Inspect/查看入口。宿主 Web 的 `MessageItem` retry inspect 与 `dsh-client-ui-tool` 的 Inspect 打开 Trajectory 不在 TUI 范围，未接入 TUI |
 | 6.2 | 可从重试记录直接打开对应请求的轨迹 | ⏸️ | 该跳转依赖 Trajectory 视图和重试记录入口；TUI 既没有 Trajectory 视图也没有重试记录实体（只保留/删除 attempt 提示），按 Web/Desktop 轨迹功能处理为不做 |
 | 7 | 优化会话视图 PTC 的交互形式 | 🟨 | TUI 已有 PTC 嵌套折叠基础：`transcript-fold.ts` 处理 `tool/ptc-dispatch-start`/`tool/ptc-dispatch` 生成 `subCalls` 树，`tool-card-view.ts` 在父卡片展开时递归渲染全部子调用。alpha.3 Web 交互新增 program call 折叠摘要（description + 子调用数）、运行中当前子调用预览、源码行、超过 24 个子调用先列 20 个并渐进展开等；TUI 均未适配。`presets/ptc` 已迁移到 `tool-registry-ptc`（见 4.18），但新 PTC 交互适配与真实 PTC 会话验收仍未完成 |
 | 8 | 🧪 实验性时间线可显示更完整的报告摘要，点开卡片即可查看子报告；暂停或继续时会提示是否在等待确认 | ⏸️ | 由实验性 `dsh-timeline` 提供（位于 `packages/experimental/timeline`、`dsh.client.platform=web`、默认关闭）；TUI 未挂载，无 `/timeline`、任务树、进度条、报告摘要或暂停/继续确认提示 |

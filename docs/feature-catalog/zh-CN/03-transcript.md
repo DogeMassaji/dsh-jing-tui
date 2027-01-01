@@ -94,6 +94,7 @@
 - 失败轮会在轮尾之前额外显示一条错误 notice，包含失败原因。
 - 上下文压缩成功只在对应位置追加一条 `Session compacted.` 弱色 notice；压缩失败由 `/compact` 命令结果报告，不重复造行；压缩过程的 `start` / `summary` / `prune` 事件各自不单独成行。压缩进行中状态行显示 `Compacting context…` 与 `esc interrupt`，按 `esc` 调用取消（可中止 idle 手动压缩的 maintenance 或当前 turn）。
 - 用户执行的命令输出、命令失败、无法解析的事件、孤立工具结果、assistant attempt 未产生可见消息、工作区/重命名/Provider 相关操作结果等，都以 notice 行呈现；本地 notice 紧贴产生它的事件，不漂到会话最底部。锚定在同一折叠点上的本地 notice 与 pending 行按创建顺序排列，先产生的 pending 行排在之后产生的 notice 上方。
+- `llm/retry-started` 事件追加一条弱色 info notice 行，文案为 `Retrying model request (attempt {retry})…`，其中 `retry` 取自事件载荷；畸形载荷（缺失、非正数、小数或非数字 `retry`）会被忽略且不产生 notice。既有 `assistant/attempt` / `llm/retry` 的 attempt 提示折叠保持不变，重试提示在请求成功与轮结束后仍保留。
 
 ## 3.6 步骤显示与折叠
 
@@ -114,6 +115,10 @@
 - `N` 只统计该轮根步骤（工具调用 + 思考块），不包括 PTC 子调用；没有步骤的轮不显示收起行。
 - 最近一轮的 `Ctrl+E` 只在编辑器为空时生效：有文本时仍交给编辑器做行尾移动；正在运行的轮和 `always show` 模式下不生效；该展开状态是临时的，不写入 `steps view` 设置，切换会话后清空。
 - `after turn` / `always fold` 下历史轮默认按当前设置显示；轮号与步骤收起在恢复会话时重新生成。
+
+**进行中工具行后的预留行**
+
+- 在思考折叠时，若进行中轮最后一个非空渲染块是工具卡（工具行），则在该工具行之后预留两行空行（占位）。流式思考草稿到达时，这两行空行被替换为一行空行加一行 `Thinking…`，总行数保持不变。展开思考时不预留这两行空行；已结束轮也不预留。
 
 **鼠标与单条覆盖**
 
