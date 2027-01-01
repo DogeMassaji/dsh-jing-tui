@@ -19,6 +19,7 @@ export type TranscriptHitTarget =
   | { kind: 'thinking'; entryKey: string }
   | { kind: 'tool'; entryKey: string }
   | { kind: 'todo'; entryKey: string }
+  | { kind: 'systemPrompt'; entryKey: string }
   | { kind: 'copy'; labelId: string; labelKind: 'user' | 'assistant'; turn: number }
   | { kind: 'copyPath'; path: string }
 
