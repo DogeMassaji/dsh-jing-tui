@@ -1057,16 +1057,38 @@ export class TranscriptView implements Component {
     return this.flat
   }
 
-  /** Reserve two trailing rows for streaming thinking when an active turn ends in a folded tool row. */
-  private shouldReserveToolPadding(): boolean {
-    if (this.state?.turnOpen !== true) return false
-    if (!this.draftThinkingFolded()) return false
+  /**
+   * Trailing blank rows needed to keep a fixed live step area when thinking is folded:
+   * four after a user row, two after a tool row, and two after a thinking-only draft
+   * unless a tool row already occupies the preceding step slot.
+   */
+  private trailingPaddingRows(): number {
+    if (this.state?.turnOpen !== true) return 0
+    if (!this.draftThinkingFolded()) return 0
+    let lastIndex = -1
     for (let index = this.blocks.length - 1; index >= 0; index -= 1) {
       const block = this.blocks[index]
       if (block === undefined || block.lines.length === 0) continue
-      return block.source !== DRAFT_SOURCE && block.source.kind === 'tool'
+      lastIndex = index
+      break
     }
-    return false
+    if (lastIndex < 0) return 0
+    const last = this.blocks[lastIndex]
+    if (last === undefined) return 0
+    if (last.source === DRAFT_SOURCE) {
+      const draft = this.draft
+      const thinkingOnly = draft !== undefined && draft.thinking.trim() !== '' && draft.text.trim() === ''
+      if (!thinkingOnly) return 0
+      for (let index = lastIndex - 1; index >= 0; index -= 1) {
+        const block = this.blocks[index]
+        if (block === undefined || block.lines.length === 0) continue
+        return block.source !== DRAFT_SOURCE && block.source.kind === 'tool' ? 0 : 2
+      }
+      return 2
+    }
+    if (last.source.kind === 'tool') return 2
+    if (last.source.kind === 'user') return 4
+    return 0
   }
 
   /** Mirror renderDraft's thinking fold decision, including fold mode before a draft exists. */
@@ -1087,13 +1109,10 @@ export class TranscriptView implements Component {
     const baseEnd =
       this.blocks.length === 0 ? this.flat.length : (this.blockEnds[this.blockEnds.length - 1] ?? this.flat.length)
     const padding = this.flat.length - baseEnd
-    if (this.shouldReserveToolPadding()) {
-      if (padding === 2) return
-      this.flat.length = baseEnd
-      this.flat.push('', '')
-    } else if (padding !== 0) {
-      this.flat.length = baseEnd
-    }
+    const target = this.trailingPaddingRows()
+    if (padding === target) return
+    this.flat.length = baseEnd
+    for (let index = 0; index < target; index += 1) this.flat.push('')
   }
 
   /** Indices whose spinner/streaming-thinking frame changes with the bucket. */
