@@ -16,6 +16,7 @@ import { I18n } from '../src/i18n/index.js'
 import { buildBranchRows, buildSessionTree } from '../src/ui/session-tree.js'
 import { createTheme } from '../src/ui/theme.js'
 import { TranscriptView } from '../src/ui/transcript-view.js'
+import { FakeScheduler } from './fake-scheduler.js'
 import {
   assistantMessage,
   presented,
@@ -32,6 +33,16 @@ const i18n = new I18n(en)
 const theme = createTheme('256color')
 const plainTheme = createTheme('256color', false)
 const plain = (lines: readonly string[]): string[] => lines.map((line) => stripTerminalSequences(line))
+const HINT = '[click below to copy]'
+const ANY_HINT_PATTERN = /click(?: below)? to copy/u
+
+function hintedRows(lines: readonly string[], hint = HINT): number[] {
+  return lines.map((line, row) => (stripTerminalSequences(line).includes(hint) ? row : -1)).filter((row) => row >= 0)
+}
+
+function hoverEvent(x: number, y: number): TuiMouseEvent {
+  return mouse('move', x, y, 'none')
+}
 
 function mouse(
   type: TuiMouseEvent['type'],
@@ -56,8 +67,8 @@ function mouse(
   }
 }
 
-function rowOf(lines: readonly string[], needle: string): number {
-  const index = lines.findIndex((line) => stripTerminalSequences(line).includes(needle))
+function rowOf(lines: readonly string[], needle: string, from = 0): number {
+  const index = lines.findIndex((line, row) => row >= from && stripTerminalSequences(line).includes(needle))
   assert.ok(index >= 0, `missing row ${needle}`)
   return index
 }
@@ -140,6 +151,44 @@ function runningTodoState() {
   return state
 }
 
+function twoTurnHoverState() {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, userMessage('first round'))
+  state = applySessionEvent(state, turnStart(1_000))
+  state = applySessionEvent(state, assistantMessage('first answer'))
+  state = applySessionEvent(
+    state,
+    presented(1, 'call-p1', [{ path: '/home/me/out/first.md', description: 'First report' }]),
+  )
+  state = applySessionEvent(state, turnEnd('completed', 2_000))
+  state = applySessionEvent(state, userMessage('second round'))
+  state = applySessionEvent(state, turnStart(3_000))
+  state = applySessionEvent(state, assistantMessage('```ts\nconst answer = 1\n```\n\nsecond answer'))
+  state = applySessionEvent(
+    state,
+    presented(2, 'call-p2', [
+      { path: '/home/me/out/second.md', description: 'Second report' },
+      { path: '/tmp/third.txt' },
+    ]),
+  )
+  state = applySessionEvent(state, turnEnd('completed', 4_000))
+  return state
+}
+
+function collapsedHoverState() {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, userMessage('build code'))
+  state = applySessionEvent(state, turnStart(1_000))
+  state = applySessionEvent(state, toolCall('call-build', 'bash', '{"command":"echo build"}'))
+  state = applySessionEvent(state, toolResult('call-build', 'build output'))
+  state = applySessionEvent(state, assistantMessage('Intro\n\n```ts\nconst built = 1\n```'))
+  state = applySessionEvent(state, presented(1, 'call-out', [{ path: '/home/me/out/result.md' }]))
+  state = applySessionEvent(state, turnEnd('completed', 2_000))
+  return state
+}
+
 test('renders settled deliveries before the todo block and footer, and keeps both visible when steps are collapsed', () => {
   const state = settledState()
   const view = new TranscriptView(i18n, theme, () => 2_500, undefined, undefined, { home: '/home/me' })
@@ -153,6 +202,9 @@ test('renders settled deliveries before the todo block and footer, and keeps bot
     const todoRow = rowOf(lines, 'Todo · 1/2 done')
     const footerRow = rowOf(lines, 'Completed in')
     assert.ok(presentedRow < todoRow && todoRow < footerRow, 'presented → todo → footer order')
+    assert.match(text, /Presented files \(2\) \[click below to copy\]/u)
+    assert.ok((lines[presentedRow] ?? '').includes(theme.accent(HINT)), 'always mode shows the accent hint')
+    assert.equal((lines[presentedRow] ?? '').includes('· click to copy'), false, 'the old muted hint is gone')
     assert.match(text, /report\.md · ~\/out\/report\.md — Final report/u)
     assert.match(text, /plain\.txt · \/tmp\/plain\.txt/u)
     assert.match(text, /✓ done task/u)
@@ -536,4 +588,262 @@ test('hit targets for todo headers and file rows require an unmodified left clic
   assert.equal(hitTestTranscriptMouse(regions, { type: 'click', button: 'left', x: 5, y: 1, ctrl: true }), undefined)
   assert.equal(hitTestTranscriptMouse(regions, { type: 'click', button: 'left', x: 5, y: 3 })?.kind, 'copy')
   assert.equal(hitTestTranscriptMouse(regions, { type: 'drag', button: 'left', x: 5, y: 2 }), undefined)
+})
+
+test('hover mode reveals the Presented hint over the header and any file row and hides it after linger', () => {
+  const scheduler = new FakeScheduler(1_000)
+  let repaints = 0
+  const view = new TranscriptView(i18n, theme, () => 2_500, undefined, undefined, {
+    home: '/home/me',
+    copyButtonMode: 'hover',
+    copyHoverKeepMs: 2_000,
+    scheduler,
+    onHoverChange: () => {
+      repaints += 1
+    },
+  })
+  view.setState(twoTurnHoverState(), undefined)
+  let lines = view.render(100)
+  assert.doesNotMatch(plain(lines).join('\n'), ANY_HINT_PATTERN, 'hover mode starts with every Presented hint hidden')
+  const initialLength = lines.length
+  let firstHeader = rowOf(lines, 'Presented files (1)')
+  let secondHeader = rowOf(lines, 'Presented files (2)')
+  const firstFile = rowOf(lines, 'first.md')
+  assert.equal(plain(lines)[firstHeader]?.trimEnd(), ' ◆ Presented files (1)')
+
+  assert.deepEqual(view.handleMouse(hoverEvent(2, firstHeader)), { handled: true, render: true })
+  lines = view.render(100)
+  firstHeader = rowOf(lines, 'Presented files (1)')
+  secondHeader = rowOf(lines, 'Presented files (2)')
+  assert.deepEqual(hintedRows(lines), [firstHeader])
+  assert.ok((lines[firstHeader] ?? '').includes(theme.accent(HINT)), 'the hovered hint uses the accent style')
+  assert.equal(plain(lines)[firstHeader]?.trimEnd(), ` ◆ Presented files (1) ${HINT}`)
+  assert.equal(plain(lines)[secondHeader]?.includes(HINT), false)
+  assert.equal(lines.length, initialLength, 'the hint adds no rows')
+
+  assert.deepEqual(view.handleMouse(hoverEvent(2, firstFile)), { handled: true, render: false })
+  lines = view.render(100)
+  assert.deepEqual(hintedRows(lines), [firstHeader], 'moving to a file row keeps the same block hint')
+
+  assert.deepEqual(view.handleMouse(hoverEvent(2, 0)), { handled: true, render: false })
+  lines = view.render(100)
+  assert.deepEqual(hintedRows(lines), [firstHeader], 'leaving keeps the hint during the linger window')
+  assert.deepEqual(scheduler.delays, [2_000])
+  assert.equal(scheduler.activeCount, 1)
+  scheduler.advance(1_999)
+  assert.equal(repaints, 0)
+  lines = view.render(100)
+  assert.deepEqual(hintedRows(lines), [firstHeader])
+  scheduler.advance(1)
+  assert.equal(repaints, 1)
+  assert.equal(scheduler.activeCount, 0)
+  lines = view.render(100)
+  assert.deepEqual(hintedRows(lines), [])
+  assert.doesNotMatch(plain(lines).join('\n'), ANY_HINT_PATTERN)
+
+  // Re-entering another Presented block switches immediately, and so does moving to a code block.
+  assert.deepEqual(view.handleMouse(hoverEvent(2, rowOf(lines, 'second.md'))), { handled: true, render: true })
+  lines = view.render(100)
+  secondHeader = rowOf(lines, 'Presented files (2)')
+  assert.deepEqual(hintedRows(lines), [secondHeader])
+  assert.equal(plain(lines)[rowOf(lines, 'Presented files (1)')]?.includes(HINT), false)
+
+  assert.deepEqual(view.handleMouse(hoverEvent(2, rowOf(lines, 'const answer = 1'))), { handled: true, render: true })
+  lines = view.render(100)
+  const codeStart = rowOf(lines, '```ts')
+  assert.deepEqual(hintedRows(lines), [codeStart], 'switching to a code block hides the Presented hint immediately')
+  assert.match(plain(lines)[codeStart]?.trimEnd() ?? '', /```ts \[click below to copy\]$/u)
+  assert.equal(plain(lines)[secondHeader]?.includes(HINT), false)
+
+  assert.deepEqual(view.handleMouse(hoverEvent(2, rowOf(lines, 'first.md'))), { handled: true, render: true })
+  lines = view.render(100)
+  assert.deepEqual(hintedRows(lines), [rowOf(lines, 'Presented files (1)')])
+  assert.equal(plain(lines)[rowOf(lines, '```ts')]?.includes(HINT), false)
+
+  assert.deepEqual(view.handleMouse(hoverEvent(2, rowOf(lines, 'third.txt'))), { handled: true, render: true })
+  lines = view.render(100)
+  assert.deepEqual(hintedRows(lines), [rowOf(lines, 'Presented files (2)')])
+})
+
+test('Presented clearHover follows the linger window and keepMs <= 0 hides immediately', () => {
+  const scheduler = new FakeScheduler(1_000)
+  let repaints = 0
+  const view = new TranscriptView(i18n, theme, () => 2_500, undefined, undefined, {
+    home: '/home/me',
+    copyButtonMode: 'hover',
+    copyHoverKeepMs: 2_000,
+    scheduler,
+    onHoverChange: () => {
+      repaints += 1
+    },
+  })
+  view.setState(settledState(), undefined)
+  let lines = view.render(100)
+  assert.doesNotMatch(plain(lines).join('\n'), ANY_HINT_PATTERN)
+  assert.deepEqual(view.handleMouse(hoverEvent(2, rowOf(lines, 'report.md'))), { handled: true, render: true })
+  lines = view.render(100)
+  const header = rowOf(lines, 'Presented files (2)')
+  assert.deepEqual(hintedRows(lines), [header])
+  view.clearHover()
+  lines = view.render(100)
+  assert.deepEqual(hintedRows(lines), [header], 'clearHover keeps the hint during the linger window')
+  assert.deepEqual(scheduler.delays, [2_000])
+  scheduler.advance(2_000)
+  assert.equal(repaints, 1)
+  lines = view.render(100)
+  assert.deepEqual(hintedRows(lines), [])
+
+  for (const keepMs of [0, -50]) {
+    const immediate = new TranscriptView(i18n, theme, () => 2_500, undefined, undefined, {
+      home: '/home/me',
+      copyButtonMode: 'hover',
+      copyHoverKeepMs: keepMs,
+      scheduler: new FakeScheduler(1_000),
+    })
+    immediate.setState(settledState(), undefined)
+    let immediateLines = immediate.render(100)
+    assert.deepEqual(immediate.handleMouse(hoverEvent(2, rowOf(immediateLines, 'report.md'))), {
+      handled: true,
+      render: true,
+    })
+    immediateLines = immediate.render(100)
+    assert.deepEqual(hintedRows(immediateLines), [rowOf(immediateLines, 'Presented files (2)')])
+    assert.deepEqual(immediate.handleMouse(hoverEvent(2, 0)), { handled: true, render: true })
+    immediateLines = immediate.render(100)
+    assert.deepEqual(hintedRows(immediateLines), [], `keepMs ${keepMs} hides immediately on leave`)
+    assert.deepEqual(immediate.handleMouse(hoverEvent(2, rowOf(immediateLines, 'report.md'))), {
+      handled: true,
+      render: true,
+    })
+    immediate.clearHover()
+    immediateLines = immediate.render(100)
+    assert.deepEqual(hintedRows(immediateLines), [], `clearHover hides immediately when keepMs is ${keepMs}`)
+  }
+})
+
+test('hover-mode Presented clicks copy hidden rows and hover regions stay aligned across cache and resize', () => {
+  const copied: string[] = []
+  const view = new TranscriptView(i18n, theme, () => 2_500, undefined, undefined, {
+    home: '/home/me',
+    copyButtonMode: 'hover',
+    copyHoverKeepMs: 0,
+    scheduler: new FakeScheduler(1_000),
+    onCopyPath: (path) => copied.push(path),
+  })
+  view.setState(settledState(), undefined)
+  let lines = view.render(100)
+  assert.doesNotMatch(plain(lines).join('\n'), ANY_HINT_PATTERN)
+  const headerRow = rowOf(lines, 'Presented files (2)')
+  const reportRow = rowOf(lines, 'report.md')
+  const plainRow = rowOf(lines, 'plain.txt')
+  assert.deepEqual(view.handleMouse(mouse('click', 2, reportRow)), { handled: true })
+  assert.deepEqual(view.handleMouse(mouse('click', 99, plainRow)), { handled: true })
+  assert.deepEqual(copied, ['/home/me/out/report.md', '/tmp/plain.txt'])
+  assert.equal(
+    view.handleMouse(mouse('click', 2, headerRow)),
+    undefined,
+    'clicking the Presented header copies nothing',
+  )
+  assert.equal(view.handleMouse(mouse('click', 99, headerRow)), undefined)
+  assert.deepEqual(copied, ['/home/me/out/report.md', '/tmp/plain.txt'])
+
+  assert.deepEqual(view.handleMouse(hoverEvent(2, headerRow)), { handled: true, render: true })
+  lines = view.render(100)
+  assert.deepEqual(hintedRows(lines), [rowOf(lines, 'Presented files (2)')])
+  const cached = view.render(100)
+  assert.equal(view.renderStats.renderedBlocks, 0, 'a stable hovered render reuses cached blocks')
+  assert.deepEqual(hintedRows(cached), [rowOf(cached, 'Presented files (2)')])
+  assert.deepEqual(view.handleMouse(hoverEvent(2, rowOf(lines, 'report.md'))), { handled: true, render: false })
+  assert.deepEqual(view.handleMouse(hoverEvent(2, 0)), { handled: true, render: true })
+  lines = view.render(100)
+  assert.deepEqual(hintedRows(lines), [])
+
+  for (const width of [64, 48]) {
+    lines = view.render(width)
+    for (const line of lines) assert.ok(visibleWidth(line) <= width, `visible width ${visibleWidth(line)} > ${width}`)
+    const currentFile = rowOf(lines, 'report.md')
+    assert.deepEqual(view.handleMouse(hoverEvent(2, currentFile)), { handled: true, render: true })
+    lines = view.render(width)
+    for (const line of lines) assert.ok(visibleWidth(line) <= width)
+    const currentHeader = rowOf(lines, 'Presented files (2)')
+    assert.deepEqual(hintedRows(lines), [currentHeader], `the hint follows the current header at width ${width}`)
+    assert.equal(plain(lines)[currentHeader]?.trimEnd(), ` ◆ Presented files (2) ${HINT}`)
+    assert.deepEqual(view.handleMouse(hoverEvent(2, 0)), { handled: true, render: true })
+    lines = view.render(width)
+    assert.deepEqual(hintedRows(lines), [])
+  }
+
+  lines = view.render(30)
+  for (const line of lines) assert.ok(visibleWidth(line) <= 30)
+  assert.deepEqual(view.handleMouse(hoverEvent(2, rowOf(lines, 'report.md'))), { handled: true, render: true })
+  lines = view.render(30)
+  for (const line of lines) assert.ok(visibleWidth(line) <= 30)
+  const narrowHeader = rowOf(lines, 'Presented files (2)')
+  assert.equal(plain(lines)[narrowHeader]?.includes(HINT), false, 'the narrow header truncates the hint')
+  assert.ok(plain(lines)[narrowHeader]?.includes('Presented files (2)'))
+})
+
+test('hover regions stay aligned with shared Assistant labels and collapsed step summaries', () => {
+  const view = new TranscriptView(i18n, theme, () => 2_500, undefined, undefined, {
+    home: '/home/me',
+    copyButtonMode: 'hover',
+    copyHoverKeepMs: 0,
+    scheduler: new FakeScheduler(1_000),
+  })
+  view.setState(collapsedHoverState(), undefined)
+  let lines = view.render(100)
+  const text = plain(lines).join('\n')
+  assert.match(text, /Show steps \(1\)/u)
+  assert.equal(
+    lines.filter((line) => stripTerminalSequences(line).trim().startsWith('Assistant')).length,
+    1,
+    'one shared Assistant label covers the adjacent outputs',
+  )
+  assert.doesNotMatch(text, ANY_HINT_PATTERN)
+
+  assert.deepEqual(view.handleMouse(hoverEvent(2, rowOf(lines, 'const built = 1'))), { handled: true, render: true })
+  lines = view.render(100)
+  assert.deepEqual(hintedRows(lines), [rowOf(lines, '```ts')])
+  assert.equal(plain(lines)[rowOf(lines, 'Presented files (1)')]?.includes(HINT), false)
+
+  assert.deepEqual(view.handleMouse(hoverEvent(2, rowOf(lines, 'result.md'))), { handled: true, render: true })
+  lines = view.render(100)
+  assert.deepEqual(hintedRows(lines), [rowOf(lines, 'Presented files (1)')])
+  assert.equal(plain(lines)[rowOf(lines, '```ts')]?.includes(HINT), false)
+
+  assert.deepEqual(view.handleMouse(hoverEvent(2, 0)), { handled: true, render: true })
+  lines = view.render(100)
+  assert.deepEqual(hintedRows(lines), [])
+  assert.equal(view.toggleTurnSteps(1), true)
+  lines = view.render(100)
+  assert.match(plain(lines).join('\n'), /Hide steps \(1\)/u)
+  assert.doesNotMatch(plain(lines).join('\n'), ANY_HINT_PATTERN)
+
+  assert.deepEqual(view.handleMouse(hoverEvent(2, rowOf(lines, 'result.md'))), { handled: true, render: true })
+  lines = view.render(100)
+  assert.deepEqual(hintedRows(lines), [rowOf(lines, 'Presented files (1)')])
+  assert.deepEqual(view.handleMouse(hoverEvent(2, rowOf(lines, 'const built = 1'))), { handled: true, render: true })
+  lines = view.render(100)
+  assert.deepEqual(hintedRows(lines), [rowOf(lines, '```ts')])
+  assert.match(plain(lines).join('\n'), /Assistant\s+.*?\[copy\]/u)
+})
+
+test('always mode keeps Presented hints visible regardless of pointer movement', () => {
+  const view = new TranscriptView(i18n, theme, () => 2_500, undefined, undefined, {
+    home: '/home/me',
+    copyButtonMode: 'always',
+  })
+  view.setState(settledState(), undefined)
+  let lines = view.render(100)
+  const header = rowOf(lines, 'Presented files (2)')
+  assert.deepEqual(hintedRows(lines), [header])
+  assert.ok((lines[header] ?? '').includes(theme.accent(HINT)))
+  for (const needle of ['report.md', 'plain.txt']) {
+    view.handleMouse(hoverEvent(2, rowOf(lines, needle)))
+    lines = view.render(100)
+    assert.deepEqual(hintedRows(lines), [rowOf(lines, 'Presented files (2)')])
+  }
+  view.handleMouse(hoverEvent(2, 0))
+  lines = view.render(100)
+  assert.deepEqual(hintedRows(lines), [rowOf(lines, 'Presented files (2)')])
 })

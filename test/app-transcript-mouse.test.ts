@@ -296,10 +296,18 @@ test('clicking a presented file row copies its full path with flash feedback and
     let lines = screen(tui)
     const text = lines.join('\n')
     assert.match(text, /Presented files \(2\)/u)
+    assert.doesNotMatch(text, /click(?: below)? to copy/u, 'hover mode hides the Presented hint initially')
     assert.match(text, /report\.md · ~\/out\/report\.md — Final report/u)
     assert.match(text, /plain\.txt · \/tmp\/plain\.txt/u)
     assert.match(text, /Todo · 1\/2 done/u)
     assert.match(text, /✓ done task/u)
+
+    const fileForHover = findCell(lines, 'report.md', 2)
+    moveCell(terminal, fileForHover.column, fileForHover.row)
+    for (let step = 0; step < 4; step += 1) await tick()
+    tui.renderNow(true)
+    lines = screen(tui)
+    assert.match(lines.join('\n'), /Presented files \(2\) \[click below to copy\]/u)
 
     const first = findCell(lines, 'report.md', 2)
     clickCell(terminal, first.column, first.row)
@@ -313,6 +321,12 @@ test('clicking a presented file row copies its full path with flash feedback and
 
     result = 'clipboard unavailable'
     lines = screen(tui)
+    const secondForHover = findCell(lines, 'plain.txt', 2)
+    moveCell(terminal, secondForHover.column, secondForHover.row)
+    for (let step = 0; step < 4; step += 1) await tick()
+    tui.renderNow(true)
+    lines = screen(tui)
+    assert.match(lines.join('\n'), /Presented files \(2\) \[click below to copy\]/u)
     const second = findCell(lines, 'plain.txt', 2)
     clickCell(terminal, second.column, second.row)
     for (let step = 0; step < 4; step += 1) await tick()
@@ -491,9 +505,15 @@ test('clicking an assistant code block copies its code with Copied feedback and 
     assert.equal(editorFocused(app), true)
 
     const lines = screen(tui)
-    assert.match(lines.join('\n'), /click to copy/u)
+    assert.doesNotMatch(lines.join('\n'), /click(?: below)? to copy/u, 'hover mode hides the code hint initially')
     const code = findCell(lines, 'const answer = 42', 2)
-    clickCell(terminal, code.column, code.row)
+    moveCell(terminal, code.column, code.row)
+    for (let step = 0; step < 4; step += 1) await tick()
+    tui.renderNow(true)
+    const hovered = screen(tui)
+    assert.match(hovered.join('\n'), /```ts \[click below to copy\]/u)
+    const hoveredCode = findCell(hovered, 'const answer = 42', 2)
+    clickCell(terminal, hoveredCode.column, hoveredCode.row)
     for (let step = 0; step < 4; step += 1) await tick()
     tui.renderNow(true)
     assert.deepEqual(writes, ['const answer = 42'])
@@ -541,6 +561,11 @@ test('code block copy failures show Copy failed for false results and thrown err
       tui.renderNow(true)
       const logBefore = agent.log.length
       const followupsBefore = agent.followups.length
+      assert.doesNotMatch(
+        screen(tui).join('\n'),
+        /click(?: below)? to copy/u,
+        'hover mode hides the code hint before any pointer movement',
+      )
       const code = findCell(screen(tui), 'const answer = 42', 2)
       clickCell(terminal, code.column, code.row)
       for (let step = 0; step < 4; step += 1) await tick()
@@ -588,9 +613,19 @@ test('clicking an empty code block neither writes the clipboard nor flashes feed
     agent.emitSession(turnEnd('completed', 2_000))
     tui.renderNow(true)
     const lines = screen(tui)
+    assert.doesNotMatch(
+      lines.join('\n'),
+      /click(?: below)? to copy/u,
+      'hover mode hides the empty block hint initially',
+    )
     const start = findCell(lines, '```')
-    assert.match(lines.join('\n'), /click to copy/u)
-    clickCell(terminal, start.column, start.row)
+    moveCell(terminal, start.column, start.row)
+    for (let step = 0; step < 4; step += 1) await tick()
+    tui.renderNow(true)
+    const hovered = screen(tui)
+    assert.match(hovered.join('\n'), /``` \[click below to copy\]/u)
+    const hoveredStart = findCell(hovered, '```')
+    clickCell(terminal, hoveredStart.column, hoveredStart.row)
     for (let step = 0; step < 4; step += 1) await tick()
     tui.renderNow(true)
     assert.deepEqual(writes, [])

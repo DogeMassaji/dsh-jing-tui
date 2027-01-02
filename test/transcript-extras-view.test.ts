@@ -3,7 +3,7 @@ import test from 'node:test'
 import { stripTerminalSequences, visibleWidth } from '@earendil-works/pi-tui'
 import { en } from '../src/i18n/en.js'
 import { I18n } from '../src/i18n/index.js'
-import { renderPresentedBlock, renderTodoBlock } from '../src/ui/transcript-extras-view.js'
+import { type PresentedBlockOptions, renderPresentedBlock, renderTodoBlock } from '../src/ui/transcript-extras-view.js'
 import { createTheme } from '../src/ui/theme.js'
 
 const i18n = new I18n(en)
@@ -109,7 +109,7 @@ test('renders presented file rows with shortened home paths, optional descriptio
   assert.deepEqual(
     plain(lines).map((line) => line.trimEnd()),
     [
-      ' ◆ Presented files (4) · click to copy',
+      ' ◆ Presented files (4) [click below to copy]',
       '  - report.md · ~/project/report.md — Final report',
       '  - notes.txt · ~/notes.txt',
       '  - a b.txt · /tmp/a b.txt',
@@ -119,7 +119,10 @@ test('renders presented file rows with shortened home paths, optional descriptio
   assert.ok(lines[0]?.includes(colorTheme.success('◆')))
   assert.equal(lines[0]?.includes(colorTheme.bold(colorTheme.success('Presented files'))), true)
   assert.equal(lines[0]?.includes(colorTheme.muted('(4)')), true)
-  assert.ok(lines[0]?.includes(colorTheme.muted('· click to copy')))
+  assert.ok(lines[0]?.includes(colorTheme.accent('[click below to copy]')), 'the hint uses the accent style')
+  assert.ok(lines[0]?.includes(` ${colorTheme.accent('[click below to copy]')}`), 'a plain space precedes the hint')
+  assert.equal(lines[0]?.includes('· click to copy'), false, 'the old muted hint is gone')
+  assert.equal(lines[0]?.includes(colorTheme.muted('· click to copy')), false)
   assert.ok(lines[1]?.includes(colorTheme.muted('-')))
   assert.ok(lines[1]?.includes(colorTheme.accent('report.md')))
   assert.ok(lines[1]?.includes(colorTheme.muted('~/project/report.md')))
@@ -178,6 +181,13 @@ test('truncates long presented paths and descriptions at 80, 120 and narrow widt
     if (width >= 40) {
       assert.ok(plain(lines)[1]?.endsWith('…'), 'long file row truncates')
     }
+    const header = plain(lines)[0] ?? ''
+    assert.equal(header.includes('· click to copy'), false, 'no old muted hint at any width')
+    if (width >= 80) {
+      assert.equal(header.trimEnd(), ' ◆ Presented files (2) [click below to copy]')
+    } else {
+      assert.equal(header.includes('[click below to copy]'), false, `the hint is truncated or omitted at ${width}`)
+    }
   }
 })
 
@@ -199,7 +209,7 @@ test('colourless presented output strips external escapes and sanitizes copy pat
   assert.equal(joined.includes('\u001b'), false, 'colourless output has no ANSI escapes')
   assert.doesNotMatch(joined, /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/u)
   assert.deepEqual(plain(lines), [
-    ' ◆ Presented files (1) · click to copy',
+    ' ◆ Presented files (1) [click below to copy]',
     '  - file name.txt · ~/red/file name.txt — note second line',
   ])
   assert.deepEqual(fileRows, [{ offset: 1, path: '/home/me/red/file name.txt' }])
@@ -227,13 +237,47 @@ test('header and block labels come from the i18n catalog', () => {
     files: [{ path: '/tmp/x' }],
     width: 80,
     i18n: local,
-    theme: plainTheme,
+    theme: colorTheme,
   })
-  assert.equal(stripTerminalSequences(presented.lines[0] ?? '').trim(), '◆ Delivered [1] · tap to copy')
+  assert.equal(stripTerminalSequences(presented.lines[0] ?? '').trim(), '◆ Delivered [1] [tap to copy]')
+  assert.ok(
+    presented.lines[0]?.includes(colorTheme.accent('[tap to copy]')),
+    'a custom catalog hint still uses the accent style',
+  )
+  assert.equal(presented.lines[0]?.includes('· tap to copy'), false)
   assert.equal(en['transcript.todo.title'], 'Todo')
   assert.equal(en['transcript.todo.progress'], '{done}/{total} done')
   assert.equal(en['transcript.todo.toggleKey'], 'ctrl+l')
   assert.equal(en['transcript.presented.title'], 'Presented files')
   assert.equal(en['transcript.presented.count'], '({count})')
-  assert.equal(en['transcript.presented.copyHint'], 'click to copy')
+  assert.equal(en['transcript.presented.copyHint'], 'click below to copy')
+  assert.equal(en['transcript.codeBlock.copyHint'], 'click below to copy')
+})
+
+test('renderPresentedBlock shows the hint by default and hides it when showCopyHint is false', () => {
+  const files = [{ path: '/tmp/one.txt' }, { path: '/tmp/two.txt' }]
+  const base = { files, width: 80, home: '/home/me', i18n, theme: colorTheme }
+
+  const defaults = renderPresentedBlock(base)
+  assert.equal(stripTerminalSequences(defaults.lines[0] ?? '').trim(), '◆ Presented files (2) [click below to copy]')
+  assert.ok(defaults.lines[0]?.includes(colorTheme.accent('[click below to copy]')))
+
+  const visibleOptions: PresentedBlockOptions & { showCopyHint?: boolean } = { ...base, showCopyHint: true }
+  const explicitVisible = renderPresentedBlock(visibleOptions)
+  assert.equal(
+    stripTerminalSequences(explicitVisible.lines[0] ?? '').trim(),
+    '◆ Presented files (2) [click below to copy]',
+  )
+
+  const hiddenOptions: PresentedBlockOptions & { showCopyHint?: boolean } = { ...base, showCopyHint: false }
+  const hidden = renderPresentedBlock(hiddenOptions)
+  assert.equal(stripTerminalSequences(hidden.lines[0] ?? '').trim(), '◆ Presented files (2)')
+  assert.equal(hidden.lines[0]?.includes('[click below to copy]'), false)
+  assert.equal(hidden.lines[0]?.includes('click below to copy'), false)
+  assert.equal(hidden.lines[0]?.includes('· click to copy'), false)
+  assert.ok(hidden.lines[0]?.includes(colorTheme.success('◆')))
+  assert.equal(hidden.lines[0]?.includes(colorTheme.bold(colorTheme.success('Presented files'))), true)
+  assert.equal(hidden.lines[0]?.includes(colorTheme.muted('(2)')), true)
+  assert.deepEqual(hidden.fileRows, defaults.fileRows)
+  assert.deepEqual(hidden.lines.slice(1), defaults.lines.slice(1), 'file rows are unaffected by hint visibility')
 })
