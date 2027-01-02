@@ -1,0 +1,508 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { stripTerminalSequences, type TuiMouseEvent, visibleWidth } from '@earendil-works/pi-tui'
+import { applySessionEvent, emptyTranscriptState } from '../src/adapters/dsh/transcript-fold.js'
+import { hitTestTranscriptMouse, type LabelCopyPayload, type TranscriptHitRegion } from '../src/core/transcript/copy.js'
+import { createStreamDraft } from '../src/core/transcript/stream-draft.js'
+import type { TranscriptState } from '../src/core/transcript/types.js'
+import { en } from '../src/i18n/en.js'
+import { I18n } from '../src/i18n/index.js'
+import { createTheme } from '../src/ui/theme.js'
+import { TranscriptView } from '../src/ui/transcript-view.js'
+import {
+  assistantMessage,
+  presented,
+  resetFixtureSeq,
+  toolCall,
+  toolResult,
+  turnEnd,
+  turnStart,
+  userMessage,
+} from './fixtures/events.js'
+
+const i18n = new I18n(en)
+const theme = createTheme('256color')
+const plainTheme = createTheme('256color', false)
+const plainLine = (line: string): string => stripTerminalSequences(line).trimEnd()
+
+function assistantState(text: string, thinking = ''): TranscriptState {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, userMessage('question'))
+  state = applySessionEvent(state, assistantMessage(text, thinking))
+  return state
+}
+
+function copyView(themeChoice = theme): { view: TranscriptView; copied: string[] } {
+  const copied: string[] = []
+  const view = new TranscriptView(i18n, themeChoice, Date.now, undefined, undefined, {
+    onCopyCode: (text) => copied.push(text),
+  })
+  return { view, copied }
+}
+
+function mouse(
+  type: TuiMouseEvent['type'],
+  x: number,
+  y: number,
+  button: TuiMouseEvent['button'] = 'left',
+  modifiers: Partial<Pick<TuiMouseEvent, 'shift' | 'alt' | 'ctrl'>> = {},
+): TuiMouseEvent {
+  return {
+    type,
+    button,
+    x,
+    y,
+    screenX: x,
+    screenY: y,
+    width: 100,
+    height: 40,
+    shift: false,
+    alt: false,
+    ctrl: false,
+    ...modifiers,
+  }
+}
+
+function rowOf(lines: readonly string[], needle: string, from = 0): number {
+  const index = lines.findIndex((line, row) => row >= from && stripTerminalSequences(line).includes(needle))
+  assert.ok(index >= 0, `missing row ${needle}`)
+  return index
+}
+
+function endFenceRow(lines: readonly string[], start: number): number {
+  for (let row = start + 1; row < lines.length; row += 1) {
+    if (plainLine(lines[row] ?? '').trim() === '```') return row
+  }
+  assert.fail('missing closing fence row')
+}
+
+function collapsedStepsState(): TranscriptState {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, userMessage('run the tools'))
+  state = applySessionEvent(state, turnStart(1_000))
+  state = applySessionEvent(state, assistantMessage('```ts\nconst a = 1\n```'))
+  state = applySessionEvent(state, toolCall('call-1', 'bash', '{"command":"one"}'))
+  state = applySessionEvent(state, toolResult('call-1', 'hidden output'))
+  state = applySessionEvent(state, assistantMessage('```ts\nconst b = 2\n```'))
+  state = applySessionEvent(state, turnEnd('completed', 2_000))
+  return state
+}
+
+test('assistant fenced code blocks show a hint on the opening fence line only', () => {
+  const view = new TranscriptView(i18n, theme)
+  view.setState(assistantState('```ts\nconst x = 1\n  y\n```'), undefined)
+  const lines = view.render(80)
+  const start = rowOf(lines, '```ts')
+  assert.match(plainLine(lines[start] ?? ''), /```ts · click to copy$/u)
+  assert.equal(plainLine(lines[start + 1] ?? ''), '   const x = 1')
+  assert.equal(plainLine(lines[start + 2] ?? ''), '     y')
+  assert.equal(plainLine(lines[start + 3] ?? ''), ' ```')
+  assert.equal(endFenceRow(lines, start), start + 3, 'the hint adds no extra rows')
+  for (const row of [start + 1, start + 2, start + 3]) {
+    assert.doesNotMatch(plainLine(lines[row] ?? ''), /click to copy/u)
+  }
+
+  const plainSourceView = new TranscriptView(i18n, theme)
+  plainSourceView.setState(assistantState('```\nplain code\n```'), undefined)
+  const plainSourceLines = plainSourceView.render(80)
+  const plainSourceStart = rowOf(plainSourceLines, '```')
+  assert.match(plainLine(plainSourceLines[plainSourceStart] ?? ''), /``` · click to copy$/u)
+})
+
+test('shows hints for diff and tilde fenced blocks', () => {
+  for (const [body, expectedCode] of [
+    ['```diff\n- old line\n+ new line\n```', '- old line\n+ new line'],
+    ['~~~js\nconst t = 1\n~~~', 'const t = 1'],
+  ] as const) {
+    const { view, copied } = copyView()
+    view.setState(assistantState(body), undefined)
+    const lines = view.render(80)
+    const start = rowOf(lines, '```')
+    assert.ok(plainLine(lines[start] ?? '').includes('click to copy'))
+    const codeRow = rowOf(lines, expectedCode.split('\n')[0] ?? '')
+    assert.deepEqual(view.handleMouse(mouse('click', 2, codeRow)), { handled: true })
+    assert.deepEqual(copied, [expectedCode])
+  }
+})
+
+test('styles the hint with muted and keeps colourless output ANSI-free and readable', () => {
+  const view = new TranscriptView(i18n, theme)
+  view.setState(assistantState('```ts\nconst x = 1\n```'), undefined)
+  const lines = view.render(80)
+  const start = rowOf(lines, '```ts')
+  assert.ok((lines[start] ?? '').includes(theme.muted(' · click to copy')), 'the hint uses the muted theme style')
+  const codeRow = rowOf(lines, 'const x = 1')
+  assert.ok((lines[codeRow] ?? '').includes('\u001b['), 'code highlighting is preserved')
+  assert.ok(plainLine(lines[codeRow] ?? '').includes('const x = 1'))
+
+  const plainView = new TranscriptView(i18n, plainTheme)
+  plainView.setState(assistantState('```ts\nconst x = 1\n```'), undefined)
+  const plainLines = plainView.render(80)
+  for (const line of plainLines) assert.equal(line.includes('\u001b'), false, 'colourless output has no ANSI')
+  const plainStart = rowOf(plainLines, '```ts')
+  assert.ok(plainLine(plainLines[plainStart] ?? '').includes('```ts · click to copy'))
+})
+
+test('keeps hint-bearing code blocks width-bounded at 80, 120 and narrow widths', () => {
+  for (const width of [80, 120, 20]) {
+    const view = new TranscriptView(i18n, theme)
+    view.setState(assistantState('```ts\nconst x = 1\n  y\n```'), undefined)
+    const lines = view.render(width)
+    for (const line of lines) assert.ok(visibleWidth(line) <= width, `${visibleWidth(line)} > ${width}`)
+    const start = rowOf(lines, '```ts')
+    const end = endFenceRow(lines, start)
+    assert.equal(end - start, 3, `code block rows stayed intact at ${width}`)
+    assert.match(plainLine(lines[start] ?? ''), /```ts/u)
+    if (width >= 80) assert.match(plainLine(lines[start] ?? ''), /```ts · click to copy$/u)
+    else
+      assert.equal(plainLine(lines[start] ?? '').includes('click to copy'), false, 'the hint is truncated or omitted')
+  }
+})
+
+test('user message fenced code blocks have no hint and no copy hit', () => {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, userMessage('```ts\nconst userCode = 1\n```'))
+  state = applySessionEvent(state, assistantMessage('done'))
+  const { view, copied } = copyView()
+  view.setState(state, undefined)
+  const lines = view.render(80)
+  const start = rowOf(lines, '```ts')
+  const end = endFenceRow(lines, start)
+  assert.doesNotMatch(lines.map(plainLine).join('\n'), /click to copy/u)
+  for (const row of [start, rowOf(lines, 'const userCode = 1'), end]) {
+    assert.equal(view.handleMouse(mouse('click', 2, row)), undefined)
+  }
+  assert.deepEqual(copied, [])
+})
+
+test('thinking block fenced code has no hint and no copy hit', () => {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, assistantMessage('answer', '```ts\nconst hiddenCode = 1\n```'))
+  const { view, copied } = copyView()
+  view.setThinkingExpanded(true)
+  view.setState(state, undefined)
+  const lines = view.render(80)
+  assert.match(plainLine(lines[rowOf(lines, 'hiddenCode')] ?? ''), /hiddenCode/u)
+  assert.doesNotMatch(lines.map(plainLine).join('\n'), /click to copy/u)
+  const start = rowOf(lines, '```ts')
+  const end = endFenceRow(lines, start)
+  for (const row of [start, rowOf(lines, 'hiddenCode'), end]) {
+    assert.equal(view.handleMouse(mouse('click', 2, row)), undefined)
+  }
+  assert.deepEqual(copied, [])
+})
+
+test('indented code blocks have no hint and no copy hit', () => {
+  const { view, copied } = copyView()
+  view.setState(assistantState('    const indented = 1\n    second = 2'), undefined)
+  const lines = view.render(80)
+  assert.doesNotMatch(lines.map(plainLine).join('\n'), /click to copy/u)
+  const row = rowOf(lines, 'indented')
+  assert.equal(view.handleMouse(mouse('click', 4, row)), undefined)
+  assert.deepEqual(copied, [])
+})
+
+test('clicking any row and column of an assistant code block copies its code', () => {
+  const { view, copied } = copyView()
+  view.setState(assistantState('```ts\nconst x = 1\n  y\n```'), undefined)
+  const lines = view.render(80)
+  const start = rowOf(lines, '```ts')
+  const code = rowOf(lines, 'const x = 1')
+  const end = endFenceRow(lines, start)
+  for (const row of [start, code, end]) {
+    for (const x of [0, 79]) {
+      assert.deepEqual(view.handleMouse(mouse('click', x, row)), { handled: true })
+    }
+  }
+  assert.equal(copied.length, 6)
+  for (const text of copied) assert.equal(text, 'const x = 1\n  y')
+})
+
+test('each fenced code block in one assistant body copies its own code', () => {
+  const { view, copied } = copyView()
+  view.setState(
+    assistantState('intro\n\n```ts\nconst a = 1\n```\n\nmiddle\n\n```js\nconst b = 2\n```\n\noutro'),
+    undefined,
+  )
+  const lines = view.render(80)
+  const firstStart = rowOf(lines, '```ts')
+  const secondStart = rowOf(lines, '```js')
+  assert.ok(plainLine(lines[firstStart] ?? '').includes('click to copy'))
+  assert.ok(plainLine(lines[secondStart] ?? '').includes('click to copy'))
+  const firstCode = rowOf(lines, 'const a = 1')
+  const secondCode = rowOf(lines, 'const b = 2')
+  const clickAndExpect = (row: number, expected: string): void => {
+    assert.deepEqual(view.handleMouse(mouse('click', 3, row)), { handled: true })
+    assert.equal(copied.at(-1), expected)
+  }
+  clickAndExpect(firstStart, 'const a = 1')
+  clickAndExpect(firstCode, 'const a = 1')
+  clickAndExpect(endFenceRow(lines, firstStart), 'const a = 1')
+  clickAndExpect(secondStart, 'const b = 2')
+  clickAndExpect(secondCode, 'const b = 2')
+  clickAndExpect(endFenceRow(lines, secondStart), 'const b = 2')
+})
+
+test('clicks outside the code block do not trigger onCopyCode', () => {
+  const { view, copied } = copyView()
+  view.setState(assistantState('before\n\n```ts\nconst x = 1\n```\n\nafter'), undefined)
+  const lines = view.render(80)
+  const start = rowOf(lines, '```ts')
+  const textRow = rowOf(lines, 'before')
+  const afterRow = rowOf(lines, 'after')
+  const labelRow = rowOf(lines, 'Assistant')
+  const copyColumn = plainLine(lines[labelRow] ?? '').indexOf('[copy]')
+  assert.ok(copyColumn >= 0)
+  const gap = start - 1
+  assert.equal(plainLine(lines[gap] ?? ''), '')
+  for (const [x, y] of [
+    [2, textRow],
+    [2, gap],
+    [2, afterRow],
+    [0, labelRow],
+    [copyColumn, labelRow],
+  ] as const) {
+    view.handleMouse(mouse('click', x, y))
+  }
+  assert.deepEqual(copied, [])
+})
+
+test('non-left, modified, drag, press and wheel events do not trigger onCopyCode', () => {
+  const { view, copied } = copyView()
+  view.setState(assistantState('```ts\nconst x = 1\n```'), undefined)
+  const lines = view.render(80)
+  const start = rowOf(lines, '```ts')
+  const code = rowOf(lines, 'const x = 1')
+  const blocked = [
+    mouse('click', 2, start, 'right'),
+    mouse('click', 2, start, 'left', { shift: true }),
+    mouse('click', 2, start, 'left', { alt: true }),
+    mouse('click', 2, start, 'left', { ctrl: true }),
+    mouse('drag', 2, code),
+    mouse('press', 2, code),
+    mouse('wheel', 2, code),
+    mouse('click', 100, code),
+  ]
+  for (const event of blocked) assert.equal(view.handleMouse(event), undefined)
+  assert.deepEqual(copied, [])
+})
+
+test('copies raw code with tabs, indentation, CRLF normalization and control sanitisation', () => {
+  const cases: readonly { readonly body: string; readonly needle: string; readonly expected: string }[] = [
+    {
+      body: '```ts\n\tconst a = 1\n  two spaces\n```',
+      needle: 'const a = 1',
+      expected: '\tconst a = 1\n  two spaces',
+    },
+    {
+      body: '```ts\r\nconst a = 1\r\nconst b = 2\r\n```',
+      needle: 'const a = 1',
+      expected: 'const a = 1\nconst b = 2',
+    },
+    {
+      body: '```ts\n esc\u001b[31mred\u001b[0m\u0007bell\n```',
+      needle: 'escred',
+      expected: ' escred bell',
+    },
+  ]
+  for (const { body, needle, expected } of cases) {
+    const { view, copied } = copyView()
+    view.setState(assistantState(body), undefined)
+    const lines = view.render(80)
+    const row = rowOf(lines, needle)
+    assert.deepEqual(view.handleMouse(mouse('click', 0, row)), { handled: true })
+    assert.deepEqual(copied, [expected])
+    assert.equal(copied[0]?.endsWith('\n'), false, 'no trailing newline is appended')
+  }
+})
+
+test('empty and whitespace-only code blocks never invoke onCopyCode', () => {
+  for (const body of ['```\n```', '```\n   \n```']) {
+    const { view, copied } = copyView()
+    view.setState(assistantState(body), undefined)
+    const lines = view.render(80)
+    const start = rowOf(lines, '```')
+    const end = endFenceRow(lines, start)
+    for (let row = start; row <= end; row += 1) {
+      view.handleMouse(mouse('click', 2, row))
+    }
+    assert.deepEqual(copied, [])
+  }
+})
+
+test('streaming draft code blocks show the hint and copy the latest draft snapshot', () => {
+  const state = emptyTranscriptState()
+  const draft = {
+    ...createStreamDraft(),
+    attemptId: 'a',
+    revision: 1,
+    turn: 1,
+    step: 1,
+    text: '```ts\nconst first = 1\n```',
+    active: true,
+    indexes: new Set([0]),
+  }
+  const { view, copied } = copyView()
+  view.setState(state, draft)
+  let lines = view.render(80)
+  const start = rowOf(lines, '```ts')
+  assert.match(plainLine(lines[start] ?? ''), /```ts · click to copy$/u)
+  const codeRow = rowOf(lines, 'const first = 1')
+  assert.deepEqual(view.handleMouse(mouse('click', 2, codeRow)), { handled: true })
+  assert.deepEqual(copied, ['const first = 1'])
+
+  const updated = {
+    ...draft,
+    revision: 2,
+    text: '```ts\nconst first = 1\nconst second = 2\n```',
+    indexes: new Set([0, 1]),
+  }
+  view.setState(state, updated)
+  lines = view.render(80)
+  const updatedStart = rowOf(lines, '```ts')
+  assert.match(plainLine(lines[updatedStart] ?? ''), /```ts · click to copy$/u)
+  const rows = [
+    updatedStart,
+    rowOf(lines, 'const first = 1'),
+    rowOf(lines, 'const second = 2'),
+    endFenceRow(lines, updatedStart),
+  ]
+  for (const row of rows) {
+    assert.deepEqual(view.handleMouse(mouse('click', 4, row)), { handled: true })
+  }
+  assert.equal(copied.length, 1 + rows.length)
+  for (const text of copied.slice(1)) assert.equal(text, 'const first = 1\nconst second = 2')
+})
+
+test('code block hits stay aligned with shared labels, step summaries and cached renders', () => {
+  const { view, copied } = copyView()
+  view.setState(collapsedStepsState(), undefined)
+  const lines = view.render(80)
+  const text = lines.map(plainLine).join('\n')
+  assert.match(text, /Show steps \(1\) · ctrl\+e/u)
+  assert.equal(
+    lines.filter((line) => plainLine(line).trim().startsWith('Assistant')).length,
+    1,
+    'one shared Assistant label covers adjacent outputs',
+  )
+  assert.ok(plainLine(lines[rowOf(lines, '```ts')] ?? '').includes('click to copy'))
+  const first = rowOf(lines, 'const a = 1')
+  const second = rowOf(lines, 'const b = 2')
+  assert.deepEqual(view.handleMouse(mouse('click', 2, first)), { handled: true })
+  assert.deepEqual(view.handleMouse(mouse('click', 2, second)), { handled: true })
+  assert.deepEqual(copied, ['const a = 1', 'const b = 2'])
+
+  const cachedLines = view.render(80)
+  assert.equal(view.renderStats.renderedBlocks, 0, 'the second render reuses cached blocks')
+  const cachedFirst = rowOf(cachedLines, 'const a = 1')
+  const cachedSecond = rowOf(cachedLines, 'const b = 2')
+  assert.deepEqual(view.handleMouse(mouse('click', 78, cachedFirst)), { handled: true })
+  assert.deepEqual(view.handleMouse(mouse('click', 78, cachedSecond)), { handled: true })
+  assert.deepEqual(copied, ['const a = 1', 'const b = 2', 'const a = 1', 'const b = 2'])
+})
+
+test('code block hit regions re-align after a width change wraps the code rows', () => {
+  const code = "const longValue = 'alpha beta gamma delta epsilon zeta eta'"
+  const { view, copied } = copyView()
+  view.setState(assistantState(`\`\`\`ts\n${code}\n\`\`\``), undefined)
+  const wide = view.render(80)
+  const wideStart = rowOf(wide, '```ts')
+  assert.equal(endFenceRow(wide, wideStart) - wideStart, 2, 'the code fits on one row at width 80')
+  const narrowLines = view.render(32)
+  for (const line of narrowLines) assert.ok(visibleWidth(line) <= 32)
+  const narrowStart = rowOf(narrowLines, '```ts')
+  const narrowEnd = endFenceRow(narrowLines, narrowStart)
+  assert.ok(narrowEnd - narrowStart > 2, 'the code wraps into extra rows at width 32')
+  assert.ok(plainLine(narrowLines[narrowStart] ?? '').includes('click to copy'))
+  const rows = Array.from({ length: narrowEnd - narrowStart + 1 }, (_, offset) => narrowStart + offset)
+  for (const row of rows) {
+    for (const x of [0, 31]) {
+      assert.deepEqual(view.handleMouse(mouse('click', x, row)), { handled: true })
+    }
+  }
+  assert.equal(copied.length, rows.length * 2)
+  for (const text of copied) assert.equal(text, code)
+})
+
+test('Assistant label copy keeps the full source and presented paths keep copying beside code blocks', () => {
+  resetFixtureSeq()
+  let state = emptyTranscriptState()
+  state = applySessionEvent(state, userMessage('build report'))
+  state = applySessionEvent(state, turnStart(1_000))
+  state = applySessionEvent(state, assistantMessage('```ts\nconst file = "report.md"\n```'))
+  state = applySessionEvent(state, presented(1, 'call-present', [{ path: '/home/me/out/report.md' }]))
+  state = applySessionEvent(state, turnEnd('completed', 2_000))
+  const labels: LabelCopyPayload[] = []
+  const paths: string[] = []
+  const copied: string[] = []
+  const view = new TranscriptView(
+    i18n,
+    theme,
+    () => 2_500,
+    undefined,
+    (payload) => labels.push(payload),
+    {
+      home: '/home/me',
+      onCopyPath: (path) => paths.push(path),
+      onCopyCode: (text) => copied.push(text),
+    },
+  )
+  view.setState(state, undefined)
+  const lines = view.render(80)
+  const labelRow = rowOf(lines, 'Assistant')
+  const copyColumn = plainLine(lines[labelRow] ?? '').indexOf('[copy]')
+  assert.ok(copyColumn >= 0)
+  assert.deepEqual(view.handleMouse(mouse('click', copyColumn, labelRow)), { handled: true })
+  assert.deepEqual(
+    labels.map((payload) => payload.text),
+    ['```ts\nconst file = "report.md"\n```'],
+  )
+  assert.deepEqual(copied, [])
+
+  const presentedRow = rowOf(lines, '~/out/report.md')
+  assert.deepEqual(view.handleMouse(mouse('click', 2, presentedRow)), { handled: true })
+  assert.deepEqual(paths, ['/home/me/out/report.md'])
+  assert.deepEqual(copied, [])
+
+  const codeRow = rowOf(lines, 'const file')
+  assert.deepEqual(view.handleMouse(mouse('click', 2, codeRow)), { handled: true })
+  assert.deepEqual(copied, ['const file = "report.md"'])
+})
+
+test('copy labels take priority over copyCode targets and copyCode requires an unmodified left click', () => {
+  const regions: TranscriptHitRegion[] = [
+    { y: 1, xStart: 0, xEnd: 10, target: { kind: 'copyCode', text: 'const x = 1' } },
+    { y: 2, xStart: 0, xEnd: 10, target: { kind: 'copyCode', text: 'const x = 1' } },
+    {
+      y: 2,
+      xStart: 0,
+      xEnd: 10,
+      target: { kind: 'copy', labelId: 'a1', labelKind: 'assistant', turn: 1 },
+    },
+    { y: 3, xStart: 0, xEnd: 10, target: { kind: 'copyPath', path: '/tmp/a.txt' } },
+  ]
+  assert.deepEqual(hitTestTranscriptMouse(regions, { type: 'click', button: 'left', x: 5, y: 1 }), {
+    kind: 'copyCode',
+    text: 'const x = 1',
+  })
+  assert.equal(hitTestTranscriptMouse(regions, { type: 'click', button: 'left', x: 5, y: 2 })?.kind, 'copy')
+  assert.deepEqual(hitTestTranscriptMouse(regions, { type: 'click', button: 'left', x: 5, y: 3 }), {
+    kind: 'copyPath',
+    path: '/tmp/a.txt',
+  })
+  for (const event of [
+    { type: 'click', button: 'right', x: 5, y: 1 },
+    { type: 'click', button: 'left', x: 5, y: 1, shift: true },
+    { type: 'click', button: 'left', x: 5, y: 1, alt: true },
+    { type: 'click', button: 'left', x: 5, y: 1, ctrl: true },
+    { type: 'drag', button: 'left', x: 5, y: 1 },
+    { type: 'press', button: 'left', x: 5, y: 1 },
+    { type: 'wheel', button: 'left', x: 5, y: 1 },
+  ]) {
+    assert.equal(hitTestTranscriptMouse(regions, event), undefined)
+  }
+})

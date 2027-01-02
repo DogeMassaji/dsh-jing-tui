@@ -14,6 +14,7 @@ test('renders English messages and interpolates parameters', () => {
   assert.equal(i18n.t('transcript.stepsToggleKey'), 'ctrl+e')
   assert.equal(i18n.t('transcript.todo.toggleKey'), 'ctrl+l')
   assert.equal(i18n.t('transcript.presented.copyHint'), 'click to copy')
+  assert.equal(i18n.t('transcript.codeBlock.copyHint' as MessageKey), 'click to copy')
   assert.equal(i18n.t('transcript.jumpToLatestKey'), 'ctrl+end')
   assert.equal(i18n.t('status.interrupted'), 'interrupted')
 })

@@ -60,6 +60,8 @@ export interface TranscriptViewOptions {
   home?: string
   /** Called when a presented file row is clicked, with its full absolute path. */
   onCopyPath?: (path: string) => void
+  /** Called when an assistant fenced code block is clicked, with its sanitised code text. */
+  onCopyCode?: (text: string) => void
   /** Timer source for hover cleanup; defaults to the system scheduler. */
   scheduler?: Scheduler
 }

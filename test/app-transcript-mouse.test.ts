@@ -454,3 +454,149 @@ test('copy feedback is a centered overlay above the jump badge with one blank ro
     await app.quit(0)
   }
 })
+
+test('clicking an assistant code block copies its code with Copied feedback and no session writes', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: true })
+  const registry = new Registry()
+  const runtime = new DshRuntime({ agents: registry, sessionQuery: fakeQuery(), cwd: '/tmp' })
+  const writes: string[] = []
+  const clipboardText: ClipboardTextWriter = {
+    write: async (text) => {
+      writes.push(text)
+      return true
+    },
+  }
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+    clipboardText,
+  })
+  try {
+    await app.start()
+    const agent = registry.agent
+    assert.ok(agent !== undefined)
+    agent.emitSession(userMessage('show code'))
+    agent.emitSession(turnStart(1_000))
+    agent.emitSession(assistantMessage('```ts\nconst answer = 42\n```'))
+    agent.emitSession(turnEnd('completed', 2_000))
+    tui.renderNow(true)
+    const logBefore = agent.log.length
+    const followupsBefore = agent.followups.length
+    assert.equal(editorFocused(app), true)
+
+    const lines = screen(tui)
+    assert.match(lines.join('\n'), /click to copy/u)
+    const code = findCell(lines, 'const answer = 42', 2)
+    clickCell(terminal, code.column, code.row)
+    for (let step = 0; step < 4; step += 1) await tick()
+    tui.renderNow(true)
+    assert.deepEqual(writes, ['const answer = 42'])
+    assert.match(screen(tui).join('\n'), /Copied/u)
+    assert.equal(editorFocused(app), true, 'copying keeps focus in the editor')
+    assert.equal(agent.log.length, logBefore, 'copying writes no events')
+    assert.equal(agent.followups.length, followupsBefore, 'copying submits nothing')
+  } finally {
+    await app.quit(0)
+  }
+})
+
+test('code block copy failures show Copy failed for false results and thrown errors', async () => {
+  for (const failure of ['false', 'throw'] as const) {
+    resetFixtureSeq()
+    const terminal = new FakeTerminal()
+    const tui = new TuiAltScreen(terminal, false, undefined, { mouse: true })
+    const registry = new Registry()
+    const runtime = new DshRuntime({ agents: registry, sessionQuery: fakeQuery(), cwd: '/tmp' })
+    const writes: string[] = []
+    const clipboardText: ClipboardTextWriter = {
+      write: async (text) => {
+        writes.push(text)
+        if (failure === 'throw') throw new Error('clipboard exploded')
+        return false
+      },
+    }
+    const app = new App({
+      tui,
+      terminal,
+      runtime,
+      i18n: new I18n(en),
+      theme: createTheme('256color'),
+      onExit: () => {},
+      clipboardText,
+    })
+    try {
+      await app.start()
+      const agent = registry.agent
+      assert.ok(agent !== undefined)
+      agent.emitSession(userMessage('show code'))
+      agent.emitSession(turnStart(1_000))
+      agent.emitSession(assistantMessage('```ts\nconst answer = 42\n```'))
+      agent.emitSession(turnEnd('completed', 2_000))
+      tui.renderNow(true)
+      const logBefore = agent.log.length
+      const followupsBefore = agent.followups.length
+      const code = findCell(screen(tui), 'const answer = 42', 2)
+      clickCell(terminal, code.column, code.row)
+      for (let step = 0; step < 4; step += 1) await tick()
+      tui.renderNow(true)
+      assert.deepEqual(writes, ['const answer = 42'])
+      assert.match(screen(tui).join('\n'), /Copy failed/u)
+      assert.equal(editorFocused(app), true, `copying keeps focus after ${failure}`)
+      assert.equal(agent.log.length, logBefore, `copying writes no events after ${failure}`)
+      assert.equal(agent.followups.length, followupsBefore, `copying submits nothing after ${failure}`)
+    } finally {
+      await app.quit(0)
+    }
+  }
+})
+
+test('clicking an empty code block neither writes the clipboard nor flashes feedback', async () => {
+  resetFixtureSeq()
+  const terminal = new FakeTerminal()
+  const tui = new TuiAltScreen(terminal, false, undefined, { mouse: true })
+  const registry = new Registry()
+  const runtime = new DshRuntime({ agents: registry, sessionQuery: fakeQuery(), cwd: '/tmp' })
+  const writes: string[] = []
+  const clipboardText: ClipboardTextWriter = {
+    write: async (text) => {
+      writes.push(text)
+      return true
+    },
+  }
+  const app = new App({
+    tui,
+    terminal,
+    runtime,
+    i18n: new I18n(en),
+    theme: createTheme('256color'),
+    onExit: () => {},
+    clipboardText,
+  })
+  try {
+    await app.start()
+    const agent = registry.agent
+    assert.ok(agent !== undefined)
+    agent.emitSession(userMessage('empty block'))
+    agent.emitSession(turnStart(1_000))
+    agent.emitSession(assistantMessage('```\n```'))
+    agent.emitSession(turnEnd('completed', 2_000))
+    tui.renderNow(true)
+    const lines = screen(tui)
+    const start = findCell(lines, '```')
+    assert.match(lines.join('\n'), /click to copy/u)
+    clickCell(terminal, start.column, start.row)
+    for (let step = 0; step < 4; step += 1) await tick()
+    tui.renderNow(true)
+    assert.deepEqual(writes, [])
+    assert.doesNotMatch(screen(tui).join('\n'), /Copied|Copy failed/u)
+    assert.equal(editorFocused(app), true, 'clicking an empty code block keeps focus in the editor')
+  } finally {
+    await app.quit(0)
+  }
+})

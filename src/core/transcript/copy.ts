@@ -22,6 +22,7 @@ export type TranscriptHitTarget =
   | { kind: 'systemPrompt'; entryKey: string }
   | { kind: 'copy'; labelId: string; labelKind: 'user' | 'assistant'; turn: number }
   | { kind: 'copyPath'; path: string }
+  | { kind: 'copyCode'; text: string }
 
 /** One horizontal clickable span on a flat transcript row. */
 export interface TranscriptHitRegion {
