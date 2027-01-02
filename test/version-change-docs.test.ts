@@ -140,7 +140,7 @@ function tuiGapStatements(document: string): string[] {
   const lines = intro.split('\n')
   const statements: string[] = []
   for (let i = 0; i < lines.length; i++) {
-    if (!lines[i]!.includes('TUI 明确缺口')) continue
+    if (!/TUI (?:明确缺口|不做项)/.test(lines[i]!)) continue
     let end = i + 1
     while (
       end < lines.length &&
@@ -234,27 +234,27 @@ test('version baseline statuses reflect completed dependency, preset, verificati
   assert.match(overallDesc, /4\.12\.2/, 'alpha.3 升级影响整体 description should retain the 4.12.2 reference')
 })
 
-test('version changes README alpha.3 summary no longer lists 2.2 among remaining TUI gaps', async () => {
+test('version changes README alpha.3 summary lists TUI non-goals without 2.2', async () => {
   const readme = await readFile(README_DOC_URL, 'utf8')
   const summary = readmeAlpha3Summary(readme)
-  const gapClause = summary.match(/剩余[^。；\n]*|缺口[^。；\n]*/)?.[0] ?? summary
-  assert.doesNotMatch(gapClause, /2\.2/, 'README alpha.3 summary remaining-gap list must not include 2.2')
+  const gapClause = summary.match(/不做项[^。；\n]*|缺口[^。；\n]*/)?.[0] ?? summary
+  assert.doesNotMatch(gapClause, /2\.2/, 'README alpha.3 summary non-goal list must not include 2.2')
   for (const item of ['2.6', '2.10', '2.12']) {
-    assert.ok(summary.includes(item), `README alpha.3 summary should still mention remaining gap ${item}`)
+    assert.ok(summary.includes(item), `README alpha.3 summary should still mention TUI non-goal ${item}`)
   }
 })
 
-test('version changes README alpha.3 summary references the split 2.6.1.2 remaining gap', async () => {
+test('version changes README alpha.3 summary references the split 2.6.1.2 non-goal', async () => {
   const readme = await readFile(README_DOC_URL, 'utf8')
   const summary = readmeAlpha3Summary(readme)
-  const gapClause = summary.match(/剩余[^。；\n]*|缺口[^。；\n]*/)?.[0] ?? summary
-  assert.match(summary, /2\.6\.1\.2/, 'README alpha.3 summary should reference remaining gap 2.6.1.2')
+  const gapClause = summary.match(/不做项[^。；\n]*|缺口[^。；\n]*/)?.[0] ?? summary
+  assert.match(summary, /2\.6\.1\.2/, 'README alpha.3 summary should reference non-goal 2.6.1.2')
   assert.doesNotMatch(
     gapClause,
     /2\.6\.1(?!\.\d)/,
-    'README alpha.3 summary must not keep the unsplit 2.6.1 remaining-gap reference',
+    'README alpha.3 summary must not keep the unsplit 2.6.1 non-goal reference',
   )
-  assert.doesNotMatch(gapClause, /2\.2/, 'README alpha.3 summary remaining-gap list must not include 2.2')
+  assert.doesNotMatch(gapClause, /2\.2/, 'README alpha.3 summary non-goal list must not include 2.2')
 })
 
 test('item 4.1 records the completed apply_patch preset migration and presentation coverage', async () => {
@@ -387,7 +387,7 @@ test('items 4.18 and 4.19 reflect migration to tool-registry-ptc', async () => {
   assert.doesNotMatch(ptcDocsDesc, /尚未迁移|未迁移|待迁移|需先完成迁移/)
 })
 
-test('unimplemented TUI feature rows remain 🟥', async () => {
+test('non-goal TUI feature rows remain ⏸️', async () => {
   const document = await readFile(DOC_URL, 'utf8')
   const rows = tableRows(section(document, SECTION_2))
   const expected: Array<{ label: string; number: string; matches: (row: TableRow) => boolean }> = [
@@ -413,11 +413,11 @@ test('unimplemented TUI feature rows remain 🟥', async () => {
       (candidate) => matchesNumber(candidate.cells[0] ?? '', entry.number) && entry.matches(candidate),
       `section 2 item ${entry.label}`,
     )
-    assert.equal(statusOf(row.cells[2] ?? ''), '🟥', `${entry.label} should remain 🟥`)
+    assert.equal(statusOf(row.cells[2] ?? ''), '⏸', `${entry.label} should remain ⏸️`)
   }
 })
 
-test('section 2 splits 6.1 into an implemented retry notice and the remaining unified display gap', async () => {
+test('section 2 splits 6.1 into an implemented retry notice and the remaining unified display non-goal', async () => {
   const document = await readFile(DOC_URL, 'utf8')
   const rows = tableRows(section(document, SECTION_2))
 
@@ -441,9 +441,9 @@ test('section 2 splits 6.1 into an implemented retry notice and the remaining un
   const remaining = findRow(
     rows,
     (row) => normalize(row.cells[0] ?? '') === '6.1.2',
-    'section 2 item 6.1.2 remaining unified display/view gap',
+    'section 2 item 6.1.2 remaining unified display/view non-goal',
   )
-  expectStatus(remaining, '🟥', 'item 6.1.2')
+  expectStatus(remaining, '⏸', 'item 6.1.2')
   const remainingText = `${normalize(remaining.cells[1] ?? '')}\n${remaining.cells[3] ?? ''}`
   assert.match(remainingText, /统一交付|重试/, 'item 6.1.2 should mention unified delivery or retry rows')
   assert.match(
@@ -453,8 +453,8 @@ test('section 2 splits 6.1 into an implemented retry notice and the remaining un
   )
   assert.match(
     remainingText,
-    /未实现|不实现|未做|保持现状|缺失|仍需|剩余|未统一/,
-    'item 6.1.2 should state that the remaining unified display/view work is not implemented',
+    /不做处理|不实现|不做|不新增|保持现状/,
+    'item 6.1.2 should state that the remaining unified display/view work will not be done',
   )
 
   const unsplit = rows.filter((row) => normalize(row.cells[0] ?? '') === '6.1')
@@ -568,7 +568,7 @@ test('conclusion TUI gap statement no longer lists 2.2', async () => {
   }
 })
 
-test('gap references use 2.6.1.2 for the remaining unified display gap after splitting 6.1', async () => {
+test('non-goal references use 2.6.1.2 for the remaining unified display non-goal after splitting 6.1', async () => {
   const document = await readFile(DOC_URL, 'utf8')
 
   const overall = baselineRow(document, 'alpha.3 升级影响整体')
@@ -576,7 +576,7 @@ test('gap references use 2.6.1.2 for the remaining unified display gap after spl
   assert.match(
     overallDescription,
     /2\.6\.1\.2/,
-    'alpha.3 升级影响整体 description should reference the split remaining gap 2.6.1.2',
+    'alpha.3 升级影响整体 description should reference the split non-goal 2.6.1.2',
   )
   assert.doesNotMatch(
     overallDescription,
@@ -585,17 +585,17 @@ test('gap references use 2.6.1.2 for the remaining unified display gap after spl
   )
 
   const gapStatements = tuiGapStatements(document)
-  assert.ok(gapStatements.length > 0, 'expected a conclusion statement for TUI 明确缺口')
+  assert.ok(gapStatements.length > 0, 'expected a conclusion statement for TUI 不做项')
   assert.ok(
     gapStatements.some((statement) => /2\.6\.1\.2/.test(statement)),
-    'at least one TUI 明确缺口 statement should reference the split remaining gap 2.6.1.2',
+    'at least one TUI 不做项 statement should reference the split non-goal 2.6.1.2',
   )
   assert.ok(
     gapStatements.some((statement) => /2\.6\.1\.2/.test(statement) && /统一|工具行|查看|Inspect|显示/.test(statement)),
-    'the 2.6.1.2 gap statement should still describe the remaining unified display/view gap',
+    'the 2.6.1.2 statement should still describe the remaining unified display/view non-goal',
   )
   for (const statement of gapStatements) {
-    assert.doesNotMatch(statement, /2\.6\.1(?!\.\d)/, 'TUI 明确缺口 must not keep the old unsplit 2.6.1 reference')
+    assert.doesNotMatch(statement, /2\.6\.1(?!\.\d)/, 'TUI 不做项 must not keep the old unsplit 2.6.1 reference')
   }
 })
 
