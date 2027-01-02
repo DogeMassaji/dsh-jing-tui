@@ -78,8 +78,9 @@
     - Root tool card header line: toggle that tool card body's collapse/expand;
     - Entire Todo checklist block header line: toggle only that checklist's collapse/expand (expanded by default, temporary state, not written to settings, cleared after switching sessions);
     - Entire each file row in a Present delivery block: copy that file's full absolute path (not the `~`-shortened display text), showing `Copied` / `Copy failed` on success/failure;
+    - Entire each fenced code block in assistant body text (settled entries and streaming draft; opening fence line, code rows including wrapped continuations, and closing fence line): copy that block's sanitized code text, showing `Copied` / `Copy failed` on success/failure; empty or whitespace-only blocks do not write to the clipboard or report success;
     - `[copy]` next to `You` / `Assistant` labels: copy the corresponding body;
-  - Clicking body text, output, Todo items, Present headers, or other blank lines does not trigger folding or copying; clicks do not steal editor focus, type characters, or produce notices/session records; PTC child cards do not independently respond to clicks;
+  - Clicking body text outside clickable fenced code blocks, output, Todo items, Present headers, or other blank lines does not trigger folding or copying; fenced code blocks in user messages, thinking blocks, and indented code blocks are not clickable code-copy regions; label `[copy]` hits keep priority over overlapping code-block hits; clicks do not steal editor focus, type characters, or produce notices/session records; PTC child cards do not independently respond to clicks;
   - Moving the mouse into the entire text region corresponding to `You` / `Assistant` shows that label's `[copy]`; leaving hides it after about 2 seconds; in `tmux` / `zellij` / `screen` it is always visible.
 - Mouse events are used only for the above hit regions and existing scrolling/selection; when the terminal does not support the mouse, folding/expanding and `/tree` jumping can still be done entirely via keyboard (`Ctrl+E`, `Ctrl+O`, `Ctrl+T`, `/tree`, etc.), and body copying can use the terminal's own selection copy.
 

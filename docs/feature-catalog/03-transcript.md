@@ -24,6 +24,7 @@
 
 - When the assistant has visible body text, an `Assistant` badge (yellow background, black text, bold) is displayed before the body; the body is Markdown with one column of left padding.
 - A draft being streamed that has no settled entries yet is also displayed in real time with the same structure, including the `Assistant` label and a copy button (when body text is non-empty).
+- Fenced code blocks in the assistant body (settled entries and the streaming draft) show a dim ` · click to copy` hint on the opening fence line after the language identifier; the hint comes from i18n, adds no rows, and truncates or disappears at narrow widths. The whole fenced block can be clicked to copy its code (see §3.7).
 - An interrupted assistant message shows a yellow `interrupted` marker after the body.
 - Thinking blocks are separate from body text:
   - The header line is fixed as `Thinking…`, preceded by a status symbol: a spinner while thinking is still streaming, a static dot after settling; both header and body use the thinking dim color, and expanded body is italic Markdown; the header line ends with a dim ` · ctrl+t` hint (except for a thinking block currently displayed in progress under `always fold`).
@@ -144,6 +145,11 @@ Tool calls are displayed as borderless, backgroundless plain-text cards, with on
   - **User label**: copies the source text of that user message; image binaries are not copied;
   - **Assistant label**: copies all body text led by that label; if multiple assistant bodies share one label due to step collapsing, they are joined in occurrence order with blank lines; a streaming draft copies the body snapshot at click time;
   - Text has terminal escape sequences removed and control characters folded to spaces, while normal newlines are preserved; empty payloads do not write to the clipboard or report success.
+- Fenced code block copy (assistant body only):
+  - Every fenced code block (```` ``` ```` or `~~~`, with or without a language identifier, including diff) in assistant body text—settled entries and the streaming draft—shows the localized ` · click to copy` hint on its opening fence line, right after the language identifier (a block without a language identifier shows ` ``` · click to copy`). The hint uses the muted style and is truncated or omitted at narrow widths without wrapping into extra rows or exceeding the terminal width.
+  - Left-clicking anywhere on any row of the block (opening fence line, code lines, wrapped continuations, and closing fence line) copies that block's code; multiple code blocks in one assistant body each copy their own code. Clicks outside the block, non-left or modified clicks, drag, press, and wheel do not trigger code copying. Label `[copy]` hits keep priority when regions overlap; clicking does not steal editor focus, type characters, fold, or write session/settings/log files.
+  - The copied payload is the raw code text between the fences, excluding the fence lines and language identifier, preserving original line breaks, indentation, and tabs; `CRLF`/`CR` normalize to `LF`, terminal escape sequences are removed and remaining C0/C1 control characters fold to spaces, and no extra trailing newline is appended. Empty or whitespace-only code blocks still show the hint but never write to the clipboard or report success, matching the label and delivery-path empty-payload rule.
+  - Only assistant body fenced code blocks support hint and click-to-copy; user message bodies, thinking blocks, tool cards, and indented code blocks are unchanged, and the `Assistant` label `[copy]` still copies the full source including fence lines.
 - Writing to the system clipboard uses the same path as full-screen selection copying; success shows `Copied`, failure shows `Copy failed` (the same centered overlay badge; drag-selection copying also reuses this path and unifies pi-tui's success message as `Copied`), neither blocking input nor writing logs or session records.
 
 ## 3.8 Scrolling, Following, and Jump to Latest
@@ -162,6 +168,7 @@ Tool calls are displayed as borderless, backgroundless plain-text cards, with on
 ## 3.9 Markdown, Code Highlighting, and Images
 
 - User messages, assistant body text, and thinking body text are all rendered as Markdown: headings, lists, quotes, inline code, code blocks, bold/italic, strikethrough, links, etc.
+- Only fenced code blocks in assistant body text show the copy hint and respond to click-to-copy (§3.7); code block content, language labels, syntax highlighting colors, and wrapping behavior are otherwise unchanged.
 - Fenced code blocks support syntax highlighting by language: TypeScript, JavaScript, JSON, Python, Go, Rust, Bash, SQL, Markdown, YAML, HTML, CSS, and diff; unknown or unlabeled languages fall back to plain monospaced text without changing visible width. Highlighting affects color only.
 - diff code blocks preserve semantics with `+` / `-` / space prefixes and use green/red/dim colors to distinguish additions, deletions, and context.
 - Image attachments in user messages and tool results:
