@@ -352,6 +352,8 @@ test('one-shot subagents are read-only snapshots: no agent activation, writes or
 
 test('a cold continuable subagent accepts a prompt through the subagent route and rebinds live', async () => {
   const h = await harness()
+  const root = h.registry.agents.get('root')
+  assert.ok(root !== undefined)
   const coldEvents = [userMessage('cold start')]
   h.cold.set('c-cold', {
     header: {
@@ -378,6 +380,8 @@ test('a cold continuable subagent accepts a prompt through the subagent route an
   h.terminal.input('\r')
   await h.settle()
   assert.equal(h.app.currentSessionId, 'c-cold')
+  assert.equal(h.registry.agents.get('root'), root, 'the subagent tree root stays live for continuation')
+  assert.equal(h.registry.disposed.includes('root'), false, 'entering a subagent never disposes its root')
   assert.match(h.screen(), /cold start/u)
   assert.match(h.screen(), /↳ cold/u)
 
