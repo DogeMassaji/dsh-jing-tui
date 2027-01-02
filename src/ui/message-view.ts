@@ -7,7 +7,9 @@ import { formatMessageTime } from './format.js'
 import { type ImageBlockRenderer, renderImageFallback } from './image-render.js'
 import { sanitizeLine } from '../core/text/sanitize.js'
 import {
+  type AssistantCodeHintSelection,
   type AssistantCodeBlock,
+  applyAssistantCodeHints,
   createAssistantMarkdownTheme,
   processAssistantMarkdownLines,
 } from './assistant-code-blocks.js'
@@ -17,7 +19,7 @@ export interface CachedMarkdown {
   text: string
   width: number
   component: Markdown
-  /** Cached assistant post-processing: stripped markers, copy hints and code-block metadata. */
+  /** Cached assistant post-processing: stripped markers, hint-free base lines and code-block metadata. */
   assistantRender?: {
     source: string
     width: number
@@ -252,6 +254,8 @@ export interface AssistantBlockOptions {
   thinkingRunning?: boolean
   /** Spinner frame supplied by the transcript clock. */
   thinkingFrame?: string
+  /** Which fenced code blocks paint their copy hint; defaults to all of them. */
+  showCodeHints?: AssistantCodeHintSelection
 }
 
 export interface AssistantRender {
@@ -283,6 +287,7 @@ export function renderAssistantBlockDetailed(options: AssistantBlockOptions): As
     showThinkingToggleHint = true,
     thinkingRunning = false,
     thinkingFrame = '⠋',
+    showCodeHints = 'all',
   } = options
   const lines: string[] = []
   let thinkingOffset: number | undefined
@@ -334,8 +339,8 @@ export function renderAssistantBlockDetailed(options: AssistantBlockOptions): As
     )
     const entry = cache.get(cacheKey)
     const cachedRender = entry?.assistantRender
-    let renderedLines: readonly string[]
-    let renderedCodeBlocks: readonly AssistantCodeBlock[]
+    let baseLines: readonly string[]
+    let baseCodeBlocks: readonly AssistantCodeBlock[]
     if (
       cachedRender !== undefined &&
       cachedRender.source === body &&
@@ -343,23 +348,32 @@ export function renderAssistantBlockDetailed(options: AssistantBlockOptions): As
       cachedRender.theme === theme &&
       cachedRender.i18n === i18n
     ) {
-      renderedLines = cachedRender.lines
-      renderedCodeBlocks = cachedRender.codeBlocks
+      baseLines = cachedRender.lines
+      baseCodeBlocks = cachedRender.codeBlocks
     } else {
-      const processed = processAssistantMarkdownLines(component.render(width), body, width, theme, i18n)
-      renderedLines = processed.lines
-      renderedCodeBlocks = processed.codeBlocks
+      const processed = processAssistantMarkdownLines(component.render(width), body)
+      baseLines = processed.lines
+      baseCodeBlocks = processed.codeBlocks
       if (entry !== undefined) {
         entry.assistantRender = {
           source: body,
           width,
           theme,
           i18n,
-          lines: renderedLines,
-          codeBlocks: renderedCodeBlocks,
+          lines: baseLines,
+          codeBlocks: baseCodeBlocks,
         }
       }
     }
+    const rendered = applyAssistantCodeHints(
+      { lines: baseLines, codeBlocks: baseCodeBlocks },
+      width,
+      theme,
+      i18n,
+      showCodeHints,
+    )
+    const renderedLines = rendered.lines
+    const renderedCodeBlocks = rendered.codeBlocks
     lines.push(...renderedLines)
     if (renderedCodeBlocks.length > 0) {
       codeBlocks = renderedCodeBlocks.map((block) => ({ ...block, offset: block.offset + bodyOffset }))

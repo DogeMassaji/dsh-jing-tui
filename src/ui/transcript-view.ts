@@ -26,7 +26,7 @@ import {
   renderTurnEntry,
   renderUserEntryDetailed,
 } from './message-view.js'
-import type { AssistantCodeBlock } from './assistant-code-blocks.js'
+import type { AssistantCodeBlock, AssistantCodeHintSelection } from './assistant-code-blocks.js'
 import { renderStartupBanner, type StartupBannerData } from './startup-banner.js'
 import { buildStepPlan, type StepPlan } from '../core/transcript/step-view.js'
 import type { Theme } from './theme.js'
@@ -83,6 +83,10 @@ interface CachedBlock {
   showThinking: boolean
   /** Whether the label row currently paints `[copy]`. */
   copyShown: boolean
+  /** Whether the Presented header currently paints `[click below to copy]`. */
+  presentedHintShown: boolean
+  /** Code-block hint state key: `all`, the hovered block index, or `none`. */
+  codeHintsKey: string
   /** Completed-turn clock shown after the Assistant label, when this entry owns it. */
   labelTime?: number
   /** Plan-dependent inputs such as the step summary or label grouping. */
@@ -132,6 +136,19 @@ interface TranscriptHoverRegion {
   labelId: string
 }
 
+interface TranscriptAuxHoverTarget {
+  id: string
+  entryKey: string
+  kind: 'code' | 'presented'
+  index: number
+}
+
+interface TranscriptAuxHoverRegion {
+  startY: number
+  endY: number
+  target: TranscriptAuxHoverTarget
+}
+
 /** A tree jump target: one entry, optionally the thinking/text part of it. */
 export interface TranscriptTarget {
   entryKey: string
@@ -147,6 +164,7 @@ export interface TranscriptRenderStats {
 
 const DRAFT_SOURCE = DRAFT_LABEL_ID
 const MAX_MARKDOWN_CACHE = 512
+const EMPTY_CODE_HINTS: ReadonlySet<number> = new Set()
 const EMPTY_PLAN: StepPlan = {
   hiddenTools: new Set(),
   hiddenThinking: new Set(),
@@ -269,9 +287,11 @@ export class TranscriptView implements Component {
   private readonly collapsedTodoKeys = new Set<string>()
   private readonly expandedSystemPromptKeys = new Set<string>()
   private hoveredLabelId: string | undefined
+  private hoveredAux: TranscriptAuxHoverTarget | undefined
   private hoverClearTimer: ScheduledTimer | undefined
   private readonly pendingHoverEntries = new Set<string>()
   private renderedHoverRegions: TranscriptHoverRegion[] = []
+  private renderedAuxHoverRegions: TranscriptAuxHoverRegion[] = []
   private assistantLabelCache:
     | {
         state: TranscriptState | undefined
@@ -497,7 +517,7 @@ export class TranscriptView implements Component {
 
   /** Clear transient copy-button hover (called when the pointer leaves the transcript). */
   clearHover(): boolean {
-    return this.setHoveredLabel(undefined)
+    return this.setHoverTargets(undefined, undefined)
   }
 
   /**
@@ -509,7 +529,7 @@ export class TranscriptView implements Component {
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
     if (event.type === 'move') {
       if (this.copyButtonMode !== 'hover' || event.button !== 'none') return undefined
-      const changed = this.setHoveredLabel(this.hoveredLabelAt(event.y))
+      const changed = this.setHoverTargets(this.hoveredLabelAt(event.y), this.hoveredAuxAt(event.y))
       return { handled: true, render: changed }
     }
     if (event.type !== 'click' || event.button !== 'left') return undefined
@@ -657,40 +677,88 @@ export class TranscriptView implements Component {
     return this.copyButtonMode === 'always' || this.hoveredLabelId === labelId
   }
 
+  private shouldShowPresentedHint(entryKey: string): boolean {
+    if (this.copyButtonMode === 'always') return true
+    const aux = this.hoveredAux
+    return aux !== undefined && aux.kind === 'presented' && aux.entryKey === entryKey
+  }
+
+  private codeHintsKeyFor(entryKey: string): string {
+    if (this.copyButtonMode === 'always') return 'all'
+    const aux = this.hoveredAux
+    return aux !== undefined && aux.kind === 'code' && aux.entryKey === entryKey ? `index:${aux.index}` : 'none'
+  }
+
+  private codeHintSelectionFor(entryKey: string): AssistantCodeHintSelection {
+    if (this.copyButtonMode === 'always') return 'all'
+    const aux = this.hoveredAux
+    if (aux !== undefined && aux.kind === 'code' && aux.entryKey === entryKey) return new Set([aux.index])
+    return EMPTY_CODE_HINTS
+  }
+
   private cancelHoverClear(): void {
     if (this.hoverClearTimer === undefined) return
     this.hoverClearTimer.cancel()
     this.hoverClearTimer = undefined
   }
 
-  private setHoveredLabel(labelId: string | undefined): boolean {
+  private sameAuxTarget(other: TranscriptAuxHoverTarget | undefined): boolean {
+    if (this.hoveredAux === other) return true
+    if (this.hoveredAux === undefined || other === undefined) return false
+    return (
+      this.hoveredAux.id === other.id &&
+      this.hoveredAux.entryKey === other.entryKey &&
+      this.hoveredAux.kind === other.kind &&
+      this.hoveredAux.index === other.index
+    )
+  }
+
+  private setHoverTargets(labelId: string | undefined, aux: TranscriptAuxHoverTarget | undefined): boolean {
     if (this.copyButtonMode !== 'hover') return false
-    if (labelId !== undefined) {
-      this.cancelHoverClear()
-      if (this.hoveredLabelId === labelId) return false
+    if (labelId === undefined && aux === undefined) return this.leaveHoverTargets()
+    this.cancelHoverClear()
+    const labelChanged = this.hoveredLabelId !== labelId
+    const auxChanged = !this.sameAuxTarget(aux)
+    if (!labelChanged && !auxChanged) return false
+    if (labelChanged) {
       const previous = this.hoveredLabelId
       this.hoveredLabelId = labelId
       if (previous !== undefined) this.pendingHoverEntries.add(previous)
-      this.pendingHoverEntries.add(labelId)
-      return true
+      if (labelId !== undefined) this.pendingHoverEntries.add(labelId)
     }
-    if (this.hoveredLabelId === undefined) {
+    if (auxChanged) {
+      const previous = this.hoveredAux
+      this.hoveredAux = aux
+      if (previous !== undefined) this.pendingHoverEntries.add(previous.entryKey)
+      if (aux !== undefined) this.pendingHoverEntries.add(aux.entryKey)
+    }
+    return true
+  }
+
+  private leaveHoverTargets(): boolean {
+    const activeLabel = this.hoveredLabelId
+    const activeAux = this.hoveredAux
+    if (activeLabel === undefined && activeAux === undefined) {
       this.cancelHoverClear()
       return false
     }
     if (this.copyHoverKeepMs <= 0) {
-      const previous = this.hoveredLabelId
       this.hoveredLabelId = undefined
-      this.pendingHoverEntries.add(previous)
+      this.hoveredAux = undefined
+      if (activeLabel !== undefined) this.pendingHoverEntries.add(activeLabel)
+      if (activeAux !== undefined) this.pendingHoverEntries.add(activeAux.entryKey)
       return true
     }
     if (this.hoverClearTimer === undefined) {
       const timer = this.scheduler.setTimeout(() => {
         this.hoverClearTimer = undefined
-        const previous = this.hoveredLabelId
-        if (previous === undefined) return
+        const previousLabel = this.hoveredLabelId
+        const previousAux = this.hoveredAux
+        if (previousLabel === undefined && previousAux === undefined) return
         this.hoveredLabelId = undefined
-        this.pendingHoverEntries.add(previous)
+        this.hoveredAux = undefined
+        if (previousLabel !== undefined) this.pendingHoverEntries.add(previousLabel)
+        if (previousAux !== undefined) this.pendingHoverEntries.add(previousAux.entryKey)
         this.onHoverChange?.()
       }, this.copyHoverKeepMs)
       timer.unref?.()
@@ -718,6 +786,27 @@ export class TranscriptView implements Component {
     if (match < 0) return undefined
     const region = regions[match]
     return region !== undefined && y < region.endY ? region.labelId : undefined
+  }
+
+  private hoveredAuxAt(y: number): TranscriptAuxHoverTarget | undefined {
+    const regions = this.renderedAuxHoverRegions
+    let low = 0
+    let high = regions.length - 1
+    let match = -1
+    while (low <= high) {
+      const middle = (low + high) >> 1
+      const region = regions[middle]
+      if (region === undefined) break
+      if (region.startY <= y) {
+        match = middle
+        low = middle + 1
+      } else {
+        high = middle - 1
+      }
+    }
+    if (match < 0) return undefined
+    const region = regions[match]
+    return region !== undefined && y < region.endY ? region.target : undefined
   }
 
   private assistantLabels(plan: StepPlan): { map: ReadonlyMap<string, string>; times: ReadonlyMap<string, number> } {
@@ -843,6 +932,49 @@ export class TranscriptView implements Component {
     return regions
   }
 
+  private buildAuxHoverRegions(): TranscriptAuxHoverRegion[] {
+    if (this.copyButtonMode !== 'hover') return []
+    const regions: TranscriptAuxHoverRegion[] = []
+    for (const block of this.blocks) {
+      const entryKey = block.source === DRAFT_SOURCE ? DRAFT_SOURCE : block.source.key
+      if (block.codeBlocks !== undefined) {
+        for (const [index, code] of block.codeBlocks.entries()) {
+          const startY = block.start + code.offset
+          const endY = startY + code.rows
+          if (endY > startY) {
+            regions.push({
+              startY,
+              endY,
+              target: { id: `${entryKey}:code:${index}`, entryKey, kind: 'code', index },
+            })
+          }
+        }
+      }
+      if (
+        block.source !== DRAFT_SOURCE &&
+        block.source.kind === 'presented' &&
+        block.presentedRows !== undefined &&
+        block.presentedRows.length > 0
+      ) {
+        const firstRow = block.presentedRows[0]
+        const lastRow = block.presentedRows[block.presentedRows.length - 1]
+        if (firstRow !== undefined && lastRow !== undefined) {
+          const startY = block.start + firstRow.offset - 1
+          const endY = block.start + lastRow.offset + 1
+          if (endY > startY) {
+            regions.push({
+              startY,
+              endY,
+              target: { id: `${block.source.key}:presented`, entryKey: block.source.key, kind: 'presented', index: 0 },
+            })
+          }
+        }
+      }
+    }
+    regions.sort((left, right) => left.startY - right.startY)
+    return regions
+  }
+
   private applyPendingHoverInvalidation(): void {
     if (this.pendingHoverEntries.size === 0) return
     let first = this.blocks.length
@@ -883,6 +1015,7 @@ export class TranscriptView implements Component {
     this.draftCacheKey = ''
     this.renderedHitRegions = []
     this.renderedHoverRegions = []
+    this.renderedAuxHoverRegions = []
     this.pendingHoverEntries.clear()
     this.layoutWidth = -1
   }
@@ -901,6 +1034,7 @@ export class TranscriptView implements Component {
     this.firstSummaryTurn.clear()
     this.cancelHoverClear()
     this.hoveredLabelId = undefined
+    this.hoveredAux = undefined
     this.assistantLabelCache = undefined
     this.previousLabelTimes = new Map()
     this.invalidate()
@@ -910,8 +1044,10 @@ export class TranscriptView implements Component {
   dispose(): void {
     this.cancelHoverClear()
     this.hoveredLabelId = undefined
+    this.hoveredAux = undefined
     this.pendingHoverEntries.clear()
     this.renderedHoverRegions = []
+    this.renderedAuxHoverRegions = []
     this.markdownCache.clear()
     this.revealedTurns.clear()
     this.thinkingOverrides.clear()
@@ -929,6 +1065,7 @@ export class TranscriptView implements Component {
     if (width <= 0) {
       this.renderedHitRegions = []
       this.renderedHoverRegions = []
+      this.renderedAuxHoverRegions = []
       return ['']
     }
     this.hitWidth = width
@@ -1009,6 +1146,7 @@ export class TranscriptView implements Component {
       this.lastBucket = bucket
       this.renderedHitRegions = []
       this.renderedHoverRegions = []
+      this.renderedAuxHoverRegions = []
       this.stats = { blocks: 0, renderedBlocks: 0, reusedBlocks: 0 }
       return this.flat
     }
@@ -1081,6 +1219,7 @@ export class TranscriptView implements Component {
     }
     this.renderedHitRegions = this.buildHitRegions()
     this.renderedHoverRegions = this.buildHoverRegions(plan)
+    this.renderedAuxHoverRegions = this.buildAuxHoverRegions()
     this.syncToolTrailingPadding()
     return this.flat
   }
@@ -1240,6 +1379,7 @@ export class TranscriptView implements Component {
     if (layoutChanged) {
       this.renderedHitRegions = this.buildHitRegions()
       this.renderedHoverRegions = this.buildHoverRegions(plan)
+      this.renderedAuxHoverRegions = this.buildAuxHoverRegions()
     }
   }
 
@@ -1489,6 +1629,8 @@ export class TranscriptView implements Component {
       entry.text.trim() !== '' &&
       (entry.kind === 'user' || !plan.assistantContinuations.has(entry.key)) &&
       this.shouldShowCopy(entry.key)
+    const presentedHintShown = entry.kind === 'presented' && this.shouldShowPresentedHint(entry.key)
+    const codeHintsKey = entry.kind === 'assistant' ? this.codeHintsKeyFor(entry.key) : ''
     const labelTime = entry.kind === 'assistant' ? this.assistantLabels(plan).times.get(entry.key) : undefined
 
     const cacheable = entry.kind !== 'tool' || entry.tool.status !== 'running'
@@ -1501,6 +1643,8 @@ export class TranscriptView implements Component {
       cached.tools === toolsExpanded &&
       cached.showThinking === showThinking &&
       cached.copyShown === copyShown &&
+      cached.presentedHintShown === presentedHintShown &&
+      cached.codeHintsKey === codeHintsKey &&
       cached.labelTime === labelTime &&
       cached.planKey === planKey
     ) {
@@ -1579,6 +1723,7 @@ export class TranscriptView implements Component {
         cache: this.markdownCache,
         showThinking,
         showThinkingToggleHint: !forcedCollapsed,
+        showCodeHints: this.codeHintSelectionFor(entry.key),
       })
       const labelText = !plan.assistantContinuations.has(entry.key)
       const insertLabel = detailed.textOffset !== undefined && labelText
@@ -1656,6 +1801,7 @@ export class TranscriptView implements Component {
         width,
         i18n: this.i18n,
         theme: this.theme,
+        showCopyHint: presentedHintShown,
         ...(this.home === undefined ? {} : { home: this.home }),
       })
       presentedRows =
@@ -1723,6 +1869,8 @@ export class TranscriptView implements Component {
       tools: toolsExpanded,
       showThinking,
       copyShown,
+      presentedHintShown,
+      codeHintsKey,
       ...(labelTime === undefined ? {} : { labelTime }),
       planKey,
       bucket,
@@ -1769,6 +1917,7 @@ export class TranscriptView implements Component {
     const forcedCollapsed = this.isForcedCollapsed(overrideKey)
     const thinkingExpanded = forcedCollapsed ? false : this.effectiveThinkingExpanded(overrideKey)
     const copyShown = draft.text.trim() !== '' && this.shouldShowCopy(DRAFT_LABEL_ID)
+    const codeHintsKey = this.codeHintsKeyFor(DRAFT_SOURCE)
     const cached = this.draftBlock
     if (
       cached !== undefined &&
@@ -1777,6 +1926,8 @@ export class TranscriptView implements Component {
       cached.thinking === thinkingExpanded &&
       cached.showThinking &&
       cached.copyShown === copyShown &&
+      cached.presentedHintShown === false &&
+      cached.codeHintsKey === codeHintsKey &&
       cached.planKey === 'draft' &&
       cached.bucket === bucket &&
       this.draftCacheKey === `${draft.text}\u0000${draft.thinking}`
@@ -1805,6 +1956,7 @@ export class TranscriptView implements Component {
       showThinkingToggleHint: !forcedCollapsed,
       thinkingRunning: this.draftThinkingRunning(),
       thinkingFrame: frame,
+      showCodeHints: this.codeHintSelectionFor(DRAFT_SOURCE),
     })
     this.draftCacheKey = `${draft.text}\u0000${draft.thinking}`
     const label =
@@ -1839,6 +1991,8 @@ export class TranscriptView implements Component {
       thinking: thinkingExpanded,
       showThinking: true,
       copyShown,
+      presentedHintShown: false,
+      codeHintsKey,
       planKey: 'draft',
       bucket,
       lines: safe,
@@ -1866,10 +2020,13 @@ export class TranscriptView implements Component {
     const forcedCollapsed = this.isForcedCollapsed(overrideKey)
     const effective = forcedCollapsed ? false : this.effectiveThinkingExpanded(overrideKey)
     const copyShown = (this.draft?.text.trim() ?? '') !== '' && this.shouldShowCopy(DRAFT_LABEL_ID)
+    const codeHintsKey = this.codeHintsKeyFor(DRAFT_SOURCE)
     return (
       this.draftBlock.forced === forcedCollapsed &&
       this.draftBlock.thinking === effective &&
       this.draftBlock.copyShown === copyShown &&
+      this.draftBlock.presentedHintShown === false &&
+      this.draftBlock.codeHintsKey === codeHintsKey &&
       this.draftCacheKey === `${this.draft?.text ?? ''}\u0000${this.draft?.thinking ?? ''}`
     )
   }

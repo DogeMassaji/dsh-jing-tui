@@ -21,6 +21,8 @@ export interface PresentedBlockOptions {
   home?: string
   i18n: I18n
   theme: Theme
+  /** Paint the `[click below to copy]` hint in the header; defaults to true. */
+  showCopyHint?: boolean
 }
 
 export interface PresentedFileRow {
@@ -96,13 +98,13 @@ function fileName(path: string): string {
  * declared file, and the copyable absolute path offsets for click handling.
  */
 export function renderPresentedBlock(options: PresentedBlockOptions): PresentedBlockRender {
-  const { files, width, home, i18n, theme } = options
+  const { files, width, home, i18n, theme, showCopyHint = true } = options
   if (files.length === 0 || width <= 0) return { lines: [], fileRows: [] }
   const marker = theme.success('◆')
   const title = theme.bold(theme.success(i18n.t('transcript.presented.title')))
   const count = theme.muted(i18n.t('transcript.presented.count', { count: files.length }))
-  const hint = theme.muted(`· ${i18n.t('transcript.presented.copyHint')}`)
-  const lines = [truncateToWidth(` ${marker} ${title} ${count} ${hint}`, width, '…')]
+  const hint = showCopyHint ? ` ${theme.accent(`[${i18n.t('transcript.presented.copyHint')}]`)}` : ''
+  const lines = [truncateToWidth(` ${marker} ${title} ${count}${hint}`, width, '…')]
   const fileRows: PresentedFileRow[] = []
   for (const file of files) {
     const fullPath = sanitizeCopyText(file.path)

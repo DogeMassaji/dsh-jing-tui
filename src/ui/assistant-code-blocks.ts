@@ -25,6 +25,8 @@ export interface AssistantMarkdownRender {
   codeBlocks: AssistantCodeBlock[]
 }
 
+export type AssistantCodeHintSelection = 'all' | ReadonlySet<number>
+
 const CODE_BLOCK_NONCE = globalThis.crypto.randomUUID()
 const CODE_BLOCK_OPEN_MARKER = `\x1b]9999;jing-code-block:${CODE_BLOCK_NONCE}:open\x07`
 const CODE_BLOCK_CLOSE_MARKER = `\x1b]9999;jing-code-block:${CODE_BLOCK_NONCE}:close\x07`
@@ -268,13 +270,7 @@ function parseSource(source: string): readonly ParsedCodeBlock[] {
   return parsed
 }
 
-export function processAssistantMarkdownLines(
-  rendered: readonly string[],
-  source: string,
-  width: number,
-  theme: Theme,
-  i18n: I18n,
-): AssistantMarkdownRender {
+export function processAssistantMarkdownLines(rendered: readonly string[], source: string): AssistantMarkdownRender {
   const events: MarkerEvent[] = []
   let markersValid = true
   for (const [row, line] of rendered.entries()) {
@@ -305,26 +301,45 @@ export function processAssistantMarkdownLines(
     }
   }
 
-  const hint = theme.muted(` · ${i18n.t('transcript.codeBlock.copyHint')}`)
   const codeBlocks: AssistantCodeBlock[] = []
   for (const [index, token] of parsed.entries()) {
     if (!token.fenced) continue
     const open = events[index * 2]
     const close = events[index * 2 + 1]
     if (open === undefined || close === undefined) continue
-    const openRow = open.row
-    const closeRow = close.row
-    const content = (lines[openRow] ?? '').replace(/ +$/u, '')
-    const remaining = width - visibleWidth(content)
-    if (remaining > 0) {
-      let line = content + truncateToWidth(hint, remaining, '…')
-      const padding = width - visibleWidth(line)
-      if (padding > 0) line += ' '.repeat(padding)
-      lines[openRow] = line
-    }
-    codeBlocks.push({ offset: openRow, rows: closeRow - openRow + 1, text: token.text })
+    codeBlocks.push({ offset: open.row, rows: close.row - open.row + 1, text: token.text })
   }
   return { lines, codeBlocks }
+}
+
+/**
+ * Apply the accent `[click below to copy]` hint to the opening fence of the
+ * selected code blocks without re-parsing the Markdown source or mutating the
+ * cached base lines.
+ */
+export function applyAssistantCodeHints(
+  render: { lines: readonly string[]; codeBlocks: readonly AssistantCodeBlock[] },
+  width: number,
+  theme: Theme,
+  i18n: I18n,
+  selection: AssistantCodeHintSelection,
+): AssistantMarkdownRender {
+  const lines = [...render.lines]
+  const hint = theme.accent(`[${i18n.t('transcript.codeBlock.copyHint')}]`)
+  for (let index = 0; index < render.codeBlocks.length; index += 1) {
+    if (selection !== 'all' && !selection.has(index)) continue
+    const block = render.codeBlocks[index]
+    if (block === undefined) continue
+    const row = block.offset
+    const content = (lines[row] ?? '').replace(/ +$/u, '')
+    const remaining = width - visibleWidth(content)
+    if (remaining <= 0) continue
+    let line = content + truncateToWidth(` ${hint}`, remaining, '…')
+    const padding = width - visibleWidth(line)
+    if (padding > 0) line += ' '.repeat(padding)
+    lines[row] = line
+  }
+  return { lines, codeBlocks: [...render.codeBlocks] }
 }
 
 function countOccurrences(line: string, needle: string): number {
