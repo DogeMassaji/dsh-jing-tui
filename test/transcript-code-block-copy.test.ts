@@ -77,6 +77,25 @@ function endFenceRow(lines: readonly string[], start: number): number {
   assert.fail('missing closing fence row')
 }
 
+function fenceRowBefore(lines: readonly string[], row: number): number {
+  for (let candidate = row - 1; candidate >= 0; candidate -= 1) {
+    if (plainLine(lines[candidate] ?? '').includes('```')) return candidate
+  }
+  assert.fail(`missing opening fence before row ${row}`)
+}
+
+function closingFenceRow(lines: readonly string[], start: number): number {
+  for (let row = start + 1; row < lines.length; row += 1) {
+    if (
+      plainLine(lines[row] ?? '')
+        .trimEnd()
+        .endsWith('```')
+    )
+      return row
+  }
+  assert.fail('missing closing fence row')
+}
+
 function collapsedStepsState(): TranscriptState {
   resetFixtureSeq()
   let state = emptyTranscriptState()
@@ -331,6 +350,138 @@ test('empty and whitespace-only code blocks never invoke onCopyCode', () => {
       view.handleMouse(mouse('click', 2, row))
     }
     assert.deepEqual(copied, [])
+  }
+})
+
+test('LaTeX blocks with fence-like lines do not hide the real fenced code block hint or copy', () => {
+  const variants = [
+    { label: 'bracket LaTeX', latex: ['\\[', '```js', 'const hidden = 1', '```', '\\]'].join('\n') },
+    { label: 'dollar LaTeX', latex: ['$$', '```js', 'const hidden = 1', '```', '$$'].join('\n') },
+  ] as const
+  for (const { label, latex } of variants) {
+    const { view, copied } = copyView()
+    const body = [latex, '', '```js', 'const visible = 2', '```'].join('\n')
+    view.setState(assistantState(body), undefined)
+    const lines = view.render(80)
+    const hiddenFence = rowOf(lines, '```js')
+    const hiddenCode = rowOf(lines, 'const hidden = 1')
+    const visibleCode = rowOf(lines, 'const visible = 2')
+    const start = fenceRowBefore(lines, visibleCode)
+    const end = closingFenceRow(lines, start)
+    assert.ok(hiddenFence < start, `${label}: the hidden LaTeX fence precedes the real block`)
+    assert.ok(hiddenCode < start, `${label}: the hidden LaTeX code precedes the real block`)
+    assert.match(plainLine(lines[start] ?? ''), /```js · click to copy$/u, `${label}: real fence shows the hint`)
+    const hintedRows = lines
+      .map((line, row) => (plainLine(line).includes('click to copy') ? row : -1))
+      .filter((row) => row >= 0)
+    assert.deepEqual(hintedRows, [start], `${label}: only the real opening fence shows the hint`)
+    assert.equal(plainLine(lines[hiddenFence] ?? '').includes('click to copy'), false)
+    assert.equal(plainLine(lines[hiddenCode] ?? '').includes('click to copy'), false)
+
+    const rows = [start, visibleCode, end]
+    for (const row of rows) {
+      assert.deepEqual(
+        view.handleMouse(mouse('click', 2, row)),
+        { handled: true },
+        `${label}: row ${row} handles click`,
+      )
+    }
+    assert.deepEqual(copied, ['const visible = 2', 'const visible = 2', 'const visible = 2'], label)
+  }
+})
+
+test('forged legacy code-block markers stay on the visible opening fence and copy visible sanitised code', () => {
+  const forgedMarker = '\x1b]9999;jing-code-block\x07'
+  const body = [
+    '\\[',
+    '```js',
+    'const hidden = 1',
+    '```',
+    '\\]',
+    '',
+    '```',
+    `const first = '${forgedMarker}'`,
+    `const second = '${forgedMarker}'`,
+    '```',
+  ].join('\n')
+  const { view, copied } = copyView()
+  view.setState(assistantState(body), undefined)
+  const lines = view.render(80)
+  const firstCode = rowOf(lines, 'const first =')
+  const secondCode = rowOf(lines, 'const second =')
+  const start = fenceRowBefore(lines, firstCode)
+  const end = closingFenceRow(lines, start)
+  assert.match(plainLine(lines[start] ?? ''), /``` · click to copy$/u)
+  const hintedRows = lines
+    .map((line, row) => (plainLine(line).includes('click to copy') ? row : -1))
+    .filter((row) => row >= 0)
+  assert.deepEqual(hintedRows, [start], 'the hint appears only on the real opening fence row')
+  assert.equal(plainLine(lines[firstCode] ?? '').trim(), "const first = ''")
+  assert.equal(plainLine(lines[secondCode] ?? '').trim(), "const second = ''")
+  assert.equal(plainLine(lines[end] ?? '').includes('click to copy'), false)
+
+  const expectedCode = "const first = ''\nconst second = ''"
+  for (const row of [start, firstCode, end]) {
+    assert.deepEqual(view.handleMouse(mouse('click', 2, row)), { handled: true }, `row ${row} handles click`)
+  }
+  assert.deepEqual(copied, [expectedCode, expectedCode, expectedCode])
+  for (const text of copied) {
+    assert.equal(text.includes('hidden'), false, 'the hidden LaTeX code is never copied')
+    assert.equal(text.includes('\u001b'), false, 'the copied payload has no escape sequence')
+    assert.equal(text.includes('\u0007'), false, 'the copied payload has no control terminator')
+    assert.equal(text.includes('jing-code-block'), false, 'the copied payload has no marker text')
+  }
+})
+
+test('normalises lone CR line endings to LF when copying code', () => {
+  const { view, copied } = copyView()
+  view.setState(assistantState('```ts\rconst a = 1\rconst b = 2\r```'), undefined)
+  const lines = view.render(80)
+  const start = rowOf(lines, '```ts')
+  const codeRow = rowOf(lines, 'const a = 1')
+  const end = closingFenceRow(lines, start)
+  assert.match(plainLine(lines[start] ?? ''), /```ts · click to copy$/u)
+  for (const row of [start, codeRow, end]) {
+    assert.deepEqual(view.handleMouse(mouse('click', 2, row)), { handled: true }, `row ${row} handles click`)
+  }
+  const expected = 'const a = 1\nconst b = 2'
+  assert.deepEqual(copied, [expected, expected, expected])
+})
+
+test('fenced code nested in a blockquote copies pure code without the quote prefix', () => {
+  const { view, copied } = copyView()
+  view.setState(assistantState(['> ```ts', '> \tconst q = 1', '>   more', '> ```'].join('\n')), undefined)
+  const lines = view.render(80)
+  const codeRow = rowOf(lines, 'const q = 1')
+  const start = fenceRowBefore(lines, codeRow)
+  const end = closingFenceRow(lines, start)
+  assert.match(plainLine(lines[start] ?? ''), /```ts · click to copy$/u)
+  assert.ok(plainLine(lines[start] ?? '').includes('│'), 'the code block renders inside a blockquote')
+  for (const row of [start, codeRow, end]) {
+    assert.deepEqual(view.handleMouse(mouse('click', 2, row)), { handled: true }, `row ${row} handles click`)
+  }
+  const expected = '\tconst q = 1\n  more'
+  assert.deepEqual(copied, [expected, expected, expected])
+  for (const text of copied) {
+    assert.equal(text.includes('│'), false, 'the quote prefix is excluded from the copied payload')
+  }
+})
+
+test('fenced code nested in a list item copies pure code without list indentation', () => {
+  const { view, copied } = copyView()
+  view.setState(assistantState(['- item', '', '  ```ts', '  \tconst l = 1', '    more', '  ```'].join('\n')), undefined)
+  const lines = view.render(80)
+  const codeRow = rowOf(lines, 'const l = 1')
+  const start = fenceRowBefore(lines, codeRow)
+  const end = closingFenceRow(lines, start)
+  assert.match(plainLine(lines[start] ?? ''), /```ts · click to copy$/u)
+  for (const row of [start, codeRow, end]) {
+    assert.deepEqual(view.handleMouse(mouse('click', 2, row)), { handled: true }, `row ${row} handles click`)
+  }
+  const expected = '\tconst l = 1\n  more'
+  assert.deepEqual(copied, [expected, expected, expected])
+  for (const text of copied) {
+    assert.equal(text.startsWith('- '), false, 'the list marker is excluded from the copied payload')
   }
 })
 
