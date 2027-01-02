@@ -61,6 +61,7 @@ export const en = {
   'transcript.presented.title': 'Presented files',
   'transcript.presented.count': '({count})',
   'transcript.presented.copyHint': 'click to copy',
+  'transcript.codeBlock.copyHint': 'click to copy',
   'transcript.systemPrompt.title': 'System prompt update',
   'transcript.systemPrompt.sections': '{count} sections',
   'transcript.systemPrompt.reset': 'Replaces all earlier instructions',

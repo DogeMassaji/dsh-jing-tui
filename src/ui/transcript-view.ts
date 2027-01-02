@@ -26,6 +26,7 @@ import {
   renderTurnEntry,
   renderUserEntryDetailed,
 } from './message-view.js'
+import type { AssistantCodeBlock } from './assistant-code-blocks.js'
 import { renderStartupBanner, type StartupBannerData } from './startup-banner.js'
 import { buildStepPlan, type StepPlan } from '../core/transcript/step-view.js'
 import type { Theme } from './theme.js'
@@ -97,6 +98,7 @@ interface CachedBlock {
   todoHeaderOffset?: number
   systemPromptHeaderOffset?: number
   presentedRows?: readonly PresentedFileRow[]
+  codeBlocks?: readonly AssistantCodeBlock[]
   copyButton?: CopyButtonBox
   /** Label row offset used to map hover ranges to their copy label. */
   labelOffset?: number
@@ -117,6 +119,7 @@ interface RenderedBlock {
   todoHeaderOffset?: number
   systemPromptHeaderOffset?: number
   presentedRows?: readonly PresentedFileRow[]
+  codeBlocks?: readonly AssistantCodeBlock[]
   copyButton?: CopyButtonBox
   labelOffset?: number
   /** True when this block reused cached lines instead of rendering fresh. */
@@ -260,6 +263,7 @@ export class TranscriptView implements Component {
   private readonly onExpandChange: (() => void) | undefined
   private readonly home: string | undefined
   private readonly onCopyPath: ((path: string) => void) | undefined
+  private readonly onCopyCode: ((text: string) => void) | undefined
   private readonly scheduler: Scheduler
   private readonly imageLineCodec: ImageLineCodec | undefined
   private readonly collapsedTodoKeys = new Set<string>()
@@ -292,6 +296,7 @@ export class TranscriptView implements Component {
     this.onExpandChange = options.onExpandChange
     this.home = options.home
     this.onCopyPath = options.onCopyPath
+    this.onCopyCode = options.onCopyCode
     this.scheduler = options.scheduler ?? fallbackScheduler
     this.imageLineCodec = options.imageLineCodec
   }
@@ -537,6 +542,9 @@ export class TranscriptView implements Component {
       case 'copyPath':
         if (target.path.trim() !== '') this.onCopyPath?.(target.path)
         break
+      case 'copyCode':
+        if (target.text.trim() !== '') this.onCopyCode?.(target.text)
+        break
     }
     return { handled: true }
   }
@@ -554,6 +562,18 @@ export class TranscriptView implements Component {
           xEnd: copy.end,
           target: { kind: 'copy', labelId, labelKind, turn },
         })
+      }
+      if (block.codeBlocks !== undefined) {
+        for (const code of block.codeBlocks) {
+          for (let offset = 0; offset < code.rows; offset += 1) {
+            regions.push({
+              y: block.start + code.offset + offset,
+              xStart: 0,
+              xEnd: width,
+              target: { kind: 'copyCode', text: code.text },
+            })
+          }
+        }
       }
       if (block.source === DRAFT_SOURCE) {
         if (block.thinkingOffset !== undefined) {
@@ -1199,7 +1219,8 @@ export class TranscriptView implements Component {
         oldBlock.todoHeaderOffset !== nextBlock.todoHeaderOffset ||
         oldBlock.systemPromptHeaderOffset !== nextBlock.systemPromptHeaderOffset ||
         oldBlock.labelOffset !== nextBlock.labelOffset ||
-        JSON.stringify(oldBlock.copyButton) !== JSON.stringify(nextBlock.copyButton)
+        JSON.stringify(oldBlock.copyButton) !== JSON.stringify(nextBlock.copyButton) ||
+        JSON.stringify(oldBlock.codeBlocks) !== JSON.stringify(nextBlock.codeBlocks)
       ) {
         layoutChanged = true
       }
@@ -1498,6 +1519,7 @@ export class TranscriptView implements Component {
             ? {}
             : { systemPromptHeaderOffset: cached.systemPromptHeaderOffset }),
           ...(cached.presentedRows === undefined ? {} : { presentedRows: cached.presentedRows }),
+          ...(cached.codeBlocks === undefined ? {} : { codeBlocks: cached.codeBlocks }),
           ...(cached.copyButton === undefined ? {} : { copyButton: cached.copyButton }),
           ...(cached.labelOffset === undefined ? {} : { labelOffset: cached.labelOffset }),
         }
@@ -1513,6 +1535,7 @@ export class TranscriptView implements Component {
     let todoHeaderOffset: number | undefined
     let systemPromptHeaderOffset: number | undefined
     let presentedRows: readonly PresentedFileRow[] | undefined
+    let codeBlocks: readonly AssistantCodeBlock[] | undefined
     let copyButton: CopyButtonBox | undefined
     let labelOffset: number | undefined
     if (entry.kind === 'user') {
@@ -1566,6 +1589,13 @@ export class TranscriptView implements Component {
       const textShift = divider.length + (insertLabel ? 2 : 0)
       thinkingOffset = detailed.thinkingOffset === undefined ? undefined : detailed.thinkingOffset + thinkingHeight
       textOffset = detailed.textOffset === undefined ? undefined : detailed.textOffset + textShift
+      if (detailed.codeBlocks !== undefined) {
+        const bodyStart = detailed.textOffset ?? 0
+        codeBlocks = detailed.codeBlocks.map((block) => ({
+          ...block,
+          offset: block.offset >= bodyStart ? block.offset + textShift : block.offset + thinkingHeight,
+        }))
+      }
       if (insertLabel && detailed.textOffset !== undefined) {
         labelOffset = divider.length + detailed.textOffset
         if (label?.copyButton !== undefined) {
@@ -1679,6 +1709,9 @@ export class TranscriptView implements Component {
       if (presentedRows !== undefined) {
         presentedRows = presentedRows.map((row) => ({ ...row, offset: shift(row.offset) }))
       }
+      if (codeBlocks !== undefined) {
+        codeBlocks = codeBlocks.map((block) => ({ ...block, offset: shift(block.offset) }))
+      }
     }
     // Never let a block emit cursor-moving bytes: a stray newline or escape
     // writes into the rows below, which the frame diff skips when unchanged.
@@ -1702,6 +1735,7 @@ export class TranscriptView implements Component {
       ...(todoHeaderOffset === undefined ? {} : { todoHeaderOffset }),
       ...(systemPromptHeaderOffset === undefined ? {} : { systemPromptHeaderOffset }),
       ...(presentedRows === undefined ? {} : { presentedRows }),
+      ...(codeBlocks === undefined ? {} : { codeBlocks }),
       ...(copyButton === undefined ? {} : { copyButton }),
       ...(labelOffset === undefined ? {} : { labelOffset }),
     })
@@ -1717,6 +1751,7 @@ export class TranscriptView implements Component {
       ...(todoHeaderOffset === undefined ? {} : { todoHeaderOffset }),
       ...(systemPromptHeaderOffset === undefined ? {} : { systemPromptHeaderOffset }),
       ...(presentedRows === undefined ? {} : { presentedRows }),
+      ...(codeBlocks === undefined ? {} : { codeBlocks }),
       ...(copyButton === undefined ? {} : { copyButton }),
       ...(labelOffset === undefined ? {} : { labelOffset }),
     }
@@ -1752,6 +1787,7 @@ export class TranscriptView implements Component {
         reused: true,
         ...(cached.thinkingOffset === undefined ? {} : { thinkingOffset: cached.thinkingOffset }),
         ...(cached.textOffset === undefined ? {} : { textOffset: cached.textOffset }),
+        ...(cached.codeBlocks === undefined ? {} : { codeBlocks: cached.codeBlocks }),
         ...(cached.copyButton === undefined ? {} : { copyButton: cached.copyButton }),
         ...(cached.labelOffset === undefined ? {} : { labelOffset: cached.labelOffset }),
       }
@@ -1788,6 +1824,11 @@ export class TranscriptView implements Component {
     const textOffset =
       detailed.textOffset === undefined ? undefined : detailed.textOffset + (labelLines.length > 0 ? 2 : 0)
     const labelOffset = detailed.textOffset
+    const codeShift = detailed.textOffset === undefined ? 0 : labelLines.length + 1
+    const codeBlocks =
+      detailed.codeBlocks === undefined
+        ? undefined
+        : detailed.codeBlocks.map((block) => ({ ...block, offset: block.offset + codeShift }))
     const copyButton: CopyButtonBox | undefined =
       label?.copyButton !== undefined && detailed.textOffset !== undefined
         ? { offset: detailed.textOffset, ...label.copyButton }
@@ -1803,6 +1844,7 @@ export class TranscriptView implements Component {
       lines: safe,
       ...(thinkingOffset === undefined ? {} : { thinkingOffset }),
       ...(textOffset === undefined ? {} : { textOffset }),
+      ...(codeBlocks === undefined ? {} : { codeBlocks }),
       ...(copyButton === undefined ? {} : { copyButton }),
       ...(labelOffset === undefined ? {} : { labelOffset }),
     }
@@ -1812,6 +1854,7 @@ export class TranscriptView implements Component {
       reused: false,
       ...(thinkingOffset === undefined ? {} : { thinkingOffset }),
       ...(textOffset === undefined ? {} : { textOffset }),
+      ...(codeBlocks === undefined ? {} : { codeBlocks }),
       ...(copyButton === undefined ? {} : { copyButton }),
       ...(labelOffset === undefined ? {} : { labelOffset }),
     }

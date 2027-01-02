@@ -6,12 +6,26 @@ import type { I18n, MessageKey } from '../i18n/index.js'
 import { formatMessageTime } from './format.js'
 import { type ImageBlockRenderer, renderImageFallback } from './image-render.js'
 import { sanitizeLine } from '../core/text/sanitize.js'
+import {
+  type AssistantCodeBlock,
+  createAssistantMarkdownTheme,
+  processAssistantMarkdownLines,
+} from './assistant-code-blocks.js'
 import type { Theme } from './theme.js'
 
 export interface CachedMarkdown {
   text: string
   width: number
   component: Markdown
+  /** Cached assistant post-processing: stripped markers, copy hints and code-block metadata. */
+  assistantRender?: {
+    source: string
+    width: number
+    theme: Theme
+    i18n: I18n
+    lines: readonly string[]
+    codeBlocks: readonly AssistantCodeBlock[]
+  }
 }
 
 const PENDING_MODE_KEYS: Readonly<Record<'interject' | 'queue', MessageKey>> = {
@@ -245,6 +259,8 @@ export interface AssistantRender {
   /** Line indexes inside `lines`, relative to the block start. */
   thinkingOffset?: number
   textOffset?: number
+  /** Fenced code blocks inside the assistant body, relative to `lines`. */
+  codeBlocks?: readonly AssistantCodeBlock[]
 }
 
 /**
@@ -271,6 +287,7 @@ export function renderAssistantBlockDetailed(options: AssistantBlockOptions): As
   const lines: string[] = []
   let thinkingOffset: number | undefined
   let textOffset: number | undefined
+  let codeBlocks: readonly AssistantCodeBlock[] | undefined
   const separate = (): void => {
     if (lines.length > 0) lines.push('')
   }
@@ -304,15 +321,49 @@ export function renderAssistantBlockDetailed(options: AssistantBlockOptions): As
   const body = text.trim()
   if (body !== '') {
     separate()
-    textOffset = lines.length
+    const bodyOffset = lines.length
+    textOffset = bodyOffset
+    const cacheKey = `a:${key}`
     const component = markdown(
       cache,
-      `a:${key}`,
+      cacheKey,
       body,
       width,
-      (value) => new Markdown(value, 1, 0, theme.markdown, { color: theme.text }, { renderLatex: false }),
+      (value) =>
+        new Markdown(value, 1, 0, createAssistantMarkdownTheme(theme), { color: theme.text }, { renderLatex: false }),
     )
-    lines.push(...component.render(width))
+    const entry = cache.get(cacheKey)
+    const cachedRender = entry?.assistantRender
+    let renderedLines: readonly string[]
+    let renderedCodeBlocks: readonly AssistantCodeBlock[]
+    if (
+      cachedRender !== undefined &&
+      cachedRender.source === body &&
+      cachedRender.width === width &&
+      cachedRender.theme === theme &&
+      cachedRender.i18n === i18n
+    ) {
+      renderedLines = cachedRender.lines
+      renderedCodeBlocks = cachedRender.codeBlocks
+    } else {
+      const processed = processAssistantMarkdownLines(component.render(width), body, width, theme, i18n)
+      renderedLines = processed.lines
+      renderedCodeBlocks = processed.codeBlocks
+      if (entry !== undefined) {
+        entry.assistantRender = {
+          source: body,
+          width,
+          theme,
+          i18n,
+          lines: renderedLines,
+          codeBlocks: renderedCodeBlocks,
+        }
+      }
+    }
+    lines.push(...renderedLines)
+    if (renderedCodeBlocks.length > 0) {
+      codeBlocks = renderedCodeBlocks.map((block) => ({ ...block, offset: block.offset + bodyOffset }))
+    }
   }
 
   if (interrupted) {
@@ -323,6 +374,7 @@ export function renderAssistantBlockDetailed(options: AssistantBlockOptions): As
     lines,
     ...(thinkingOffset === undefined ? {} : { thinkingOffset }),
     ...(textOffset === undefined ? {} : { textOffset }),
+    ...(codeBlocks === undefined ? {} : { codeBlocks }),
   }
 }
 

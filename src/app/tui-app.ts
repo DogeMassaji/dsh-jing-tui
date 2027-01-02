@@ -468,6 +468,9 @@ export class TuiApp {
         onCopyPath: (path) => {
           void this.copyPath(path)
         },
+        onCopyCode: (text) => {
+          void this.copyCodeBlock(text)
+        },
         onHoverChange: () => {
           if (this.mounted && !this.quitting) this.tui.requestRender()
         },
@@ -1201,6 +1204,12 @@ export class TuiApp {
   private async copyPath(path: string): Promise<void> {
     if (path.trim() === '') return
     await this.copyTextToClipboard(path)
+  }
+
+  /** Assistant code-block copy: write the already sanitized block text and flash the result. */
+  private async copyCodeBlock(text: string): Promise<void> {
+    if (text.trim() === '') return
+    await this.copyTextToClipboard(text)
   }
 
   private async copyTextToClipboard(text: string): Promise<void> {

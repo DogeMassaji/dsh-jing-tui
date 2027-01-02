@@ -59,6 +59,18 @@ export function sanitizeCopyText(value: string): string {
 }
 
 /**
+ * Plain text for a copied fenced code block: same cleaning as label copy, but
+ * keep tabs and normal newlines verbatim, with no extra trailing newline.
+ */
+export function sanitizeCodeCopyText(value: string): string {
+  return value
+    .replace(ESCAPE_SEQUENCE, '')
+    .replace(/\u001b/gu, '')
+    .replace(/\r\n?/g, '\n')
+    .replace(CONTROL_CHARACTERS, ' ')
+}
+
+/**
  * Collect every visible label's copy payload from source entries.
  *
  * You labels copy their own source text. Assistant labels copy their own text
