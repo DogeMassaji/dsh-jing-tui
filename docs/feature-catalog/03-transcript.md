@@ -116,9 +116,9 @@ Tool calls are displayed as borderless, backgroundless plain-text cards, with on
 - The `Ctrl+E` for the most recent turn only takes effect when the editor is empty: with text present it is still passed to the editor for end-of-line movement; it does not take effect while a turn is running or in `always show` mode; this expanded state is temporary, is not written to the `steps view` setting, and is cleared after switching sessions.
 - Under `after turn` / `always fold`, historical turns display according to the current setting by default; turn numbers and step collapse are regenerated when resuming a session.
 
-**Reserved rows after an active tool row**
+**Reserved rows for the live step area**
 
-- In an active turn whose last non-empty rendered block is a tool card while thinking is folded, two trailing blank rows are reserved after the tool row. A streaming thinking draft replaces those two trailing blank rows with one blank row followed by a `Thinking…` row, keeping the total line count unchanged. Expanded thinking does not reserve these trailing blank rows, and settled turns do not reserve them either.
+- With thinking folded, an active turn keeps a fixed live step area height from the moment a user message is sent: an active turn ending in a user message reserves four trailing blank rows; a reasoning-only streaming thinking draft renders one `Thinking…` row followed by two trailing blank rows; a tool card reserves two trailing blank rows; and a tool card followed by a streaming thinking draft fills the same height with one blank row followed by a `Thinking…` row, keeping the total line count unchanged. Expanded thinking does not reserve these trailing blank rows, and settled turns do not reserve them either.
 
 **Mouse and per-item overrides**
 
