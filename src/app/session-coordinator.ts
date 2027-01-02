@@ -582,10 +582,14 @@ export class SessionCoordinator {
       // is idle is disposed exactly as before.
       // Identity, not id: tests and a same-session no-op hand back the very
       // same Agent object, while a freshly created session is always new.
+      // Entering a subagent from its root always keeps the root live: the host
+      // continuation route requires the subagent tree root to stay resident,
+      // even when the child itself is currently inactive.
+      const enteringSubagentFromRoot = prepared.subagent !== undefined && this.subagentChainValue.length === 0
       const parkPrevious =
         previousAdapter !== undefined &&
         previousAdapter.agent !== prepared.agent &&
-        (await this.deps.runtime.shouldParkCurrent())
+        (enteringSubagentFromRoot || (await this.deps.runtime.shouldParkCurrent()))
       if (this.transitionCancelled(token)) throw new Error('TUI is quitting')
       if (!this.fsm.toCommitting(token)) throw new Error('TUI is quitting')
       await this.deps.runtime.commit(prepared, { park: parkPrevious })
