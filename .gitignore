@@ -1,9 +1,29 @@
+# Dependencies
 node_modules/
+
+# Build output
 dist/
+*.tsbuildinfo
+
+# Test output
+coverage/
+
+# Internal process artifacts
 .artifacts/
+
+# Logs
 *.log
-.DS_Store
+npm-debug.log*
+
+# Environment and secrets
 .env
-.env.local
+.env.*
+!.env.example
 *.pem
 *.key
+
+# Editor and OS files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
