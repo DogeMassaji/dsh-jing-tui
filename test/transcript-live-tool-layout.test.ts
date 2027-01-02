@@ -48,6 +48,19 @@ function activeToolState(status: 'running' | 'ok'): TranscriptState {
   return state
 }
 
+function activeUserState(text = 'still waiting for a reply'): TranscriptState {
+  resetFixtureSeq()
+  return applySessionEvent(emptyTranscriptState(), { ...userMessage(text), time: MESSAGE_AT })
+}
+
+function activeTurnStates(status: 'running' | 'ok'): { userOnly: TranscriptState; withTool: TranscriptState } {
+  const userOnly = activeUserState('run the tests')
+  let withTool = applySessionEvent(userOnly, turnStart(1_000))
+  withTool = applySessionEvent(withTool, toolCall('call-1', 'bash', '{"command":"npm test"}'))
+  if (status === 'ok') withTool = applySessionEvent(withTool, toolResult('call-1', 'ok'))
+  return { userOnly, withTool }
+}
+
 function settledToolTurn(): TranscriptState {
   resetFixtureSeq()
   let state = emptyTranscriptState()
@@ -214,16 +227,110 @@ test('a settled turn ending in a tool has no trailing placeholder blanks', () =>
   }
 })
 
-test('an active turn ending in a user message has no trailing placeholder blanks', () => {
-  resetFixtureSeq()
-  let state = emptyTranscriptState()
-  state = applySessionEvent(state, { ...userMessage('still waiting for a reply'), time: MESSAGE_AT })
+test('an active turn ending in a user message with folded thinking reserves four trailing blank rows', () => {
+  const state = activeUserState()
   assert.equal(state.turnOpen, true)
   const view = new TranscriptView(i18n, theme, () => NOW)
   view.setState(state, undefined)
   const lines = view.render(80)
-  assert.equal(trailingBlankCount(lines), 0)
-  assert.match(plainText(lines.at(-1) ?? ''), /still waiting for a reply/u)
+  assert.equal(trailingBlankCount(lines), 4, 'four trailing blank rows are reserved after send')
+  assert.equal(lines.at(-1), '')
+  assert.equal(lines.at(-2), '')
+  assert.equal(lines.at(-3), '')
+  assert.equal(lines.at(-4), '')
+  assert.match(plainText(lines.at(-5) ?? ''), /still waiting for a reply/u, 'user row is the last non-blank line')
+})
+
+for (const mode of ['afterTurn', 'always fold'] as const) {
+  for (const status of ['running', 'ok'] as const) {
+    test(`folded thinking keeps a stable live step area from send through tool streaming (${mode}, ${status})`, () => {
+      const { userOnly, withTool } = activeTurnStates(status)
+      const view = new TranscriptView(i18n, theme, () => NOW)
+      if (mode === 'always fold') {
+        view.setStepsView('fold')
+        view.setThinkingExpanded(true)
+      }
+
+      view.setState(userOnly, undefined)
+      const baseline = view.render(80)
+      assert.equal(trailingBlankCount(baseline), 4, 'user-only reserves four trailing blank rows')
+      assert.equal(baseline.at(-1), '')
+      assert.equal(baseline.at(-2), '')
+      assert.equal(baseline.at(-3), '')
+      assert.equal(baseline.at(-4), '')
+      assert.match(plainText(baseline.at(-5) ?? ''), /run the tests/u, 'user row is the last non-blank line')
+      const baselineCount = baseline.length
+
+      const draft = reasoningDraft('thinking about the next step')
+      view.setState(userOnly, draft)
+      const thinking = view.render(80)
+      assert.equal(thinking.length, baselineCount, 'reasoning-only draft keeps the user-only line count')
+      assert.equal(trailingBlankCount(thinking), 2, 'Thinking row is followed by exactly two trailing blank rows')
+      assert.match(plainText(thinking.at(-3) ?? ''), /Thinking…/u, 'Thinking row precedes the two blanks')
+      assert.equal(thinking.at(-2), '')
+      assert.equal(thinking.at(-1), '')
+
+      view.setState(withTool, undefined)
+      const tool = view.render(80)
+      assert.equal(tool.length, baselineCount, 'tool state keeps the user-only line count')
+      assert.equal(trailingBlankCount(tool), 2, 'tool row is followed by exactly two trailing blank rows')
+      assert.match(plainText(tool.at(-3) ?? ''), /bash/u, 'tool row precedes the two blanks')
+      assert.equal(tool.at(-2), '')
+      assert.equal(tool.at(-1), '')
+
+      view.setState(withTool, draft)
+      const toolThinking = view.render(80)
+      assert.equal(toolThinking.length, baselineCount, 'reasoning draft after the tool keeps the line count')
+      assert.match(plainText(toolThinking.at(-3) ?? ''), /bash/u, 'tool row stays above the Thinking row')
+      assert.equal(toolThinking.at(-2), '', 'one blank row separates tool and Thinking rows')
+      assert.match(plainText(toolThinking.at(-1) ?? ''), /Thinking…/u, 'Thinking row is last with no extra blanks')
+      assert.equal(trailingBlankCount(toolThinking), 0, 'no trailing blanks after the Thinking row')
+
+      view.setState(withTool, undefined)
+      const restoredTool = view.render(80)
+      assert.equal(restoredTool.length, baselineCount, 'clearing the draft keeps the line count')
+      assert.equal(trailingBlankCount(restoredTool), 2, 'tool state returns to two trailing blank rows')
+      assert.match(plainText(restoredTool.at(-3) ?? ''), /bash/u)
+      assert.equal(restoredTool.at(-2), '')
+      assert.equal(restoredTool.at(-1), '')
+
+      view.setState(userOnly, undefined)
+      const restoredUser = view.render(80)
+      assert.equal(restoredUser.length, baselineCount, 'returning to user-only keeps the line count')
+      assert.equal(trailingBlankCount(restoredUser), 4, 'user-only returns to four trailing blank rows')
+      assert.match(plainText(restoredUser.at(-5) ?? ''), /run the tests/u)
+    })
+  }
+}
+
+for (const stepsView of ['afterTurn', 'expand'] as const) {
+  test(`expanded thinking on an active user-only turn does not reserve trailing blanks (${stepsView})`, () => {
+    const state = activeUserState()
+    const view = new TranscriptView(i18n, theme, () => NOW)
+    view.setStepsView(stepsView)
+    view.setThinkingExpanded(true)
+    view.setState(state, undefined)
+    const lines = view.render(80)
+
+    assert.equal(trailingBlankCount(lines), 0, 'expanded thinking reserves no trailing blank rows')
+    assert.match(plainText(lines.at(-1) ?? ''), /still waiting for a reply/u, 'last line is the non-blank user row')
+  })
+}
+
+test('forced collapse on an active user-only turn reserves four trailing blank rows', () => {
+  const state = activeUserState()
+  const view = new TranscriptView(i18n, theme, () => NOW)
+  view.setStepsView('fold')
+  view.setThinkingExpanded(true)
+  view.setState(state, undefined)
+  const lines = view.render(80)
+
+  assert.equal(trailingBlankCount(lines), 4, 'forced collapse reserves four trailing blank rows')
+  assert.equal(lines.at(-1), '')
+  assert.equal(lines.at(-2), '')
+  assert.equal(lines.at(-3), '')
+  assert.equal(lines.at(-4), '')
+  assert.match(plainText(lines.at(-5) ?? ''), /still waiting for a reply/u)
 })
 
 test('an active turn ending in assistant text has no trailing placeholder blanks', () => {
