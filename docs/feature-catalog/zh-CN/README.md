@@ -17,7 +17,7 @@
 | 8. 后台视图（`/bg`、`/jobs`、`/team`、`/subagents`） | [08-background-view.md](./08-background-view.md) | 说明 `/bg` 的统一结构与 workspace、jobs、subagents、team 四个标签的能力和降级行为。 |
 | 9. 模型、Provider 与账号 | [09-models-providers-and-accounts.md](./09-models-providers-and-accounts.md) | 覆盖模型与推理强度选择、Provider 管理/添加/编辑、账号登录与登出流程。 |
 | 10. Agent 预设与权限 | [10-agent-presets-and-permissions.md](./10-agent-presets-and-permissions.md) | 说明内置与自定义 Agent 预设、权限预设切换及全局默认值的持久化规则。 |
-| 11. 设置（`/settings`） | [11-settings.md](./11-settings.md) | 列出四项偏好设置的取值、键位交互、持久化与即时重绘行为。 |
+| 11. 设置（`/settings`） | [11-settings.md](./11-settings.md) | 列出四项偏好设置与宿主子智能体模型选择开关的取值、键位交互、持久化与即时重绘行为。 |
 | 12. 命令速查表 | [12-command-reference.md](./12-command-reference.md) | 以表格汇总全部本地命令与远端命令的参数和行为。 |
 | 13. 快捷键与鼠标操作 | [13-keyboard-and-mouse.md](./13-keyboard-and-mouse.md) | 汇总全局与编辑器快捷键、弹层通用键位以及鼠标操作。 |
 | 14. 兼容性、健壮性与维护 | [14-compatibility-and-maintenance.md](./14-compatibility-and-maintenance.md) | 说明运行环境、安装隔离、持久化、能力降级、图片与复制、文本安全及维护验证。 |

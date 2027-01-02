@@ -167,6 +167,46 @@ test('runtimeServices forwards every optional capability from the live context',
   assert.equal(typeof services.permissionPresets?.current, 'function')
 })
 
+test('runtimeServices exposes a lazy subagent model selection settings probe', async () => {
+  const host: Host = {}
+  const services = runtimeServices(fakeContext(host), '/w/a')
+  const probe = services.subagentModelSelection
+  assert.ok(probe !== undefined)
+  assert.equal(probe.read(), undefined)
+
+  const mutations: unknown[] = []
+  host.settings = {
+    writable: true,
+    describe: () => [
+      {
+        ns: 'dsh-jing-tui-subagent-model-selection-settings',
+        value: { enabled: false, allowedModels: [] },
+        revision: 5,
+      },
+    ],
+    mutate: async (ns: string, ops: readonly unknown[], expectedRevision?: number) => {
+      mutations.push({ ns, ops, expectedRevision })
+    },
+  }
+  host.llm = {
+    listProviders: () => [{ id: 'provider-a', name: 'Provider A' }],
+    listModels: async (provider: string) => [{ provider, id: 'model-a', name: 'Model A' }],
+    resolveModelInfo: async (provider: string, model: string) => ({ provider, id: model, name: model }),
+  }
+  assert.deepEqual(probe.read(), { enabled: false })
+  await probe.setEnabled(true)
+  assert.deepEqual(mutations, [
+    {
+      ns: 'dsh-jing-tui-subagent-model-selection-settings',
+      ops: [
+        { op: 'set', path: ['enabled'], value: true },
+        { op: 'set', path: ['allowedModels'], value: [{ provider: 'provider-a', model: 'model-a' }] },
+      ],
+      expectedRevision: 5,
+    },
+  ])
+})
+
 test('the context pressure probe prefers projected occupancy and falls back to the meter', () => {
   const host: Host = {}
   const session = { id: 'session-a' }

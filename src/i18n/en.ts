@@ -286,6 +286,13 @@ export const en = {
   'modal.settings.sendValues': 'interject: next step · queue: next turn',
   'modal.settings.interject': 'interject',
   'modal.settings.queue': 'queue',
+  'modal.settings.subagentModelSelection': 'subagent model selection',
+  'modal.settings.subagentModelSelection.description':
+    'Allow agents to choose models for Subagents. When enabled without a configured route list, all currently available models are allowed; disabling keeps the saved list.',
+  'modal.settings.subagentModelSelection.values':
+    'off: Subagents use configured defaults or inherit the parent model · on: agents choose from allowed models',
+  'modal.settings.off': 'off',
+  'modal.settings.on': 'on',
   'modal.settings.fold': 'fold',
   'modal.settings.expand': 'expand',
   'modal.tree.title': 'Session tree',
@@ -303,7 +310,7 @@ export const en = {
   'modal.branch.noSeq': 'This row has no branch point.',
   'modal.tree.image': '[image]',
   'modal.tree.gone': 'That entry is no longer in the transcript.',
-  'command.settings.description': 'Change persisted view settings',
+  'command.settings.description': 'Change view settings and subagent model selection',
   'command.settings.failed': 'Could not save the setting: {reason}',
   'command.settings.unavailable': 'The settings store is unavailable; this change lasts for this session only.',
   'modal.preset.title': 'Agent preset',

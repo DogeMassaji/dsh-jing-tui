@@ -51,6 +51,7 @@ import type {
   SessionPersistenceSnapshotLike,
   SessionProjectionCacheLike,
   SessionTitleLike,
+  SubagentModelSelectionSettingsLike,
   SubagentsLike,
   WorkspaceEntityLike,
   WorkspaceFilesLike,
@@ -153,6 +154,7 @@ export interface ProviderCapabilitySlice {
   llm?: LlmLike
   providerAdmin?: ProviderGateway
   attachments?: AttachmentsLike
+  subagentModelSelection?: SubagentModelSelectionSettingsLike
 }
 
 /** Aggregated structural view of the optional DSH services; consumers depend on narrow slices. */
@@ -466,6 +468,10 @@ export class DshSessionHost implements TuiSessionHost {
 
   get providerAdmin(): ProviderGateway | undefined {
     return this.services.providerAdmin
+  }
+
+  get subagentModelSelection(): SubagentModelSelectionSettingsLike | undefined {
+    return this.services.subagentModelSelection
   }
 
   get defaults(): DefaultsStorePort | undefined {

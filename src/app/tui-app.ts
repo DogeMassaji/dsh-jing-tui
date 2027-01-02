@@ -496,6 +496,9 @@ export class TuiApp {
       defaults: () => this.options.runtime.defaults,
       isBlankSession: (agent) => this.options.runtime.isBlankSession(agent),
       remote: (line, signal) => this.commands?.runRemote(line, signal) ?? Promise.resolve(false),
+      ...(this.options.runtime.subagentModelSelection === undefined
+        ? {}
+        : { subagentModelSelection: this.options.runtime.subagentModelSelection }),
       viewSettings: {
         read: () => ({
           stepsView: this.stepsView,

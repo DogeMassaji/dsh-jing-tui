@@ -4,6 +4,7 @@ import { stripTerminalSequences } from '@earendil-works/pi-tui'
 import { DialogHost } from '../src/app/dialog-host.js'
 import { NoticeService } from '../src/app/notice-service.js'
 import type { GlobalSettings } from '../src/core/preferences/settings.js'
+import type { SubagentModelSelectionSettingsLike } from '../src/core/ports/services.js'
 import { DEFAULT_SETTINGS } from '../src/core/preferences/settings.js'
 import { en } from '../src/i18n/en.js'
 import { I18n } from '../src/i18n/index.js'
@@ -12,7 +13,13 @@ import { createTheme } from '../src/ui/theme.js'
 
 const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
 
-function harness(options: { persistError?: Error; missingStore?: boolean } = {}): {
+function harness(
+  options: {
+    persistError?: Error
+    missingStore?: boolean
+    subagentModelSelection?: SubagentModelSelectionSettingsLike
+  } = {},
+): {
   controller: PreferencesController
   host: DialogHost
   applied: Array<Partial<GlobalSettings>>
@@ -54,6 +61,7 @@ function harness(options: { persistError?: Error; missingStore?: boolean } = {})
     defaults: () => (options.missingStore === true ? undefined : defaults),
     isBlankSession: () => undefined,
     remote: async () => false,
+    ...(options.subagentModelSelection === undefined ? {} : { subagentModelSelection: options.subagentModelSelection }),
     viewSettings: {
       read: () => ({ ...values }),
       apply: (next) => {
@@ -115,6 +123,44 @@ test('setViewSetting applies and persists Ctrl+T/Ctrl+O style toggles', () => {
   assert.equal(h.values.thinkingView, 'expand')
   assert.equal(h.values.toolsView, 'fold')
   assert.equal(h.host.size, 0)
+})
+
+test('showSettings exposes the host subagent model selection switch and reports save failures', async () => {
+  let enabled = false
+  let fail = false
+  const writes: boolean[] = []
+  const control: SubagentModelSelectionSettingsLike = {
+    read: () => ({ enabled }),
+    setEnabled: async (next) => {
+      writes.push(next)
+      if (fail) throw new Error('SETTINGS_CONFLICT')
+      enabled = next
+    },
+  }
+  const h = harness({ subagentModelSelection: control })
+  h.controller.showSettings()
+  const view = h.host.top?.view
+  assert.ok(view !== undefined)
+  const text = (): string => stripTerminalSequences(view.render(80).join('\n'))
+  for (let step = 0; step < 4; step += 1) view.handleInput('\u001b[B')
+  assert.match(text(), /❯ subagent model selection +off/u)
+  view.handleInput('\u001b[C')
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.deepEqual(writes, [true])
+  assert.equal(enabled, true)
+  assert.match(text(), /❯ subagent model selection +on/u)
+  assert.ok(h.renders.includes(true))
+
+  fail = true
+  view.handleInput('\u001b[C')
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.deepEqual(writes, [true, false])
+  assert.match(text(), /❯ subagent model selection +on/u)
+  assert.deepEqual(h.notices.at(-1), {
+    level: 'warn',
+    key: 'command.settings.failed',
+    params: { reason: 'SETTINGS_CONFLICT' },
+  })
 })
 
 test('settings modal remains usable after a persistence failure and closes later', async () => {

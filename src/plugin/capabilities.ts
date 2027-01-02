@@ -9,12 +9,15 @@ import type { RuntimeServices } from '../adapters/dsh/session-host.js'
 import type { SessionStatusStore } from '../adapters/dsh/session-status.js'
 import type { BackgroundTokenRateTracker } from '../adapters/dsh/background-token-rate.js'
 import { DefaultsStore } from '../adapters/platform/preferences.js'
+import { createSubagentModelSelectionSettings } from '../adapters/dsh/subagent-model-selection.js'
 import type {
+  LlmLike,
   PermissionPresetsLike,
   SessionPersistenceLike,
   SessionProjectionCacheLike,
   SessionProjectionsLike,
   SessionTitleLike,
+  SettingsLike,
 } from '../core/ports/services.js'
 import type { BackgroundTokenRateSource } from '../core/ports/session.js'
 import type { ContextPressure } from '../core/transcript/status.js'
@@ -402,6 +405,10 @@ export function runtimeServices(
       return ctx.get('workspaceRegistry') as RuntimeServices['workspaceRegistry']
     },
     providerAdmin: createDshProviderAdminHost(ctx),
+    subagentModelSelection: createSubagentModelSelectionSettings(
+      () => ctx.get('settings') as SettingsLike | undefined,
+      () => ctx.get('llm') as LlmLike | undefined,
+    ),
     permissionPresets,
     defaults,
     ...(sessionStatus === undefined ? {} : { sessionStatus }),

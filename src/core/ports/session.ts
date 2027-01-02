@@ -9,6 +9,7 @@ import type {
   PermissionPresetsLike,
   SessionPersistenceLike,
   SessionProjectionCacheLike,
+  SubagentModelSelectionSettingsLike,
   SubagentsLike,
   WorkspaceFilesLike,
   WorkspaceRegistryLike,
@@ -319,6 +320,7 @@ export interface TuiSessionHost extends SessionHost {
   readonly backgroundTokenRates?: BackgroundTokenRateSource
   readonly defaults?: DefaultsStorePort
   readonly providerAdmin?: ProviderGateway
+  readonly subagentModelSelection?: SubagentModelSelectionSettingsLike
   readonly workspaceRegistry?: WorkspaceRegistryLike
   readonly workspaceFiles?: WorkspaceFilesLike
   readonly commands?: unknown

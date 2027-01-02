@@ -540,6 +540,17 @@ export interface SettingsLike {
   mutate(ns: string, ops: readonly SettingsPathOpLike[], expectedRevision?: number): Promise<void>
 }
 
+/** User-facing switch over the host subagent model-selection settings row. */
+export interface SubagentModelSelectionSettingsLike {
+  /** Current switch state, or undefined when the host setting is unavailable or read-only. */
+  read(): { readonly enabled: boolean } | undefined
+  /**
+   * Persist the switch. Enabling fills `allowedModels` from the live catalog
+   * when no non-empty route list is configured; disabling keeps saved routes.
+   */
+  setEnabled(enabled: boolean): Promise<void>
+}
+
 /** Presence and source facts for one credential reference; never the value. */
 export interface CredentialInfoLike {
   readonly configured: boolean

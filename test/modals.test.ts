@@ -1051,6 +1051,48 @@ test('long question and approval content stay inside the row budget', () => {
   assert.match(plainText(lines), /Type a custom answer/)
 })
 
+test('settings modal exposes the host subagent model selection switch with async confirmation', async () => {
+  const calls: boolean[] = []
+  let settle: ((value: boolean) => void) | undefined
+  const modal = new SettingsModal({
+    values: { stepsView: 'afterTurn', thinkingView: 'fold', toolsView: 'fold' },
+    i18n,
+    theme,
+    maxRows: () => 14,
+    onChange: () => {},
+    onCancel: () => {},
+    subagentModelSelection: {
+      enabled: false,
+      onToggle: (next) => {
+        calls.push(next)
+        return new Promise<boolean>((resolve) => {
+          settle = resolve
+        })
+      },
+    },
+  })
+  const text = (): string => stripTerminalSequences(plainText(modal.render(80)))
+  for (const char of 'subagent') modal.handleInput(char)
+  assert.match(text(), /❯ subagent model selection +off/u)
+  assert.match(text(), /Allow agents to choose models for Subagents/u)
+  assert.match(text(), /off: Subagents use configured defaults or inherit the parent model/u)
+
+  modal.handleInput('\u001b[C')
+  assert.deepEqual(calls, [true])
+  assert.match(text(), /❯ subagent model selection +off/u, 'the displayed value waits for confirmation')
+  modal.handleInput('\u001b[C')
+  assert.deepEqual(calls, [true], 'a pending toggle ignores another press')
+  settle?.(true)
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.match(text(), /❯ subagent model selection +on/u)
+
+  modal.handleInput('\u001b[C')
+  assert.deepEqual(calls, [true, false])
+  settle?.(false)
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.match(text(), /❯ subagent model selection +on/u, 'a rejected change keeps the previous value')
+})
+
 test('settings modal filters by typing, keeps a key/value column and explains the row', () => {
   const changes: Array<Partial<GlobalSettings>> = []
   let cancelled = false

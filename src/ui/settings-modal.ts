@@ -15,19 +15,23 @@ import type { Theme } from './theme.js'
 
 /** Group-level step display first, then the two body-level view toggles and submission. */
 const SETTINGS_ROWS: readonly SettingsKey[] = ['stepsView', 'thinkingView', 'toolsView', 'sendWhileRunning']
+const SUBAGENT_MODEL_SELECTION_ROW = 'subagentModelSelection' as const
+type SettingsRowKey = SettingsKey | typeof SUBAGENT_MODEL_SELECTION_ROW
 
-const SETTING_LABEL_KEYS: Readonly<Record<SettingsKey, MessageKey>> = {
+const SETTING_LABEL_KEYS: Readonly<Record<SettingsRowKey, MessageKey>> = {
   stepsView: 'modal.settings.stepsView',
   thinkingView: 'modal.settings.thinkingView',
   toolsView: 'modal.settings.toolsView',
   sendWhileRunning: 'modal.settings.sendWhileRunning',
+  [SUBAGENT_MODEL_SELECTION_ROW]: 'modal.settings.subagentModelSelection',
 }
 
-const SETTING_DESCRIPTION_KEYS: Readonly<Record<SettingsKey, MessageKey>> = {
+const SETTING_DESCRIPTION_KEYS: Readonly<Record<SettingsRowKey, MessageKey>> = {
   stepsView: 'modal.settings.stepsView.description',
   thinkingView: 'modal.settings.thinkingView.description',
   toolsView: 'modal.settings.toolsView.description',
   sendWhileRunning: 'modal.settings.sendWhileRunning.description',
+  [SUBAGENT_MODEL_SELECTION_ROW]: 'modal.settings.subagentModelSelection.description',
 }
 
 const STEPS_VALUE_KEYS: Readonly<Record<StepsViewSetting, MessageKey>> = {
@@ -46,10 +50,23 @@ const SEND_VALUE_KEYS: Readonly<Record<'interject' | 'queue', MessageKey>> = {
   queue: 'modal.settings.queue',
 }
 
+const HOST_TOGGLE_VALUE_KEYS: Readonly<Record<'off' | 'on', MessageKey>> = {
+  off: 'modal.settings.off',
+  on: 'modal.settings.on',
+}
+
 function settingValueKey(key: SettingsKey, values: GlobalSettings): MessageKey {
   if (key === 'stepsView') return STEPS_VALUE_KEYS[values.stepsView]
   if (key === 'sendWhileRunning') return SEND_VALUE_KEYS[values.sendWhileRunning]
   return TOGGLE_VALUE_KEYS[values[key]]
+}
+
+export interface SubagentModelSelectionControl {
+  readonly enabled: boolean
+  /** Persist the new switch value; resolve true when the new value is in effect. */
+  readonly onToggle: (enabled: boolean) => Promise<boolean> | boolean
+  /** Called after a toggle settles so the owner can repaint the modal. */
+  readonly onSettled?: () => void
 }
 
 export interface SettingsModalOptions {
@@ -62,6 +79,8 @@ export interface SettingsModalOptions {
   /** Called with one changed key; the app applies and persists it. */
   onChange: (next: Partial<GlobalSettings>) => void
   onCancel: () => void
+  /** Host-owned subagent model selection switch; absent when unavailable. */
+  subagentModelSelection?: SubagentModelSelectionControl
 }
 
 /**
@@ -73,11 +92,19 @@ export class SettingsModal implements Component, Focusable {
   private _focused = false
   private readonly values: GlobalSettings
   private readonly input: Input
-  private readonly filtered: SettingsKey[] = []
+  private readonly rows: readonly SettingsRowKey[]
+  private readonly filtered: SettingsRowKey[] = []
+  private hostSelectionEnabled: boolean
+  private hostSelectionPending = false
   private rowIndex = 0
 
   constructor(private readonly options: SettingsModalOptions) {
     this.values = { ...DEFAULT_SETTINGS, ...options.values }
+    this.rows =
+      options.subagentModelSelection === undefined
+        ? [...SETTINGS_ROWS]
+        : [...SETTINGS_ROWS, SUBAGENT_MODEL_SELECTION_ROW]
+    this.hostSelectionEnabled = options.subagentModelSelection?.enabled === true
     this.input = new Input({
       prompt: options.theme.muted('> '),
       placeholder: options.i18n.t('modal.settings.search'),
@@ -144,7 +171,7 @@ export class SettingsModal implements Component, Focusable {
     } else {
       // One label column keeps every value aligned, so the two settings read as
       // a key/value table instead of ragged sentences.
-      const labelWidth = Math.max(...SETTINGS_ROWS.map((key) => visibleWidth(i18n.t(SETTING_LABEL_KEYS[key]))))
+      const labelWidth = Math.max(...this.rows.map((key) => visibleWidth(i18n.t(SETTING_LABEL_KEYS[key]))))
       for (let index = 0; index < this.filtered.length; index += 1) {
         const key = this.filtered[index]
         if (key === undefined) continue
@@ -175,7 +202,9 @@ export class SettingsModal implements Component, Focusable {
         ? 'modal.settings.stepsValues'
         : key === 'sendWhileRunning'
           ? 'modal.settings.sendValues'
-          : 'modal.settings.values'
+          : key === SUBAGENT_MODEL_SELECTION_ROW
+            ? 'modal.settings.subagentModelSelection.values'
+            : 'modal.settings.values'
     const maxRows = this.options.maxRows?.() ?? Number.POSITIVE_INFINITY
     if (!Number.isFinite(maxRows)) {
       return fitHintBlock({
@@ -197,7 +226,10 @@ export class SettingsModal implements Component, Focusable {
     })
   }
 
-  private valueLabel(key: SettingsKey): string {
+  private valueLabel(key: SettingsRowKey): string {
+    if (key === SUBAGENT_MODEL_SELECTION_ROW) {
+      return this.options.i18n.t(this.hostSelectionEnabled ? HOST_TOGGLE_VALUE_KEYS.on : HOST_TOGGLE_VALUE_KEYS.off)
+    }
     return this.options.i18n.t(settingValueKey(key, this.values))
   }
 
@@ -210,6 +242,10 @@ export class SettingsModal implements Component, Focusable {
   private toggleValue(): void {
     const key = this.filtered[this.rowIndex]
     if (key === undefined) return
+    if (key === SUBAGENT_MODEL_SELECTION_ROW) {
+      this.toggleHostSelection()
+      return
+    }
     if (key === 'stepsView') {
       const next = nextStepsView(this.values.stepsView)
       this.values.stepsView = next
@@ -227,13 +263,38 @@ export class SettingsModal implements Component, Focusable {
     this.options.onChange({ [key]: next })
   }
 
+  private toggleHostSelection(): void {
+    const control = this.options.subagentModelSelection
+    if (control === undefined || this.hostSelectionPending) return
+    const next = !this.hostSelectionEnabled
+    this.hostSelectionPending = true
+    let result: Promise<boolean> | boolean
+    try {
+      result = control.onToggle(next)
+    } catch {
+      this.hostSelectionPending = false
+      return
+    }
+    void Promise.resolve(result)
+      .then(
+        (applied) => {
+          if (applied) this.hostSelectionEnabled = next
+        },
+        () => {},
+      )
+      .finally(() => {
+        this.hostSelectionPending = false
+        control.onSettled?.()
+      })
+  }
+
   /** Rebuild the row list; a new query always starts from the first row. */
   private recompute(): void {
     const query = this.input.getValue().trim().toLocaleLowerCase()
     const next =
       query === ''
-        ? [...SETTINGS_ROWS]
-        : SETTINGS_ROWS.filter((key) => {
+        ? [...this.rows]
+        : this.rows.filter((key) => {
             const label = this.options.i18n.t(SETTING_LABEL_KEYS[key])
             const description = this.options.i18n.t(SETTING_DESCRIPTION_KEYS[key])
             return `${label} ${description}`.toLocaleLowerCase().includes(query)

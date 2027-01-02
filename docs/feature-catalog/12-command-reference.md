@@ -15,7 +15,7 @@ Local commands are case-insensitive for `/`, and the command name and arguments 
 | `/logout` | none | Opens the account sign-out selector |
 | `/permission` | `[preset]` | Without arguments opens the permission preset list; with an argument switches the current session permission directly |
 | `/preset` | `[id]` | Without arguments opens the Agent preset list; with an argument switches the current session preset directly (before the first turn) |
-| `/settings` | none | Opens the four preference settings |
+| `/settings` | none | Opens the four preference settings plus the optional host `subagent model selection` switch |
 | `/bg` | none | Opens the background view, landing on the `workspace` tab |
 | `/tree` | none | Opens a snapshot of the current session tree; steps can be expanded and transcript entries jumped to |
 | `/fork` | none | Opens the branch selection list to fork a child session from a user/assistant message (also via double `Esc`) |
@@ -31,4 +31,3 @@ Local commands are case-insensitive for `/`, and the command name and arguments 
 | Unmatched `/xxx` lines | — | Not intercepted as commands; sent to the Agent as normal user messages (used for invoking skills, etc.) |
 
 ---
-

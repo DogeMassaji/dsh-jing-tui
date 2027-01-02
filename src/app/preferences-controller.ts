@@ -8,6 +8,7 @@ import type {
   AgentPresetsLike,
   PermissionCatalogLike,
   PermissionPresetsLike,
+  SubagentModelSelectionSettingsLike,
 } from '../core/ports/services.js'
 import type { I18n } from '../i18n/index.js'
 import { SettingsModal } from '../ui/settings-modal.js'
@@ -37,6 +38,8 @@ export interface PreferencesControllerDeps {
   readonly isBlankSession: (agent: AgentLike) => boolean | undefined
   /** Remote fallback for `/permission` when no local catalog is available. */
   readonly remote: (line: string, signal: AbortSignal) => Promise<boolean>
+  /** Host-owned subagent model selection switch; absent when unavailable. */
+  readonly subagentModelSelection?: SubagentModelSelectionSettingsLike
   readonly viewSettings: {
     read(): GlobalSettings
     apply(next: Partial<GlobalSettings>): void
@@ -85,6 +88,8 @@ export class PreferencesController {
 
   /** `/settings`: persisted view settings, applied and saved on change. */
   showSettings(): void {
+    const subagentModelSelection = this.deps.subagentModelSelection
+    const subagentState = subagentModelSelection?.read()
     void this.dialogs.open<undefined>({
       id: 'settings',
       priority: 'picker',
@@ -99,6 +104,23 @@ export class PreferencesController {
             this.deps.requestRender(true)
           },
           onCancel: () => handlers.resolve(undefined),
+          ...(subagentModelSelection === undefined || subagentState === undefined
+            ? {}
+            : {
+                subagentModelSelection: {
+                  enabled: subagentState.enabled,
+                  onToggle: async (next: boolean): Promise<boolean> => {
+                    try {
+                      await subagentModelSelection.setEnabled(next)
+                      return true
+                    } catch (error) {
+                      this.notices.warn('command.settings.failed', { reason: errorMessage(error) })
+                      return false
+                    }
+                  },
+                  onSettled: () => this.deps.requestRender(true),
+                },
+              }),
         }),
       cancel: () => ({ ok: true, value: undefined }),
     })
