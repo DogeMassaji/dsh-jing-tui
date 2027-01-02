@@ -997,17 +997,20 @@ export class TranscriptView implements Component {
     if (first === this.blocks.length && sources.length === this.blocks.length) {
       if (bucket === this.lastBucket) {
         this.stats = { blocks: sources.length, renderedBlocks: 0, reusedBlocks: sources.length }
+        this.syncToolTrailingPadding()
         return this.flat
       }
       const animated = this.animatedBlockIndices(sources)
       if (animated.length === 0) {
         this.lastBucket = bucket
         this.stats = { blocks: sources.length, renderedBlocks: 0, reusedBlocks: sources.length }
+        this.syncToolTrailingPadding()
         return this.flat
       }
       this.lastBucket = bucket
       this.renderAnimatedBlocks(animated, width, now, bucket, frame, plan, banner.length)
       this.trimMarkdownCache()
+      this.syncToolTrailingPadding()
       return this.flat
     }
     this.lastBucket = bucket
@@ -1050,7 +1053,47 @@ export class TranscriptView implements Component {
     }
     this.renderedHitRegions = this.buildHitRegions()
     this.renderedHoverRegions = this.buildHoverRegions(plan)
+    this.syncToolTrailingPadding()
     return this.flat
+  }
+
+  /** Reserve two trailing rows for streaming thinking when an active turn ends in a folded tool row. */
+  private shouldReserveToolPadding(): boolean {
+    if (this.state?.turnOpen !== true) return false
+    if (!this.draftThinkingFolded()) return false
+    for (let index = this.blocks.length - 1; index >= 0; index -= 1) {
+      const block = this.blocks[index]
+      if (block === undefined || block.lines.length === 0) continue
+      return block.source !== DRAFT_SOURCE && block.source.kind === 'tool'
+    }
+    return false
+  }
+
+  /** Mirror renderDraft's thinking fold decision, including fold mode before a draft exists. */
+  private draftThinkingFolded(): boolean {
+    const overrideKey = this.draftOverrideKey()
+    const forcedCollapsed =
+      this.isForcedCollapsed(overrideKey) ||
+      (this.draft === undefined && this.stepsView === 'fold' && this.state?.turnOpen === true)
+    const thinkingExpanded = forcedCollapsed ? false : this.effectiveThinkingExpanded(overrideKey)
+    return !thinkingExpanded
+  }
+
+  /**
+   * Keep the placeholder rows at the end of `flat` only. Block ends, cache,
+   * hit regions and hover regions stay untouched because they exclude the tail.
+   */
+  private syncToolTrailingPadding(): void {
+    const baseEnd =
+      this.blocks.length === 0 ? this.flat.length : (this.blockEnds[this.blockEnds.length - 1] ?? this.flat.length)
+    const padding = this.flat.length - baseEnd
+    if (this.shouldReserveToolPadding()) {
+      if (padding === 2) return
+      this.flat.length = baseEnd
+      this.flat.push('', '')
+    } else if (padding !== 0) {
+      this.flat.length = baseEnd
+    }
   }
 
   /** Indices whose spinner/streaming-thinking frame changes with the bucket. */
