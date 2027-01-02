@@ -69,11 +69,14 @@ function stepCount(steps: TurnSteps): number {
  *   is inserted before the footer in either case.
  * - running turn in `afterTurn`: everything visible.
  * - running turn in `fold`: only the newest running step, else the newest step.
+ *   While a streaming draft is visible, every step of that turn is hidden so
+ *   the draft is the only live content.
  */
 export function buildStepPlan(
   state: TranscriptState | undefined,
   stepsView: StepsViewSetting,
   revealedTurns: ReadonlySet<number>,
+  draftVisible = false,
 ): StepPlan {
   if (state === undefined) {
     return {
@@ -123,6 +126,14 @@ export function buildStepPlan(
 
     if (stepsView === 'afterTurn' || expanded) {
       signature.push(`${turn}:live:all`)
+      continue
+    }
+
+    if (draftVisible) {
+      for (const tool of steps.tools) hiddenTools.add(tool.key)
+      for (const thought of steps.thinking) hiddenThinking.add(thought.key)
+      collapsedTurns.add(turn)
+      signature.push(`${turn}:live:draft:${count}`)
       continue
     }
 

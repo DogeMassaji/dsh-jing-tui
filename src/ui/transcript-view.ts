@@ -216,7 +216,13 @@ export class TranscriptView implements Component {
   private readonly thinkingOverrides = new Map<string, boolean>()
   private readonly toolOverrides = new Map<string, boolean>()
   private planCache:
-    | { state: TranscriptState | undefined; stepsView: StepsViewSetting; revealKey: string; plan: StepPlan }
+    | {
+        state: TranscriptState | undefined
+        stepsView: StepsViewSetting
+        revealKey: string
+        draftVisible: boolean
+        plan: StepPlan
+      }
     | undefined
   private planSignature = ''
   private previousPlan: StepPlan | undefined
@@ -1064,6 +1070,19 @@ export class TranscriptView implements Component {
    */
   private trailingPaddingRows(): number {
     if (this.state?.turnOpen !== true) return 0
+    if (this.stepsView === 'fold') {
+      let lastIndex = -1
+      for (let index = this.blocks.length - 1; index >= 0; index -= 1) {
+        const block = this.blocks[index]
+        if (block === undefined || block.lines.length === 0) continue
+        lastIndex = index
+        break
+      }
+      if (lastIndex < 0) return 0
+      const last = this.blocks[lastIndex]
+      if (last === undefined || last.source === DRAFT_SOURCE) return 0
+      return last.source.kind === 'user' ? 2 : 0
+    }
     if (!this.draftThinkingFolded()) return 0
     let lastIndex = -1
     for (let index = this.blocks.length - 1; index >= 0; index -= 1) {
@@ -1236,17 +1255,20 @@ export class TranscriptView implements Component {
   private stepPlan(): StepPlan {
     const state = this.state
     const revealKey = [...this.revealedTurns].sort((a, b) => a - b).join(',')
+    const draftVisible = this.draft !== undefined
     const cache = this.planCache
     if (
       cache !== undefined &&
       cache.state === state &&
       cache.stepsView === this.stepsView &&
-      cache.revealKey === revealKey
+      cache.revealKey === revealKey &&
+      cache.draftVisible === draftVisible
     ) {
       return cache.plan
     }
-    const plan = state === undefined ? EMPTY_PLAN : buildStepPlan(state, this.stepsView, this.revealedTurns)
-    this.planCache = { state, stepsView: this.stepsView, revealKey, plan }
+    const plan =
+      state === undefined ? EMPTY_PLAN : buildStepPlan(state, this.stepsView, this.revealedTurns, draftVisible)
+    this.planCache = { state, stepsView: this.stepsView, revealKey, draftVisible, plan }
     return plan
   }
 
