@@ -10,12 +10,13 @@
 | 轮分隔线 | 整宽 `─` `border` 色，中间 `turn N` 弱色；极窄只留 `turn N`；轮号从 1 开始 |
 | 用户消息 | 头行 ` You  时间 [copy]`：`You` 蓝底白粗体徽标，时间/提示弱色，`[copy]` 为 accent；正文用 `text`，1 列左缩进，无整宽背景、无左侧竖条 |
 | 助手消息 | 有正文时头行 ` Assistant  时间 [copy]`：`Assistant` 黄底黑粗体徽标，时间弱色，`[copy]` accent；正文用 `text`（浅蓝 `#c0caf5`）；无正文不显示徽标 |
+| 代码块复制提示 | 助手围栏代码块在起始围栏行语言标识后追加 ` [click below to copy]`（无语言标识的块在围栏后追加 ` [click below to copy]`）；方括号与提示文字使用 `accent`，前面留一个普通空格；未悬停时隐藏，鼠标移入整个代码块时显示，移出后保留约 2 秒再隐藏（`tmux` / `zellij` / `screen` 中常显），与正文 `[copy]` 同款悬停显隐逻辑；窄宽度下截断或省略，不折行、不增加行数；提示隐藏时仍可点击复制 |
 | 思考 | 行首 1 空格 + 前缀（流式帧/静态 `•`），`thinking` 色；折叠行斜体 `Thinking…`，展开正文 `thinking` 色斜体、1 列缩进；标题行尾带弱色 ` · ctrl+t`（`always fold` 下进行中当前展示的思考块不显示）；无背景 |
 | 工具卡 | 折叠一行：`前缀图标 + 粗体弱色标题 + 弱色参数/耗时/状态词`，根工具卡标题行尾带弱色 ` · ctrl+o`（`always fold` 下进行中当前展示的工具卡不显示）；展开：标题可换行，调用信息与输出 1 列缩进；正文默认弱色，错误正文 `error`，diff `+/-` 用 `diffAdd`/`diffDel`，文件/路径标题可用正常色区分；PTC 子调用用 ` │ ` 弱色竖线缩进且不带 `ctrl+o` 提示；无状态底色 |
 | 中断标记 | `warning` 色 `interrupted`，位于助手正文之后 |
 | Notice | info：弱色 `·` 标记 + 弱色正文；warn/error：`warning`/`error` `!` 标记 + 同色正文；首行标记列宽 4，续行缩进 4 格 |
 | Todo 清单块 | 头部 ` ▾/▸ Todo · {done}/{total} done · ctrl+l`：折叠标记、进度、`·` 与 `ctrl+l` 提示 `muted`，标题 `bold(warning)`（黄色）；无背景、无边框。展开条目 `  ✓/●/○ 内容`：状态符号按语义色 `success`/`warning`/`muted`（唯一语义色），内容 `text`；长内容折行、续行缩进 4 格；每个调用过 `todo/write` 的轮次各保留一块，空快照仍显示 `0/0 done` 头部；不计入步骤 |
-| Present 交付块 | 头部 ` ◆ Presented files (N) · click to copy`：`◆` 与标题 `bold(success)`（绿色），文件名 `accent`，计数与复制提示 `muted`；每文件一行 `  - name · path — description`：列表符 `-`、路径与说明 `muted`，无说明省略 ` — description`；显示路径把 `$HOME` 缩短为 `~`，超宽单行截断补 `…`；整行可点击复制完整路径；无背景、无边框 |
+| Present 交付块 | 头部 ` ◆ Presented files (N) [click below to copy]`：`◆` 与标题 `bold(success)`（绿色），文件名 `accent`，计数 `muted`，复制提示 `accent`；未悬停时隐藏，鼠标移入整个交付块（标题行或任意文件行）时显示，移出后保留约 2 秒再隐藏（`tmux` / `zellij` / `screen` 中常显），与正文 `[copy]` 同款悬停显隐逻辑；隐藏时头部为 ` ◆ Presented files (N)`，文件行仍可点击复制完整路径；每文件一行 `  - name · path — description`：列表符 `-`、路径与说明 `muted`，无说明省略 ` — description`；显示路径把 `$HOME` 缩短为 `~`，超宽单行截断补 `…`；整行可点击复制完整路径；无背景、无边框 |
 | 轮尾 | 弱色单行 `Completed in …` / `Stopped` / `Failed` |
 | 步骤收起行 | `▸/▾ Show steps` 用强调色 `accent`，计数 `(N)` 与 `ctrl+e` 弱色；仅最近一个已结束轮显示 `ctrl+e`。无用户输入的轮显示在轮首第一条内容之前。展开后在展开内容末尾、轮尾行之前另有一行同款 ` ▴ Hide steps (N)`（倒三角朝上），同样可点击收起，`ctrl+e` 显隐规则与顶部行一致 |
 | 跳转最新 / 复制反馈 | 均为居中的单行 overlay 徽标：整条 ` ↓ Jump to latest · ctrl+end ` 或 ` Copied ` / ` Copy failed ` 使用 `You` 同款蓝底白字徽标；仅合成徽标自身列，不遮挡同一行其余内容；超宽先截无样式文本再上色，保留 `…` 背景。跳转徽标在 transcript 底部行；复制徽标在其上方隔一个空行，跳转隐藏时落在 transcript 底部行 |
@@ -45,4 +46,3 @@
 - 列表类视图的标签、pager、空态、错误、提示全部按 §4.2。
 
 ---
-
