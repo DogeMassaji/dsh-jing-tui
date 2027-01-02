@@ -1,6 +1,7 @@
 import {
   Marked,
   type MarkdownTheme,
+  stripTerminalSequences,
   type Token,
   type Tokens,
   truncateToWidth,
@@ -24,10 +25,68 @@ export interface AssistantMarkdownRender {
   codeBlocks: AssistantCodeBlock[]
 }
 
-const CODE_BLOCK_MARKER = '\x1b]9999;jing-code-block\x07'
+const CODE_BLOCK_NONCE = globalThis.crypto.randomUUID()
+const CODE_BLOCK_OPEN_MARKER = `\x1b]9999;jing-code-block:${CODE_BLOCK_NONCE}:open\x07`
+const CODE_BLOCK_CLOSE_MARKER = `\x1b]9999;jing-code-block:${CODE_BLOCK_NONCE}:close\x07`
+const LEGACY_CODE_BLOCK_MARKER = '\x1b]9999;jing-code-block\x07'
 const MAX_PARSED_SOURCES = 256
 const markdownParser = new Marked()
 const parsedSourceCache = new Map<string, readonly ParsedCodeBlock[]>()
+
+function looksLikePendingDollarMath(source: string): boolean {
+  return /\\[A-Za-z]+|[_^=+*/<>()[\]|±≤≥≠≈∈→⇒∞∫∑√-]/.test(source)
+}
+
+const TABLE_DELIMITER_ROW_REGEX = /^ {0,3}\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/
+
+function containsTableStart(source: string): boolean {
+  const lines = source.split('\n')
+  for (let index = 0; index < lines.length - 1; index += 1) {
+    const delimiterRow = lines[index + 1] ?? ''
+    if (
+      (delimiterRow.includes('|') || (lines[index] ?? '').includes('|')) &&
+      TABLE_DELIMITER_ROW_REGEX.test(delimiterRow)
+    ) {
+      return true
+    }
+  }
+  return false
+}
+
+/** Mirror pi-tui's block-level LaTeX tokenizer so source parsing matches Markdown's renderer. */
+function tokenizeBlockLatex(source: string): Tokens.Generic | undefined {
+  const dollarMatch = /^ {0,3}\$\$[ \t]*(?:\n)?([\s\S]*?)\$\$[ \t]*(?:\n|$)/.exec(source)
+  if (dollarMatch?.[1] && !containsTableStart(dollarMatch[1])) {
+    return { type: 'latexBlock', raw: dollarMatch[0], text: dollarMatch[1].trim() }
+  }
+  const bracketMatch = /^ {0,3}\\\[[ \t]*(?:\n)?([\s\S]*?)\\\][ \t]*(?:\n|$)/.exec(source)
+  if (bracketMatch?.[1] && !containsTableStart(bracketMatch[1])) {
+    return { type: 'latexBlock', raw: bracketMatch[0], text: bracketMatch[1].trim() }
+  }
+  const pendingBracket = /^ {0,3}\\\[[ \t]*(?:\n)?([\s\S]*)$/.exec(source)
+  if (pendingBracket?.[1] && !containsTableStart(pendingBracket[1])) {
+    return { type: 'latexBlock', raw: pendingBracket[0], text: pendingBracket[1], pending: true }
+  }
+  const pendingDollar = /^ {0,3}\$\$[ \t]*(?:\n)?([\s\S]*)$/.exec(source)
+  if (pendingDollar?.[1] && looksLikePendingDollarMath(pendingDollar[1]) && !containsTableStart(pendingDollar[1])) {
+    return { type: 'latexBlock', raw: pendingDollar[0], text: pendingDollar[1], pending: true }
+  }
+  return undefined
+}
+
+markdownParser.use({
+  extensions: [
+    {
+      name: 'latexBlock',
+      level: 'block',
+      start(source) {
+        const match = /(?:^|\n) {0,3}(?:\$\$|\\\[)/.exec(source)
+        return match ? match.index + (match[0].startsWith('\n') ? 1 : 0) : undefined
+      },
+      tokenizer: tokenizeBlockLatex,
+    },
+  ],
+})
 
 interface ParsedCodeBlock {
   fenced: boolean
@@ -40,11 +99,21 @@ interface SourceCodeToken {
   fenced: boolean
 }
 
+interface MarkerEvent {
+  kind: 'open' | 'close'
+  row: number
+}
+
 /** Wrap the assistant Markdown theme so rendered code-block borders carry a private marker. */
 export function createAssistantMarkdownTheme(theme: Theme): MarkdownTheme {
+  let nextMarker = CODE_BLOCK_OPEN_MARKER
   return {
     ...theme.markdown,
-    codeBlockBorder: (text) => `${CODE_BLOCK_MARKER}${theme.markdown.codeBlockBorder(text)}`,
+    codeBlockBorder: (text) => {
+      const marker = nextMarker
+      nextMarker = nextMarker === CODE_BLOCK_OPEN_MARKER ? CODE_BLOCK_CLOSE_MARKER : CODE_BLOCK_OPEN_MARKER
+      return `${marker}${theme.markdown.codeBlockBorder(text)}`
+    },
   }
 }
 
@@ -206,31 +275,45 @@ export function processAssistantMarkdownLines(
   theme: Theme,
   i18n: I18n,
 ): AssistantMarkdownRender {
-  const markerRows: number[] = []
-  for (const [index, line] of rendered.entries()) {
-    if (line.includes(CODE_BLOCK_MARKER)) markerRows.push(index)
+  const events: MarkerEvent[] = []
+  let markersValid = true
+  for (const [row, line] of rendered.entries()) {
+    const opens = countOccurrences(line, CODE_BLOCK_OPEN_MARKER)
+    const closes = countOccurrences(line, CODE_BLOCK_CLOSE_MARKER)
+    if (opens + closes > 1) markersValid = false
+    if (opens > 0) events.push({ kind: 'open', row })
+    if (closes > 0) events.push({ kind: 'close', row })
   }
-  const lines = rendered.map((line) => line.split(CODE_BLOCK_MARKER).join(''))
+  const lines = rendered.map(stripCodeBlockMarkers)
   const parsed = parseSource(source)
-  const pairs = markerRows.length / 2
-  if (markerRows.length % 2 !== 0 || pairs !== parsed.length) {
+  if (!markersValid || events.length % 2 !== 0 || events.length / 2 !== parsed.length) {
     return { lines, codeBlocks: [] }
   }
-  const pairsValid = parsed.every((token, index) => {
-    if (!token.fenced) return true
-    const openRow = markerRows[index * 2]
-    const closeRow = markerRows[index * 2 + 1]
-    return openRow !== undefined && closeRow !== undefined && closeRow > openRow
-  })
-  if (!pairsValid) return { lines, codeBlocks: [] }
+  for (let index = 0; index < parsed.length; index += 1) {
+    const open = events[index * 2]
+    const close = events[index * 2 + 1]
+    if (
+      open === undefined ||
+      close === undefined ||
+      open.kind !== 'open' ||
+      close.kind !== 'close' ||
+      close.row <= open.row ||
+      !stripTerminalSequences(lines[open.row] ?? '').includes('```') ||
+      !stripTerminalSequences(lines[close.row] ?? '').includes('```')
+    ) {
+      return { lines, codeBlocks: [] }
+    }
+  }
 
   const hint = theme.muted(` · ${i18n.t('transcript.codeBlock.copyHint')}`)
   const codeBlocks: AssistantCodeBlock[] = []
   for (const [index, token] of parsed.entries()) {
     if (!token.fenced) continue
-    const openRow = markerRows[index * 2]
-    const closeRow = markerRows[index * 2 + 1]
-    if (openRow === undefined || closeRow === undefined) continue
+    const open = events[index * 2]
+    const close = events[index * 2 + 1]
+    if (open === undefined || close === undefined) continue
+    const openRow = open.row
+    const closeRow = close.row
     const content = (lines[openRow] ?? '').replace(/ +$/u, '')
     const remaining = width - visibleWidth(content)
     if (remaining > 0) {
@@ -242,4 +325,24 @@ export function processAssistantMarkdownLines(
     codeBlocks.push({ offset: openRow, rows: closeRow - openRow + 1, text: token.text })
   }
   return { lines, codeBlocks }
+}
+
+function countOccurrences(line: string, needle: string): number {
+  let count = 0
+  let index = line.indexOf(needle)
+  while (index >= 0) {
+    count += 1
+    index = line.indexOf(needle, index + needle.length)
+  }
+  return count
+}
+
+function stripCodeBlockMarkers(line: string): string {
+  return line
+    .split(CODE_BLOCK_OPEN_MARKER)
+    .join('')
+    .split(CODE_BLOCK_CLOSE_MARKER)
+    .join('')
+    .split(LEGACY_CODE_BLOCK_MARKER)
+    .join('')
 }
